@@ -38,8 +38,9 @@ const (
 	// Namespace is Station's in a member cluster.
 	Namespace = "station-system"
 
-	credentialNamespace          = "station-member-credentials"
-	operationCredentialNamespace = "station-operation-member-credentials"
+	// The credentials that read a member's API, and those that operate its nodes, are in namespaces of their own.
+	CredentialNamespace          = "station-member-credentials"
+	OperationCredentialNamespace = "station-operation-member-credentials"
 )
 
 // Manifests are the release's tree's files a member cluster is given (astribot/station/deploy).
@@ -83,7 +84,7 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	name := memberclient.SecretName(r.Cluster)
 	annotations := map[string]string{memberclient.ClusterIDAnnotation: r.Cluster}
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: credentialNamespace, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: CredentialNamespace, Annotations: annotations},
 		Data: map[string][]byte{
 			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
 			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
@@ -103,7 +104,7 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 		return err
 	}
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operationCredentialNamespace, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: OperationCredentialNamespace, Annotations: annotations},
 		Data:       map[string][]byte{memberclient.KubeconfigKey: operatorConfig},
 	}); err != nil {
 		return fmt.Errorf("store Station's node operation credential: %w", err)

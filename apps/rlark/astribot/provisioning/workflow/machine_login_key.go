@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -18,7 +19,7 @@ const machineLoginKeySecret = "rlark-machine-login"
 
 // loginKey reads RLark's login key, made the first time it is needed.
 func (g *Service) loginKey(ctx context.Context) (ssh.Signer, error) {
-	secrets := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace)
+	secrets := g.rawClient.CoreV1().Secrets(stationmember.CredentialNamespace)
 	secret, err := secrets.Get(ctx, machineLoginKeySecret, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, private, _ := ed25519.GenerateKey(rand.Reader)

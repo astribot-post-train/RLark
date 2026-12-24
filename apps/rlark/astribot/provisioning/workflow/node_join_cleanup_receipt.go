@@ -93,7 +93,8 @@ func (g *Service) retireJoinAdmission(
 // fenceAdmission marks the Admission as retired by the join and expires it, unless an earlier clear has; it answers the
 // version that holds both.
 func fenceAdmission(
-	ctx context.Context, resource dynamic.ResourceInterface, j *rlark.NodeJoin, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
+	ctx context.Context, resource dynamic.ResourceInterface, j *rlark.NodeJoin,
+	admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
 ) (string, error) {
 	marker := admission.Annotations[stationidentity.AdmissionCleanupAnnotation]
 	begun := receipt.AdmissionUID != "" || marker != ""

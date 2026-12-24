@@ -1,12 +1,16 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,12 +25,25 @@ type joinClear struct {
 	// password logs in to the machine; without one, or with machineGone, the machine is left as it is.
 	password, sudoPassword []byte
 	machineGone            bool
-	// steps are what was done so far, a line a step.
-	steps []string
+	steps                  clearSteps
 }
 
-func (r *joinClear) did(format string, args ...any) {
-	r.steps = append(r.steps, fmt.Sprintf(format, args...))
+// startJoinClear holds the join for its clear, which logs in as the request's user when it gives one, or says why it
+// cannot be cleared.
+func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request nodeJoinRequest) (*joinClear, error) {
+	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
+		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
+	}
+	if lacksNodeUID(j) && !request.MachineGone && request.Password == "" {
+		g.nodeJoins.end(j.Name)
+		return nil, conflict("the SSH join has no verified original Node UID; " +
+			"provide the SSH password or select machine_gone to abandon the attempt")
+	}
+	j.Spec.Machine.User = cmp.Or(strings.TrimSpace(request.User), j.Spec.Machine.User)
+	return &joinClear{
+		g: g, j: j, namespace: namespace, actor: actor, machineGone: request.MachineGone,
+		password: []byte(request.Password), sudoPassword: []byte(request.SudoPassword),
+	}, nil
 }
 
 // lacksNodeUID is whether the join's installer may have made a Node whose UID it never reported: once its install stage
@@ -58,14 +75,14 @@ func (r *joinClear) run(ctx context.Context) error {
 			return err
 		}
 		if r.j.Annotations[nodeJoinMachineClaim] != "" {
-			r.did("cleared the scanned Machine admission")
+			r.steps.did("cleared the scanned Machine admission")
 		}
 	}
 	joins := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
 	if err := joins.Delete(ctx, r.j.Name, deleteAsRead(r.j)); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	r.did("deleted the record of this SSH join")
+	r.steps.did("deleted the record of this SSH join")
 	return nil
 }
 
@@ -77,17 +94,10 @@ func (r *joinClear) withoutNodeUID(ctx context.Context) (preserved bool, err err
 	if err != nil {
 		return false, err
 	}
-	object, err := r.g.admissions(r.namespace).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
+	admission, err := objects.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
 	if apierrors.IsNotFound(err) {
-		if receipt.AdmissionUID == "" && r.machineGone && j.Status.Facts.AdmissionIssuedAt != nil && j.Status.Facts.DeclaredHub {
-			return false, admissionCleanupConflict(j, "issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
-		}
-		return false, r.unredeemed(ctx)
+		return false, r.withoutAdmission(ctx, receipt)
 	}
-	if err != nil {
-		return false, err
-	}
-	admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](object)
 	if err != nil {
 		return false, err
 	}
@@ -95,17 +105,31 @@ func (r *joinClear) withoutNodeUID(ctx context.Context) (preserved bool, err err
 	redeemed := !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != ""
 	switch {
 	case issuedByJoin && !redeemed:
-		if err := r.g.retireJoinAdmission(ctx, j, r.namespace, admission, receipt); err != nil {
+		if err := r.g.retireJoinAdmission(ctx, j, r.namespace, &admission, receipt); err != nil {
 			return false, err
 		}
 		return false, r.unredeemed(ctx)
 	case receipt.AdmissionUID != "":
 		return false, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
 	case !r.machineGone:
-		return false, fmt.Errorf("the admission may already belong to a Node; use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
+		return false, errors.New("the admission may already belong to a Node; " +
+			"use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
 	}
-	r.did("Preserved the admission and tunnel because native Node ownership could not be established")
+	r.steps.did("Preserved the admission and tunnel because native Node ownership could not be established")
 	return true, nil
+}
+
+// withoutAdmission clears an unverified attempt whose admission is gone. When this join did not retire the admission
+// itself, its code may have been redeemed: with the machine gone too, nothing shows whose the hub declaration is.
+func (r *joinClear) withoutAdmission(ctx context.Context, receipt joinAdmissionCleanup) error {
+	facts := r.j.Status.Facts
+	retiredHere := receipt.AdmissionUID != ""
+	declaredAndIssued := facts.DeclaredHub && facts.AdmissionIssuedAt != nil
+	if declaredAndIssued && !retiredHere && r.machineGone {
+		return admissionCleanupConflict(r.j,
+			"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
+	}
+	return r.unredeemed(ctx)
 }
 
 // unredeemed takes away what a join left before its code's line ran: what it put on the machine, when the password is
@@ -125,7 +149,7 @@ func (r *joinClear) unredeemed(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("take the machine's hub declaration out of the SiteNetwork: %w", err)
 	}
-	r.did("SiteNetwork: removed the hub declaration of %s (tunnel address %s released)", r.j.Spec.NodeName, facts.TunnelAddress)
+	r.steps.did("SiteNetwork: removed the hub declaration of %s (tunnel address %s released)", r.j.Spec.NodeName, facts.TunnelAddress)
 	return nil
 }
 
@@ -136,10 +160,11 @@ func (r *joinClear) machine(ctx context.Context) error {
 	untouched := r.machineGone || len(r.password) == 0
 	switch {
 	case untouched && tunnelBegun:
-		r.did("machine %s untouched (no password, or gone): its tunnel service is still there", address)
+		r.steps.did("machine %s untouched (no password, or gone): its tunnel service is still there", address)
 		return nil
 	case untouched:
-		r.did("machine %s untouched (no password, or gone): the join had built no tunnel on it; RLark's login key may be in root's authorized_keys", address)
+		r.steps.did("machine %s untouched (no password, or gone): the join had built no tunnel on it; "+
+			"RLark's login key may be in root's authorized_keys", address)
 		return nil
 	}
 	machine, _, err := r.g.dialJoinMachine(ctx, joinLoginOf(r.j), r.password, r.sudoPassword)
@@ -156,9 +181,9 @@ func (r *joinClear) machine(ctx context.Context) error {
 		return err
 	}
 	if tunnelBegun {
-		r.did("machine %s: removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine", address)
+		r.steps.did("machine %s: removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine", address)
 	} else {
-		r.did("machine %s: removed RLark's login key; the join had built no tunnel on it, and its installer stays", address)
+		r.steps.did("machine %s: removed RLark's login key; the join had built no tunnel on it, and its installer stays", address)
 	}
 	return nil
 }
@@ -196,6 +221,6 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	} else if err != nil {
 		return fmt.Errorf("submit the removal of node %s: %w", j.Spec.NodeName, err)
 	}
-	r.did("submitted the removal of node %s (UID %s, operation %s)", j.Spec.NodeName, uid, name)
+	r.steps.did("submitted the removal of node %s (UID %s, operation %s)", j.Spec.NodeName, uid, name)
 	return nil
 }

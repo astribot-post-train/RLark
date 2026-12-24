@@ -17,6 +17,7 @@ import (
 
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -128,7 +129,7 @@ func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *tes
 func relayGateway(via string) *Service {
 	machineObject := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "Machine",
-		"metadata": map[string]interface{}{"name": "candidate-1", "namespace": machineNamespace},
+		"metadata": map[string]interface{}{"name": "candidate-1", "namespace": identity.StationNamespace},
 		"spec":     map[string]interface{}{"site": "office"},
 		"status":   map[string]interface{}{"entry": map[string]interface{}{"via": via}},
 	}}

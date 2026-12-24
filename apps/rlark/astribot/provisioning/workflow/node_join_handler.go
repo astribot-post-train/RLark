@@ -332,10 +332,6 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
 		return
 	}
-	password := []byte(request.Password)
-	sudoPassword := []byte(request.SudoPassword)
-	defer clear(password)
-	defer clear(sudoPassword)
 	j, found := g.nodeJoinOf(c)
 	if !found {
 		return
@@ -344,29 +340,17 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
-		g.respondJoinError(c, conflict("the join of "+j.Spec.NodeName+" is running"))
+	clearing, err := g.startJoinClear(j, namespace, g.http.Actor(c), request)
+	if err != nil {
+		g.respondJoinError(c, err)
 		return
 	}
 	defer g.nodeJoins.end(j.Name)
-	if user := strings.TrimSpace(request.User); user != "" {
-		j.Spec.Machine.User = user
-	}
-	if lacksNodeUID(j) && !request.MachineGone && len(password) == 0 {
-		g.respondJoinError(c, conflict("the SSH join has no verified original Node UID; provide the SSH password or select machine_gone to abandon the attempt"))
+	defer clear(clearing.password)
+	defer clear(clearing.sudoPassword)
+	if err := clearing.run(c.Request.Context()); err != nil {
+		c.JSON(clearStoppedStatus(err), gin.H{"error": err.Error(), "steps": clearing.steps})
 		return
 	}
-	run := &joinClear{
-		g: g, j: j, namespace: namespace, actor: g.http.Actor(c),
-		password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone,
-	}
-	if err := run.run(c.Request.Context()); err != nil {
-		status := http.StatusBadGateway
-		if apierrors.IsConflict(err) {
-			status = http.StatusConflict
-		}
-		c.JSON(status, gin.H{"error": err.Error(), "steps": run.steps})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"steps": run.steps})
+	c.JSON(http.StatusOK, gin.H{"steps": clearing.steps})
 }

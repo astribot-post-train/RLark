@@ -27,11 +27,13 @@ import (
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -652,8 +654,8 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	}
 	g := provisionGateway(t, network, stopped, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "original-cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}})
 	ctx := context.Background()
-	secrets := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace)
-	credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: memberclient.SecretName("rlark-baidu-gpu"), Namespace: stationMemberCredentialNamespace,
+	secrets := g.rawClient.CoreV1().Secrets(stationmember.CredentialNamespace)
+	credential := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: memberclient.SecretName("rlark-baidu-gpu"), Namespace: stationmember.CredentialNamespace,
 		UID: "original-credential", ResourceVersion: "1", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}}
 	if _, err := secrets.Create(ctx, credential, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -698,7 +700,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, "rlark-baidu-gpu", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the Cluster the making listed: %v", err)
 	}
-	if _, err := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace).Get(ctx, memberclient.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := g.rawClient.CoreV1().Secrets(stationmember.CredentialNamespace).Get(ctx, memberclient.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("Station's member credential: %v", err)
 	}
 	if left, _ := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
@@ -812,9 +814,9 @@ func TestClearClusterKeepsReplacementCredentialAfterOriginalClusterIsGone(t *tes
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "attempt", Annotations: map[string]string{provisionClusterReceipt: "original"}}}
 	g := provisionGateway(t, provisionTestNetwork(), p)
 	ctx := context.Background()
-	secrets := g.rawClient.CoreV1().Secrets(stationMemberCredentialNamespace)
+	secrets := g.rawClient.CoreV1().Secrets(stationmember.CredentialNamespace)
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Name: memberclient.SecretName(name), Namespace: stationMemberCredentialNamespace, UID: "old-secret",
+		Name: memberclient.SecretName(name), Namespace: stationmember.CredentialNamespace, UID: "old-secret",
 		Annotations: map[string]string{ownership.ProvisionUID: "attempt"},
 	}}
 	if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
@@ -1004,7 +1006,7 @@ func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "original", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}},
 	}
 	g := provisionGateway(t, provisionTestNetwork(), p, cluster)
-	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
+	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)

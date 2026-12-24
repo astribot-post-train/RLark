@@ -12,6 +12,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,8 +82,8 @@ type provisionCredentialRef struct{ namespace, name string }
 
 func (g *Service) provisionCredentials(name string) map[string]provisionCredentialRef {
 	return map[string]provisionCredentialRef{
-		"station-read":       {stationMemberCredentialNamespace, memberclient.SecretName(name)},
-		"station-operations": {stationOperationCredentialNamespace, memberclient.SecretName(name)},
+		"station-read":       {stationmember.CredentialNamespace, memberclient.SecretName(name)},
+		"station-operations": {stationmember.OperationCredentialNamespace, memberclient.SecretName(name)},
 		"release":            {release.CredentialNamespace, release.CredentialName(name)},
 		"agent-certificate":  {g.namespace, "rlark-agent-cert-" + provisionAgentID(name)},
 	}

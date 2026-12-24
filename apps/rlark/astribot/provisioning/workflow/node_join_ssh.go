@@ -33,8 +33,8 @@ type joinLogin struct {
 	hostKey, algorithm string
 }
 
-// joinLoginOf is the login of a recorded join. Its machine must show the host key it showed first, or before that the
-// one it was scanned with or the request gave.
+// joinLoginOf is the login of a recorded join. Its machine must show the host key it showed when the join was asked for:
+// the annotation has it from the join's first write, the status only from the second.
 func joinLoginOf(j *rlarkv1alpha1.NodeJoin) joinLogin {
 	machine := j.Spec.Machine
 	return joinLogin{

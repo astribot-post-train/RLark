@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -26,11 +27,8 @@ const (
 
 // readMachine reads the Machine discovery recorded.
 func (g *Service) readMachine(ctx context.Context, name string) (*stationv1alpha1.Machine, error) {
-	object, err := g.machines().Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return fromUnstructured[stationv1alpha1.Machine](object)
+	machine, err := objects.Get[stationv1alpha1.Machine](ctx, g.machines(), name)
+	return &machine, err
 }
 
 // machineRelay is the relay of the scanned Machine's site that reached it, and the site's relay token.

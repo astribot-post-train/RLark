@@ -32,10 +32,6 @@ const (
 	releaseFileOperationRBAC     = "node-operation-member-rbac.yaml"
 	releaseFileStationAgent      = "station-agent.yaml"
 	releaseFileReleaseMemberRBAC = "release-member-rbac.yaml"
-
-	stationMemberCredentialNamespace    = "station-member-credentials"
-	stationOperationCredentialNamespace = "station-operation-member-credentials"
-	stationMemberNamespace              = "station-system"
 )
 
 type releaseAddon struct {
@@ -196,7 +192,8 @@ func (g *Service) registryPullSecrets(
 			return pulls, s.Name, nil
 		}
 	}
-	return nil, "", fmt.Errorf("no image registry credential for %s is given to %s: include it in the credential's cluster selection", relRegistry, agentID)
+	return nil, "", fmt.Errorf("no image registry credential for %s is given to %s: "+
+		"include it in the credential's cluster selection", relRegistry, agentID)
 }
 
 // installAgent installs the cluster's agent with a certificate of its own and the release's images, pulled with the
