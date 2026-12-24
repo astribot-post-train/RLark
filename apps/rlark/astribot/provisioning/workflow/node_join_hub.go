@@ -57,7 +57,7 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 	if err := r.retireEarlierRecord(ctx, node); err != nil {
 		return "", err
 	}
-	address, generation, err := r.g.declareHub(ctx, provisioning.Hub{
+	address, site, generation, err := r.g.declareHub(ctx, provisioning.Hub{
 		Cluster: cluster, Node: node, PrivateAddress: facts.PrivateAddress, PublicKey: facts.PublicKey, Endpoint: endpoint,
 	})
 	if err != nil {
@@ -70,11 +70,7 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 	if err := r.saveFacts(ctx); err != nil {
 		return "", fmt.Errorf("record the hub declaration: %w", err)
 	}
-	network, err := r.g.siteNetwork(ctx)
-	if err != nil {
-		return "", err
-	}
-	readback := fmt.Sprintf("hub of site %s, tunnel address %s, endpoint %s", provisioning.SiteOf(network, cluster), address, endpoint)
+	readback := fmt.Sprintf("hub of site %s, tunnel address %s, endpoint %s", site, address, endpoint)
 	document, err := r.g.declaredDocument(ctx, cluster, node, generation,
 		fmt.Sprintf("station-controller published no tunnel document for %s in SiteNetwork status.declared "+
 			"within 2 min (generation %d)", node, generation))
@@ -88,14 +84,16 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 }
 
 // declareHub declares a machine of a cluster's site as a hub, at a tunnel address of its own (the one it has, or the
-// lowest free), and answers that address and the SiteNetwork's generation that holds the declaration.
-func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string, int64, error) {
+// lowest free), and answers that address, the site and the SiteNetwork's generation that holds the declaration.
+func (g *Service) declareHub(
+	ctx context.Context, hub provisioning.Hub,
+) (address, site string, generation int64, err error) {
 	admitted, err := g.admissionAddresses(ctx)
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
-	generation, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
-		if provisioning.SiteOf(network, hub.Cluster) == "" {
+	generation, err = g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
+		if site = provisioning.SiteOf(network, hub.Cluster); site == "" {
 			return fmt.Errorf("no site of the SiteNetwork has the cluster %s", hub.Cluster)
 		}
 		declared, _ := provisioning.DeclaredNode(network, hub.Cluster, hub.Node)
@@ -107,5 +105,5 @@ func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string,
 		provisioning.DeclareHub(network, hub)
 		return nil
 	})
-	return hub.TunnelAddress, generation, err
+	return hub.TunnelAddress, site, generation, err
 }
