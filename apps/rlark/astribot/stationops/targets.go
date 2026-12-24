@@ -3,23 +3,17 @@ package stationops
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/utils/ptr"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -87,9 +81,8 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 
 // enrolledAs says whether the record is the live enrollment of exactly this Node.
 func enrolledAs(enrollment *stationv1alpha1.NetworkEnrollment, target Target) bool {
-	return !enrollment.Spec.Retired && enrollment.DeletionTimestamp == nil &&
-		enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled &&
-		enrollment.Spec.ClusterID == target.ClusterID && enrollment.Spec.NodeUID == target.NodeUID
+	return stations.EnrollmentOf(enrollment, target.ClusterID, target.NodeUID) && enrollment.DeletionTimestamp == nil &&
+		enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled
 }
 
 // members are the registered clusters in scope whose agent namespace is theirs alone, by ID.
@@ -103,99 +96,22 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 		return nil, fmt.Errorf("list station clusters: %w", err)
 	}
 	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
-	owners := make(map[string]int, len(clusters.Items))
 	for i := range clusters.Items {
 		cluster, err := stations.Typed[rlarkv1alpha1.Cluster](&clusters.Items[i])
 		if err != nil {
 			continue
 		}
 		decoded = append(decoded, cluster)
-		owners[cluster.Spec.AgentNamespace]++
 	}
 	result := make([]member, 0, len(decoded))
 	for _, cluster := range decoded {
 		namespace := cluster.Spec.AgentNamespace
-		if namespace == "" || owners[namespace] != 1 || cluster.Spec.Delisted || cluster.DeletionTimestamp != nil {
-			continue
-		}
-		if scope.Allows(cluster.Name, string(cluster.UID)) {
+		active := namespace != "" && !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil
+		if active && scope.Allows(cluster.Name, string(cluster.UID)) && stations.OwnsNamespaceAlone(decoded, cluster.Name, namespace) {
 			name := cmp.Or(cluster.Spec.DisplayName, cluster.Name)
 			result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 		}
 	}
 	slices.SortFunc(result, func(a, b member) int { return strings.Compare(a.ID, b.ID) })
 	return result, nil
-}
-
-type KubernetesJournal struct {
-	// Commands must be a client scoped to a namespace dedicated to these
-	// operations. Immutable records can be read by a separate executor.
-	Commands coreclient.ConfigMapInterface
-}
-
-const commandDataKey = "command.json"
-const issuedDataKey = "issued-at"
-
-// deliveryWindow is how long after it was issued a command may still be sent to its robot.
-const deliveryWindow = 45 * time.Second
-
-func commandName(request Request) string {
-	sum := sha256.Sum256([]byte(request.ClusterID + "\x00" + request.NodeUID + "\x00" + request.ID))
-	return "station-command-" + hex.EncodeToString(sum[:])
-}
-
-func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
-	content, err := json.Marshal(command)
-	if err != nil {
-		return false, err
-	}
-	immutable := true
-	entry := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   commandName(command.Request),
-			Labels: map[string]string{"station.rlark.io/robot-operation": "true"},
-		},
-		Immutable: &immutable,
-		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: at.Format(time.RFC3339Nano)},
-	}
-	_, err = j.Commands.Create(ctx, entry, metav1.CreateOptions{})
-	if err == nil {
-		return true, nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return false, fmt.Errorf("create robot command: %w", err)
-	}
-	found, err := j.recorded(ctx, command)
-	if err == nil && !found {
-		return false, ErrConflict
-	}
-	return false, err
-}
-
-func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool, error) {
-	existing, err := j.Commands.Get(ctx, commandName(command.Request), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read existing robot command: %w", err)
-	}
-	stored, issued, ok := readCommand(existing)
-	if !ok || stored != command {
-		return false, ErrConflict
-	}
-	if time.Since(issued) > deliveryWindow {
-		return false, errStale
-	}
-	return true, nil
-}
-
-// readCommand is the command a record holds and when it was issued; not ok when the record is not one Submit made.
-func readCommand(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
-	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
-	if err != nil || !ptr.Deref(record.Immutable, false) {
-		return command, issued, false
-	}
-	err = json.Unmarshal([]byte(record.Data[commandDataKey]), &command)
-	return command, issued, err == nil
 }

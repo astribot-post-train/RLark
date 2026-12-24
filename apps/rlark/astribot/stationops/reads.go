@@ -32,7 +32,7 @@ func (h ReadRoutes) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+nodesPath+"/{name}", h.node)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras", h.camera)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}", h.camera)
-	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}/stream", h.camera)
+	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}/stream", h.cameraStream)
 }
 
 func (h ReadRoutes) clusters(w http.ResponseWriter, r *http.Request) {

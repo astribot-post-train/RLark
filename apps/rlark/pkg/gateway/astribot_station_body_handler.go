@@ -12,7 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -146,11 +145,8 @@ func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes
 	if _, err := observation.ReadMemberObject(ctx, agentID, bodyObserverPods+"?"+query.Encode(), &pods); err != nil {
 		return "", err
 	}
-	for _, pod := range pods.Items {
-		if owner := metav1.GetControllerOf(&pod); owner != nil && owner.Kind == "DaemonSet" && owner.UID == addon.UID &&
-			pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning {
-			return pod.Name, nil
-		}
+	if running := stations.RunningPodsOf(&addon, pods.Items); len(running) > 0 {
+		return running[0].Name, nil
 	}
 	return "", nil
 }

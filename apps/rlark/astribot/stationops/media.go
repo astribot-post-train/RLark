@@ -9,12 +9,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -35,7 +32,7 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 	if err != nil {
 		return "", errors.New("robot add-on pods unavailable")
 	}
-	owned := slices.DeleteFunc(stations.RunningPods(pods.Items), func(pod corev1.Pod) bool { return !metav1.IsControlledBy(&pod, addon) })
+	owned := stations.RunningPodsOf(addon, pods.Items)
 	switch len(owned) {
 	case 0:
 		return "", errors.New("robot add-on is unavailable")
@@ -65,24 +62,17 @@ func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
-	streaming := strings.HasSuffix(r.URL.Path, "/stream")
-	path, ok := stations.RobotCameraPath(r.PathValue("view"), streaming)
+	path, ok := stations.RobotCameraPath(r.PathValue("view"), false)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	_, stream, err := h.media(r, path, streaming)
+	_, stream, err := h.media(r, path, false)
 	if err != nil {
 		respondLookup(w, err)
 		return
 	}
 	defer stream.Close()
-	if streaming {
-		if err := relayCameraFrames(w, stream); err != nil {
-			http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
-		}
-		return
-	}
 	raw, err := io.ReadAll(io.LimitReader(stream, (8<<20)+1))
 	if err != nil || len(raw) > 8<<20 {
 		http.Error(w, "camera reply unavailable", http.StatusBadGateway)
@@ -98,6 +88,23 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	_, _ = w.Write(raw)
+}
+
+func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
+	path, ok := stations.RobotCameraPath(r.PathValue("view"), true)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, stream, err := h.media(r, path, true)
+	if err != nil {
+		respondLookup(w, err)
+		return
+	}
+	defer stream.Close()
+	if err := relayCameraFrames(w, stream); err != nil {
+		http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
+	}
 }
 
 var jpegMagic = []byte{0xff, 0xd8, 0xff}
