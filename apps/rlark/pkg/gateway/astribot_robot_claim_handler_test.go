@@ -160,7 +160,15 @@ func TestARobotIsHeldByOneRunAtATimeUntilItIsReleasedOrItsLeaseIsOver(t *testing
 	if status, answer := claim("carol", `{"holder":"run-c"}`); status != http.StatusConflict || holderOf(answer) != "run-a" {
 		t.Fatalf("a claim over and not swept, applied for by another: %d %v", status, answer)
 	}
-	if !g.robotControlRoutes().ExpireClaims(ctx, true) || len(node.Labels) != 0 {
+	expire := func() {
+		routes := g.robotControlRoutes()
+		claimed, err := routes.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: stations.RobotClaimLabel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes.ExpireClaims(ctx, claimed.Items)
+	}
+	if expire(); len(node.Labels) != 0 {
 		t.Fatalf("sweep of a claim that is over: %v", node.Labels)
 	}
 	// Of two who apply at once one gets the robot: the other's write is on a Node that changed, and it is told who
@@ -226,15 +234,11 @@ func TestARobotIsHeldByOneRunAtATimeUntilItIsReleasedOrItsLeaseIsOver(t *testing
 	}
 	// The sweeper ends a claim whose lease is over, and no other.
 	claim("service-account:fleet", `{"holder":"run-a"}`)
-	if !g.robotControlRoutes().ExpireClaims(ctx, true) || node.Labels[stations.RobotClaimLabel] != "run-a" {
+	if expire(); node.Labels[stations.RobotClaimLabel] != "run-a" {
 		t.Fatal("a claim within its lease was swept")
 	}
 	age(61 * time.Second)
-	// The first list after the upstream comes back ends nothing: the holders renew within the minute that follows.
-	if !g.robotControlRoutes().ExpireClaims(ctx, false) || node.Labels[stations.RobotClaimLabel] != "run-a" {
-		t.Fatal("a claim was swept by the first list after an outage")
-	}
-	g.robotControlRoutes().ExpireClaims(ctx, true)
+	expire()
 	if line := audit(); len(node.Labels)+len(node.Annotations) != 0 || line["action"] != "expire" || line["holder"] != "run-a" {
 		t.Fatalf("sweep: %v, %v", node.ObjectMeta, line)
 	}

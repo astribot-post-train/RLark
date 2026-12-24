@@ -83,13 +83,9 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 	}
 }
 
-// claim answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
-// a free robot is the applicant's for the lease; the holder applying again
-// keeps it for another lease; anyone else is told who holds it. A claim lasts
-// until it is released or the sweeper ends it, its lease over: one whose lease
-// is over is still the robot's until then. Who applies is the authenticated
-// caller, never the body. With ?renew=true it only renews: a free robot is
-// answered 409 with details.current null, and nothing is granted.
+// claim answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim: it grants a free robot for the lease, or the
+// holder another lease. A claim over its lease is still the robot's until the sweeper ends it. With ?renew=true a free
+// robot is not granted: 409 with details.current null.
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
@@ -160,43 +156,36 @@ func (r ControlRoutes) release(c *gin.Context) {
 	})
 }
 
-// SweepClaims ends the claims whose lease is over, every 10 s. A claim
-// ends on the management plane only: the robot does not count the lease. A
-// minute passes after the Gateway starts, and after its upstream comes back (a
-// list that failed, then one that did not), before claims are ended again:
-// after an outage longer than a lease every claim is over, and their holders,
-// which renew more often than that, keep them instead of the whole site being
-// let go at once.
+// SweepClaims ends the claims whose lease is over, every 10 s. It first leaves the holders a minute to renew when the
+// Gateway starts and when its upstream answers again: after an outage longer than a lease every claim is over, and the
+// whole site would be let go at once.
 func (r ControlRoutes) SweepClaims(ctx context.Context) {
-	quiet, listed := time.Minute, true
+	wait, outage := time.Minute, false
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(quiet):
+		case <-time.After(wait):
 		}
-		wasListed := listed
-		listed = r.ExpireClaims(ctx, wasListed)
-		quiet = 10 * time.Second
-		if !listed || !wasListed {
-			quiet = time.Minute
+		claimed, err := r.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: RobotClaimLabel})
+		switch {
+		case err != nil:
+			log.FromContext(ctx).Error(err, "robot claims are not listed")
+			wait, outage = time.Minute, true
+		case outage:
+			wait, outage = time.Minute, false
+		default:
+			r.ExpireClaims(ctx, claimed.Items)
+			wait = 10 * time.Second
 		}
 	}
 }
 
-// ExpireClaims ends the claims whose lease is over, when end is true,
-// and answers whether the claims were listed.
-func (r ControlRoutes) ExpireClaims(ctx context.Context, end bool) bool {
-	list, err := r.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: RobotClaimLabel})
-	if err != nil {
-		log.FromContext(ctx).Error(err, "robot claims are not listed")
-		return false
-	}
-	if !end {
-		return true
-	}
-	for i := range list.Items {
-		node := &list.Items[i]
+// ExpireClaims ends the claims, on the claimed Nodes, whose lease is over. A claim ends on the management plane only:
+// the robot does not count the lease.
+func (r ControlRoutes) ExpireClaims(ctx context.Context, claimed []rlarkv1alpha1.Node) {
+	for i := range claimed {
+		node := &claimed[i]
 		claim := cmp.Or(robotClaimOf(node), &RobotClaim{}) // a record that cannot be read is over
 		if time.Now().Before(claim.Until) {
 			continue
@@ -205,5 +194,4 @@ func (r ControlRoutes) ExpireClaims(ctx context.Context, end bool) bool {
 		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire", "namespace", node.Namespace, "node", node.Name,
 			"holder", claim.Holder, "by", claim.By, "job", claim.Job, "until", claim.Until, "set", err == nil)
 	}
-	return true
 }
