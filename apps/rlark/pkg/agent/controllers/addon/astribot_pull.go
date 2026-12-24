@@ -478,7 +478,7 @@ func (r *pullReconciler) podState(ctx context.Context, namespace string, selecto
 		return ""
 	}
 	for _, pod := range pods.Items {
-		if podReady(&pod) {
+		if rollout.PodReadySince(&pod) != nil {
 			continue
 		}
 		for _, s := range pod.Status.InitContainerStatuses {
@@ -520,7 +520,7 @@ func (r *pullReconciler) daemonSetWaitingOn(ctx context.Context, ds *appsv1.Daem
 	}
 	var waiting []string
 	for _, pod := range pods.Items {
-		ready := podReady(&pod)
+		ready := rollout.PodReadySince(&pod) != nil
 		outdated := policy != nil && pod.Labels["pod-template-generation"] != ds.Annotations[appsv1.DeprecatedTemplateGeneration]
 		if ready && !outdated {
 			continue
@@ -562,15 +562,6 @@ func notScheduled(pod *corev1.Pod) string {
 		}
 	}
 	return ""
-}
-
-func podReady(pod *corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {
