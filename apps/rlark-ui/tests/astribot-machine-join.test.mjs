@@ -106,6 +106,8 @@ test("join credentials are grouped once per NodeClass and validated before admit
   ], { ...classes, x86: { access } });
   assert.deepEqual(groups.map((group) => [group.name, group.machines.length]), [["s1u", 2], ["x86", 1]]);
   assert.equal(joinCredentialProblem(groups, {}, true), "");
+  assert.match(joinCredentialProblem(groups, { s1u: { password: " ", sudo: "typed" } }, true), /sudo 口令要和 x86 登录口令一起填写/);
+  assert.equal(joinCredentialProblem(groups, { s1u: { password: "typed", sudo: "typed" } }, true), "");
 
   const missingNode = { s1u: { access: { ...access, node: { ...access.node, configured: false } } }, x86: { access } };
   assert.match(joinCredentialProblem(joinCredentialGroups([machine("a")], missingNode), {}, true), /x86 登录口令/);

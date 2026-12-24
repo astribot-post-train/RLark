@@ -6,13 +6,9 @@ import { trapFocus, useNodeDialog } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine";
 import type { NodeClasses } from "../lib/nodeClass";
-import {
-  JoinMachinesFeedback,
-  RobotClassCredentials,
-  RobotProfileFields,
-  SelectedMachinesList,
-  ServerJoinFields,
-} from "./JoinMachinesFields";
+import { RobotClassCredentials } from "./JoinMachinesCredentials";
+import { JoinMachinesFeedback } from "./JoinMachinesFeedback";
+import { RobotProfileFields, SelectedMachinesList, ServerJoinFields } from "./JoinMachinesFields";
 import { useJoinMachinesForm, type JoinMachinesForm, type MachineKindChoice } from "./useJoinMachinesForm";
 import { useJoinMachinesSubmit } from "./useJoinMachinesSubmit";
 import "./JoinMachinesDialog.css";

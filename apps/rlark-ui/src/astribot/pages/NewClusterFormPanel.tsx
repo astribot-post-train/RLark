@@ -3,10 +3,8 @@ import { Eye, EyeOff, Server } from "lucide-react";
 import { clusterTypes, type ClusterType } from "../api";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
-import type { NewClusterField } from "../lib/newClusterForm";
+import type { NewClusterField, NewClusterProblems } from "../lib/newClusterForm";
 import { NewClusterActionButtons } from "./NewClusterSummary";
-
-type FieldProblems = Partial<Record<NewClusterField, string>>;
 
 // One field's name, value, problem and change handler, spread into its input.
 type FieldBinding = (field: NewClusterField) => {
@@ -155,7 +153,7 @@ function SiteSection({
   zh,
 }: {
   form: NewClusterForm;
-  problems: FieldProblems;
+  problems: NewClusterProblems;
   field: FieldBinding;
   zh: boolean;
 }) {
@@ -295,7 +293,8 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
   );
 }
 
-function FormMessages({
+// What the page says between the fields and the buttons: failures, and what a clearing took away.
+export function NewClusterMessages({
   error,
   loadError,
   cleared,
@@ -339,30 +338,25 @@ export function NewClusterFormPanel({
   problems,
   showPassword,
   busy,
-  error,
-  loadError,
-  cleared,
   zh,
+  children,
   onUpdate,
   onTogglePassword,
   onSubmit,
   onReset,
-  onRefresh,
 }: {
   form: NewClusterForm;
   // Empty until the form was submitted once.
-  problems: FieldProblems;
+  problems: NewClusterProblems;
   showPassword: boolean;
   busy: boolean;
-  error: string;
-  loadError: string;
-  cleared: string[];
   zh: boolean;
+  // The messages shown above the buttons.
+  children?: ReactNode;
   onUpdate: (key: NewClusterField, value: string) => void;
   onTogglePassword: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onReset: () => void;
-  onRefresh: () => void;
 }) {
   const t = bilingual(zh);
   const remaining = Object.keys(problems).length;
@@ -408,13 +402,7 @@ export function NewClusterFormPanel({
             onTogglePassword={onTogglePassword}
           />
         )}
-        <FormMessages
-          error={error}
-          loadError={loadError}
-          cleared={cleared}
-          zh={zh}
-          onRefresh={onRefresh}
-        />
+        {children}
         <NewClusterActionButtons
           busy={busy}
           zh={zh}

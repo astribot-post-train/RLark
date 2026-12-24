@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../registryApi";
 import type { RepositoryPreview } from "../lib/registryRows";
 
-// The open page of a repository's tags. initial, the first page the list already read, saves the first request.
+// The open page of a repository's tags. initial, the first page the list already read, saves the first request. A page
+// stays until the next one arrives, so whether it is the only one follows from the cursor it was read with.
 export function useRepositoryTags({
   registryID,
   repository,
@@ -17,7 +18,7 @@ export function useRepositoryTags({
   onFirstPage: (repository: string, preview: RepositoryPreview) => void;
 }) {
   const [cursor, setCursor] = useState("");
-  const [page, setPage] = useState<RegistryTagDetailPage | null>(initial ?? null);
+  const [read, setRead] = useState(initial && { cursor: "", page: initial });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!initial);
   const [retry, setRetry] = useState(0);
@@ -31,7 +32,7 @@ export function useRepositoryTags({
       .tagDetails(registryID, repository, cursor, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
-        setPage(result);
+        setRead({ cursor, page: result });
         if (!cursor) onFirstPage(repository, { page: result });
       })
       .catch((err: unknown) => {
@@ -46,5 +47,6 @@ export function useRepositoryTags({
   }, [registryID, repository, cursor, retry, zh, onFirstPage]);
 
   const reload = () => setRetry((value) => value + 1);
-  return { cursor, setCursor, page, error, loading, reload };
+  const onlyPage = read !== undefined && !read.cursor && !read.page.next;
+  return { cursor, setCursor, page: read?.page, onlyPage, error, loading, reload };
 }

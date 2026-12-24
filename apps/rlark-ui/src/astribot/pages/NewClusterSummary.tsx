@@ -1,8 +1,6 @@
+import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
-import type { Lang } from "../../i18n";
-import { clusterTypes } from "../api";
 import { bilingual } from "../i18n";
-import type { NewClusterForm } from "../lib/clusterProvision";
 import type { newClusterSummary } from "../lib/newClusterForm";
 
 export function NewClusterActionButtons({
@@ -44,22 +42,28 @@ export function NewClusterActionButtons({
   );
 }
 
+function SummaryFact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
 export function NewClusterSummaryCard({
-  form,
-  lang,
+  zh,
   submitted,
   summary,
   busy,
   onReset,
 }: {
-  form: NewClusterForm;
-  lang: Lang;
+  zh: boolean;
   submitted: boolean;
   summary: ReturnType<typeof newClusterSummary>;
   busy: boolean;
   onReset: () => void;
 }) {
-  const zh = lang === "zh";
   const t = bilingual(zh);
   const incomplete = summary.remaining > 0;
   return (
@@ -80,37 +84,18 @@ export function NewClusterSummaryCard({
         </p>
       )}
       <dl>
-        <div>
-          <dt>{t("类型", "Type")}</dt>
-          <dd>
-            {form.clusterType
-              ? clusterTypes.find((type) => type.value === form.clusterType)?.[lang]
-              : summary.clusterType}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("场地", "Site")}</dt>
-          <dd>{summary.site}</dd>
-        </div>
-        <div>
-          <dt>{t("集群名", "Cluster")}</dt>
-          <dd>
-            <code>{summary.cluster}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("首台机器", "First machine")}</dt>
-          <dd>
-            {summary.machine}
-            {summary.port && <small>:{summary.port}</small>}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("隧道端点", "Tunnel endpoint")}</dt>
-          <dd>
-            <code>{summary.tunnelEndpoint}</code>
-          </dd>
-        </div>
+        <SummaryFact label={t("类型", "Type")}>{summary.clusterType}</SummaryFact>
+        <SummaryFact label={t("场地", "Site")}>{summary.site}</SummaryFact>
+        <SummaryFact label={t("集群名", "Cluster")}>
+          <code>{summary.cluster}</code>
+        </SummaryFact>
+        <SummaryFact label={t("首台机器", "First machine")}>
+          {summary.machine}
+          {summary.port && <small>:{summary.port}</small>}
+        </SummaryFact>
+        <SummaryFact label={t("隧道端点", "Tunnel endpoint")}>
+          <code>{summary.tunnelEndpoint}</code>
+        </SummaryFact>
       </dl>
       <NewClusterActionButtons
         busy={busy}

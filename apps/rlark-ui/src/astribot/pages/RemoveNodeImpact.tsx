@@ -6,6 +6,7 @@ import { copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import { categoryLabels, getNodeCategories } from "../../utils/nodes";
 import { NodeName } from "../components/NodeName";
+import { phaseOf } from "../components/useNodeBrowserFilters";
 import { bilingual } from "../i18n";
 import { seenTime } from "../lib/machine";
 import { nodeNetworkModel } from "../lib/nodeNetwork";
@@ -14,7 +15,7 @@ import type { RemovalTarget } from "./useRemovalPreflight";
 
 export function NodePhaseBadge({ node, zh }: { node: CRDNode; zh: boolean }) {
   return (
-    <StatusBadge phase={(node.status?.phase ?? "Offline") as Phase} copy={copy[zh ? "zh" : "en"]} />
+    <StatusBadge phase={phaseOf(node) as Phase} copy={copy[zh ? "zh" : "en"]} />
   );
 }
 
@@ -72,17 +73,9 @@ function NodeFactsSection({
   );
 }
 
-function RemovalStepsSection({
-  robot,
-  podCount,
-  zh,
-}: {
-  robot: boolean;
-  podCount: number;
-  zh: boolean;
-}) {
+function removalSteps(robot: boolean, podCount: number, zh: boolean) {
   const t = bilingual(zh);
-  const steps = [
+  return [
     {
       title: t("预检并准备节点", "Check and prepare the node"),
       detail: robot
@@ -114,11 +107,22 @@ function RemovalStepsSection({
       ),
     },
   ];
+}
+
+function RemovalStepsSection({
+  robot,
+  podCount,
+  zh,
+}: {
+  robot: boolean;
+  podCount: number;
+  zh: boolean;
+}) {
   return (
     <section className="remove-node-section" aria-labelledby="remove-node-steps-title">
-      <h3 id="remove-node-steps-title">{t("将执行", "What will happen")}</h3>
+      <h3 id="remove-node-steps-title">{bilingual(zh)("将执行", "What will happen")}</h3>
       <ol className="remove-node-steps">
-        {steps.map((step, index) => (
+        {removalSteps(robot, podCount, zh).map((step, index) => (
           <li key={index}>
             <span>{index + 1}</span>
             <div>

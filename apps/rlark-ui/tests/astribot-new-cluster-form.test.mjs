@@ -26,6 +26,8 @@ test("valid and invalid form results agree with the final provision guard", () =
 test("summary reports generated cluster defaults and number of remaining fields", () => {
   const summary = newClusterSummary({ ...form, site: "", address: "", password: "" }, "zh");
   assert.equal(summary.cluster, "rlark-<site>-gpu");
+  assert.equal(summary.clusterType, "GPU 集群");
+  assert.equal(newClusterSummary({ ...form, clusterType: "" }, "en").clusterType, "Not selected");
   assert.equal(summary.remaining, 3);
 });
 

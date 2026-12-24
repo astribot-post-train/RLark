@@ -2,7 +2,7 @@ import type { RobotModelItem } from "../api";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { nodeClassModel, robotClasses, type NodeClasses } from "../lib/nodeClass";
-import { ttlOptions } from "./JoinMethodShared";
+import { JoinCodeTTL } from "./JoinMethodShared";
 
 type FieldsProps = {
   form: JoinCodeForm;
@@ -106,14 +106,7 @@ export function JoinCodeFields(props: FieldsProps) {
           placeholder={t("留空则使用集群所在场站", "Defaults to the cluster's site")}
         />
       </label>
-      <label>
-        {t("入网码有效期", "Code valid for")}
-        <select value={form.ttl} onChange={(event) => onChange({ ttl: Number(event.target.value) })}>
-          {ttlOptions.map((option) => (
-            <option key={option.seconds} value={option.seconds}>{t(option.zh, option.en)}</option>
-          ))}
-        </select>
-      </label>
+      <JoinCodeTTL seconds={form.ttl} zh={zh} onChange={(ttl) => onChange({ ttl })} />
       <label>
         {t("机器在哪", "Where the machine is")}
         <select
