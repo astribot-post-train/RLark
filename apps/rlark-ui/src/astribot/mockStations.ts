@@ -87,6 +87,7 @@ const camera = (state: CameraReport["state"], extra: Partial<CameraReport> = {})
   next_attempt_at: null,
   last_action: null,
   last_result: null,
+  reason: null,
   diagnosis: null,
   usb: null,
   usb_advice: null,
