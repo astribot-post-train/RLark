@@ -117,14 +117,10 @@ func (m *Member) kubeconfig(ctx context.Context, serviceAccount, name string) ([
 	if err != nil {
 		return nil, err
 	}
-	config := clientcmdapi.NewConfig()
-	config.Clusters["member"] = &clientcmdapi.Cluster{
-		Server: m.Config.Host, CertificateAuthorityData: m.Config.CAData, TLSServerName: name,
-	}
-	config.AuthInfos["member"] = &clientcmdapi.AuthInfo{Token: token}
-	config.Contexts["member"] = &clientcmdapi.Context{Cluster: "member", AuthInfo: "member"}
-	config.CurrentContext = "member"
-	return clientcmd.Write(*config)
+	return clientcmd.Write(*identity.Kubeconfig("member",
+		clientcmdapi.Context{Cluster: "member", AuthInfo: "member"},
+		clientcmdapi.Cluster{Server: m.Config.Host, CertificateAuthorityData: m.Config.CAData, TLSServerName: name},
+		clientcmdapi.AuthInfo{Token: token}))
 }
 
 // DaemonSetReady waits until a DaemonSet runs its current Pods on every node it wants.

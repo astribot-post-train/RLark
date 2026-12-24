@@ -224,14 +224,20 @@ func Retire(ctx context.Context, kcp kubernetes.Interface, c Component, keep str
 	return retired, nil
 }
 
-func credential(c Component, server string, ca []byte, secret *corev1.Secret) (*Credential, error) {
+// Kubeconfig is a kubeconfig of one context, called name, with the cluster and the user the context names.
+func Kubeconfig(name string, context clientcmdapi.Context, cluster clientcmdapi.Cluster, user clientcmdapi.AuthInfo) *clientcmdapi.Config {
 	config := clientcmdapi.NewConfig()
-	config.Clusters["kcp"] = &clientcmdapi.Cluster{Server: server, CertificateAuthorityData: ca}
-	// The token is read from the file next to the kubeconfig and read again when it changes.
-	config.AuthInfos[c.Name] = &clientcmdapi.AuthInfo{TokenFile: TokenKey}
-	config.Contexts[c.Name] = &clientcmdapi.Context{Cluster: "kcp", AuthInfo: c.Name, Namespace: c.Namespace}
-	config.CurrentContext = c.Name
-	kubeconfig, err := clientcmd.Write(*config)
+	config.Clusters[context.Cluster], config.AuthInfos[context.AuthInfo] = &cluster, &user
+	config.Contexts[name], config.CurrentContext = &context, name
+	return config
+}
+
+func credential(c Component, server string, ca []byte, secret *corev1.Secret) (*Credential, error) {
+	kubeconfig, err := clientcmd.Write(*Kubeconfig(c.Name,
+		clientcmdapi.Context{Cluster: "kcp", AuthInfo: c.Name, Namespace: c.Namespace},
+		clientcmdapi.Cluster{Server: server, CertificateAuthorityData: ca},
+		// The token is read from the file next to the kubeconfig and read again when it changes.
+		clientcmdapi.AuthInfo{TokenFile: TokenKey}))
 	if err != nil {
 		return nil, err
 	}

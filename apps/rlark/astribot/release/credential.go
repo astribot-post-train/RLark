@@ -101,12 +101,10 @@ func (m ReachedMember) credential(ctx context.Context, rbac []byte) (*corev1.Sec
 
 // Kubeconfig is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.
 func Kubeconfig(cluster, server, serverName string, ca []byte, user, token string) *clientcmdapi.Config {
-	config := clientcmdapi.NewConfig()
-	config.Clusters[cluster] = &clientcmdapi.Cluster{Server: server, TLSServerName: serverName, CertificateAuthorityData: ca}
-	config.AuthInfos[user] = &clientcmdapi.AuthInfo{Token: token}
-	config.Contexts[cluster] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
-	config.CurrentContext = cluster
-	return config
+	return identity.Kubeconfig(cluster,
+		clientcmdapi.Context{Cluster: cluster, AuthInfo: user},
+		clientcmdapi.Cluster{Server: server, TLSServerName: serverName, CertificateAuthorityData: ca},
+		clientcmdapi.AuthInfo{Token: token})
 }
 
 // MemberCredential is how the release's credential for a cluster reaches it.
