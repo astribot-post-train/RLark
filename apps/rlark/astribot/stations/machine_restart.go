@@ -11,6 +11,13 @@ import (
 // node tuner takes each new id up once, under its own safety checks, and records on the Node how far it is.
 const RestartRequestLabel = "rlark.io/restart-request"
 
+// RestartRequestPatch asks for a restart by id, unless the Node has changed since the version that was checked.
+func RestartRequestPatch(id, version string) map[string]any {
+	return map[string]any{"metadata": map[string]any{
+		"labels": map[string]string{RestartRequestLabel: id}, "resourceVersion": version,
+	}}
+}
+
 // RestartPhase is how far the node tuner says it is with a request (submitted, waiting, acting, done or failed) and why.
 func RestartPhase(node *rlarkv1alpha1.Node, request string) (phase, why string) {
 	var record struct{ Profile, Said, Done, Failed string }
