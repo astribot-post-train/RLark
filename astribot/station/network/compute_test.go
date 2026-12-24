@@ -129,7 +129,7 @@ func TestComputeReportsUnreachablePairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"robots/s1u-01-x86 -> robots/s1u-02-x86", "robots/s1u-02-x86 -> robots/s1u-01-x86"}
+	want := []Pair{{"robots/s1u-01-x86", "robots/s1u-02-x86"}, {"robots/s1u-02-x86", "robots/s1u-01-x86"}}
 	if !reflect.DeepEqual(result.Unreachable, want) {
 		t.Fatalf("unreachable %v, want %v", result.Unreachable, want)
 	}
