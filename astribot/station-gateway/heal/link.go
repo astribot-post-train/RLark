@@ -38,8 +38,6 @@ func (l *link) observe(answered bool, now time.Time) {
 	}
 	if l.State == "down" {
 		l.record(now, "recovered", fmt.Sprintf("the tunnel answers again after %s", time.Duration(now.Unix()-l.Since)*time.Second))
-	}
-	if l.State != "up" {
 		l.State, l.Since, l.Done = "up", now.Unix(), nil
 	}
 	if now.Unix()-l.Since >= int64(settled/time.Second) {
@@ -79,12 +77,9 @@ func (l *link) noteStationAPI(asked bool, reached, now, started time.Time) {
 	if !asked {
 		return
 	}
-	if !reached.IsZero() {
-		l.RLark = reached.Unix()
-	}
 	last := started
-	if reached.After(started) {
-		last = reached
+	if !reached.IsZero() {
+		l.RLark, last = reached.Unix(), reached
 	}
 	lost := now.Sub(last) > wireguard.HandshakeAge
 	switch {
