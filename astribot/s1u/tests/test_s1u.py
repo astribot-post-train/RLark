@@ -803,7 +803,7 @@ def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_cha
 
     def sleep(seconds):
         passes.append(seconds)
-        if len(passes) == 12:
+        if len(passes) >= 12:  # a thread an earlier test left may take the twelfth
             raise KeyboardInterrupt
         now[0] += seconds
     monkeypatch.setattr(clock.time, "sleep", sleep)
