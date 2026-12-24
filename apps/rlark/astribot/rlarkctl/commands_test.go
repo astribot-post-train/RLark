@@ -1234,7 +1234,7 @@ func nodesOf(w http.ResponseWriter, r *http.Request) {
 	answer := decode([]byte(twoNodes))
 	rows := items(answer)
 	if namespace := r.URL.Query().Get("namespace"); namespace != "" {
-		rows = where(rows, map[string]string{"metadata.namespace": namespace})
+		rows = selected(rows, []selector{{"metadata.namespace", "=", namespace}})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
 }

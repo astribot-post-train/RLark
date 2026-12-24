@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -14,7 +16,8 @@ const siteNetwork = "/api/v1/station/site-network"
 
 func (o *options) networkRelay() *cobra.Command {
 	return &cobra.Command{
-		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off", Args: cobra.MatchAll(cobra.ExactArgs(3), endsOnOrOff),
+		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off",
+		Args: cobra.MatchAll(cobra.ExactArgs(3), endsOnOrOff),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.setRelay(cmd, c, args[0], args[1], args[2])
 		}),
@@ -29,20 +32,39 @@ func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state s
 		return err
 	}
 	declared := rowsAt("nodes")(spec)
-	found := where(declared, map[string]string{"clusterID": cluster, "nodeName": node})
-	if len(found) != 1 {
-		return fmt.Errorf("the site network declares %d nodes %s of %s", len(found), node, cluster)
-	}
-	if len(where(rowsAt("endpoints")(found[0]), map[string]string{"scope": "Public"})) == 0 {
-		return errors.New("that node has no public endpoint")
+	at, err := publicHub(declared, cluster, node)
+	if err != nil {
+		return err
 	}
 	if err := o.confirm(cmd, "Turn the relaying of "+node+" of "+cluster+" "+state+": links through it change."); err != nil {
 		return err
 	}
-	found[0].(object)["relay"] = state == "on"
+	declared[at].(object)["relay"] = state == "on"
 	body := object{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared}
 	_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", body)
 	return err
+}
+
+// publicHub is the index of the declared node of that name, which has to have a public endpoint.
+func publicHub(declared []any, cluster, name string) (int, error) {
+	nodes, err := typed[[]station.SiteNetworkNode](declared)
+	if err != nil {
+		return 0, err
+	}
+	var found []int
+	for i, node := range nodes {
+		if node.ClusterID == cluster && node.NodeName == name {
+			found = append(found, i)
+		}
+	}
+	if len(found) != 1 {
+		return 0, fmt.Errorf("the site network declares %d nodes %s of %s", len(found), name, cluster)
+	}
+	isPublic := func(endpoint station.SiteNetworkEndpoint) bool { return endpoint.Scope == "Public" }
+	if !slices.ContainsFunc(nodes[found[0]].Endpoints, isPublic) {
+		return 0, errors.New("that node has no public endpoint")
+	}
+	return found[0], nil
 }
 
 func endsOnOrOff(_ *cobra.Command, args []string) error {
