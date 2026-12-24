@@ -1181,9 +1181,13 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     assert not [line for line in sent if line.startswith("sudo")]
     # What is asked, run by a real python3 on a machine without any of it: every answer under its own name.
     probe = next(line for line in sent if line.startswith("python3 - "))
-    asked = subprocess.run(probe.split(), input=(ORIN / "remote/orin_facts.py").read_text(),
-                           capture_output=True, text=True).stdout
+    # Its host keys are the test's, one of them without a comment.
+    (tmp_path / "ssh_host_ed25519_key.pub").write_text("ssh-ed25519 AAAAC3Nz\n")
+    (tmp_path / "ssh_host_ecdsa_key.pub").write_text("ecdsa-sha2-nistp256 AAAAE2Vj= root@orin\n")
+    program = (ORIN / "remote/orin_facts.py").read_text().replace("/etc/ssh/", "%s/" % tmp_path)
+    asked = subprocess.run(probe.split(), input=program, capture_output=True, text=True).stdout
     assert list(json.loads(asked)) == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
+    assert json.loads(asked)["host_keys"] == "ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,"
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):

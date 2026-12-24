@@ -58,7 +58,7 @@ def our_hosts():
 
 
 def host_keys():
-    keys = [" ".join(read(path).split(" ")[:2]) for path in glob.glob("/etc/ssh/ssh_host_*_key.pub")]
+    keys = [" ".join(read(path).split()[:2]) for path in glob.glob("/etc/ssh/ssh_host_*_key.pub")]
     return "".join(key + "," for key in sorted(keys))
 
 
