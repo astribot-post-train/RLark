@@ -5,10 +5,8 @@ import (
 	"fmt"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -17,11 +15,8 @@ func robotModelRegistered(ctx context.Context, reader client.Reader, model strin
 	if model == "" {
 		return true, nil
 	}
-	err := reader.Get(ctx, types.NamespacedName{Name: model}, &stationv1alpha1.RobotModel{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	return err == nil, err
+	registered, err := orNone(readRecord(ctx, reader, "RobotModel", "", model, &stationv1alpha1.RobotModel{}))
+	return registered != nil, err
 }
 
 // machineIdentityCondition compares what a node reported of its type with what its admission declares.
@@ -75,11 +70,12 @@ func declaredMachineIdentity(
 		return checkedIdentity(ctx, reader, identity, selected.Model)
 	}
 	if admission.Spec.NodeClass != "" {
-		class := &stationv1alpha1.NodeClass{}
-		if err := reader.Get(ctx, types.NamespacedName{Name: admission.Spec.NodeClass}, class); apierrors.IsNotFound(err) {
-			return declaredIdentity{problem: "DesiredUnknown"}, nil
-		} else if err != nil {
+		class, err := orNone(readNodeClass(ctx, reader, admission.Spec.NodeClass))
+		if err != nil {
 			return declaredIdentity{}, err
+		}
+		if class == nil {
+			return declaredIdentity{problem: "DesiredUnknown"}, nil
 		}
 		if kind, model := class.Identity(); model != "" {
 			return checkedIdentity(ctx, reader, declaredIdentity{kind: string(kind), model: model}, class.Spec.Model)
@@ -112,14 +108,13 @@ func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine 
 	if err != nil {
 		return fmt.Errorf("resolve cluster %s for identity observation: %w", status.ClusterID, err)
 	}
-	enrollment, err := readEnrollment(ctx, r.Reader, namespace, status.NodeName)
-	unrecorded := apierrors.IsNotFound(err)
-	if err != nil && !unrecorded {
+	enrollment, err := orNone(readEnrollment(ctx, r.Reader, namespace, status.NodeName))
+	if err != nil {
 		return err // what the Machine says stays
 	}
 	status.ObservedIdentity = nil
 	status.IdentityVerified, status.IdentityReason = "Unknown", "NotReported"
-	if unrecorded {
+	if enrollment == nil {
 		return nil
 	}
 	observation := enrollment.Status.Observation

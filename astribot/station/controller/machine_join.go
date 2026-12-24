@@ -138,42 +138,34 @@ func machineConnection(status *stationv1alpha1.MachineStatus, access *stationv1a
 func (p machinePass) createOperation(
 	ctx context.Context, operation *stationv1alpha1.NodeOperation, nodeRemoved bool,
 ) (spent bool, err error) {
-	// Another request's record may have the name, or an earlier Machine's of the same name: the Machine was
-	// made anew since (its generations begin again) and its earlier operations stayed. Following it would
-	// take that request's end for this one's, so this request then gets a name of its own, the same at every
-	// pass: a pass whose status was not written finds the operation it made.
-	for _, name := range []string{operation.Name, operation.Name + "-" + string(p.machine.UID)} {
-		operation.Name = name
-		existing, created, err := p.createOrRead(ctx, operation)
-		if err != nil {
-			return false, err
-		}
-		spent := nodeRemoved && existing.Status.Phase == stationv1alpha1.NodeOperationSucceeded
-		sinceMachine := !existing.CreationTimestamp.Before(&p.machine.CreationTimestamp)
-		ownRequest := existing.Spec.RequestID == operation.Spec.RequestID && sinceMachine
-		if created || spent || ownRequest {
-			return spent, nil
-		}
+	spent, ofAnother, err := p.createOrFind(ctx, operation, nodeRemoved)
+	if !ofAnother || err != nil {
+		return spent, err
 	}
-	return false, nil
+	// Following the operation that has the name would take another request's end for this one's. The name of its own
+	// is the same at every pass: one whose status was not written finds the operation it made.
+	operation.Name += "-" + string(p.machine.UID)
+	spent, _, err = p.createOrFind(ctx, operation, nodeRemoved)
+	return spent, err
 }
 
-// createOrRead answers the operation that has the name now: the one given, created, or the one that was there already.
-func (p machinePass) createOrRead(
-	ctx context.Context, operation *stationv1alpha1.NodeOperation,
-) (existing *stationv1alpha1.NodeOperation, created bool, err error) {
-	err = p.Client.Create(ctx, operation)
-	if err == nil {
-		return operation, true, nil
+// createOrFind creates the operation, or says of the one that has its name whether it spent the request, or is another
+// request's or that of an earlier Machine of the name, whose generations began at one too.
+func (p machinePass) createOrFind(
+	ctx context.Context, operation *stationv1alpha1.NodeOperation, nodeRemoved bool,
+) (spent, ofAnother bool, err error) {
+	if err := p.Client.Create(ctx, operation); err == nil {
+		return false, false, nil
+	} else if !apierrors.IsAlreadyExists(err) {
+		return false, false, fmt.Errorf("start the join of Machine %s: %w", p.machine.Name, err)
 	}
-	if !apierrors.IsAlreadyExists(err) {
-		return nil, false, fmt.Errorf("start the join of Machine %s: %w", p.machine.Name, err)
+	existing, err := readOperation(ctx, p.Reader, operation.Namespace, operation.Name)
+	if err != nil {
+		return false, false, err
 	}
-	existing = &stationv1alpha1.NodeOperation{}
-	if err := p.Reader.Get(ctx, client.ObjectKeyFromObject(operation), existing); err != nil {
-		return nil, false, fmt.Errorf("read the join of Machine %s: %w", p.machine.Name, err)
-	}
-	return existing, false, nil
+	spent = nodeRemoved && existing.Status.Phase == stationv1alpha1.NodeOperationSucceeded
+	beforeMachine := existing.CreationTimestamp.Before(&p.machine.CreationTimestamp)
+	return spent, !spent && (beforeMachine || existing.Spec.RequestID != operation.Spec.RequestID), nil
 }
 
 // robotHands is how a joined machine stands with who is to hold it.
@@ -216,12 +208,12 @@ func (p machinePass) handsOf(ctx context.Context) (robotHands, error) {
 // holderOf is who holds a joined machine: whom its last operation gave it to, or else who its NodeAdmission says;
 // empty for one that does not change hands.
 func (p machinePass) holderOf(ctx context.Context) (string, error) {
-	operation, err := readOperation(ctx, p.Reader, p.node.namespace, p.machine.Status.Operation)
-	// An operation that is gone (its record cleaned up) says nothing of who holds the robot: its NodeAdmission does.
-	if err != nil && !apierrors.IsNotFound(err) {
+	operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, p.machine.Status.Operation))
+	if err != nil {
 		return "", err
 	}
-	if err == nil && operation.Spec.Holder != "" {
+	// An operation that is gone (its record cleaned up) says nothing of who holds the robot: its NodeAdmission does.
+	if operation != nil && operation.Spec.Holder != "" {
 		return operation.Spec.Holder, nil
 	}
 	if p.node.admission == nil {
@@ -233,13 +225,14 @@ func (p machinePass) holderOf(ctx context.Context) (string, error) {
 // follow says on the Machine how its join goes.
 func (p machinePass) follow(ctx context.Context) (reconcile.Result, error) {
 	status := &p.machine.Status
-	operation, err := readOperation(ctx, p.Reader, p.node.namespace, status.Operation)
-	if apierrors.IsNotFound(err) {
+	operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, status.Operation))
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if operation == nil {
 		// Its join was taken away; the machine is looked at anew.
 		status.Phase, status.Operation, status.InspectedAt = stationv1alpha1.MachineDiscovered, "", nil
 		return reconcile.Result{Requeue: true}, nil
-	} else if err != nil {
-		return reconcile.Result{}, err
 	}
 	switch operation.Status.Phase {
 	case stationv1alpha1.NodeOperationSucceeded:

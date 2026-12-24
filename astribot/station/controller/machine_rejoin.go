@@ -5,7 +5,6 @@ import (
 	"context"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // rejoin brings a joined robot back under the node and the tunnel identity it
@@ -32,11 +31,12 @@ func (p machinePass) rejoin(ctx context.Context) error {
 	}
 	// The rejoin is of the Node instance the robot's record names: the install
 	// check refuses a member Node of another UID.
-	enrollment, err := readEnrollment(ctx, p.Reader, p.node.namespace, status.NodeName)
-	if apierrors.IsNotFound(err) {
-		return refuse("the existing node's record names no Node UID")
-	} else if err != nil {
+	enrollment, err := orNone(readEnrollment(ctx, p.Reader, p.node.namespace, status.NodeName))
+	if err != nil {
 		return err
+	}
+	if enrollment == nil {
+		return refuse("the existing node's record names no Node UID")
 	}
 	status.Entry.HostKeyFingerprint = entryLoginKey(p.machine, p.node.ownKey)
 	// It names no holder: the robot keeps the one it has.

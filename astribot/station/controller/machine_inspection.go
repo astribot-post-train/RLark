@@ -18,9 +18,9 @@ import (
 // asked for anew, not at every sighting; one that waits for another machine
 // with its serial to go, for its class's passwords, or for a fault that is not
 // its own to pass, at every sighting.
-func (r *MachineReconciler) needsInspection(machine *stationv1alpha1.Machine) bool {
-	status, admit := &machine.Status, machine.Spec.Admit
-	if status.InspectedAt == nil || r.Now().Sub(status.InspectedAt.Time) >= machineInspectEvery {
+func (p machinePass) needsInspection() bool {
+	status, admit := &p.machine.Status, p.machine.Spec.Admit
+	if status.InspectedAt == nil || p.Now().Sub(status.InspectedAt.Time) >= machineInspectEvery {
 		return true
 	}
 	switch status.Problem {

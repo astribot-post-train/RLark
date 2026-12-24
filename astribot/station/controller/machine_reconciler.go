@@ -9,7 +9,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -52,11 +51,9 @@ func machineIsNode(machine *stationv1alpha1.Machine, clusterID, nodeName string)
 }
 
 func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	machine := &stationv1alpha1.Machine{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, machine); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read Machine: %w", err)
+	machine, err := orNone(readRecord(ctx, r.Reader, "Machine", req.Namespace, req.Name, &stationv1alpha1.Machine{}))
+	if machine == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	if r.candidateExpired(machine) {
 		return r.collectCandidate(ctx, machine)
@@ -144,8 +141,8 @@ func (p machinePass) showsFactoryKey() bool {
 // reconcileSeen takes a machine of a class, seen at an address, on from where it is: it follows its join, leaves a
 // joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
 func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error) {
-	status, factory := &p.machine.Status, p.class.Spec.Discovery.HostKeyFingerprints
-	useOwnEntryKey(status, factory, p.node.ownKey)
+	status := &p.machine.Status
+	p.useOwnEntryKey()
 	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(p.machine, p.node.ownKey)
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
@@ -164,7 +161,7 @@ func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error
 	if refusedAsStranger(p.machine) {
 		return reconcile.Result{}, nil
 	}
-	if p.needsInspection(p.machine) {
+	if p.needsInspection() {
 		return p.inspect(ctx)
 	}
 	return p.admit(ctx)
@@ -208,12 +205,14 @@ func refusedAsStranger(machine *stationv1alpha1.Machine) bool {
 // last written of it; one turned away for showing a key is looked at by that
 // one again. A joined machine written with its class's factory key is looked
 // at by that key: set up anew, it shows it.
-func useOwnEntryKey(status *stationv1alpha1.MachineStatus, factory []string, ownKey string) {
+func (p machinePass) useOwnEntryKey() {
+	status, ownKey := &p.machine.Status, p.node.ownKey
 	if ownKey == "" || ownKey == status.Entry.HostKeyFingerprint {
 		return
 	}
-	joined := status.Phase == stationv1alpha1.MachineJoined && !slices.Contains(factory, status.Entry.HostKeyFingerprint)
-	if joined || status.Problem == stationv1alpha1.MachineHostKeyChanged {
+	joinedWithIt := status.Phase == stationv1alpha1.MachineJoined && !p.showsFactoryKey()
+	turnedAway := status.Problem == stationv1alpha1.MachineHostKeyChanged
+	if joinedWithIt || turnedAway {
 		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
 	}
 }
@@ -230,11 +229,12 @@ type machineRefusal struct{ problem, message string }
 func (r *MachineReconciler) readClass(
 	ctx context.Context, machine *stationv1alpha1.Machine, name string,
 ) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
-	class := &stationv1alpha1.NodeClass{}
-	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, class); apierrors.IsNotFound(err) {
+	class, err := orNone(readNodeClass(ctx, r.Reader, name))
+	if err != nil {
+		return nil, nil, err
+	}
+	if class == nil {
 		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + name + " does not exist"}, nil
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("read NodeClass %s: %w", name, err)
 	}
 	if registered, err := robotModelRegistered(ctx, r.Reader, class.Spec.Model); err != nil {
 		return nil, nil, fmt.Errorf("validate RobotModel for NodeClass %s: %w", name, err)
@@ -289,11 +289,9 @@ func (r *MachineReconciler) nodeOf(ctx context.Context, status *stationv1alpha1.
 	if err != nil {
 		return machineNode{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
 	}
-	admission, err := readAdmission(ctx, r.Reader, namespace, status.NodeName)
-	if apierrors.IsNotFound(err) {
-		return machineNode{namespace: namespace}, nil
-	} else if err != nil {
-		return machineNode{}, err
+	admission, err := orNone(readAdmission(ctx, r.Reader, namespace, status.NodeName))
+	if admission == nil || err != nil {
+		return machineNode{namespace: namespace}, err
 	}
 	return machineNode{namespace: namespace, admission: admission, ownKey: admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation]}, nil
 }

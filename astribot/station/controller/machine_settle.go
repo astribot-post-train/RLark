@@ -28,7 +28,7 @@ func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconc
 		if other.Name == p.machine.Name || other.Status.Serial != status.Serial {
 			continue
 		}
-		if p.bothPresent(p.machine, other) {
+		if p.bothPresent(other) {
 			if listedBefore(other, p.machine) {
 				status.Phase = stationv1alpha1.MachineDiscovered
 				status.Problem, status.Message = stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial"
@@ -37,7 +37,7 @@ func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconc
 			continue
 		}
 		if isMovedMachine(other, p.machine, seen) {
-			return reconcile.Result{}, p.moveMachine(ctx, other, p.machine, seen)
+			return reconcile.Result{}, p.moveMachine(ctx, other, seen)
 		}
 		// The same machine, seen before through another device or address.
 		if err := p.Client.Delete(ctx, other); err != nil && !apierrors.IsNotFound(err) {
@@ -48,12 +48,12 @@ func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconc
 }
 
 // bothPresent: the other machine is on the network beside this one: the scan that saw this one saw it too.
-func (r *MachineReconciler) bothPresent(machine, other *stationv1alpha1.Machine) bool {
-	scan, entry := machine.Status.Entry.DiscoveryScanID, &other.Status.Entry
+func (p machinePass) bothPresent(other *stationv1alpha1.Machine) bool {
+	scan, entry := p.machine.Status.Entry.DiscoveryScanID, &other.Status.Entry
 	if scan != "" {
 		return entry.DiscoveryScanID == scan
 	}
-	return entry.LastSeen != nil && r.Now().Sub(entry.LastSeen.Time) < machinePresent
+	return entry.LastSeen != nil && p.Now().Sub(entry.LastSeen.Time) < machinePresent
 }
 
 func listedBefore(a, b *stationv1alpha1.Machine) bool {
@@ -74,8 +74,8 @@ func isMovedMachine(known, sighting *stationv1alpha1.Machine, seen MachineInspec
 
 // moveMachine: an admitted or joined machine seen at a new routed address keeps its own
 // Machine record (and holder/admission) and takes the new entry address; the sighting's record goes.
-func (r *MachineReconciler) moveMachine(ctx context.Context, known, sighting *stationv1alpha1.Machine, seen MachineInspection) error {
-	before := known.DeepCopy()
+func (p machinePass) moveMachine(ctx context.Context, known *stationv1alpha1.Machine, seen MachineInspection) error {
+	sighting, before := p.machine, known.DeepCopy()
 	known.Status.Entry = sighting.Status.Entry
 	known.Status.InspectedAt = sighting.Status.InspectedAt
 	known.Status.NodeHostKeyFingerprint = seen.NodeHostKey
@@ -83,10 +83,10 @@ func (r *MachineReconciler) moveMachine(ctx context.Context, known, sighting *st
 	if known.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
 		known.Status.Problem, known.Status.Message = "", ""
 	}
-	if err := r.Client.Status().Patch(ctx, known, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := p.Client.Status().Patch(ctx, known, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("move Machine %s to %s: %w", known.Name, sighting.Status.Entry.Address, err)
 	}
-	if err := r.Client.Delete(ctx, sighting); err != nil && !apierrors.IsNotFound(err) {
+	if err := p.Client.Delete(ctx, sighting); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("remove duplicate sighting %s of Machine %s: %w", sighting.Name, known.Name, err)
 	}
 	return nil
