@@ -97,7 +97,7 @@ func (s *Server) openSession(r *http.Request, u User) (token string, expires tim
 // writeSession answers with what the console needs to call the API as this session.
 func writeSession(w http.ResponseWriter, token string, u User, expires time.Time) {
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"ok": true, "token": token, "role": u.Role, "expiresAt": expires, "user": publicUser(u),
+		"ok": true, "token": token, "role": u.Role, "expiresAt": expires, "user": u,
 	})
 }
 
@@ -120,7 +120,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"user": publicUser(a.user)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"user": a.user})
 	return nil
 }
 

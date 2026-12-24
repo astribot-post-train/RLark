@@ -125,11 +125,6 @@ func (s *Server) audit(r *http.Request, actor User, action, target, result strin
 	}
 }
 
-func publicUser(u User) User {
-	u.PasswordHash = ""
-	return u
-}
-
 func tokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])

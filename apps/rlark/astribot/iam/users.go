@@ -20,11 +20,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := make([]User, 0, len(users))
-	for _, u := range users {
-		out = append(out, publicUser(u))
-	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"users": users, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
 	return nil
 }
 
@@ -65,7 +61,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	httpjson.Write(w, http.StatusCreated, map[string]any{"user": publicUser(u)})
+	httpjson.Write(w, http.StatusCreated, map[string]any{"user": u})
 	return nil
 }
 
@@ -120,7 +116,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 		action = "user-enable"
 	}
 	s.audit(r, a.user, action, target.Username, auditSuccess, nil)
-	httpjson.Write(w, http.StatusOK, map[string]any{"user": publicUser(target)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"user": target})
 	return nil
 }
 
