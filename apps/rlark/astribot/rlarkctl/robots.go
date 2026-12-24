@@ -17,7 +17,9 @@ import (
 )
 
 // batch sends one request for several robots and returns the robots the Gateway accepted.
-func (c *client) batch(ctx context.Context, method, path string, body object, robots []robotbatch.Ref) (done map[robotbatch.Ref]bool, failed error) {
+func (c *client) batch(
+	ctx context.Context, method, path string, body object, robots []robotbatch.Ref,
+) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
 	data, err := c.fetch(ctx, method, crds+"robots/"+path, body)
 	if err != nil {
@@ -40,7 +42,9 @@ func (c *client) batch(ctx context.Context, method, path string, body object, ro
 
 // robotNode returns the robot's Node from a list of them, or an empty one, which reports nothing, when it is missing.
 func robotNode(listed []rlark.Node, robot robotbatch.Ref) rlark.Node {
-	at := slices.IndexFunc(listed, func(node rlark.Node) bool { return node.Name == robot.Name && node.Namespace == robot.Namespace })
+	at := slices.IndexFunc(listed, func(node rlark.Node) bool {
+		return node.Name == robot.Name && node.Namespace == robot.Namespace
+	})
 	if at < 0 {
 		return rlark.Node{}
 	}
@@ -72,9 +76,19 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 // stopMove stops home movements in one request. With a namespace it reads nothing first; otherwise it reads the Nodes to
 // find each one's, and a robot that is not found does not block the others.
 func (c *client) stopMove(cmd *cobra.Command, targets []picked, namespace string) error {
-	robots, failed := c.robotRefs(cmd.Context(), targets, namespace)
+	robots, failed := robotRefs(targets, func(target picked) (string, error) {
+		if known := cmp.Or(namespace, target.namespace); known != "" {
+			return known, nil
+		}
+		listed, err := c.knownNodes(cmd.Context())
+		if err != nil {
+			return "", err
+		}
+		node, err := nodeNamed(listed, target.name, "")
+		return node.Namespace, err
+	})
 	if len(robots) == 0 {
-		return errors.Join(failed...)
+		return failed
 	}
 	done, err := c.batch(cmd.Context(), http.MethodPost, "pose", object{"action": "stop"}, robots)
 	for _, robot := range robots {
@@ -83,29 +97,21 @@ func (c *client) stopMove(cmd *cobra.Command, targets []picked, namespace string
 		}
 	}
 	if err != nil {
-		failed = append(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
+		failed = errors.Join(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
 	}
-	return errors.Join(failed...)
+	return failed
 }
 
-// robotRefs reads the Nodes only for a robot whose namespace is not known; the ones it does not find are the errors.
-func (c *client) robotRefs(ctx context.Context, targets []picked, namespace string) (robots []robotbatch.Ref, failed []error) {
+// robotRefs are the targets by the namespaces that namespaceOf finds; those it does not find are the errors, and do not
+// keep the others from being acted on.
+func robotRefs(targets []picked, namespaceOf func(picked) (string, error)) (robots []robotbatch.Ref, failed error) {
 	for _, target := range targets {
-		if in := cmp.Or(target.namespace, namespace); in != "" {
-			robots = append(robots, robotbatch.Ref{Namespace: in, Name: target.name})
-			continue
-		}
-		listed, err := c.knownNodes(ctx)
+		namespace, err := namespaceOf(target)
 		if err != nil {
-			failed = append(failed, err)
+			failed = errors.Join(failed, err)
 			continue
 		}
-		node, err := nodeNamed(listed, target.name, "")
-		if err != nil {
-			failed = append(failed, err)
-			continue
-		}
-		robots = append(robots, robotbatch.Ref{Namespace: node.Namespace, Name: target.name})
+		robots = append(robots, robotbatch.Ref{Namespace: namespace, Name: target.name})
 	}
 	return robots, failed
 }
