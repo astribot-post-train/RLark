@@ -114,21 +114,17 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 	if err := e.CheckLease(ctx); err != nil {
 		return Checkpoint{}, err
 	}
-	var deployment DeploymentTarget
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		deployment, err = ReadDeploymentTarget(call, e.Deployments)
-		return err
-	}); err != nil {
+	deployment, err := readMemberAPI(ctx, func(call context.Context) (DeploymentTarget, error) {
+		return ReadDeploymentTarget(call, e.Deployments)
+	})
+	if err != nil {
 		return Checkpoint{}, err
 	}
 	if e.ExpectedDeployment != deployment.Name {
 		return Checkpoint{}, ErrTargetChanged
 	}
-	var nodes NodeAgentTarget
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		nodes, err = e.NodeAgents.Read(call)
-		return err
-	}); err != nil {
+	nodes, err := readMemberAPI(ctx, e.NodeAgents.Read)
+	if err != nil {
 		return Checkpoint{}, err
 	}
 	if (nodes.ClusterUID == "") != (nodeImage == "") {
@@ -144,11 +140,10 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 // verifyCompleted lets a replacement Pod confirm a recorded completion
 // without writing again.
 func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) error {
-	var deployment *appsv1.Deployment
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		deployment, err = e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
-		return err
-	}); err != nil {
+	deployment, err := readMemberAPI(ctx, func(call context.Context) (*appsv1.Deployment, error) {
+		return e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
+	})
+	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
 	ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target)

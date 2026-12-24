@@ -50,15 +50,11 @@ func stockHash(values ...string) string {
 // It never infers a rollback configuration from partially upgraded objects.
 func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepare func(string, string) (StockOperations, error)) error {
 	ctx := s.Context
-	var state *corev1.ConfigMap
-	if err := retryMemberAPI(ctx, func(call context.Context) error {
-		var err error
-		state, err = s.ReadState(call)
-		return err
-	}); err != nil {
-		if apierrors.IsNotFound(err) {
-			return errors.Join(ErrStockRecoveryUnverified, err)
-		}
+	state, err := readMemberAPI(ctx, s.ReadState)
+	if apierrors.IsNotFound(err) {
+		return errors.Join(ErrStockRecoveryUnverified, err)
+	}
+	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
 	effective, baseline, oldImage := requested, state.Data["deploy-config"], state.Data["image"]
@@ -213,13 +209,6 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 		a.current = updated
 		return nil
 	})
-}
-
-func executorInterrupted(ctx context.Context, err error) error {
-	if context.Cause(ctx) != nil || errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrExecutorInterrupted) || TemporaryAPIError(err) {
-		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
-	}
-	return err
 }
 
 // RetainForRecovery stops renewing without dropping a recovering Job's slot.

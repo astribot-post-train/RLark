@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/wait"
 	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
@@ -27,33 +25,6 @@ const (
 
 // ErrLeaseLost stops this executor before another holder can write.
 var ErrLeaseLost = errors.New("member upgrade lease lost")
-
-// TemporaryAPIError reports an API or network failure that may pass by itself.
-func TemporaryAPIError(err error) bool {
-	var network net.Error
-	var status apierrors.APIStatus
-	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
-		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
-		(errors.As(err, &status) && (status.Status().Code == 502 || status.Status().Code == 504)) ||
-		(errors.As(err, &network) && !errors.Is(err, context.Canceled))
-}
-
-func retryMemberAPI(ctx context.Context, action func(context.Context) error) error {
-	retryCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	var last error
-	err := wait.PollUntilContextCancel(retryCtx, time.Second, true, func(call context.Context) (bool, error) {
-		last = action(call)
-		if TemporaryAPIError(last) {
-			return false, nil
-		}
-		return last == nil, last
-	})
-	if TemporaryAPIError(last) {
-		return errors.Join(err, last)
-	}
-	return last
-}
 
 const executorAnnotation = "rlark.io/upgrade-executor"
 const stockMutationAnnotation = "rlark.io/stock-upgrade-mutation"

@@ -13,10 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// ErrExecutorInterrupted is retryable by the same Job. It denotes a Pod
-// being removed or replaced while an upgrade is in progress.
-var ErrExecutorInterrupted = errors.New("upgrade executor Pod was interrupted")
-
 type JobRequest struct {
 	JobUID, PodName, PodUID, Deployment string
 	DeployConfig                        string
@@ -78,9 +74,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		return fmt.Errorf("acquire upgrade executor lease: %w", err)
 	}
 	defer func() {
-		leaseLost := errors.Is(result, ErrLeaseLost) || errors.Is(context.Cause(lease.work), ErrLeaseLost)
-		interrupted := ctx.Err() != nil || errors.Is(result, ErrExecutorInterrupted) || leaseLost
-		if interrupted {
+		if Interrupted(lease.work, result) {
 			result = errors.Join(result, ErrExecutorInterrupted, context.Cause(lease.work))
 			lease.guard.stopRenewing()
 			return
@@ -88,11 +82,10 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		lease.release(ctx, "release member upgrade lease")
 	}()
 	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.JobUID, CheckLease: lease.check}
-	var nodes NodeAgentImages
-	if err := retryMemberAPI(lease.work, func(call context.Context) (err error) {
-		nodes, err = nodeAgentImages(call, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
-		return err
-	}); err != nil {
+	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
+		return nodeAgentImages(call, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
+	})
+	if err != nil {
 		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{

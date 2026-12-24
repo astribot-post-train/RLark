@@ -48,12 +48,8 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 	if identity.ChildUID == "" || identity.PodName == "" || identity.PodUID == "" {
 		return nil, ErrUnverifiedExecutor
 	}
-	var policy *JobPolicy
-	if err := retryMemberAPI(ctx, func(call context.Context) error {
-		var err error
-		policy, err = ResolveJobPolicy(call, reader)
-		return err
-	}); err != nil {
+	policy, err := readMemberAPI(ctx, func(call context.Context) (*JobPolicy, error) { return ResolveJobPolicy(call, reader) })
+	if err != nil {
 		return nil, executorInterrupted(ctx, err)
 	}
 	if policy == nil || policy.Mode != DriverStock {

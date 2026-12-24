@@ -70,7 +70,7 @@ func Run(ctx context.Context, mode string) (bool, int) {
 	if err != nil {
 		logger.Error(err, "image-only upgrade completed with an error")
 		clusterupgrade.WriteJobDiagnostic(err)
-		if isInterrupted(ctx, err) {
+		if clusterupgrade.Interrupted(ctx, err) {
 			return true, ExitExecutorInterrupted
 		}
 	}
@@ -93,7 +93,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 	if err != nil {
 		logger.Error(err, "acquire stock upgrade lease")
 		clusterupgrade.WriteJobDiagnostic(err)
-		if ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+		if clusterupgrade.Interrupted(ctx, err) {
 			return ExitExecutorInterrupted
 		}
 		return ExitPrecheckFailed
@@ -105,7 +105,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		return upgrade.NewUpgrader(config)
 	})
 	// Keep the Lease of an interrupted attempt so its replacement Pod resumes it.
-	if isInterrupted(ctx, err) {
+	if clusterupgrade.Interrupted(ctx, err) {
 		stock.RetainForRecovery()
 		return ExitExecutorInterrupted
 	}
@@ -117,10 +117,6 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		clusterupgrade.WriteJobDiagnostic(err)
 	}
 	return exitCode(err)
-}
-
-func isInterrupted(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || errors.Is(err, clusterupgrade.ErrLeaseLost)
 }
 
 // exitCode maps a finished executor result onto the Job's Pod failure policy.

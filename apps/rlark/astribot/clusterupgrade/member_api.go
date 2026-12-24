@@ -1,0 +1,66 @@
+package clusterupgrade
+
+import (
+	"context"
+	"errors"
+	"net"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/wait"
+)
+
+// ErrExecutorInterrupted is retryable by the same Job. It denotes a Pod
+// being removed or replaced while an upgrade is in progress.
+var ErrExecutorInterrupted = errors.New("upgrade executor Pod was interrupted")
+
+// TemporaryAPIError reports an API or network failure that may pass by itself.
+func TemporaryAPIError(err error) bool {
+	var network net.Error
+	var status apierrors.APIStatus
+	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
+		(errors.As(err, &status) && (status.Status().Code == 502 || status.Status().Code == 504)) ||
+		(errors.As(err, &network) && !errors.Is(err, context.Canceled))
+}
+
+func retryMemberAPI(ctx context.Context, action func(context.Context) error) error {
+	retryCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	var last error
+	err := wait.PollUntilContextCancel(retryCtx, time.Second, true, func(call context.Context) (bool, error) {
+		last = action(call)
+		if TemporaryAPIError(last) {
+			return false, nil
+		}
+		return last == nil, last
+	})
+	if TemporaryAPIError(last) {
+		return errors.Join(err, last)
+	}
+	return last
+}
+
+func readMemberAPI[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+	var value T
+	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+		value, err = read(call)
+		return err
+	})
+	return value, err
+}
+
+// Interrupted reports an attempt whose Pod must leave its Lease held, so that
+// the Job's next Pod can resume it.
+func Interrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost)
+}
+
+// executorInterrupted marks an error that the Job's next Pod may not meet
+// again, which includes an outage of the member API.
+func executorInterrupted(ctx context.Context, err error) error {
+	if Interrupted(ctx, err) || TemporaryAPIError(err) {
+		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
+	}
+	return err
+}
