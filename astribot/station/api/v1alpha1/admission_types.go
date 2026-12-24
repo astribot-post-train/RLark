@@ -86,8 +86,7 @@ type NodeAdmissionSpec struct {
 	// its site (uplink).
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
-	// Machine is what the machine was admitted as. Without it, its NodeClass
-	// and then its labels say so, if they do.
+	// Machine is what the machine was admitted as, which its node is compared with.
 	Machine *NodeMachine `json:"machine,omitempty"`
 	// Serial is the serial of the machine the name was given to: the same
 	// machine, admitted again, is the same node.
