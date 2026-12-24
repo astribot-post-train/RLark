@@ -37,10 +37,9 @@ func readOwnedExecutorJob(ctx context.Context, member kubernetes.Interface, iden
 	if err != nil {
 		return nil, nil, err
 	}
-	owner := metav1.GetControllerOf(pod)
+	owner := controllingJob(pod, name)
 	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID && pod.Spec.ServiceAccountName == account
-	ownedByJob := owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String() && owner.Name == name
-	if !livePod || !ownedByJob {
+	if !livePod || owner == nil {
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	job, err := member.BatchV1().Jobs(Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
@@ -51,6 +50,16 @@ func readOwnedExecutorJob(ctx context.Context, member kubernetes.Interface, iden
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	return pod, job, nil
+}
+
+// controllingJob is the owner reference of the Job that controls pod, or nil
+// when no Job with one of these names does.
+func controllingJob(pod *corev1.Pod, names ...string) *metav1.OwnerReference {
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() || !slices.Contains(names, owner.Name) {
+		return nil
+	}
+	return owner
 }
 
 func leaseExecutor(pod *corev1.Pod) string {
