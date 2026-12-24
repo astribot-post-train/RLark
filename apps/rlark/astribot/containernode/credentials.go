@@ -58,10 +58,6 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 	if err := os.MkdirAll(pki, 0700); err != nil {
 		return nil, err
 	}
-	store, err := certificate.NewFileStore("kubelet-client", pki, pki, "", "")
-	if err != nil {
-		return nil, err
-	}
 	// The store keeps the pair in one file and swaps it on renewal; client-go
 	// reloads a certificate given as files, so the client follows the renewal.
 	current := filepath.Join(pki, "kubelet-client-current.pem")
@@ -69,26 +65,8 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 	config := &rest.Config{Host: host, UserAgent: "rlark-container-node", QPS: 50, Burst: 100,
 		TLSClientConfig: rest.TLSClientConfig{CAData: caData, CertFile: current, KeyFile: current}}
 	bootstrap := &rest.Config{Host: host, UserAgent: "rlark-container-node", BearerToken: joined.Join.Token, TLSClientConfig: rest.TLSClientConfig{CAData: caData}}
-	manager, err := certificate.NewManager(&certificate.Config{
-		ClientsetFn: func(current *tls.Certificate) (kubernetes.Interface, error) {
-			if current == nil {
-				return kubernetes.NewForConfig(bootstrap)
-			}
-			return kubernetes.NewForConfig(config)
-		},
-		Template:         &x509.CertificateRequest{Subject: pkix.Name{CommonName: "system:node:" + cfg.NodeName, Organization: []string{"system:nodes"}}},
-		SignerName:       certificatesv1.KubeAPIServerClientKubeletSignerName,
-		GetUsages:        certificate.DefaultKubeletClientGetUsages,
-		CertificateStore: store,
-		Name:             "kubelet-client",
-	})
-	if err != nil {
+	if err := keepClientCertificate(ctx, pki, cfg.NodeName, bootstrap, config); err != nil {
 		return nil, err
-	}
-	manager.Start()
-	context.AfterFunc(ctx, manager.Stop)
-	if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(context.Context) (bool, error) { return manager.Current() != nil, nil }); err != nil {
-		return nil, fmt.Errorf("no client certificate for node %s (the CSR is approved for a fresh join token): %w", cfg.NodeName, err)
 	}
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
@@ -111,20 +89,40 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 	}, nil
 }
 
-// pinnedCA reads the cluster's CA from kube-public/cluster-info, unverified,
-// and takes only the certificate whose key the join pins.
-func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error) {
-	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: "https://" + joined.Join.APIServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+// keepClientCertificate asks for the node's client certificate with bootstrap
+// when pki holds none, waits for it, and renews it with config until ctx ends.
+func keepClientCertificate(ctx context.Context, pki, nodeName string, bootstrap, config *rest.Config) error {
+	store, err := certificate.NewFileStore("kubelet-client", pki, pki, "", "")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var info *corev1.ConfigMap
-	err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if info, err = anonymous.CoreV1().ConfigMaps("kube-public").Get(ctx, "cluster-info", metav1.GetOptions{}); err != nil {
-			slog.Warn("read kube-public/cluster-info", "apiServer", joined.Join.APIServer, "error", err)
-		}
-		return err == nil, nil
+	manager, err := certificate.NewManager(&certificate.Config{
+		ClientsetFn: func(current *tls.Certificate) (kubernetes.Interface, error) {
+			if current == nil {
+				return kubernetes.NewForConfig(bootstrap)
+			}
+			return kubernetes.NewForConfig(config)
+		},
+		Template:         &x509.CertificateRequest{Subject: pkix.Name{CommonName: "system:node:" + nodeName, Organization: []string{"system:nodes"}}},
+		SignerName:       certificatesv1.KubeAPIServerClientKubeletSignerName,
+		GetUsages:        certificate.DefaultKubeletClientGetUsages,
+		CertificateStore: store,
+		Name:             "kubelet-client",
 	})
+	if err != nil {
+		return err
+	}
+	manager.Start()
+	context.AfterFunc(ctx, manager.Stop)
+	if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(context.Context) (bool, error) { return manager.Current() != nil, nil }); err != nil {
+		return fmt.Errorf("no client certificate for node %s (the CSR is approved for a fresh join token): %w", nodeName, err)
+	}
+	return nil
+}
+
+// pinnedCA takes from the cluster's CAs only the certificate whose key the join pins.
+func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error) {
+	info, err := clusterInfo(ctx, joined.Join.APIServer)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +147,22 @@ func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error)
 		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)", joined.Join.APIServer, joined.Join.CACertHash)
 	}
 	return authorities[i], nil
+}
+
+// clusterInfo reads kube-public/cluster-info, unverified, until the API server answers.
+func clusterInfo(ctx context.Context, apiServer string) (info *corev1.ConfigMap, err error) {
+	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: "https://" + apiServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+	if err != nil {
+		return nil, err
+	}
+	err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		var getErr error
+		if info, getErr = anonymous.CoreV1().ConfigMaps("kube-public").Get(ctx, "cluster-info", metav1.GetOptions{}); getErr != nil {
+			slog.Warn("read kube-public/cluster-info", "apiServer", apiServer, "error", getErr)
+		}
+		return getErr == nil, nil
+	})
+	return info, err
 }
 
 // servingCertificate is the node API's certificate, self-signed like a kubeadm
