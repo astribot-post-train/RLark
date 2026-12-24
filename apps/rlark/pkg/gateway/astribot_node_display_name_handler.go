@@ -25,9 +25,8 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 		return
 	}
 	nodes := g.accessors["nodes"]
-	existing, err := nodes.get(ctx, namespace, name, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	existing, found := nodeOf(c, nodes, namespace, name)
+	if !found {
 		return
 	}
 	displayNameMu.Lock()
@@ -43,7 +42,7 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"displayName": value}})
 	result, err := nodes.patch(ctx, namespace, name, patch)
 	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", actorOf(c),
-		"namespace", namespace, "node", name, "was", existing.(*rlarkv1alpha1.Node).Spec.DisplayName, "now", displayName, "set", err == nil)
+		"namespace", namespace, "node", name, "was", existing.Spec.DisplayName, "now", displayName, "set", err == nil)
 	if err != nil {
 		respondCreateError(c, err)
 		return

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -40,12 +39,10 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	ctx, nodes := c.Request.Context(), g.accessors["nodes"]
-	result, err := nodes.get(ctx, namespace, name, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	node, found := nodeOf(c, nodes, namespace, name)
+	if !found {
 		return
 	}
-	node := result.(*rlarkv1alpha1.Node)
 	if err := g.validateRollCallRobot(ctx, node, request.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
