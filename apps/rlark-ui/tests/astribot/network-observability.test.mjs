@@ -22,7 +22,7 @@ import {
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
 import {
   shouldShowRegistryFallback,
-} from "../../dist/test/astribot/pages/network-observability/model.js";
+} from "../../dist/test/astribot/network-observability/podPaths.js";
 
 function createStorage() {
   const values = new Map();

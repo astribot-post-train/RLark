@@ -1,7 +1,8 @@
 import { stationLinkRates, type StationTelemetryPath } from "./stationTelemetry.js";
 
 export const stationTrendWindowMs = 5 * 60_000;
-const stationTrendGapMs = 65_000;
+// Two readings further apart than this have a missed poll between them, so no line joins them.
+export const stationTrendGapMs = 65_000;
 
 type StationTrendPoint = {
   time: number;

@@ -3,19 +3,16 @@ import { ArrowDown, ArrowRight, X } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import { StationLinkHealth } from "./StationLinkCharts";
-import type { StationNodeSelection } from "./StationMap";
+import { pathRttMs, stationMapTone, stationNodeName } from "./linkMetrics";
 import {
   formatByteRate,
   formatRttMs,
   linkWords,
-  pathRttMs,
   probeFailedLabel,
   stationLinkStatuses,
-  stationMapTone,
-  stationNodeName,
-  type StationLinkRow,
-  type StationMapVertex,
-} from "./stationMap";
+} from "./linkText";
+import type { StationLinkRow, StationNodeSelection } from "./stationMap";
+import type { StationMapVertex } from "./stationMapLayout";
 
 type Props = {
   id: string;
@@ -92,6 +89,42 @@ function PathReadings({ path, zh }: { path: StationTelemetryPath; zh: boolean })
   );
 }
 
+function LinkDirections({ link, zh }: { link: StationLinkRow; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-rail-directions" aria-label={t("站间流量", "Inter-site traffic")}>
+      {(["outbound", "inbound"] as const).map((direction) => (
+        <div data-direction={direction} key={direction}>
+          <span>{t(...linkWords[direction])}</span>
+          <strong>{formatByteRate(link[direction], zh, t(...linkWords.noSample))}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PathPicker({ paths, path, zh, onPathKey }: Pick<Props, "zh" | "onPathKey"> & {
+  paths: StationTelemetryPath[];
+  path: StationTelemetryPath;
+}) {
+  return (
+    <label className="station-map-direction">
+      {bilingual(zh)("节点上报方向", "Reported node direction")}
+      <select value={keyOf(path)} onChange={(event) => onPathKey(event.target.value)}>
+        {paths.map((option) => (
+          <option
+            title={`${option.source} → ${option.destination}`}
+            key={keyOf(option)}
+            value={keyOf(option)}
+          >
+            {option.sourceNode} → {stationNodeName(option.destination)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function LinkDetails({
   link, pathKey, distributionID, zh, onPathKey, onClose, onInspect,
 }: Pick<Props, "pathKey" | "distributionID" | "zh" | "onPathKey" | "onClose" | "onInspect"> & {
@@ -112,32 +145,8 @@ function LinkDetails({
           <strong key={index}>{name}</strong>
         ))}
       </div>
-      <div className="station-rail-directions" aria-label={t("站间流量", "Inter-site traffic")}>
-        {(["outbound", "inbound"] as const).map((direction) => (
-          <div data-direction={direction} key={direction}>
-            <span>{t(...linkWords[direction])}</span>
-            <strong>
-              {link[direction] === undefined
-                ? t(...linkWords.noSample)
-                : formatByteRate(link[direction], zh)}
-            </strong>
-          </div>
-        ))}
-      </div>
-      <label className="station-map-direction">
-        {t("节点上报方向", "Reported node direction")}
-        <select value={keyOf(path)} onChange={(event) => onPathKey(event.target.value)}>
-          {paths.map((option) => (
-            <option
-              title={`${option.source} → ${option.destination}`}
-              key={keyOf(option)}
-              value={keyOf(option)}
-            >
-              {option.sourceNode} → {stationNodeName(option.destination)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <LinkDirections link={link} zh={zh} />
+      <PathPicker paths={paths} path={path} zh={zh} onPathKey={onPathKey} />
       <PathReadings path={path} zh={zh} />
       <button
         type="button"

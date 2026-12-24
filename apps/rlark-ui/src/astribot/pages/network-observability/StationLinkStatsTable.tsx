@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { bilingual } from "../../i18n";
 import { LinkMetricBar } from "./StationLinkDistribution";
-import { formatByteRate, formatRttMs, linkWords, type StationLinkRow } from "./stationMap";
+import { formatByteRate, formatRttMs, linkWords } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
 
 const collapsedRows = 6;
 

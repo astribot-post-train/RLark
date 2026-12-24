@@ -153,7 +153,6 @@ export function RouteDirectionDetail({
   onToggleReverse: () => void;
 }) {
   const t = bilingual(zh);
-  const { rtt, rate } = stationFormatters(zh);
   const routeNames: Record<StationNodeRoute["kind"], string> = {
     direct: t("WireGuard 直连对端", "Direct WireGuard peer"),
     relay: t("中继两段均有上报", "Both relay segments reported"),
@@ -189,8 +188,6 @@ export function RouteDirectionDetail({
         source={directionSource}
         route={direction}
         labelCluster={labels.cluster}
-        formatRate={rate}
-        formatRtt={rtt}
         zh={zh}
         paused={paused}
       />

@@ -9,7 +9,7 @@ import {
 } from "../../lib/stationOverview";
 import type { StationTrends } from "../../lib/stationTrends";
 import { ProbeReading } from "./ProbeReading";
-import type { StationNodeSelection } from "./StationMap";
+import type { StationNodeSelection } from "./stationMap";
 import { RouteDirectionDetail } from "./StationRouteDetail";
 import "./station-overview.css";
 

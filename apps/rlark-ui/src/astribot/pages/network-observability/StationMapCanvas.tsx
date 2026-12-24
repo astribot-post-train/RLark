@@ -1,20 +1,13 @@
 import type { RefObject } from "react";
 import { Server } from "lucide-react";
+import { onActivateKey } from "../../components/activateKey";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates } from "../../lib/stationTelemetry";
 import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistory";
-import { fitLabel } from "./model";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  onActivateKey,
-  stationLinkStatuses,
-  type StationLinkRow,
-  type StationMapEdge,
-  type StationMapVertex,
-} from "./stationMap";
-import { stationCard, stationLinkLabel } from "./stationMapLayout";
+import { fitLabel } from "./fitLabel";
+import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
+import { stationCard, stationLinkLabel, type StationMapEdge, type StationMapVertex } from "./stationMapLayout";
 
 type Props = {
   id: string;
@@ -37,6 +30,11 @@ const samplingLabels: Record<"paused" | "live", ZhEn> = {
   paused: ["待采样", "Pending"],
   live: ["采样中", "Sampling"],
 };
+
+const lossLabel: ZhEn = ["丢包", "Loss"];
+
+// Where the columns of a link's label begin and end, from the middle of stationLinkLabel.
+const labelColumns = { rateName: -99, sampling: -52, rateEnd: 25, probeName: 42, probeEnd: 104 };
 
 const hasTraffic = ({ paths }: StationMapEdge) =>
   paths.some((path) => {
@@ -77,14 +75,72 @@ function LinkWire({
   );
 }
 
+/** What the label of a link says. A link whose first counters wait for a second reading has no rate yet. */
+function linkTexts(link: StationLinkRow, trafficPending: boolean, paused: boolean, zh: boolean) {
+  const t = bilingual(zh);
+  const { edge, sites: [first, second], label } = link;
+  const noSample = t(...linkWords.noSample);
+  const noRate = trafficPending ? t(...samplingLabels[paused ? "paused" : "live"]) : noSample;
+  const outbound = formatByteRate(link.outbound, zh, noRate);
+  const inbound = formatByteRate(link.inbound, zh, noRate);
+  const rtt = formatRttMs(link.maxRttMs, zh, noSample);
+  const description = [
+    label,
+    t(...stationLinkStatuses[edge.tone]),
+    `${t(...linkWords.outbound)} ${first} → ${second} ${outbound}`,
+    `${t(...linkWords.inbound)} ${second} → ${first} ${inbound}`,
+    `HTTP RTT ${rtt}`,
+    `${t(...lossLabel)} ${t(...linkWords.lossNotMeasured)}`,
+  ].join(", ");
+  const title = `${first} → ${second}  ${outbound}\n${second} → ${first}  ${inbound}`;
+  return { outbound, inbound, rtt, description, title };
+}
+
+function LinkRate({ direction, name, text, missing, sampling, y }: {
+  direction: "outbound" | "inbound";
+  name: string;
+  text: string;
+  missing: boolean;
+  sampling: boolean;
+  y: number;
+}) {
+  return (
+    <g data-direction={direction}>
+      <text className="station-map-direction-name" x={labelColumns.rateName} y={y}>
+        {name}
+      </text>
+      {sampling && (
+        <circle className="station-map-sampling" aria-hidden="true" cx={labelColumns.sampling} cy={y - 4} r={3.6} />
+      )}
+      <text textAnchor="end" x={labelColumns.rateEnd} y={y} data-muted={missing}>
+        {text}
+      </text>
+    </g>
+  );
+}
+
+function LinkProbe({ rtt, missing, zh }: { rtt: string; missing: boolean; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <>
+      <text className="station-map-metric-label" x={labelColumns.probeName} y={-15}>
+        HTTP RTT
+      </text>
+      <text textAnchor="end" x={labelColumns.probeEnd} y={-4} data-muted={missing}>
+        {rtt}
+      </text>
+      <text className="station-map-metric-label" x={labelColumns.probeName} y={16}>
+        {t(...lossLabel)}
+      </text>
+      <text textAnchor="end" x={labelColumns.probeEnd} y={16} data-muted="true">
+        {t("未采集", "N/A")}
+      </text>
+    </>
+  );
+}
+
 function LinkLabel({
-  id,
-  link,
-  selected,
-  trafficPending,
-  paused,
-  zh,
-  onSelect,
+  id, link, selected, trafficPending, paused, zh, onSelect,
 }: {
   id: string;
   link: StationLinkRow;
@@ -95,25 +151,15 @@ function LinkLabel({
   onSelect: () => void;
 }) {
   const t = bilingual(zh);
-  const { edge, outbound, inbound, maxRttMs, sites, label } = link;
-  const noSample = t(...linkWords.noSample);
-  const noRate = trafficPending ? t(...samplingLabels[paused ? "paused" : "live"]) : noSample;
-  const rate = (value?: number) => (value === undefined ? noRate : formatByteRate(value, zh));
-  const rttText = maxRttMs === undefined ? noSample : formatRttMs(maxRttMs, zh);
-  const [first, second] = sites;
-  const lossLabel = t("丢包", "Loss");
-  const readings = [
-    { direction: "outbound", title: `↗ ${t("出站", "Out")}`, text: rate(outbound), y: -6 },
-    { direction: "inbound", title: `↙ ${t("入站", "In")}`, text: rate(inbound), y: 15 },
-  ];
-  const description = [
-    label,
-    t(...stationLinkStatuses[edge.tone]),
-    `${t(...linkWords.outbound)} ${first} → ${second} ${rate(outbound)}`,
-    `${t(...linkWords.inbound)} ${second} → ${first} ${rate(inbound)}`,
-    `HTTP RTT ${rttText}`,
-    `${lossLabel} ${t(...linkWords.lossNotMeasured)}`,
-  ].join(", ");
+  const { edge } = link;
+  const texts = linkTexts(link, trafficPending, paused, zh);
+  const rate = (direction: "outbound" | "inbound") => ({
+    direction,
+    text: texts[direction],
+    missing: link[direction] === undefined && !trafficPending,
+    sampling: trafficPending && !paused,
+  });
+  const left = -stationLinkLabel.width / 2;
   return (
     <g className="station-map-link" data-tone={edge.tone} data-selected={selected}>
       <g
@@ -122,52 +168,23 @@ function LinkLabel({
         role="button"
         tabIndex={0}
         aria-pressed={selected}
-        aria-label={description}
+        aria-label={texts.description}
         onClick={onSelect}
         onKeyDown={onActivateKey(onSelect)}
       >
         <rect
           className="station-map-link-label"
-          x={-stationLinkLabel.width / 2}
+          x={left}
           y={-stationLinkLabel.height / 2}
           {...stationLinkLabel}
           rx={5}
         />
-        <rect
-          className="station-map-link-indicator"
-          x={-stationLinkLabel.width / 2}
-          y={-16}
-          width={3}
-          height={32}
-          rx={1.5}
-        />
-        <title>{`${first} → ${second}  ${rate(outbound)}\n${second} → ${first}  ${rate(inbound)}`}</title>
+        <rect className="station-map-link-indicator" x={left} y={-16} width={3} height={32} rx={1.5} />
+        <title>{texts.title}</title>
         <path className="station-map-divider" d="M 34 -21 v 42 M -99 0 H 102" />
-        {readings.map(({ direction, title, text, y }) => (
-          <g key={direction} data-direction={direction}>
-            <text className="station-map-direction-name" x={-99} y={y}>
-              {title}
-            </text>
-            {trafficPending && !paused && (
-              <circle className="station-map-sampling" aria-hidden="true" cx={-52} cy={y - 4} r={3.6} />
-            )}
-            <text textAnchor="end" x={25} y={y} data-muted={text === noSample}>
-              {text}
-            </text>
-          </g>
-        ))}
-        <text className="station-map-metric-label" x={42} y={-15}>
-          HTTP RTT
-        </text>
-        <text textAnchor="end" x={104} y={-4} data-muted={maxRttMs === undefined}>
-          {rttText}
-        </text>
-        <text className="station-map-metric-label" x={42} y={16}>
-          {lossLabel}
-        </text>
-        <text textAnchor="end" x={104} y={16} data-muted="true">
-          {t("未采集", "N/A")}
-        </text>
+        <LinkRate {...rate("outbound")} name={`↗ ${t("出站", "Out")}`} y={-6} />
+        <LinkRate {...rate("inbound")} name={`↙ ${t("入站", "In")}`} y={15} />
+        <LinkProbe rtt={texts.rtt} missing={link.maxRttMs === undefined} zh={zh} />
       </g>
     </g>
   );

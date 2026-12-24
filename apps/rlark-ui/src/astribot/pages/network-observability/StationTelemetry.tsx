@@ -1,9 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { onTabKeyDown } from "../../components/tabKeyboard";
 import { useClusters } from "../../components/useClusters";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationClusterLabels } from "../../lib/stationOverview";
-import { StationMap, type StationNodeSelection } from "./StationMap";
+import { StationMap } from "./StationMap";
+import type { StationNodeSelection } from "./stationMap";
 import { StationOverview } from "./StationOverview";
 import { useStationTelemetry } from "./useStationTelemetry";
 import "./station-telemetry.css";
@@ -49,6 +50,30 @@ function TopologyTabs({
         </button>
       ))}
     </div>
+  );
+}
+
+function TopologyPanel({ id, tab, view, children }: {
+  id: string;
+  tab: View;
+  view: View;
+  children: ReactNode;
+}) {
+  return (
+    <div role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}-tab`} hidden={view !== tab}>
+      {children}
+    </div>
+  );
+}
+
+function NoStations({ loading, zh }: { loading: boolean; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <p className="station-muted" role="status">
+      {loading
+        ? t("加载 Station 上报…", "Loading Station reports…")
+        : t("暂无可展示的 Station 节点", "No Station nodes to display")}
+    </p>
   );
 }
 
@@ -98,12 +123,7 @@ export function StationTelemetry({
         <h2 id="station-telemetry-heading">{t("网络拓扑", "Network topology")}</h2>
         <TopologyTabs id={tabID} view={view} zh={zh} onView={setView} />
       </div>
-      <div
-        role="tabpanel"
-        id={`${tabID}-global-panel`}
-        aria-labelledby={`${tabID}-global-tab`}
-        hidden={view !== "global"}
-      >
+      <TopologyPanel id={tabID} tab="global" view={view}>
         {mapPaths.length > 0 || overview.scoped.length > 0 ? (
           <StationMap
             paths={mapPaths}
@@ -118,19 +138,10 @@ export function StationTelemetry({
             onInspect={inspect}
           />
         ) : (
-          <p className="station-muted" role="status">
-            {loading
-              ? t("加载 Station 上报…", "Loading Station reports…")
-              : t("暂无可展示的 Station 节点", "No Station nodes to display")}
-          </p>
+          <NoStations loading={loading} zh={zh} />
         )}
-      </div>
-      <div
-        role="tabpanel"
-        id={`${tabID}-station-panel`}
-        aria-labelledby={`${tabID}-station-tab`}
-        hidden={view !== "station"}
-      >
+      </TopologyPanel>
+      <TopologyPanel id={tabID} tab="station" view={view}>
         <StationOverview
           key={entry.visit}
           entry={entry}
@@ -142,7 +153,7 @@ export function StationTelemetry({
           loading={loading}
           paused={paused || view !== "station"}
         />
-      </div>
+      </TopologyPanel>
     </section>
   );
 }

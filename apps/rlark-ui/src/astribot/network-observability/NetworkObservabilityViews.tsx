@@ -20,7 +20,7 @@ import { bilingual } from "../i18n";
 import { formatUtcClock, type NetworkTone, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityError, NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
-import { recordedTransportLabel } from "../pages/network-observability/model";
+import { recordedTransportLabel } from "./podPaths";
 
 const PROBE_STATE_OPTIONS = [
   { value: "", zh: "全部探测状态", en: "All probe states" },

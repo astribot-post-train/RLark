@@ -1,17 +1,11 @@
 import { useId, useRef } from "react";
 import { Radio, Router, Server, type LucideIcon } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
-import type {
-  StationMember,
-  StationNodeRoute,
-  StationSegment,
-} from "../../lib/stationOverview";
-import {
-  buildStationRouteGraph,
-  stationGraphLink,
-} from "../../lib/stationRouteGraph";
+import { stationFormatters } from "../../lib/stationFormat";
+import type { StationMember, StationNodeRoute } from "../../lib/stationOverview";
+import { stationGraphLink } from "../../lib/stationRouteGraph";
 import { FullscreenButton } from "./FullscreenButton";
-import { probeFailedLabel, stationLinkStatuses } from "./stationMap";
+import { probeFailedLabel, stationLinkStatuses } from "./linkText";
 import "./station-route-graph.css";
 
 const toneLabels: Record<string, ZhEn> = {
@@ -40,9 +34,11 @@ const boxes = {
 };
 type Role = keyof typeof boxes;
 
-type Formats = {
-  formatRate: (value: number) => string;
-  formatRtt: (value: number) => string;
+type Props = {
+  source: StationMember;
+  route: StationNodeRoute;
+  labelCluster: (id: string) => string;
+  paused: boolean;
   zh: boolean;
 };
 
@@ -76,19 +72,20 @@ function RouteWire({ name, link, wire }: {
   );
 }
 
-function RouteWireLabel({ name, link, wire, formatRate, formatRtt, zh }: Formats & {
+function RouteWireLabel({ name, link, wire, zh }: {
   name: string;
   link: ReturnType<typeof stationGraphLink>;
   wire: ReturnType<typeof wireBetween>;
+  zh: boolean;
 }) {
   const t = bilingual(zh);
+  const { rate, rtt } = stationFormatters(zh);
   const { tone, upload, download, responseUs } = link;
-  const rate = (value?: number) => (value === undefined ? "—" : formatRate(value));
   const status = () => {
     if (tone !== "peer") return t(...toneLabels[tone]);
     return responseUs === undefined
       ? t("无 HTTP RTT", "No HTTP RTT")
-      : `HTTP ${formatRtt(responseUs / 1000)}`;
+      : `HTTP ${rtt(responseUs / 1000)}`;
   };
   return (
     <foreignObject
@@ -127,22 +124,32 @@ function RouteCard({ member, role, icon: Icon, detail }: {
   );
 }
 
-export function StationRouteGraph({ source, route, labelCluster, paused, ...formats }: Formats & {
-  source: StationMember;
-  route: StationNodeRoute;
-  labelCluster: (id: string) => string;
-  paused: boolean;
-}) {
-  const t = bilingual(formats.zh);
+function RouteLegend({ zh }: { zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-graph-legend">
+      {Object.entries(toneLabels).map(([tone, text]) => (
+        <span key={tone}>
+          <i data-tone={tone} />
+          {t(...text)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** The cards of a route's nodes over the wires of its segments. */
+function RouteDrawing({ source, route, labelCluster, paused, zh }: Props) {
+  const t = bilingual(zh);
   const id = useId();
-  const graphRef = useRef<HTMLElement>(null);
-  const { edges, relays } = buildStationRouteGraph([route]);
-  const roleOf = ({ id }: StationSegment["source"]): Role => {
+  const { target, segments } = route;
+  const relay = segments.length === 2 ? segments[0].target : undefined;
+  const roleOf = ({ id }: StationMember): Role => {
     if (id === source.id) return "source";
-    return id === route.target.id ? "target" : "relay";
+    return id === target.id ? "target" : "relay";
   };
-  const wires = [...edges].map(([key, { segment }]) => ({
-    key,
+  const wires = segments.map((segment) => ({
+    key: segment.target.id,
     name: `${segment.source.node} → ${segment.target.node}`,
     link: stationGraphLink(segment, paused),
     wire: wireBetween(roleOf(segment.source), roleOf(segment.target)),
@@ -152,6 +159,47 @@ export function StationRouteGraph({ source, route, labelCluster, paused, ...form
   const pathNote =
     route.kind === "unknown" ? t(" · 路径待确认", " · Path unconfirmed") : "";
   return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      style={{
+        aspectRatio: `${width} / ${height}`,
+        maxWidth: `${width * maxScale}px`,
+      }}
+      role="group"
+      aria-label={t("来源、网关和目标节点", "Source, gateways, and destinations")}
+    >
+      <defs>
+        <pattern id={`${id}-dots`} width="15" height="15" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r=".85" className="station-graph-dot" />
+        </pattern>
+      </defs>
+      <rect width={width} height={height} fill={`url(#${id}-dots)`} />
+      {wires.map(({ key, ...wire }) => <RouteWire key={key} {...wire} />)}
+      {wires.map(({ key, ...wire }) => <RouteWireLabel key={key} {...wire} zh={zh} />)}
+      <RouteCard
+        member={source}
+        role="source"
+        icon={source.robot ? Radio : Server}
+        detail={cardDetail(source, "source")}
+      />
+      {relay && (
+        <RouteCard member={relay} role="relay" icon={Router} detail={cardDetail(relay, "relay")} />
+      )}
+      <RouteCard
+        member={target}
+        role="target"
+        icon={Server}
+        detail={cardDetail(target, "target") + pathNote}
+      />
+    </svg>
+  );
+}
+
+export function StationRouteGraph(props: Props) {
+  const { zh } = props;
+  const t = bilingual(zh);
+  const graphRef = useRef<HTMLElement>(null);
+  return (
     <section
       ref={graphRef}
       className="station-route-graph"
@@ -159,15 +207,8 @@ export function StationRouteGraph({ source, route, labelCluster, paused, ...form
     >
       <header>
         <h4>{t("路径拓扑", "Path topology")}</h4>
-        <div className="station-graph-legend">
-          {Object.entries(toneLabels).map(([tone, text]) => (
-            <span key={tone}>
-              <i data-tone={tone} />
-              {t(...text)}
-            </span>
-          ))}
-        </div>
-        <FullscreenButton target={graphRef} className="netobs-btn" zh={formats.zh} />
+        <RouteLegend zh={zh} />
+        <FullscreenButton target={graphRef} className="netobs-btn" zh={zh} />
       </header>
       <div
         className="station-graph-scroll"
@@ -175,45 +216,7 @@ export function StationRouteGraph({ source, route, labelCluster, paused, ...form
         role="region"
         aria-label={t("可滚动拓扑图", "Scrollable topology")}
       >
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          style={{
-            aspectRatio: `${width} / ${height}`,
-            maxWidth: `${width * maxScale}px`,
-          }}
-          role="group"
-          aria-label={t("来源、网关和目标节点", "Source, gateways, and destinations")}
-        >
-          <defs>
-            <pattern id={`${id}-dots`} width="15" height="15" patternUnits="userSpaceOnUse">
-              <circle cx="1" cy="1" r=".85" className="station-graph-dot" />
-            </pattern>
-          </defs>
-          <rect width={width} height={height} fill={`url(#${id}-dots)`} />
-          {wires.map(({ key, ...wire }) => <RouteWire key={key} {...wire} />)}
-          {wires.map(({ key, ...wire }) => <RouteWireLabel key={key} {...wire} {...formats} />)}
-          <RouteCard
-            member={source}
-            role="source"
-            icon={source.robot ? Radio : Server}
-            detail={cardDetail(source, "source")}
-          />
-          {relays.map((relay) => (
-            <RouteCard
-              key={relay.id}
-              member={relay}
-              role="relay"
-              icon={Router}
-              detail={cardDetail(relay, "relay")}
-            />
-          ))}
-          <RouteCard
-            member={route.target}
-            role="target"
-            icon={Server}
-            detail={cardDetail(route.target, "target") + pathNote}
-          />
-        </svg>
+        <RouteDrawing {...props} />
       </div>
     </section>
   );
