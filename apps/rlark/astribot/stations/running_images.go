@@ -6,21 +6,15 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // ObservationRoutes is assembled by the Gateway after applying admin middleware.
@@ -62,7 +56,8 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	}
 	// A Pod names its node without a UID: the Node is checked on both sides of the read, so that a name used again
 	// meanwhile cannot mix two instances.
-	if _, ok := r.MemberNode(c, agentID, name, uid, upstreamError); !ok {
+	if _, err := r.ReadMember.StationNode(ctx, agentID, name, uid); err != nil {
+		r.Refuse(c, err, upstreamError)
 		return
 	}
 	images, err := r.nodeImages(ctx, agentID, name)
@@ -70,27 +65,12 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 		upstreamError(err)
 		return
 	}
-	if _, ok := r.MemberNode(c, agentID, name, uid, upstreamError); !ok {
+	if _, err := r.ReadMember.StationNode(ctx, agentID, name, uid); err != nil {
+		r.Refuse(c, err, upstreamError)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"items": images})
-}
-
-// MemberNode reads the station's Node in its cluster, which must be the instance uid, or answers the request.
-func (r ObservationRoutes) MemberNode(c *gin.Context, agentID, name, uid string, upstreamError func(error)) (metav1.ObjectMeta, bool) {
-	node, status, err := r.ReadMember.NodeMetadata(c.Request.Context(), agentID, name)
-	switch {
-	case status == http.StatusNotFound:
-		r.RespondError(c, status, NotFound, "Node is absent from the member cluster")
-	case err != nil:
-		upstreamError(err)
-	case string(node.UID) != uid:
-		r.RespondError(c, http.StatusConflict, Conflict, "Member node identity does not match the site node record")
-	default:
-		return node, true
-	}
-	return metav1.ObjectMeta{}, false
 }
 
 // nodeImages lists, page by page, the images of the running containers of the node's Pods that have not ended.
@@ -129,44 +109,4 @@ func runningContainers(pod *corev1.Pod) []stationRunningImage {
 		}
 	}
 	return images
-}
-
-// ResolveStation verifies the management namespace and the enrollment for an observed node instance, or answers the
-// request. It names the agent of the instance's cluster.
-func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upstreamError func(error)) (string, bool) {
-	ctx := c.Request.Context()
-	if len(validation.IsDNS1123Subdomain(name)) > 0 || len(validation.IsDNS1123Subdomain(c.Query("cluster_id"))) > 0 || uid == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidQuery, "valid node name, cluster_id and node_uid are required")
-		return "", false
-	}
-	clusterID, namespace, ok := r.ClusterNamespace(c)
-	if !ok {
-		return "", false
-	}
-	agentID, prefixed := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
-	if !prefixed || len(validation.IsDNS1123Label(agentID)) > 0 {
-		r.RespondError(c, http.StatusConflict, Conflict, "Cluster namespace does not identify a Kubernetes agent")
-		return "", false
-	}
-
-	clusters, err := listTyped[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(r.Clusters))
-	if err != nil {
-		upstreamError(err)
-		return "", false
-	}
-	if !OwnsNamespaceAlone(clusters, clusterID, namespace) {
-		r.RespondError(c, http.StatusConflict, Conflict, "Cluster namespace ownership could not be verified")
-		return "", false
-	}
-
-	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, r.StationClient.Resource(r.Enrollments).Namespace(namespace), name)
-	if err != nil {
-		r.RespondKubeError(c, "Could not read site node record", err)
-		return "", false
-	}
-	if !EnrollmentOf(&record, clusterID, uid) {
-		r.RespondError(c, http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
-		return "", false
-	}
-	return agentID, true
 }

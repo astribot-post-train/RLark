@@ -67,10 +67,11 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	if !ok {
 		return
 	}
-	node, ok := observation.MemberNode(c, agentID, name, uid, func(error) {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Member node is unavailable")
-	})
-	if !ok {
+	node, err := observation.ReadMember.StationNode(ctx, agentID, name, uid)
+	if err != nil {
+		observation.Refuse(c, err, func(error) {
+			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Member node is unavailable")
+		})
 		return
 	}
 	model, body := node.Labels[stations.RobotModelLabel], node.Labels["rlark.io/robot-body"]
