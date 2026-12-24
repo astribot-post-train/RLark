@@ -33,8 +33,8 @@ type astribotState struct {
 	// vendorCameraClient passes a vendor page's camera offer on to a robot's Orin.
 	vendorCameraClient *http.Client
 
-	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
-	// digest is a content address, so an entry never goes stale; tags are resolved every time.
+	// registryImages caches image metadata by registry, repository and manifest digest: a digest is a content
+	// address, so an entry never goes stale; tags are resolved every time.
 	registryImages *lru.Cache
 
 	provisioningWorkflow *workflow.Service

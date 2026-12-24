@@ -1,41 +1,32 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// cameraWHEP relays WHEP sessions to a dedicated MediaMTX: reader is its WHEP endpoint, control its API.
+// cameraWHEP relays WHEP sessions to a dedicated MediaMTX.
 type cameraWHEP struct {
-	reader, control cameraMediaEndpoint
-	nodes           map[string]struct{}
-	key             string
-	client          *http.Client
-	ready           atomic.Bool
-	limiter         cameraStreamLimiter
-	mu              sync.Mutex
-	sessions        map[string]*cameraWHEPSession
-}
-
-type cameraMediaEndpoint struct {
-	origin         *url.URL
-	user, password string
+	media    mediamtx.Client
+	nodes    map[string]struct{}
+	key      string
+	ready    atomic.Bool
+	limiter  cameraStreamLimiter
+	mu       sync.Mutex
+	sessions map[string]*cameraWHEPSession
 }
 
 func newCameraWHEP() (*cameraWHEP, error) {
@@ -65,13 +56,15 @@ func newCameraWHEP() (*cameraWHEP, error) {
 		return nil, fmt.Errorf("camera WHEP requires separate MediaMTX control credentials")
 	}
 	return &cameraWHEP{
-		reader:  cameraMediaEndpoint{origin: target, user: credentials.ReaderUser, password: credentials.ReaderPassword},
-		control: cameraMediaEndpoint{origin: controlOrigin, user: credentials.ControlUser, password: credentials.ControlPassword},
-		nodes:   nodes, key: credentials.SourceKey,
-		client: &http.Client{
-			Timeout:       5 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		media: mediamtx.Client{
+			Reader:  mediamtx.Endpoint{Origin: target, User: credentials.ReaderUser, Password: credentials.ReaderPassword},
+			Control: mediamtx.Endpoint{Origin: controlOrigin, User: credentials.ControlUser, Password: credentials.ControlPassword},
+			HTTP: &http.Client{
+				Timeout:       5 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			},
 		},
+		nodes: nodes, key: credentials.SourceKey,
 		sessions: make(map[string]*cameraWHEPSession),
 	}, nil
 }
@@ -137,7 +130,7 @@ func (m *cameraWHEP) reconcileStartup(ctx context.Context) {
 	delay := time.NewTicker(5 * time.Second)
 	defer delay.Stop()
 	for ctx.Err() == nil {
-		err := m.drainPreviousSessions(ctx)
+		err := m.media.DrainSessions(ctx)
 		if err == nil {
 			m.ready.Store(true)
 			return
@@ -149,97 +142,4 @@ func (m *cameraWHEP) reconcileStartup(ctx context.Context) {
 		case <-delay.C:
 		}
 	}
-}
-
-func (m *cameraWHEP) request(ctx context.Context, endpoint cameraMediaEndpoint, method, path string, sdp []byte) (*http.Response, error) {
-	target := *endpoint.origin
-	target.Path = path
-	req, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(sdp))
-	if err != nil {
-		return nil, err
-	}
-	if method == http.MethodPost && sdp != nil {
-		req.Header.Set("Content-Type", "application/sdp")
-	}
-	req.SetBasicAuth(endpoint.user, endpoint.password)
-	return m.client.Do(req)
-}
-
-func (m *cameraWHEP) drainPreviousSessions(ctx context.Context) error {
-	for range 4 {
-		ids, err := m.previousSessions(ctx)
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		for _, id := range ids {
-			response, err := m.request(ctx, m.control, http.MethodPost, "/v3/webrtc/sessions/kick/"+id.String(), nil)
-			if err != nil {
-				return fmt.Errorf("MediaMTX session removal request failed")
-			}
-			_ = response.Body.Close()
-			if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNoContent &&
-				response.StatusCode != http.StatusNotFound {
-				return fmt.Errorf("MediaMTX session removal returned HTTP %d", response.StatusCode)
-			}
-		}
-	}
-	return fmt.Errorf("MediaMTX still has sessions after reconciliation")
-}
-
-func (m *cameraWHEP) previousSessions(ctx context.Context) ([]uuid.UUID, error) {
-	response, err := m.request(ctx, m.control, http.MethodGet, "/v3/webrtc/sessions/list", nil)
-	if err != nil {
-		return nil, fmt.Errorf("MediaMTX session listing request failed")
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("MediaMTX session listing returned HTTP %d", response.StatusCode)
-	}
-	var page struct {
-		ItemCount *int `json:"itemCount"`
-		Items     []struct {
-			ID uuid.UUID `json:"id"`
-		} `json:"items"`
-	}
-	// An answer without a count does not say that there are no sessions.
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&page); err != nil || page.ItemCount == nil {
-		return nil, fmt.Errorf("MediaMTX returned an invalid session listing")
-	}
-	ids := make([]uuid.UUID, 0, len(page.Items))
-	for _, item := range page.Items {
-		ids = append(ids, item.ID)
-	}
-	return ids, nil
-}
-
-// postWHEPOffer posts the offer to MediaMTX until it creates the session or ctx ends: its 201, else nil and the
-// status to answer.
-func (m *cameraWHEP) postWHEPOffer(ctx context.Context, path string, offer []byte) (*http.Response, int) {
-	for {
-		result, err := m.request(ctx, m.reader, http.MethodPost, path, offer)
-		if err != nil {
-			return nil, http.StatusBadGateway
-		}
-		if result.StatusCode == http.StatusCreated {
-			return result, 0
-		}
-		_ = result.Body.Close()
-		if result.StatusCode != http.StatusNotFound {
-			return nil, http.StatusBadGateway
-		}
-		select {
-		case <-ctx.Done():
-			return nil, http.StatusServiceUnavailable
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-}
-
-var whepLocationSegment = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
-
-// MediaMTX returns a private session URL. Validate it against the stream
-// requested by the Gateway and keep it private even on the same origin.
-func cameraWHEPLocation(basePath, location string) bool {
-	segment, ok := strings.CutPrefix(location, basePath+"/")
-	return ok && whepLocationSegment.MatchString(segment)
 }

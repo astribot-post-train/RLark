@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -310,7 +311,7 @@ func TestCameraWHEPRouteAuthorizationAndErrors(t *testing.T) {
 	}{
 		{whepTestRoute + whepTestScope, "text/plain", whepTestOffer, http.StatusBadRequest},
 		{whepTestRoute + whepTestScope, "application/sdp", "", http.StatusBadRequest},
-		{whepTestRoute + whepTestScope, "application/sdp", strings.Repeat("x", cameraSDPLimit+1), http.StatusBadRequest},
+		{whepTestRoute + whepTestScope, "application/sdp", strings.Repeat("x", mediamtx.SDPLimit+1), http.StatusBadRequest},
 		{whepTestRoute, "application/sdp", whepTestOffer, http.StatusBadRequest},
 		{whepTestNode + "/cameras/invalid/whep" + whepTestScope, "application/sdp", whepTestOffer, http.StatusBadRequest},
 		{whepTestRoute + "?namespace=rlark-unregistered", "application/sdp", whepTestOffer, http.StatusConflict},
@@ -517,7 +518,7 @@ func TestCameraWHEPWaitsForStartupReconciliation(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	if err := f.cameraMedia.drainPreviousSessions(context.Background()); err == nil {
+	if err := f.cameraMedia.media.DrainSessions(context.Background()); err == nil {
 		t.Fatal("MediaMTX failure did not block startup")
 	}
 	f.call(t, http.MethodPost, whepTestRoute+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer, http.StatusServiceUnavailable)
