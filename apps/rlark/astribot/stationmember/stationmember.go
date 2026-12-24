@@ -68,8 +68,8 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: CredentialNamespace, Annotations: annotations},
 		Data: map[string][]byte{
-			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
-			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
+			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace),
+			"service-account-name": []byte("station-agent"), "service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
 		},
 	}); err != nil {
 		return fmt.Errorf("store Station's member credential: %w", err)

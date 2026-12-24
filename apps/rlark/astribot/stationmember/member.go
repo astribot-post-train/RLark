@@ -132,7 +132,8 @@ func (m *Member) DaemonSetReady(ctx context.Context, namespace, name string, wit
 	case found == nil:
 		return "", fmt.Errorf("DaemonSet %s/%s is not there after %s", namespace, name, within)
 	case err != nil:
-		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
+		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name,
+			found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
 	}
 	return fmt.Sprintf("%s %d/%d", name, found.Status.NumberReady, found.Status.DesiredNumberScheduled), nil
 }
