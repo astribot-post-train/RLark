@@ -36,7 +36,16 @@ func (d *policyDriver) configObject() *corev1.ConfigMap {
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: d.jobName + "-config", Namespace: d.namespace}}
 }
 
-// PrepareConfig accepts a configuration that exists already only when an earlier pass of this attempt wrote it.
+// createOrGet creates want, or reads the object of its name that exists already into existing: the caller accepts that
+// one only when an earlier pass of this attempt made it.
+func (d *policyDriver) createOrGet(ctx context.Context, want, existing client.Object) (found bool, err error) {
+	err = d.client.Create(ctx, want)
+	if !apierrors.IsAlreadyExists(err) {
+		return false, err
+	}
+	return true, d.client.Get(ctx, client.ObjectKeyFromObject(want), existing)
+}
+
 func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, config string) (string, error) {
 	if err := d.policy.Validate(ctx, d.client, child.Spec.Image, config); err != nil {
 		return "", err
@@ -47,19 +56,13 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 	want.Immutable = ptr.To(true)
 	want.Data = map[string]string{key: config}
 
-	err := d.client.Create(ctx, want)
-	if err == nil {
-		return want.Name, nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
+	var existing corev1.ConfigMap
+	found, err := d.createOrGet(ctx, want, &existing)
+	if err != nil {
 		return "", fmt.Errorf("create upgrade configmap: %w", err)
 	}
-	var existing corev1.ConfigMap
-	if err := d.client.Get(ctx, client.ObjectKeyFromObject(want), &existing); err != nil {
-		return "", err
-	}
 	sameAttempt := existing.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID)
-	if !sameAttempt || existing.Data[key] != config || !ptr.Deref(existing.Immutable, false) {
+	if found && (!sameAttempt || existing.Data[key] != config || !ptr.Deref(existing.Immutable, false)) {
 		return "", fmt.Errorf("existing upgrade configuration does not belong to this immutable attempt")
 	}
 	return want.Name, nil
@@ -81,28 +84,20 @@ func (d *policyDriver) policyJob(child *rlarkv1alpha1.ClusterUpgradeJob, rollbac
 	return job
 }
 
-// startJob accepts a Job that exists already only when an earlier pass of this attempt made it.
 func (d *policyDriver) startJob(ctx context.Context, job *batchv1.Job) (string, error) {
-	err := d.client.Create(ctx, job)
-	if err == nil {
-		return job.Name, nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
+	var existing batchv1.Job
+	found, err := d.createOrGet(ctx, job, &existing)
+	if err != nil {
 		return "", fmt.Errorf("create upgrade job: %w", err)
 	}
-	var existing batchv1.Job
-	if err := d.client.Get(ctx, client.ObjectKeyFromObject(job), &existing); err != nil {
-		return "", err
-	}
-	if !d.owns(&existing) {
+	if found && !d.owns(&existing) {
 		return "", fmt.Errorf("existing upgrade job does not belong to this attempt")
 	}
 	return job.Name, nil
 }
 
 func (d *policyDriver) owns(job *batchv1.Job) bool {
-	return job.Name == d.jobName &&
-		job.Labels[clusterupgrade.ChildUIDLabel] == string(d.child.UID) &&
+	return job.Labels[clusterupgrade.ChildUIDLabel] == string(d.child.UID) &&
 		job.Spec.Template.Spec.ServiceAccountName == d.serviceAccount
 }
 

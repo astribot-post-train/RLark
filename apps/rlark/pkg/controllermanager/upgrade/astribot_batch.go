@@ -53,8 +53,24 @@ func rejectedTargets(job *rlarkv1alpha1.UpgradeJob) []rlarkv1alpha1.UpgradeJobCo
 	return rejected
 }
 
+// settledClusters are those that have a child or were rejected; active counts the children still at work.
+func settledClusters(job *rlarkv1alpha1.UpgradeJob, children []rlarkv1alpha1.ClusterUpgradeJob) (settled map[string]struct{}, active int) {
+	settled = map[string]struct{}{}
+	for _, condition := range rejectedTargets(job) {
+		settled[condition.Cluster] = struct{}{}
+	}
+	for _, child := range children {
+		settled[child.Labels["rlark.io/cluster"]] = struct{}{}
+		if !isTerminalPhase(child.Status.Phase) {
+			active++
+		}
+	}
+	return settled, active
+}
+
 // nextTargets are the clusters whose child is created next, in the job's order, and how many of them may be. There is
-// none once the job is over or its failure tolerance is exceeded.
+// none once the job is over or its failure tolerance is exceeded, nor in a pass that rejects a cluster: the status
+// written at the end of that pass counts it against the tolerance first.
 func (r *Reconciler) nextTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) (targets []plannedTarget, remaining int, err error) {
 	if job.Status.CompletionTime != nil {
 		return nil, 0, nil
@@ -71,31 +87,17 @@ func (r *Reconciler) nextTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 	if exceedsFailureTolerance(job, managedRollbacks(children)) {
 		return nil, 0, nil
 	}
-	settled := make(map[string]struct{}, len(clusters))
-	active := 0
-	for _, child := range children {
-		settled[child.Labels["rlark.io/cluster"]] = struct{}{}
-		if !isTerminalPhase(child.Status.Phase) {
-			active++
-		}
-	}
+	settled, active := settledClusters(job, children)
 	targets, rejected, err := r.planTargets(ctx, job, clusters, settled)
-	if err != nil {
+	if err != nil || rejected {
 		return nil, 0, err
-	}
-	if rejected {
-		// Account for rejected targets against the configured threshold before dispatch.
-		return nil, 0, r.Status().Update(ctx, job)
 	}
 	return targets, max(0, int(job.Spec.Strategy.Concurrency)-active), nil
 }
 
-// planTargets plans the child of every cluster that is not settled: one that has none and was not rejected. A cluster
-// that cannot be upgraded gets a TargetRejected condition on the job; rejected says that this pass added one.
+// planTargets plans the child of every cluster that is not settled. A cluster that cannot be upgraded gets a
+// TargetRejected condition on the job; rejected says that this pass added one.
 func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, settled map[string]struct{}) (targets []plannedTarget, rejected bool, err error) {
-	for _, condition := range rejectedTargets(job) {
-		settled[condition.Cluster] = struct{}{}
-	}
 	for _, name := range clusters {
 		if _, done := settled[name]; done {
 			continue
