@@ -4,7 +4,7 @@ import { stationTelemetryPaths, stationTelemetrySample } from "../../dist/test/a
 import { buildStationOverview, stationClusterLabels, stationNodeRoutes } from "../../dist/test/astribot/lib/stationOverview.js";
 import { recordStationTrends, stationSegmentTrend, stationTrendPlot } from "../../dist/test/astribot/lib/stationTrends.js";
 
-import { buildStationRouteGraph, stationGraphLink } from "../../dist/test/astribot/lib/stationRouteGraph.js";
+import { stationGraphLink } from "../../dist/test/astribot/lib/stationRouteGraph.js";
 
 const now = Date.parse("2026-12-03T12:00:00Z");
 const time = new Date(now).toISOString();
@@ -137,17 +137,14 @@ test("does not pick an arbitrary route when two declared relays have both peer r
   assert.equal(routes.get("baidu/baidu-01").segments.length, 0);
 });
 
-test("topology shares one gateway hop across direct and relayed destinations", () => {
+test("a relayed route goes through the gateway, and a segment nobody reported has no tone", () => {
   const { members } = routeFixture();
-  const model = buildStationOverview(members, stationTelemetryPaths(members, now));
-  const source = model.members.get("robots/robot");
   const byTarget = routesFromRobot(members);
-  const routes = ["robots/hub", "baidu/baidu-01", "robots/robot-2"].map((id) => byTarget.get(id));
-  const graph = buildStationRouteGraph(routes);
-  assert.deepEqual(graph.relays.map(({ id }) => id), ["robots/hub"]);
-  assert.equal(graph.edges.size, 3);
-  const firstHop = graph.edges.get(JSON.stringify([source.id, "robots/hub"]));
-  assert.deepEqual([...firstHop.destinations], routes.map(({ target }) => target.id));
+  const hops = (id) => byTarget.get(id).segments.map(({ source, target }) => [source.id, target.id]);
+  assert.deepEqual(hops("robots/hub"), [["robots/robot", "robots/hub"]]);
+  for (const id of ["baidu/baidu-01", "robots/robot-2"]) {
+    assert.deepEqual(hops(id), [["robots/robot", "robots/hub"], ["robots/hub", id]]);
+  }
   const unseen = byTarget.get("sz/sz-01").segments[1];
   assert.equal(stationGraphLink(unseen, false).tone, "unknown");
   assert.equal(stationGraphLink(unseen, false).movingOut, false);

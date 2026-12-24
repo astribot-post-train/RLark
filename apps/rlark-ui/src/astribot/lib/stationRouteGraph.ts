@@ -1,33 +1,5 @@
-import type {
-  StationMember,
-  StationNodeRoute,
-  StationSegment,
-} from "./stationOverview.js";
+import type { StationSegment } from "./stationOverview.js";
 import { stationLinkRates } from "./stationTelemetry.js";
-
-export function buildStationRouteGraph(routes: StationNodeRoute[]) {
-  const edges = new Map<
-    string,
-    { segment: StationSegment; destinations: Set<string> }
-  >();
-  const relays = new Map<string, StationMember>();
-  for (const route of routes) {
-    if (route.segments.length === 2) {
-      const relay = route.segments[0].target;
-      relays.set(relay.id, relay);
-    }
-    for (const segment of route.segments) {
-      const key = JSON.stringify([segment.source.id, segment.target.id]);
-      const edge = edges.get(key) ?? {
-        segment,
-        destinations: new Set<string>(),
-      };
-      edge.destinations.add(route.target.id);
-      edges.set(key, edge);
-    }
-  }
-  return { edges, relays: [...relays.values()] };
-}
 
 function linkTone(path: StationSegment["path"]) {
   if (path?.stale) return "stale";
