@@ -16,6 +16,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -236,13 +237,15 @@ func (g *Gateway) listJobSecrets(c *gin.Context) {
 		return
 	}
 	items := make([]storedJobSecret, 0, len(secrets.Items))
-	for i := range secrets.Items {
+	for _, secret := range secrets.Items {
 		var stored storedJobSecret
-		if secrets.Items[i].Type != distribution.ReplicationSecretType || json.Unmarshal(secrets.Items[i].Data["secret"], &stored) != nil {
+		if err := json.Unmarshal(secret.Data["secret"], &stored); err != nil {
+			// The others are still shown.
+			log.FromContext(c.Request.Context()).Error(err, "read the declaration of a job secret", "secret", secret.Name)
 			continue
 		}
-		stored.CreatedBy = secrets.Items[i].Annotations[tenant.CreatedByAnnotation]
-		stored.CreatedAt = stations.TimeText(&secrets.Items[i].CreationTimestamp)
+		stored.CreatedBy = secret.Annotations[tenant.CreatedByAnnotation]
+		stored.CreatedAt = stations.TimeText(&secret.CreationTimestamp)
 		items = append(items, stored)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })

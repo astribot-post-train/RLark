@@ -142,7 +142,7 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 		return nil, err
 	}
 	secret.Data["token-sha256"] = []byte(hash)
-	secrets := g.rawClient.CoreV1().Secrets(secret.Namespace)
+	secrets := g.managementSecrets()
 	if create {
 		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	} else {
@@ -226,7 +226,7 @@ func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelive
 		return refuseInvalid("deliver: " + err.Error())
 	}
 	// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
-	_, err = g.rawClient.CoreV1().Secrets(declaration.Namespace).Get(ctx, declaration.Name, metav1.GetOptions{})
+	_, err = g.managementSecrets().Get(ctx, declaration.Name, metav1.GetOptions{})
 	if err == nil {
 		return refuse(http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
 	}
