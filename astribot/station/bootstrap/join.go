@@ -3,8 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +15,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/admission"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 )
 
 // join redeems the code at Station API and makes the machine a worker of its
@@ -117,13 +116,9 @@ func stationAPI(server, code string) (*http.Client, []byte) {
 	if server == "" || code == "" || err != nil {
 		log.Fatal("RLARK_SERVER, RLARK_CODE and the CA (/ca.crt, RLARK_CA_FILE or RLARK_CA) are required")
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca) {
+	client, err := pinnedhttp.Client(ca, 15*time.Second)
+	if err != nil {
 		log.Fatal("/ca.crt holds no certificate")
-	}
-	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
 	}
 	checkClock(client, server)
 	return client, ca

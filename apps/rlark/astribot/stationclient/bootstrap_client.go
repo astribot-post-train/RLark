@@ -74,8 +74,8 @@ func (s *BootstrapClient) Digest(ctx context.Context, path string) (string, erro
 	return digest.Stream(io.LimitReader(resp.Body, 1<<20))
 }
 
-// Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's: the
-// installer is hundreds of MB; ctx ends the stream.
+// Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's, which the
+// installer is too large for; ctx ends the stream.
 func (s *BootstrapClient) Open(ctx context.Context, path string) (io.ReadCloser, int64, error) {
 	resp, err := s.get(ctx, path, 0)
 	if err != nil {

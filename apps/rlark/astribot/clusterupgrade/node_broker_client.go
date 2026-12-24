@@ -3,8 +3,6 @@ package clusterupgrade
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -36,18 +35,13 @@ func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 	if !bareHTTPS {
 		return nil, errors.New("a valid HTTPS origin is required for the node image broker")
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
+	client, err := pinnedhttp.Client([]byte(caPEM), 15*time.Second)
+	if err != nil {
 		return nil, errors.New("a trusted CA is required for the node image broker")
 	}
 	parsed.Path = NodeImageBrokerPath
-	return &brokerConnection{endpoint: parsed.String(), client: &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Timeout:       15 * time.Second,
-	}}, nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &brokerConnection{endpoint: parsed.String(), client: client}, nil
 }
 
 // brokerNodeImages binds the executor adapter to one approved image plan and
