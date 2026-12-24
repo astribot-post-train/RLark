@@ -1,4 +1,4 @@
-package clusterupgrade
+package clusteragent
 
 import (
 	"slices"
@@ -19,7 +19,7 @@ func TestTheModeIsReadAsItIsGiven(t *testing.T) {
 		{args: []string{"--mode", "node"}},
 		{args: []string{"--mode=cluster", "--mode=node"}},
 	} {
-		if got := runsMode(corev1.Container{Command: test.command, Args: test.args}, "cluster"); got != test.want {
+		if got := RunsMode(corev1.Container{Command: test.command, Args: test.args}, "cluster"); got != test.want {
 			t.Errorf("%q %q runs the cluster mode: %v", test.command, test.args, got)
 		}
 	}

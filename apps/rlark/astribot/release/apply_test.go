@@ -17,6 +17,7 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
@@ -203,7 +204,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			s.writes = append(s.writes, fmt.Sprintf("%s deployment %s %s", cluster, deployment.Name, deployment.Spec.Template.Spec.Containers[0].Image))
 			_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, deployment, deployment.Namespace)
 			s.rollDeployment(cluster, deployment)
-			if clusterupgrade.Argument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode") == "cluster" && s.alsoRecreate != "" {
+			if clusteragent.Argument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode") == "cluster" && s.alsoRecreate != "" {
 				s.pod(cluster, "rlark-system", s.alsoRecreate, "DaemonSet", "", corev1.Container{Name: "robot", Image: oldRobot})
 			}
 			if s.cronJob != "" {
@@ -1207,11 +1208,11 @@ func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "something-else"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Args: []string{"--mode=node"}}}}}}},
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "rlark-cluster-agent"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar"}, {Name: "agent", Args: []string{"--mode=cluster"}}}}}}},
 	)
-	agent, at, err := clusterupgrade.ClusterAgent(context.Background(), member.AppsV1().Deployments(agentNamespace))
+	agent, at, err := clusteragent.Find(context.Background(), member.AppsV1().Deployments(agentNamespace))
 	if err != nil || agent.Name != "rlark-cluster-agent" || at != 1 {
 		t.Errorf("%v %d %v", agent, at, err)
 	}
-	if _, _, err := clusterupgrade.ClusterAgent(context.Background(), fake.NewClientset().AppsV1().Deployments(agentNamespace)); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
+	if _, _, err := clusteragent.Find(context.Background(), fake.NewClientset().AppsV1().Deployments(agentNamespace)); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
 		t.Errorf("no agent: %v", err)
 	}
 }
