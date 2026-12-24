@@ -7,13 +7,12 @@ priorityClassName: system-node-critical
 {{- if $directory }}
 {{- if .Values.volumeSize }}
 hostPID: true
-{{- end }}
 initContainers:
-  {{- if .Values.volumeSize }}
   - name: make-volume
     @shared make-volume.yaml
-  {{- end }}
-  # Refuses a directory on the disk the node itself runs on: volumeSize is empty, or the mount there is a bind of it.
+{{- else }}
+initContainers:
+  # Refuses a directory on the disk the node itself runs on, as make-volume does.
   - name: volume
     image: {{ .Values.image }}
     imagePullPolicy: IfNotPresent
@@ -27,6 +26,7 @@ initContainers:
       - {name: data, mountPath: /var/lib/registry}
       - {name: cache-parent, mountPath: /run/parent, readOnly: true}
 {{- end }}
+{{- end }}
 volumes:
   - name: config
     configMap:
@@ -39,10 +39,12 @@ volumes:
     hostPath:
       path: {{ $directory }}
       type: DirectoryOrCreate
+  {{- if not .Values.volumeSize }}
   - name: cache-parent
     hostPath:
       path: /var/lib
       type: Directory
+  {{- end }}
   {{- end }}
   - name: credentials
     secret:
