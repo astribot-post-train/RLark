@@ -7,103 +7,37 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// robotModelRegistered says whether the RobotModel exists; an admission that names none passes.
-func robotModelRegistered(ctx context.Context, reader client.Reader, model string) (bool, error) {
-	if model == "" {
-		return true, nil
-	}
-	registered, err := orNone(readRecord(ctx, reader, "RobotModel", "", model, &stationv1alpha1.RobotModel{}))
-	return registered != nil, err
-}
-
-// machineIdentityCondition compares what a node reported of its type with what its admission declares.
+// machineIdentityCondition compares what a node reported of its type with what its admission declares (spec.machine).
 func machineIdentityCondition(
-	ctx context.Context, reader client.Reader,
 	admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
-) (metav1.Condition, error) {
-	verified := func(status metav1.ConditionStatus, reason, message string) (metav1.Condition, error) {
-		return nodeCondition("IdentityVerified", status, reason, message), nil
-	}
-	if !fresh {
-		return verified(metav1.ConditionUnknown, "ObservationStale", "identity report is outside the authenticated observation freshness window")
+) metav1.Condition {
+	verified := func(status metav1.ConditionStatus, reason, message string) metav1.Condition {
+		return conditionOf("IdentityVerified", status, reason, message)
 	}
 	got := observation.Identity
-	if got == nil {
-		return verified(metav1.ConditionUnknown, "NotReported", "the authenticated node has not reported its machine type")
-	}
-	want, err := declaredMachineIdentity(ctx, reader, admission)
-	if err != nil {
-		return metav1.Condition{}, err
-	}
-	otherModel := want.model != "" && got.Model != want.model
 	switch {
-	case want.problem != "":
-		return verified(metav1.ConditionFalse, want.problem, "the selected machine identity is incomplete or references an unknown RobotModel")
-	case want.category == "":
-		return verified(metav1.ConditionUnknown, "DesiredUnknown", "this legacy admission has no unambiguous desired machine identity")
-	case got.Category != string(want.category) || otherModel:
+	case !fresh:
+		return verified(metav1.ConditionUnknown, "ObservationStale", "identity report is outside the authenticated observation freshness window")
+	case got == nil:
+		return verified(metav1.ConditionUnknown, "NotReported", "the authenticated node has not reported its machine type")
+	case admission == nil || admission.Spec.Machine == nil:
+		return verified(metav1.ConditionUnknown, "DesiredUnknown", "the node has no admission that declares its machine identity")
+	}
+	want := admission.Spec.Machine
+	otherModel := want.Model != "" && got.Model != want.Model
+	if got.Category != string(want.Category) || otherModel {
 		return verified(metav1.ConditionFalse, "Mismatch", fmt.Sprintf(
-			"selected identity is %s/%s; authenticated Node reports %s/%s", want.category, want.model, got.Category, got.Model))
+			"selected identity is %s/%s; authenticated Node reports %s/%s", want.Category, want.Model, got.Category, got.Model))
 	}
 	return verified(metav1.ConditionTrue, "Matched", "authenticated Node identity matches the selected machine identity")
 }
 
-// declaredIdentity is what an admission says its machine is. The problem is why what it names cannot be told; without
-// one, an empty category means that it says nothing.
-type declaredIdentity struct {
-	category       stationv1alpha1.MachineCategory
-	model, problem string
-}
-
-// declaredMachineIdentity reads an admission's own spec.machine, else its class, else its labels: a join code may be
-// given out with a class or labels alone (hack/admit-node.sh, rlarkctl admission issue).
-func declaredMachineIdentity(
-	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission,
-) (declaredIdentity, error) {
-	if admission == nil {
-		return declaredIdentity{}, nil
-	}
-	var identity declaredIdentity
-	named := "" // the RobotModel it names, which has to be registered
-	if selected := admission.Spec.Machine; selected != nil {
-		identity.category, identity.model = selected.Category, selected.Model
-		if selected.Category == stationv1alpha1.MachineCategoryRobot {
-			named = selected.Model
-		}
-	} else if admission.Spec.NodeClass != "" {
-		class, err := orNone(readNodeClass(ctx, reader, admission.Spec.NodeClass))
-		if err != nil {
-			return declaredIdentity{}, err
-		}
-		if class == nil {
-			return declaredIdentity{problem: "DesiredUnknown"}, nil
-		}
-		if named = class.Spec.Model; named != "" {
-			identity.category, identity.model = class.Spec.Kind, named
-		}
-	}
-	if identity.category == "" {
-		identity.category, identity.model = stationv1alpha1.LabelledIdentity(admission.Spec.Labels)
-	}
-	registered, err := robotModelRegistered(ctx, reader, named)
-	if !registered {
-		identity.problem = "UnknownModel"
-	}
-	return identity, err
-}
-
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.
-func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine *stationv1alpha1.Machine) error {
-	status := &machine.Status
-	if status.ClusterID == "" || status.NodeName == "" {
+func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, status *stationv1alpha1.MachineStatus, namespace string) error {
+	if status.NodeName == "" {
 		return nil
-	}
-	namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
-	if err != nil {
-		return fmt.Errorf("resolve cluster %s for identity observation: %w", status.ClusterID, err)
 	}
 	enrollment, err := orNone(readEnrollment(ctx, r.Reader, namespace, status.NodeName))
 	if err != nil {
@@ -115,7 +49,7 @@ func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine 
 		return nil
 	}
 	observation := enrollment.Status.Observation
-	if observation != nil && observation.NodeUID == enrollment.Spec.NodeUID && observation.Identity != nil {
+	if observation != nil && observation.NodeUID == enrollment.Spec.NodeUID {
 		status.ObservedIdentity = observation.Identity
 	}
 	if node := enrollment.Status.Node; node != nil {

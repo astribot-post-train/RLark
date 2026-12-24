@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"maps"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/wait"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -29,18 +27,6 @@ type KubernetesVersionReporter struct {
 	Reader  client.Reader
 	Writer  client.Writer
 	Members NodeMemberClientSource
-	Every   time.Duration
-}
-
-// Start reports now and then every r.Every until ctx ends; it runs on the leader only.
-func (r *KubernetesVersionReporter) Start(ctx context.Context) error {
-	log := ctrl.Log.WithName("kubernetes-versions")
-	wait.NonSlidingUntilWithContext(ctx, func(ctx context.Context) {
-		if err := r.Report(ctx); err != nil {
-			log.Error(err, "report member Kubernetes versions")
-		}
-	}, r.Every)
-	return nil
 }
 
 // Report reads every registered cluster's versions once.
@@ -102,23 +88,18 @@ func (r *KubernetesVersionReporter) readMember(
 	return server.GitVersion, kubelets, "", nil
 }
 
-// annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
-func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv1alpha1.Node, values map[string]string) error {
-	changes := map[string]any{}
+// annotate brings the Node's annotations to values; "" removes one.
+func (r *KubernetesVersionReporter) annotate(ctx context.Context, node *rlarkv1alpha1.Node, values map[string]string) error {
+	annotations := map[string]string{}
+	maps.Copy(annotations, node.Annotations)
 	for key, value := range values {
-		existing, ok := object.Annotations[key]
-		switch {
-		case value == "" && ok:
-			changes[key] = nil
-		case value != "" && existing != value:
-			changes[key] = value
+		annotations[key] = value
+		if value == "" {
+			delete(annotations, key)
 		}
 	}
-	if len(changes) == 0 {
+	if maps.Equal(annotations, node.Annotations) {
 		return nil
 	}
-	if err := r.Writer.Patch(ctx, object, metadataChange{Annotations: changes}.patch()); err != nil {
-		return fmt.Errorf("annotate Node %s: %w", object.Name, err)
-	}
-	return nil
+	return patchRecord(ctx, r.Writer, "annotate Node "+node.Name, node, func() { node.Annotations = annotations })
 }

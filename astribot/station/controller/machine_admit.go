@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strconv"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -25,7 +24,7 @@ func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if p.class.Spec.Naming == nil {
-		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+p.class.Name+" declares no naming"
+		status.SetProblem(stationv1alpha1.MachineClassIncomplete, "NodeClass "+p.class.Name+" declares no naming")
 		return reconcile.Result{}, nil
 	}
 	namespace, err := p.Clusters.Namespace(ctx, admit.ClusterID)
@@ -44,13 +43,13 @@ func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
 	}
 	number, readable := numberOf(p.machine, p.class)
 	if name == "" && !readable {
-		status.Problem = stationv1alpha1.MachineBodySerialUnreadable
-		status.Message = p.class.Spec.Naming.BodySerial.File + " holds no SN that ends in three digits; admit the machine again with a number"
+		status.SetProblem(stationv1alpha1.MachineBodySerialUnreadable,
+			p.class.Spec.Naming.BodySerial.File+" holds no SN that ends in three digits; admit the machine again with a number")
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if number.source == numberGiven {
 		if problem := numberTaken(p.class, admissions.Items, name, number.value); problem != "" {
-			status.Problem, status.Message = stationv1alpha1.MachineNumberTaken, problem
+			status.SetProblem(stationv1alpha1.MachineNumberTaken, problem)
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 	}
@@ -139,8 +138,6 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber) *stationv1alpha1.NodeAdmission {
 	admit := p.machine.Spec.Admit
 	labels, own := admissionLabels(p.class, admit.Labels, number)
-	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
-	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: candidate,
@@ -149,7 +146,8 @@ func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
 			Site:      p.machine.Spec.Site,
-			CodeHash:  hex.EncodeToString(digest[:]),
+			// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
+			CodeHash:  digest.Hex([]byte(rand.Text())),
 			ExpiresAt: metav1.NewTime(p.Now()),
 			Labels:    labels,
 			Taints:    p.class.Spec.Taints,
@@ -157,7 +155,7 @@ func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber
 			Serial:    p.machine.Status.Serial,
 			IssuedBy:  admit.RequestedBy,
 			Machine: &stationv1alpha1.NodeMachine{
-				Category: stationv1alpha1.MachineCategoryRobot, Model: p.class.Spec.Model, Body: admit.Labels["rlark.io/robot-body"],
+				Category: stationv1alpha1.MachineCategoryRobot, Model: p.class.Spec.Model, Body: admit.Labels[stationv1alpha1.RobotBodyLabel],
 			},
 		},
 	}

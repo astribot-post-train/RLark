@@ -117,7 +117,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	entryAddress, _, _ := strings.Cut(robot.entry.address(), ":")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "join-rejoin-001", UID: "rejoin-op-uid"}, Spec: stationv1alpha1.NodeOperationSpec{
 		RequestID: "rejoin-request-001", Action: "Join", ClusterID: "cluster-a", NodeName: "s1u-02-x86", NodeUID: "node-uid", Admission: "s1u-02-x86", NodeClass: "s1u", RequestedBy: "alice",
-		SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}},
+		SSH: &stationv1alpha1.NodeSSHConnection{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint()}, Jump: &stationv1alpha1.NodeSSHHop{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}},
 	}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission, enrollment).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: op.Spec.NodeName, UID: types.UID("node-uid")}})
@@ -225,8 +225,8 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	entryAddress, _, _ := strings.Cut(robot.entry.address(), ":")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "join", UID: "op-uid"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", NodeName: "s1u-03-x86", Admission: "s1u-03-x86", NodeClass: "s1u", RequestedBy: "alice",
-			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
-				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
+			SSH: &stationv1alpha1.NodeSSHConnection{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint()},
+				Jump: &stationv1alpha1.NodeSSHHop{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission).Build()
 	member := memberSelectingPods(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
 	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member}, Now: time.Now, Installer: &Installer{
@@ -367,7 +367,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 		t.Fatalf("a machine whose node was removed is sent the installer: %v %v %q", done, err, robot.received)
 	}
 	scripts := len(robot.nodeScripts)
-	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript+kubeadmResetScript {
+	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != "STOP_KUBELET='true'\n"+staleNodeResetScript+kubeadmResetScript {
 		t.Fatalf("a machine whose node was removed is reset first: %v %v %q", done, err, robot.nodeScripts[scripts:])
 	}
 }
@@ -386,8 +386,8 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 	entryAddress, _, _ := strings.Cut(robot.entry.address(), ":")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "join", UID: "op-uid", Generation: 1},
 		Spec: stationv1alpha1.NodeOperationSpec{RequestID: "r", Action: "Join", ClusterID: "cluster-a", NodeName: "s1u-03-x86", Admission: "s1u-03-x86", NodeClass: "s1u", RequestedBy: "alice",
-			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
-				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
+			SSH: &stationv1alpha1.NodeSSHConnection{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint()},
+				Jump: &stationv1alpha1.NodeSSHHop{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
 	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}
 	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}

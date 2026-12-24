@@ -37,11 +37,11 @@ type NodeOperationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	NodeName string `json:"nodeName"`
-	// NodeUID is the Node instance a removal is of. A removal without it is
-	// of whatever is under the name: the Node its cluster has when the
-	// removal starts (status.nodeUID), or, when its cluster has none, what
-	// RLark keeps of the name (a join that never finished, a node reset by
-	// hand).
+	// NodeUID is the Node instance a removal or a rejoin is of: a Join that has
+	// one brings that Node's robot back. A removal without it is of
+	// whatever is under the name: the Node its cluster has when the removal
+	// starts (status.nodeUID), or, when its cluster has none, what RLark keeps
+	// of the name (a join that never finished, a node reset by hand).
 	// +kubebuilder:validation:MaxLength=128
 	NodeUID string             `json:"nodeUID,omitempty"`
 	SSH     *NodeSSHConnection `json:"ssh,omitempty"`
@@ -53,6 +53,12 @@ type NodeOperationSpec struct {
 	// Holder is who holds the machine once this Join is done (MachineAdmit).
 	// +kubebuilder:validation:Enum=vendor;rlark
 	Holder string `json:"holder,omitempty"`
+	// Kept is, on a Join that takes a robot over for RLark, that it kept its
+	// node's components when it was returned: they are only started.
+	Kept bool `json:"kept,omitempty"`
+	// Offline is, on a Return, that the robot does not answer: it runs without
+	// the robot, and what is to be done on it is owed (MachineAdmit).
+	Offline bool `json:"offline,omitempty"`
 	// NodeClass names the NodeClass whose standing accounts a Join logs in with.
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
@@ -68,37 +74,36 @@ const (
 	NodeOperationReturn = "Return"
 )
 
+// NodeSSHConnection records where the machine was seen when the operation was asked for, and the keys both its hosts
+// showed: its stages dial that address and accept no other key.
 type NodeSSHConnection struct {
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	Address string `json:"address"`
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	User string `json:"user"`
-	// HostKeyFingerprint is the administrator-confirmed SHA256 fingerprint.
-	// +kubebuilder:validation:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
-	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	NodeSSHEndpoint `json:",inline"`
 	// Jump is dialed first, and Address through it: the device a machine
 	// stands behind. Nothing is sent to either to authenticate with
 	// before it has shown its key.
 	Jump *NodeSSHHop `json:"jump,omitempty"`
 }
 
-type NodeSSHHop struct {
+// NodeSSHEndpoint is one host of a connection. Its port and user, and the address of the computer behind the entry
+// device, are the NodeClass's when a stage dials: only stored operations state them here.
+type NodeSSHEndpoint struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
-	Address string `json:"address"`
+	Address string `json:"address,omitempty"`
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port"`
+	Port int32 `json:"port,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	User string `json:"user"`
+	User string `json:"user,omitempty"`
+	// HostKeyFingerprint is the administrator-confirmed SHA256 fingerprint.
 	// +kubebuilder:validation:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+}
+
+// +kubebuilder:validation:XValidation:rule="has(self.address)",message="the entry device is dialed at the address it was seen at"
+type NodeSSHHop struct {
+	NodeSSHEndpoint `json:",inline"`
 	// Via is the relay of the hub of the site Address is in, as
 	// "tunnel-address:port": Address is an address of that site's own
 	// network, which the management plane reaches through its hub.
@@ -112,7 +117,8 @@ const (
 	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
 	NodeOperationBlocked   = "Blocked"
 	NodeOperationSucceeded = "Succeeded"
-	NodeOperationFailed    = "Failed"
+	// Failed is a NodeJoin's, which the Gateway shows as a Machine's join beside operations; no operation has it.
+	NodeOperationFailed = "Failed"
 )
 
 // NodeOperationStopped is whether an operation of the phase ended without having succeeded.
@@ -133,7 +139,10 @@ type NodeOperationStatus struct {
 	Stage string `json:"stage,omitempty"`
 	// NodeUID identifies the actual member Node instance established by a join.
 	// +kubebuilder:validation:MaxLength=128
-	NodeUID            string       `json:"nodeUID,omitempty"`
+	NodeUID string `json:"nodeUID,omitempty"`
+	// InstallSpec is what the node of a robot that kept its components was
+	// installed from, as the robot said when they were started.
+	InstallSpec        string       `json:"installSpec,omitempty"`
 	ObservedGeneration int64        `json:"observedGeneration,omitempty"`
 	CompletedAt        *metav1.Time `json:"completedAt,omitempty"`
 	// +listType=map

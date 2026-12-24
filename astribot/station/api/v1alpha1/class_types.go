@@ -15,7 +15,7 @@ type NodeClass struct {
 	Spec              NodeClassSpec `json:"spec"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.kind != 'Robot' || has(self.model)",message="a Robot class names its RobotModel"
+// +kubebuilder:validation:XValidation:rule="self.kind != 'Robot' || (has(self.model) && has(self.access) && has(self.discovery))",message="a Robot class names its RobotModel and declares its access and discovery"
 type NodeClassSpec struct {
 	// Kind is the onboarding category.
 	Kind MachineCategory `json:"kind"`

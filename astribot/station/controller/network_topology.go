@@ -47,7 +47,7 @@ func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.S
 // classDiscovery is what the hubs of every site look for: the factory host
 // keys of every NodeClass, at the SSH ports of their entry devices.
 func (r *NetworkReconciler) classDiscovery(ctx context.Context) (network.Discovery, error) {
-	classes, err := listRecords(ctx, r.reader, "NodeClasses", &stationv1alpha1.NodeClassList{})
+	classes, err := listRecords(ctx, r.Reader, "NodeClasses", &stationv1alpha1.NodeClassList{})
 	if err != nil {
 		return network.Discovery{}, err
 	}
@@ -69,13 +69,13 @@ func (r *NetworkReconciler) classDiscovery(ctx context.Context) (network.Discove
 // known by. A machine that joined was given a key of its own; looked for by
 // it, it is seen at whatever address its lease gives it next.
 func (r *NetworkReconciler) machineHostKeys(ctx context.Context) (map[string][]string, error) {
-	machines, err := listRecords(ctx, r.reader, "Machines", &stationv1alpha1.MachineList{}, client.InNamespace(r.network.Namespace))
+	machines, err := listRecords(ctx, r.Reader, "Machines", &stationv1alpha1.MachineList{}, client.InNamespace(r.Network.Namespace))
 	if err != nil {
 		return nil, err
 	}
 	keys := map[string][]string{}
 	for _, machine := range machines.Items {
-		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machineClassName(&machine) != "" {
+		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machine.ClassName() != "" {
 			keys[machine.Spec.Site] = append(keys[machine.Spec.Site], key)
 		}
 	}

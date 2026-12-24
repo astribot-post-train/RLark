@@ -80,6 +80,11 @@ spec:
                 - vendor
                 - rlark
                 type: string
+              kept:
+                description: |-
+                  Kept is, on a Join that takes a robot over for RLark, that it kept its
+                  node's components when it was returned: they are only started.
+                type: boolean
               nodeClass:
                 description: NodeClass names the NodeClass whose standing accounts
                   a Join logs in with.
@@ -91,13 +96,18 @@ spec:
                 type: string
               nodeUID:
                 description: |-
-                  NodeUID is the Node instance a removal is of. A removal without it is
-                  of whatever is under the name: the Node its cluster has when the
-                  removal starts (status.nodeUID), or, when its cluster has none, what
-                  RLark keeps of the name (a join that never finished, a node reset by
-                  hand).
+                  NodeUID is the Node instance a removal or a rejoin is of: a Join that has
+                  one brings that Node's robot back. A removal without it is of
+                  whatever is under the name: the Node its cluster has when the removal
+                  starts (status.nodeUID), or, when its cluster has none, what RLark keeps
+                  of the name (a join that never finished, a node reset by hand).
                 maxLength: 128
                 type: string
+              offline:
+                description: |-
+                  Offline is, on a Return, that the robot does not answer: it runs without
+                  the robot, and what is to be done on it is owed (MachineAdmit).
+                type: boolean
               requestID:
                 maxLength: 128
                 minLength: 1
@@ -107,6 +117,9 @@ spec:
                 minLength: 1
                 type: string
               ssh:
+                description: |-
+                  NodeSSHConnection records where the machine was seen when the operation was asked for, and the keys both its hosts
+                  showed: its stages dial that address and accept no other key.
                 properties:
                   address:
                     maxLength: 253
@@ -128,6 +141,8 @@ spec:
                         minLength: 1
                         type: string
                       hostKeyFingerprint:
+                        description: HostKeyFingerprint is the administrator-confirmed
+                          SHA256 fingerprint.
                         pattern: ^SHA256:[A-Za-z0-9+/]{43}$
                         type: string
                       port:
@@ -147,11 +162,12 @@ spec:
                         maxLength: 21
                         type: string
                     required:
-                    - address
                     - hostKeyFingerprint
-                    - port
-                    - user
                     type: object
+                    x-kubernetes-validations:
+                    - message: the entry device is dialed at the address it was seen
+                        at
+                      rule: has(self.address)
                   port:
                     format: int32
                     maximum: 65535
@@ -162,10 +178,7 @@ spec:
                     minLength: 1
                     type: string
                 required:
-                - address
                 - hostKeyFingerprint
-                - port
-                - user
                 type: object
             required:
             - action
@@ -249,6 +262,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              installSpec:
+                description: |-
+                  InstallSpec is what the node of a robot that kept its components was
+                  installed from, as the robot said when they were started.
+                type: string
               nodeUID:
                 description: NodeUID identifies the actual member Node instance established
                   by a join.

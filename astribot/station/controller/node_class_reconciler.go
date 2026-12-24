@@ -1,8 +1,8 @@
 package controller
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,39 +94,21 @@ func (r *NodeClassReconciler) labelNode(
 	}
 	given := node.Annotations[nodeClassLabelsAnnotation]
 	declared := strings.Join(slices.Sorted(maps.Keys(admission.Spec.Labels)), ",")
-	labels := labelChanges(node.Labels, admission.Spec.Labels, strings.Split(given, ","))
-	shown := ""
-	if node.Spec.DisplayName == "" {
-		shown = displayName(class, admission.Name)
+	labels := map[string]string{}
+	maps.Copy(labels, node.Labels)
+	for _, key := range strings.Split(given, ",") {
+		delete(labels, key)
 	}
-	if len(labels) == 0 && given == declared && shown == "" {
+	maps.Copy(labels, admission.Spec.Labels)
+	shown := cmp.Or(node.Spec.DisplayName, displayName(class, admission.Name))
+	if maps.Equal(labels, node.Labels) && given == declared && shown == node.Spec.DisplayName {
 		return nil
 	}
-	change := map[string]any{"metadata": metadataChange{Labels: labels, Annotations: map[string]any{nodeClassLabelsAnnotation: declared}}}
-	if shown != "" {
-		change["spec"] = map[string]any{"displayName": shown}
-	}
-	patch, _ := json.Marshal(change)
-	if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		return fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
-	}
-	return nil
-}
-
-// labelChanges are a merge patch that brings labels to those wanted: nil takes off one that was given and is wanted no more.
-func labelChanges(labels, wanted map[string]string, given []string) map[string]any {
-	changes := map[string]any{}
-	for _, key := range given {
-		if _, still := wanted[key]; !still && labels[key] != "" {
-			changes[key] = nil
-		}
-	}
-	for key, value := range wanted {
-		if labels[key] != value {
-			changes[key] = value
-		}
-	}
-	return changes
+	what := fmt.Sprintf("label RLark Node %s/%s as NodeClass %s", admission.Spec.ClusterID, admission.Name, class.Name)
+	return patchRecord(ctx, r.Client, what, node, func() {
+		node.Labels, node.Spec.DisplayName = labels, shown
+		metav1.SetMetaDataAnnotation(&node.ObjectMeta, nodeClassLabelsAnnotation, declared)
+	})
 }
 
 // displayName is what the class shows a node of the name as, empty when it says nothing of it.

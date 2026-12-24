@@ -132,6 +132,18 @@ func mayBeInstance(node *corev1.Node, uid string) bool {
 	return isInstance(node, uid) || (uid == "" && node.DeletionTimestamp == nil)
 }
 
+func nodeReady(node *corev1.Node) bool {
+	return slices.ContainsFunc(node.Status.Conditions, func(condition corev1.NodeCondition) bool {
+		return condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue
+	})
+}
+
+func podReady(pod corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
+		return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
+	})
+}
+
 // refuseControlPlane is why a control-plane node is neither removed nor drained.
 func refuseControlPlane(node *corev1.Node) error {
 	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
@@ -140,8 +152,8 @@ func refuseControlPlane(node *corev1.Node) error {
 	return nil
 }
 
-// cordon begins a drain. Preflight refused a control-plane node some passes ago; the label looked at here is of the
-// Node that is drained now.
+// cordon begins a drain. Preflight refused a control-plane node some passes ago, and a worker that takes over its
+// cluster's control plane since (hack/move-control-plane.sh) is the same Node: the label is looked at again.
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
 	if err := refuseControlPlane(node); err != nil {
 		return err

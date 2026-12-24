@@ -18,21 +18,17 @@ import (
 const addonNameLabel = "rlark.io/addon-name"
 
 // verifyAddons is done when every Addon the class names has a ready pod on the node.
-func (s machineStage) verifyAddons(ctx context.Context) (done bool, nodeUID string, err error) {
-	addons := s.class.Spec.Addons
-	if len(addons) == 0 {
-		return true, s.op.Status.NodeUID, nil
-	}
+func (s machineStage) verifyAddons(ctx context.Context) (done bool, err error) {
 	member, err := memberClient(ctx, s.Members, s.op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
-	for _, addon := range addons {
+	for _, addon := range s.class.Spec.Addons {
 		if ready, err := addonReady(ctx, member, addon, s.op.Spec.NodeName); !ready || err != nil {
-			return false, "", err
+			return false, err
 		}
 	}
-	return true, s.op.Status.NodeUID, nil
+	return true, nil
 }
 
 // addonReady says whether one of an Addon's DaemonSets has a ready pod on the node.
@@ -56,10 +52,4 @@ func addonReady(ctx context.Context, member kubernetes.Interface, addon, nodeNam
 func readyOn(ctx context.Context, member kubernetes.Interface, set appsv1.DaemonSet, nodeName string) (bool, error) {
 	pods, err := podsOnNode(ctx, member, set.Namespace, nodeName, metav1.FormatLabelSelector(set.Spec.Selector))
 	return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return pod.DeletionTimestamp == nil && podReady(pod) }), err
-}
-
-func podReady(pod corev1.Pod) bool {
-	return slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
-		return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
-	})
 }

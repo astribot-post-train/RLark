@@ -39,24 +39,27 @@ func (c metadataChange) patchMemberNode(ctx context.Context, member kubernetes.I
 func patchRecord(
 	ctx context.Context, writer client.Writer, what string, record client.Object, change func(), options ...client.MergeFromOption,
 ) error {
-	before := record.DeepCopyObject().(client.Object)
-	change()
-	if err := writer.Patch(ctx, record, client.MergeFromWithOptions(before, options...)); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
-	}
-	return nil
+	return patchWith(func(patch client.Patch) error { return writer.Patch(ctx, record, patch) }, what, record, change, options)
 }
 
 // patchStatus is patchRecord for the record's status.
 func patchStatus(
 	ctx context.Context, writer client.StatusClient, what string, record client.Object, change func(), options ...client.MergeFromOption,
 ) error {
+	return patchWith(func(patch client.Patch) error { return writer.Status().Patch(ctx, record, patch) }, what, record, change, options)
+}
+
+func patchWith(write func(client.Patch) error, what string, record client.Object, change func(), options []client.MergeFromOption) error {
 	before := record.DeepCopyObject().(client.Object)
 	change()
-	if err := writer.Status().Patch(ctx, record, client.MergeFromWithOptions(before, options...)); err != nil {
+	if err := write(client.MergeFromWithOptions(before, options...)); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
+}
+
+func conditionOf(kind string, status metav1.ConditionStatus, reason, message string) metav1.Condition {
+	return metav1.Condition{Type: kind, Status: status, Reason: reason, Message: message}
 }
 
 // deleteRecord deletes a record of the management plane that may be gone already.

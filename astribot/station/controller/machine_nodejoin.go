@@ -31,18 +31,18 @@ func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *statio
 	})
 	switch {
 	case len(ofMachine) > 1:
-		status.Problem = stationv1alpha1.MachineJoinBlocked
-		status.Message = "more than one NodeJoin claims this Machine; resolve the conflicting joins"
+		status.SetProblem(stationv1alpha1.MachineJoinBlocked, "more than one NodeJoin claims this Machine; resolve the conflicting joins")
 		status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Conflict", Reason: "MultipleNodeJoins"}
 	case len(ofMachine) == 1:
 		projectProgress(status, &ofMachine[0])
 	case admit != nil && admit.Type == stationv1alpha1.MachineCategoryServer:
 		status.Phase = stationv1alpha1.MachineAdmitted
-		status.Problem, status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
+		status.SetProblem(stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created")
 		status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Pending", Reason: "JoinNotStarted"}
 	default:
 		noNode(status)
-		status.NodeJoin, status.Problem, status.Message = nil, "", ""
+		status.NodeJoin = nil
+		status.ClearProblem()
 	}
 	return nil
 }
@@ -51,17 +51,20 @@ func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *statio
 func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.NodeJoin) {
 	status.Operation, status.ClusterID, status.NodeName = join.Name, join.Spec.ClusterID, join.Spec.NodeName
 	status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: string(join.Status.Phase), Stage: join.Status.Stage}
-	status.Phase, status.Problem, status.Message = stationv1alpha1.MachineAdmitted, "", ""
-	switch status.NodeJoin.Phase {
-	case "Succeeded":
+	status.Phase = stationv1alpha1.MachineAdmitted
+	status.ClearProblem()
+	switch join.Status.Phase {
+	case rlarkv1alpha1.ClusterProvisionSucceeded:
 		status.Phase = stationv1alpha1.MachineJoined
-	case "Failed", "Blocked":
-		status.NodeJoin.Reason, status.Problem = "NodeJoinFailed", stationv1alpha1.MachineJoinBlocked
+	case rlarkv1alpha1.ClusterProvisionFailed:
+		status.NodeJoin.Reason = "NodeJoinFailed"
+		message := ""
 		for _, stage := range join.Status.Stages {
 			if stage.Name == join.Status.Stage {
-				status.Message = stage.Message[:min(len(stage.Message), 512)] // the field's limit
+				message = stage.Message[:min(len(stage.Message), 512)] // the field's limit
 			}
 		}
+		status.SetProblem(stationv1alpha1.MachineJoinBlocked, message)
 	}
 }
 

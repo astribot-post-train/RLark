@@ -594,7 +594,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
 		t.Fatal(err)
 	}
-	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != "1" {
+	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.NodeClass != "s1u" || operation.Spec.SSH == nil || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != "1" {
 		t.Fatalf("rejoin operation did not use the existing node and class credentials: %+v", operation.Spec)
 	}
 	after := &stationv1alpha1.NodeAdmission{}
@@ -658,6 +658,36 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil ||
 		stored.Status.Operation == retried || strings.HasPrefix(operation.Spec.RequestID, "rejoin-") || operation.Spec.Holder != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a change of hands after a stopped rejoin: %+v %+v %v", stored.Status, operation.Spec, err)
+	}
+}
+
+func TestARejoinThatCannotStartMakesNoOperation(t *testing.T) {
+	ctx := context.Background()
+	running := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "running"}, Status: stationv1alpha1.NodeOperationStatus{Phase: stationv1alpha1.NodeOperationRunning}}
+	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "robots", NodeUID: "node-uid"}}
+	for name, test := range map[string]struct {
+		phase   stationv1alpha1.MachinePhase
+		records []client.Object
+	}{
+		"beside a join that runs":          {stationv1alpha1.MachineAdmitted, []client.Object{enrollment}},
+		"of a machine that is no node":     {stationv1alpha1.MachineDiscovered, []client.Object{enrollment}},
+		"of a node no record names an UID": {stationv1alpha1.MachineJoined, nil},
+	} {
+		machine := discoveredMachine(8, true)
+		machine.Spec.RejoinRequestID = "retry-002"
+		machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName = test.phase, "robots", "s1u-07-x86"
+		machine.Status.Operation, machine.Status.RejoinRequestID = running.Name, "retry-001"
+		admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots"}}
+		r, c, _ := machineFixture(t, append(test.records, machine, admission, running)...)
+		if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
+			t.Fatal(err)
+		}
+		stored, operations := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeOperationList{}
+		_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
+		_ = c.List(ctx, operations)
+		if stored.Status.Problem != stationv1alpha1.MachineJoinBlocked || stored.Status.Phase != test.phase || len(operations.Items) != 1 {
+			t.Errorf("a rejoin %s: %+v, %d operations", name, stored.Status, len(operations.Items))
+		}
 	}
 }
 
@@ -836,12 +866,8 @@ func TestAJoinedMachineForgetsTheProblemOfItsRepairedClass(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: "s1u"}, class); err != nil {
 		t.Fatal(err)
 	}
-	access := class.Spec.Access
-	for _, step := range []struct {
-		access  *stationv1alpha1.NodeClassAccess
-		problem string
-	}{{nil, stationv1alpha1.MachineClassIncomplete}, {access, ""}} {
-		class.Spec.Access = step.access
+	for _, step := range []struct{ model, problem string }{{"unregistered", stationv1alpha1.MachineUnknownModel}, {class.Spec.Model, ""}} {
+		class.Spec.Model = step.model
 		if err := c.Update(ctx, class); err != nil {
 			t.Fatal(err)
 		}

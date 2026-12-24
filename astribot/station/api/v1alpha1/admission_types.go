@@ -86,13 +86,18 @@ type NodeAdmissionSpec struct {
 	// its site (uplink).
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
-	// Machine is what the machine was admitted as. Without it, its NodeClass
-	// and then its labels say so, if they do.
+	// Machine is what the machine was admitted as, which its node is compared with.
 	Machine *NodeMachine `json:"machine,omitempty"`
 	// Serial is the serial of the machine the name was given to: the same
 	// machine, admitted again, is the same node.
 	// +kubebuilder:validation:MaxLength=128
 	Serial string `json:"serial,omitempty"`
+}
+
+// IsOfRobot says the admission is of the one robot with this serial, in this cluster.
+func (s NodeAdmissionSpec) IsOfRobot(clusterID, serial string) bool {
+	robot := s.Machine != nil && s.Machine.Category == MachineCategoryRobot
+	return robot && s.ClusterID == clusterID && s.Serial != "" && s.Serial == serial
 }
 
 // NodeMachine is the declared category and model installed on the admitted node.

@@ -95,9 +95,6 @@ func (s NodeClassAccess) machine(ctx context.Context, className string, at Machi
 	if err != nil {
 		return classMachine{}, err
 	}
-	if class.Spec.Access == nil {
-		return classMachine{}, fmt.Errorf("NodeClass %s declares no access", className)
-	}
 	accounts, err := s.accounts(ctx, class.Spec.Access)
 	if err != nil {
 		accounts.clear()

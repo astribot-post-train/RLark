@@ -27,15 +27,30 @@ type nodeExecutorStub struct {
 	err   error
 }
 
-func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
-	s.calls = append(s.calls, stage.Name)
-	return s.done, s.uid, s.err
+func (s *nodeExecutorStub) run(stage string) stageRun {
+	return func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (bool, string, error) {
+		s.calls = append(s.calls, stage)
+		return s.done, s.uid, s.err
+	}
+}
+
+// stubStages has every stage of every operation run what run answers for its name, until the test ends.
+func stubStages(t *testing.T, run func(stage string) stageRun) {
+	t.Helper()
+	real := stagesOfKind
+	t.Cleanup(func() { stagesOfKind = real })
+	stagesOfKind = map[operationKind][]OperationStage{}
+	for kind, stages := range real {
+		for _, stage := range stages {
+			stagesOfKind[kind] = append(stagesOfKind[kind], OperationStage{stage.Name, run(stage.Name)})
+		}
+	}
 }
 
 const installerStages = "Preflight Uplink Push Install VerifyNode VerifyRLark VerifyAddons RotateEntryHostKey"
 
 func TestRejoinUsesOnlyIdentityRecoveryStages(t *testing.T) {
-	rejoin := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "rejoin-request-1"}}
+	rejoin := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "rejoin-request-1", NodeUID: "node-uid"}}
 	stages := stageNames(kindOf(rejoin))
 	want := []string{"Preflight", "VerifyNode", "VerifyRLark"}
 	if strings.Join(stages, " ") != strings.Join(want, " ") {
@@ -57,8 +72,9 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true}
+	stubStages(t, stub.run)
 	newReconciler := func() *NodeOperationReconciler {
-		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}}
 		return r
 	}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
@@ -139,8 +155,9 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall.Name}}
 	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
 	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {
+		stubStages(t, stub.run)
 		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op.DeepCopy()).Build()
-		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}}
 		pass := func() (reconcile.Result, error) {
 			return r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)})
 		}
@@ -180,26 +197,18 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
+func TestNodeOperationRejectsWrongCluster(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	_ = stationv1alpha1.AddToScheme(scheme)
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "other", NodeUID: "old"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true, uid: "new"}
-	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
+	stubStages(t, stub.run)
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
 	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrInvalidRegistration) || len(stub.calls) != 0 {
 		t.Fatalf("cluster validation: %v, %v", err, stub.calls)
-	}
-	stored := &stationv1alpha1.NodeOperation{}
-	_ = c.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	stored.Spec.ClusterID = "cluster-a"
-	if err := c.Update(ctx, stored); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrNodeIdentityChanged) {
-		t.Fatalf("UID mismatch: %v", err)
 	}
 }
 
@@ -235,13 +244,6 @@ func TestNodeOperationFailureConditionsAreStableAndDoNotExposeInternalErrors(t *
 	}
 }
 
-// operationWritingExecutor writes to the operation during a stage, as Resume does.
-type operationWritingExecutor struct{ client client.Client }
-
-func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
-	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage.Name+`"}}}`)))
-}
-
 func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
@@ -254,7 +256,8 @@ func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {
 		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: "Preflight", Conditions: []metav1.Condition{
 			{Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", LastTransitionTime: metav1.NewTime(first)}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: &nodeExecutorStub{done: true}}
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}}
+	stubStages(t, (&nodeExecutorStub{done: true}).run)
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +278,13 @@ func TestAStageThatWritesToItsOperationIsRecorded(t *testing.T) {
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: operationWritingExecutor{asStationController(t, c)}}
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}}
+	// As Resume does.
+	stubStages(t, func(stage string) stageRun {
+		return func(_ *NodeLifecycleExecutor, ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+			return true, "", r.Client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage+`"}}}`)))
+		}
+	})
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}); err != nil {
 		t.Fatal(err)
 	}

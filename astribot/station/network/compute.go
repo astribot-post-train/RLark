@@ -116,9 +116,6 @@ func Compute(topology Topology, members []Member) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if topology.Interface == "" {
-		return Result{}, errors.New("interface is required")
-	}
 	sites, err := sitesByName(topology.Sites)
 	if err != nil {
 		return Result{}, err

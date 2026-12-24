@@ -20,16 +20,11 @@ import (
 const (
 	handoverDirectory = "bootstrap/handover/"
 
-	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components, and
-	// on the takeover of such a robot that they are only started.
+	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components.
 	RobotKeptAnnotation = "station.rlark.io/robot-kept"
 	// HandoverOwedAnnotation is, on the NodeAdmission of a robot returned while it did not answer (MachineAdmit.Offline),
 	// when: its handover on the robot (Park) is owed, and HeldRobotReconciler has it done once the robot answers again.
-	// robotOfflineOperation marks that return's NodeOperation, which runs without the robot.
 	HandoverOwedAnnotation = "station.rlark.io/handover-owed"
-	robotOfflineOperation  = "station.rlark.io/robot-offline"
-	// installSpecOperation is, on a takeover, what the robot's node was installed from, as its resume.sh said.
-	installSpecOperation = "station.rlark.io/node-install-spec"
 )
 
 // ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
@@ -68,9 +63,9 @@ func (s machineStage) runHandover(
 }
 
 // idle is done when the vendor's software lets go of the robot, which is RLark's from here on.
-func (s machineStage) idle(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+func (s machineStage) idle(ctx context.Context, robot robotLogin) (done bool, err error) {
 	_, err = s.take(ctx, robot)
-	return err == nil, "", err
+	return err == nil, err
 }
 
 // take lets the vendor's software go and makes the robot RLark's, wanted at the power it has: nothing is lowered or raised.
@@ -91,73 +86,72 @@ func (s machineStage) take(ctx context.Context, robot robotLogin) (power string,
 
 // resume takes over a robot that kept its components. One that has them no
 // longer is joined in full the next time it is asked for.
-func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, err error) {
 	power, err := s.take(ctx, robot)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	said, err := s.runHandover(ctx, robot.node, robot.sudo, sshlogin.Assign("POWER", power), "resume.sh")
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if said["gone"] != "" {
 		if err := setRobotHolder(ctx, s.Reader, s.Management, s.admissionName(), stationv1alpha1.RobotHeldVendor); err != nil {
-			return false, "", err
+			return false, err
 		}
-		return false, "", fmt.Errorf(
+		return false, fmt.Errorf(
 			"%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
 	}
-	installed := metadataChange{Annotations: map[string]any{installSpecOperation: said["install-spec"]}}
-	if err := s.Management.Patch(ctx, s.op, installed.patch()); err != nil {
-		return false, "", fmt.Errorf("record what the robot was installed from: %w", err)
-	}
-	return true, "", nil
+	err = patchStatus(ctx, s.Management, "record what the robot was installed from", s.op, func() {
+		s.op.Status.InstallSpec = said["install-spec"]
+	})
+	return err == nil, err
 }
 
 // declare says on the Node a resumed robot registered what it was installed from (resume.sh), as the installer does
 // (bootstrap/lib.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
 // makes the patch conditional: it lands on the Node VerifyNode found, or fails.
-func (s machineStage) declare(ctx context.Context) (done bool, nodeUID string, err error) {
+func (s machineStage) declare(ctx context.Context) (done bool, err error) {
 	op := s.op
 	member, err := memberClient(ctx, s.Members, op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	installed := metadataChange{UID: op.Status.NodeUID, Annotations: map[string]any{
-		"rlark.io/node-install-spec":  op.Annotations[installSpecOperation],
+		"rlark.io/node-install-spec":  op.Status.InstallSpec,
 		"rlark.io/node-install-state": "ok",
 	}}
 	if err := installed.patchMemberNode(ctx, member, op.Spec.NodeName); err != nil {
-		return false, "", fmt.Errorf("declare what the node was installed from: %w", err)
+		return false, fmt.Errorf("declare what the node was installed from: %w", err)
 	}
-	return true, op.Status.NodeUID, nil
+	return true, nil
 }
 
 // settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
-func (s machineStage) settle(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+func (s machineStage) settle(ctx context.Context, robot robotLogin) (done bool, err error) {
 	said, err := s.runHandover(ctx, robot.node, robot.sudo, "", "settle.sh")
-	return err == nil && said["wait"] == "", s.op.Status.NodeUID, err
+	return err == nil && said["wait"] == "", err
 }
 
 // park gives both of the robot's computers back to its vendor.
-func (s machineStage) park(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+func (s machineStage) park(ctx context.Context, robot robotLogin) (done bool, err error) {
 	entry, err := DialNodeSSH(ctx, robot.entry)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	defer entry.Close()
 	entrySudo := sudoPassword(ctx, entry, s.accounts.entry)
 	// What uses the robot keeps it, and the entry device's part with it: the computer first.
 	if _, err := s.runHandover(ctx, robot.node, robot.sudo, "", "release.sh"); err != nil {
-		return false, "", err
+		return false, err
 	}
 	if _, err := s.runHandover(ctx, entry, entrySudo, "", "release-entry.sh"); err != nil {
-		return false, "", err
+		return false, err
 	}
 	if _, err := s.runHandover(ctx, robot.node, robot.sudo, "", "vendor.sh", "restore.sh"); err != nil {
-		return false, "", err
+		return false, err
 	}
-	return true, "", nil
+	return true, nil
 }
 
 // hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on. A return without
@@ -166,7 +160,7 @@ func (e *NodeLifecycleExecutor) hold(ctx context.Context, op *stationv1alpha1.No
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
 	err := updateRobotAdmission(ctx, e.Reader, e.Management, name, func(admission *stationv1alpha1.NodeAdmission) {
 		holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
-		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", e.Now())
+		oweHandover(admission, op.Spec.Offline, e.Now())
 	})
 	return err == nil, err
 }

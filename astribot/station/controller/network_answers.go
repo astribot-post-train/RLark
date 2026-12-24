@@ -23,9 +23,8 @@ func (p *networkPass) compute(topology network.Topology, status *stationv1alpha1
 	if err != nil {
 		p.keepLastAnswers(err)
 		return []metav1.Condition{
-			{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()},
-			{Type: "FullyConnected", Status: metav1.ConditionUnknown, Reason: "InvalidTopology",
-				Message: "no paths are computed for an invalid SiteNetwork"},
+			conditionOf("Ready", metav1.ConditionFalse, "InvalidTopology", err.Error()),
+			conditionOf("FullyConnected", metav1.ConditionUnknown, "InvalidTopology", "no paths are computed for an invalid SiteNetwork"),
 		}
 	}
 	p.answerMembers(result, status, now)
@@ -41,20 +40,17 @@ func (p *networkPass) compute(topology network.Topology, status *stationv1alpha1
 
 func (p *networkPass) readyCondition() metav1.Condition {
 	if taken := p.addressTaken; len(taken) > 0 {
-		return metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "AddressTaken",
-			Message: strings.Join(taken, "; ") + ": left out"}
+		return conditionOf("Ready", metav1.ConditionFalse, "AddressTaken", strings.Join(taken, "; ")+": left out")
 	}
-	return metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Computed",
-		Message: "every enrollment is answered from the current topology"}
+	return conditionOf("Ready", metav1.ConditionTrue, "Computed", "every enrollment is answered from the current topology")
 }
 
 func connectedCondition(unreachable int) metav1.Condition {
 	if unreachable > 0 {
-		return metav1.Condition{Type: "FullyConnected", Status: metav1.ConditionFalse, Reason: "UnreachablePairs",
-			Message: strconv.Itoa(unreachable) + " ordered pairs of members have no path"}
+		return conditionOf("FullyConnected", metav1.ConditionFalse, "UnreachablePairs",
+			strconv.Itoa(unreachable)+" ordered pairs of members have no path")
 	}
-	return metav1.Condition{Type: "FullyConnected", Status: metav1.ConditionTrue, Reason: "AllPairsReachable",
-		Message: "every pair of members has a path"}
+	return conditionOf("FullyConnected", metav1.ConditionTrue, "AllPairsReachable", "every pair of members has a path")
 }
 
 // keepLastAnswers answers the enrollments under a SiteNetwork that is invalid.

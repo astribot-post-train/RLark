@@ -37,7 +37,7 @@ func (r *MachineReconciler) SetupWithManager(mgr manager.Manager) error {
 
 func (r *MachineReconciler) ofClass(ctx context.Context, class client.Object) []reconcile.Request {
 	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool {
-		return machineClassName(machine) == class.GetName()
+		return machine.ClassName() == class.GetName()
 	})
 }
 
@@ -50,7 +50,7 @@ func (r *MachineReconciler) ofRobotModel(ctx context.Context, object client.Obje
 	for i := range classes.Items {
 		named[classes.Items[i].Name] = classes.Items[i].Spec.Model == object.GetName()
 	}
-	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool { return named[machineClassName(machine)] })
+	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool { return named[machine.ClassName()] })
 }
 
 func (r *MachineReconciler) ofAdmission(ctx context.Context, object client.Object) []reconcile.Request {

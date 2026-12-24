@@ -36,10 +36,11 @@ import (
 // and, while a link is Unanswered, once per Hub report to keep the counter
 // the next report is compared with; a Connected or Silent link writes nothing.
 type NetworkReconciler struct {
-	client  client.Client
-	reader  client.Reader
-	network types.NamespacedName
-	now     func() time.Time
+	Client client.Client
+	Reader client.Reader
+	// Network is the SiteNetwork.
+	Network types.NamespacedName
+	Now     func() time.Time
 }
 
 const (
@@ -49,15 +50,9 @@ const (
 	linkHandshakeAge = 3 * time.Minute
 )
 
-func NewNetworkReconciler(
-	writer client.Client, reader client.Reader, siteNetwork types.NamespacedName, now func() time.Time,
-) *NetworkReconciler {
-	return &NetworkReconciler{client: writer, reader: reader, network: siteNetwork, now: now}
-}
-
 func (r *NetworkReconciler) SetupWithManager(mgr manager.Manager) error {
 	whole := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-		return []reconcile.Request{{NamespacedName: r.network}}
+		return []reconcile.Request{{NamespacedName: r.Network}}
 	})
 	return ctrl.NewControllerManagedBy(mgr).Named("site-network").
 		For(&stationv1alpha1.SiteNetwork{}).
@@ -87,10 +82,21 @@ func (r *NetworkReconciler) SetupWithManager(mgr manager.Manager) error {
 // memberID is the ID of a node in the network: the key of its member, and its name in links and documents.
 func memberID(clusterID, nodeName string) string { return clusterID + "/" + nodeName }
 
+func admissionID(a *stationv1alpha1.NodeAdmission) string { return memberID(a.Spec.ClusterID, a.Name) }
+
+func enrollmentID(e *stationv1alpha1.NetworkEnrollment) string {
+	return memberID(e.Spec.ClusterID, e.Name)
+}
+
+// sortByID gives the network's computation its input in one order, whatever order it was read in.
+func sortByID[T any](items []T, id func(*T) string) {
+	slices.SortFunc(items, func(a, b T) int { return strings.Compare(id(&a), id(&b)) })
+}
+
 // Reconcile answers every enrollment. station-api writes admissions while this
 // runs; losing such a race is not an error, the network is computed again.
 func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	if req.NamespacedName != r.network {
+	if req.NamespacedName != r.Network {
 		return reconcile.Result{}, nil
 	}
 	result, err := r.reconcile(ctx)
@@ -101,40 +107,35 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request
 }
 
 func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, error) {
-	siteNetwork, err := orNone(readSiteNetwork(ctx, r.reader, r.network))
+	siteNetwork, err := orNone(readSiteNetwork(ctx, r.Reader, r.Network))
 	if siteNetwork == nil || err != nil {
 		return reconcile.Result{}, err
 	}
-	enrollments, err := listRecords(ctx, r.reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
+	enrollments, err := listRecords(ctx, r.Reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	admissions, err := listRecords(ctx, r.reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{})
+	admissions, err := listRecords(ctx, r.Reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{})
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	slices.SortFunc(admissions.Items, func(a, b stationv1alpha1.NodeAdmission) int {
-		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
-	})
-	slices.SortFunc(enrollments.Items, func(a, b stationv1alpha1.NetworkEnrollment) int {
-		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
-	})
+	sortByID(admissions.Items, admissionID)
+	sortByID(enrollments.Items, enrollmentID)
 	spec := siteNetwork.Spec
 	topology, sites, err := r.topology(ctx, spec)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	pass := &networkPass{
-		spec: spec, sites: sites, nodes: map[string]*networkNode{}, holderOf: map[string]string{}, joinTunnels: map[string]*networkNode{},
-	}
-	if err := r.allocateAddresses(ctx, pass, admissions.Items); err != nil {
+	pass := &networkPass{spec: spec, sites: sites, nodes: map[string]*networkNode{}, joinTunnels: map[string]*networkNode{}}
+	holderOf, err := r.allocateAddresses(ctx, pass, admissions.Items)
+	if err != nil {
 		return reconcile.Result{}, err
 	}
 	pass.enrollmentMembers(enrollments.Items)
-	pass.declaredMembers()
+	pass.declaredMembers(holderOf)
 	r.admissionMembers(pass)
-	slices.SortFunc(pass.members, func(a, b network.Member) int { return strings.Compare(a.ID, b.ID) })
-	now, status := r.now(), siteNetwork.Status.DeepCopy()
+	sortByID(pass.members, func(member *network.Member) string { return member.ID })
+	now, status := r.Now(), siteNetwork.Status.DeepCopy()
 	conditions := pass.compute(topology, status, now)
 	if err := r.answerEnrollments(ctx, pass, enrollments.Items); err != nil {
 		return reconcile.Result{}, err
@@ -166,7 +167,7 @@ func (r *NetworkReconciler) writeStatus(
 		return nil
 	}
 	siteNetwork.Status = status
-	if err := r.client.Status().Update(ctx, siteNetwork); err != nil {
+	if err := r.Client.Status().Update(ctx, siteNetwork); err != nil {
 		return fmt.Errorf("update SiteNetwork status: %w", err)
 	}
 	return nil
@@ -178,7 +179,7 @@ func (r *NetworkReconciler) answerEnrollments(
 ) error {
 	for i := range enrollments {
 		enrollment := &enrollments[i]
-		answer := pass.node(memberID(enrollment.Spec.ClusterID, enrollment.Name)).answer
+		answer := pass.node(enrollmentID(enrollment)).answer
 		// The report, the node's state and its clock are their writers', who write them
 		// with every heartbeat: the answer carries them as they are, and the
 		// patch holds the network's fields alone, whatever version the record has.
@@ -187,7 +188,7 @@ func (r *NetworkReconciler) answerEnrollments(
 			continue
 		}
 		what := "answer NetworkEnrollment " + enrollment.Namespace + "/" + enrollment.Name
-		if err := patchStatus(ctx, r.client, what, enrollment, func() {
+		if err := patchStatus(ctx, r.Client, what, enrollment, func() {
 			enrollment.Status = *answer
 		}); err != nil {
 			return err

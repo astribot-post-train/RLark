@@ -25,6 +25,14 @@ type Machine struct {
 	Status            MachineStatus `json:"status,omitempty"`
 }
 
+// ClassName is the class the machine was admitted with, or else the one it was seen as; empty when it has none.
+func (m *Machine) ClassName() string {
+	if m.Spec.Admit != nil && m.Spec.Admit.NodeClass != "" {
+		return m.Spec.Admit.NodeClass
+	}
+	return m.Spec.NodeClass
+}
+
 type MachineSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
@@ -201,6 +209,11 @@ type MachineStatus struct {
 	// +kubebuilder:validation:MaxLength=64
 	IdentityReason string `json:"identityReason,omitempty"`
 }
+
+// SetProblem says what is wrong with the machine, or with an empty problem only what is to be said of it.
+func (s *MachineStatus) SetProblem(problem, message string) { s.Problem, s.Message = problem, message }
+
+func (s *MachineStatus) ClearProblem() { s.SetProblem("", "") }
 
 type MachineEntry struct {
 	// +kubebuilder:validation:MaxLength=15

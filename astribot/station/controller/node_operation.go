@@ -20,17 +20,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-// NodeOperationExecutor must observe the requested effect before taking action.
-// It returns done only after the effect has been independently verified.
-type NodeOperationExecutor interface {
-	Execute(context.Context, *stationv1alpha1.NodeOperation, OperationStage) (done bool, nodeUID string, err error)
-}
-
 type NodeOperationReconciler struct {
 	Client   client.Client
 	Reader   client.Reader
 	Clusters ClusterResolver
-	Executor NodeOperationExecutor
+	Executor *NodeLifecycleExecutor
 
 	// unanswered is, by operation UID, since when the member API has not answered its verification.
 	unanswered sync.Map
@@ -66,15 +60,11 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if clusterID != op.Spec.ClusterID {
 		return reconcile.Result{}, ErrInvalidRegistration
 	}
-	stages, supported := stagesOfKind[kindOf(op)]
-	if !supported {
-		return reconcile.Result{}, errors.New("unsupported node operation action")
-	}
-	next := 0 // the stage after the last one done
-	if op.Status.Stage != "" {
-		if next = slices.Index(stageNames(kindOf(op)), op.Status.Stage) + 1; next == 0 {
-			return reconcile.Result{}, errors.New("unknown node operation stage")
-		}
+	kind := kindOf(op)
+	stages, next := stagesOfKind[kind], slices.Index(stageNames(kind), op.Status.Stage)+1
+	// A release may drop the stage an operation has just done: the operation is not begun again.
+	if next == 0 && op.Status.Stage != "" {
+		return reconcile.Result{}, errors.New("unknown node operation stage")
 	}
 	if next == len(stages) {
 		return reconcile.Result{}, r.complete(ctx, op)
@@ -90,18 +80,13 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	if target.Spec.Action != stationv1alpha1.NodeOperationJoin && target.Spec.NodeUID == "" {
 		target.Spec.NodeUID = op.Status.NodeUID
 	}
-	done, uid, err := r.Executor.Execute(ctx, target, stage)
+	done, uid, err := stage.run(r.Executor, ctx, target)
 	if err != nil {
 		return r.stageFailed(ctx, op, stage.Name, err)
 	}
 	r.unanswered.Delete(op.UID)
 	if !done {
 		return lookAgain(op), nil
-	}
-	for _, known := range []string{op.Spec.NodeUID, op.Status.NodeUID} {
-		if uid != "" && known != "" && known != uid {
-			return reconcile.Result{}, ErrNodeIdentityChanged
-		}
 	}
 	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage.Name,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
@@ -160,9 +145,9 @@ func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1
 	return r.writeStatus(ctx, op, "record node operation failure", func(status *stationv1alpha1.NodeOperationStatus) {
 		status.Phase = stationv1alpha1.NodeOperationBlocked
 		reason, message := nodeOperationFailureCondition(stage, failure)
-		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation,
-		})
+		stopped := conditionOf("Progressing", metav1.ConditionFalse, reason, message)
+		stopped.ObservedGeneration = op.Generation
+		apimeta.SetStatusCondition(&status.Conditions, stopped)
 	})
 }
 
@@ -175,9 +160,9 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, target *stati
 	}
 	return r.writeStatus(ctx, target, "record node operation stage", func(status *stationv1alpha1.NodeOperationStatus) {
 		status.Phase, status.Stage, status.NodeUID = stationv1alpha1.NodeOperationRunning, stage, cmp.Or(uid, status.NodeUID)
-		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", Message: message, ObservedGeneration: target.Generation,
-		})
+		progressing := conditionOf("Progressing", metav1.ConditionTrue, "StageCompleted", message)
+		progressing.ObservedGeneration = target.Generation
+		apimeta.SetStatusCondition(&status.Conditions, progressing)
 		// The time of this stage, by which the console tells an operation that hangs: SetStatusCondition keeps the first's.
 		apimeta.FindStatusCondition(status.Conditions, "Progressing").LastTransitionTime = metav1.Now()
 	})

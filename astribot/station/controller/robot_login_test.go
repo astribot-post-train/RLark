@@ -69,8 +69,8 @@ func TestALoginThatComesTooLateSendsNoPassword(t *testing.T) {
 		Status: stationv1alpha1.NodeAdmissionStatus{Address: "127.0.0.1"}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "join-1"}, Spec: stationv1alpha1.NodeOperationSpec{
 		Action: "Join", NodeClass: "s1u", Admission: "s1u-314", NodeName: "s1u-314",
-		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(),
-			Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.5", HostKeyFingerprint: robot.entry.fingerprint()}}}}
+		SSH: &stationv1alpha1.NodeSSHConnection{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{HostKeyFingerprint: robot.node.fingerprint()},
+			Jump: &stationv1alpha1.NodeSSHHop{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: "127.0.0.5", HostKeyFingerprint: robot.entry.fingerprint()}}}}}
 	scheme := runtime.NewScheme()
 	_ = clientscheme.AddToScheme(scheme)
 	_ = stationv1alpha1.AddToScheme(scheme)

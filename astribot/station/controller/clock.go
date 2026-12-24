@@ -12,13 +12,13 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/wait"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// ClockPeriod is how often the clocks are measured.
+const ClockPeriod = 30 * time.Second
+
 const (
-	clockPeriod    = 30 * time.Second
 	clockRefresh   = time.Minute // a measurement that changes nothing is written this often
 	clockMisses    = 3           // periods without an answer before the clock is Unknown
 	clockExchanges = 6
@@ -43,17 +43,8 @@ type ClockReporter struct {
 	misses map[types.NamespacedName]int
 }
 
-func (r *ClockReporter) Start(ctx context.Context) error {
-	log := ctrl.Log.WithName("clocks")
-	wait.NonSlidingUntilWithContext(ctx, func(ctx context.Context) {
-		if err := r.report(ctx); err != nil {
-			log.Error(err, "report the nodes' clocks")
-		}
-	}, clockPeriod)
-	return nil
-}
-
-func (r *ClockReporter) report(ctx context.Context) error {
+// Report measures every enrolled node's clock once.
+func (r *ClockReporter) Report(ctx context.Context) error {
 	network, err := readSiteNetwork(ctx, r.Reader, r.Network)
 	if err != nil {
 		return err

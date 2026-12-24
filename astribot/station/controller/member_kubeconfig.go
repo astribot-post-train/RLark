@@ -40,7 +40,7 @@ func (m *MemberClients) kubeconfig(ctx context.Context, clusterID string) ([]byt
 func (m *MemberClients) Client(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
 	kubeconfig, err := m.kubeconfig(ctx, clusterID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve member Kubernetes credentials: %w", err)
+		return nil, err
 	}
 	return m.clients.Client(clusterID, kubeconfig, newMemberClient)
 }

@@ -143,12 +143,13 @@ func addControllers(manager ctrl.Manager, o options) {
 		Now:    time.Now,
 	}).SetupWithManager(manager), "register node reconciler")
 	// The Kubernetes version of each member and of its nodes' kubelets, on its RLark Nodes (the console's 集群管理).
-	must(manager.Add(&controller.KubernetesVersionReporter{
+	versions := &controller.KubernetesVersionReporter{
 		Reader:  reader,
 		Writer:  writer,
 		Members: &controller.MemberClients{Reader: reader, Namespace: o.memberCredentials},
-		Every:   time.Minute,
-	}), "register Kubernetes version reporter")
+	}
+	must(manager.Add(controller.Periodically("kubernetes-versions", "report member Kubernetes versions", time.Minute, versions.Report)),
+		"register Kubernetes version reporter")
 	must((&controller.MachineReconciler{
 		Client:    writer,
 		Reader:    reader,
@@ -172,21 +173,24 @@ func addControllers(manager ctrl.Manager, o options) {
 		Now:      time.Now,
 		Digest:   programDigest(),
 	}).SetupWithManager(manager), "register held robot reconciler")
-	must(manager.Add(&controller.ClockReporter{
+	clocks := &controller.ClockReporter{
 		Reader:  reader,
 		Writer:  writer,
 		Network: o.siteNetwork,
 		Measure: controller.MeasureSNTP,
 		Synced:  sntp.ClockSynced,
 		Now:     time.Now,
-	}), "register clock reporter")
+	}
+	must(manager.Add(controller.Periodically("clocks", "report the nodes' clocks", controller.ClockPeriod, clocks.Report)), "register clock reporter")
 	must((&controller.MemberCredentialReconciler{
 		Client:     writer,
 		Reader:     reader,
 		Network:    o.siteNetwork,
 		Namespaces: []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials},
 	}).SetupWithManager(manager), "register member credential reconciler")
-	must(controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now).SetupWithManager(manager), "register SiteNetwork reconciler")
+	must((&controller.NetworkReconciler{
+		Client: writer, Reader: reader, Network: o.siteNetwork, Now: time.Now,
+	}).SetupWithManager(manager), "register SiteNetwork reconciler")
 }
 
 // nodeLifecycleExecutor carries out what a NodeOperation asks: joins, removals and changes of hands.

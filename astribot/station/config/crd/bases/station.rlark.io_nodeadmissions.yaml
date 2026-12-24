@@ -124,9 +124,8 @@ spec:
                 maxProperties: 32
                 type: object
               machine:
-                description: |-
-                  Machine is what the machine was admitted as. Without it, its NodeClass
-                  and then its labels say so, if they do.
+                description: Machine is what the machine was admitted as, which its
+                  node is compared with.
                 properties:
                   body:
                     maxLength: 63

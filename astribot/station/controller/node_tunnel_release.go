@@ -8,7 +8,9 @@ import (
 	"slices"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -28,7 +30,8 @@ func AdmissionNodeRemoved(admission *stationv1alpha1.NodeAdmission) bool {
 	return admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] != ""
 }
 
-// checkUndeclared refuses a node the SiteNetwork declares with its key.
+// checkUndeclared refuses a node the SiteNetwork declares with its key. Each stage that takes something from the node
+// asks again: an administrator may declare it while its robot lowers its arms or its pods leave it.
 func (e *NodeLifecycleExecutor) checkUndeclared(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
 	network, err := orNone(readSiteNetwork(ctx, e.Reader, e.Network))
 	if network == nil || err != nil {
@@ -55,10 +58,17 @@ func (e *NodeLifecycleExecutor) removePeer(ctx context.Context, op *stationv1alp
 	if err != nil {
 		return false, err
 	}
-	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
-		if err := e.checkSSHJoinNode(ctx, op, enrollment); err != nil {
+	var member kubernetes.Interface
+	var node *corev1.Node // nil for a name that its cluster has no Node of
+	if op.Spec.NodeUID != "" {
+		if member, node, err = memberNode(ctx, e.Members, op, "member node for peer cleanup"); err != nil {
 			return false, err
 		}
+	}
+	// What an SSH join left is cleared up only when it is, in the enrollment and in the cluster, of the Node the join made.
+	ofSSHJoin := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != ""
+	if ofSSHJoin && (node == nil || enrollment != nil && ofAnotherNode(enrollment, op)) {
+		return false, ErrNodeIdentityChanged
 	}
 	answered, err := e.retireEnrollment(ctx, op, enrollment)
 	if err != nil {
@@ -67,24 +77,12 @@ func (e *NodeLifecycleExecutor) removePeer(ctx context.Context, op *stationv1alp
 	if err := e.releaseAdmission(ctx, op); err != nil {
 		return false, err
 	}
-	if op.Spec.NodeUID != "" {
-		if stopped, err := e.stopNetworkPod(ctx, op); !stopped || err != nil {
+	if node != nil {
+		if stopped, err := stopNetworkPod(ctx, member, node); !stopped || err != nil {
 			return false, err
 		}
 	}
 	return !answered, nil
-}
-
-// checkSSHJoinNode refuses to clear up after an SSH join whose Node is not, in the enrollment (nil when there is none)
-// and in the cluster, the very one the join made. Nothing has been written yet; stopNetworkPod looks again after.
-func (e *NodeLifecycleExecutor) checkSSHJoinNode(
-	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
-) error {
-	if op.Spec.NodeUID == "" || (enrollment != nil && ofAnotherNode(enrollment, op)) {
-		return ErrNodeIdentityChanged
-	}
-	_, _, err := memberNode(ctx, e.Members, op, "member node for peer cleanup")
-	return err
 }
 
 // ofAnotherNode says whether the record is of another Node than the one a removal is of; a removal of a name with no
@@ -160,18 +158,14 @@ const (
 // stopNetworkPod takes the node out of the network DaemonSet (the label that
 // selects it) and is done when no pod of it is left on the node. A node
 // whose tunnel is a host service (station.rlark.io/network=host) has none.
-func (e *NodeLifecycleExecutor) stopNetworkPod(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, node, err := memberNode(ctx, e.Members, op, "member node for peer cleanup")
-	if err != nil {
-		return false, err
-	}
+func stopNetworkPod(ctx context.Context, member kubernetes.Interface, node *corev1.Node) (bool, error) {
 	if node.Labels[stationNetworkLabel] == "enabled" {
 		delete(node.Labels, stationNetworkLabel)
 		if _, err := member.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
 			return false, fmt.Errorf("take the node out of the network DaemonSet: %w", err)
 		}
 	}
-	pods, err := podsOnNode(ctx, member, stationSystemNamespace, op.Spec.NodeName, "app=station-agent-network")
+	pods, err := podsOnNode(ctx, member, stationSystemNamespace, node.Name, "app=station-agent-network")
 	if err != nil {
 		return false, fmt.Errorf("list the node's network DaemonSet pods: %w", err)
 	}

@@ -12,6 +12,8 @@ type OperationStage struct {
 	run  stageRun
 }
 
+// stageRun observes the stage's effect before it acts, and is done only once current state shows that effect. It answers
+// the UID of the Node the operation is of, empty while there is none.
 type stageRun func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error)
 
 // Those of onMachine, onNode and onRobot run on the operation's machine or need its class; the others act on the
@@ -24,7 +26,7 @@ var (
 	stagePush               = OperationStage{"Push", onMachine(machineStage.push)}
 	stageInstall            = OperationStage{"Install", onNode(machineStage.install)}
 	stageVerifyNode         = OperationStage{"VerifyNode", (*NodeLifecycleExecutor).verifyNode}
-	stageVerifyRLark        = OperationStage{"VerifyRLark", (*NodeLifecycleExecutor).verifyRLark}
+	stageVerifyRLark        = OperationStage{"VerifyRLark", ofNode((*NodeLifecycleExecutor).verifyRLark)}
 	stageVerifyAddons       = OperationStage{"VerifyAddons", onMachine(machineStage.verifyAddons)}
 	stageRotateEntryHostKey = OperationStage{"RotateEntryHostKey", onMachine(machineStage.rotateEntryHostKey)}
 
@@ -40,7 +42,7 @@ var (
 	stageResume      = OperationStage{"Resume", onRobot(machineStage.resume)}
 	stageDeclare     = OperationStage{"Declare", onMachine(machineStage.declare)}
 	stageSettle      = OperationStage{"Settle", onRobot(machineStage.settle)}
-	stageSchedulable = OperationStage{"Schedulable", (*NodeLifecycleExecutor).schedulable}
+	stageSchedulable = OperationStage{"Schedulable", ofNode((*NodeLifecycleExecutor).schedulable)}
 	stagePark        = OperationStage{"Park", onRobot(machineStage.park)}
 	stageHold        = OperationStage{"Hold", ofNode((*NodeLifecycleExecutor).hold)}
 )
@@ -94,31 +96,22 @@ func stageNames(kind operationKind) []string {
 	return names
 }
 
-// kindOf is empty for an action this program does not know.
 func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
-	switch op.Spec.Action {
-	case stationv1alpha1.NodeOperationJoin:
-		return kindOfJoin(op)
-	case stationv1alpha1.NodeOperationReturn:
-		if op.Annotations[robotOfflineOperation] != "" {
-			return kindOfflineReturn
-		}
-		return kindReturn
-	case stationv1alpha1.NodeOperationRemove:
-		return kindRemove
-	}
-	return ""
-}
-
-func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
+	spec := &op.Spec
 	switch {
-	case isRejoin(op):
+	case spec.Action == stationv1alpha1.NodeOperationRemove:
+		return kindRemove
+	case spec.Action == stationv1alpha1.NodeOperationReturn && spec.Offline:
+		return kindOfflineReturn
+	case spec.Action == stationv1alpha1.NodeOperationReturn:
+		return kindReturn
+	case spec.NodeUID != "":
 		return kindRejoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
+	case spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Annotations[RobotKeptAnnotation] != "":
+	case spec.Holder == stationv1alpha1.RobotHeldRLark && spec.Kept:
 		return kindResume
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark:
+	case spec.Holder == stationv1alpha1.RobotHeldRLark:
 		return kindTakeover
 	}
 	return kindJoin

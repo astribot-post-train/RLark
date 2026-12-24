@@ -17,7 +17,9 @@
 # ("k=v:Effect,..."), SITE (the site the machine stands in, when it is not its
 # cluster's), ADDRESS (pin the tunnel address), UPLINK (the gateway of a
 # machine whose default route does not lead out, where its site declares no
-# leafUplink), NODE_CLASS (the machine's NodeClass), TTL (default "2 hours").
+# leafUplink), NODE_CLASS (the machine's NodeClass), MACHINE ("Server",
+# "Server/<model>" or "Robot/<model>": what its node is verified to be),
+# TTL (default "2 hours").
 set -euo pipefail
 : "${RLARK_URL:?the Gateway origin, e.g. http://127.0.0.1:9000}" "${RLARK_TOKEN_FILE:?a file with an administrator token}"
 CLUSTER=$1 NODE=$2; shift 2
@@ -31,6 +33,9 @@ for field, variable in (("site", "SITE"), ("address", "ADDRESS"), ("uplink", "UP
         body[field] = os.environ[variable]
 if os.environ.get("TAINTS"):
     body["taints"] = os.environ["TAINTS"].split(",")
+if os.environ.get("MACHINE"):
+    category, _, model = os.environ["MACHINE"].partition("/")
+    body["machine"] = {"category": category, "model": model}
 if labels:
     body["labels"] = dict(label.split("=", 1) for label in labels)
 print(json.dumps(body))

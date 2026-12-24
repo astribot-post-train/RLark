@@ -292,8 +292,10 @@ spec:
             - kind
             type: object
             x-kubernetes-validations:
-            - message: a Robot class names its RobotModel
-              rule: self.kind != 'Robot' || has(self.model)
+            - message: a Robot class names its RobotModel and declares its access
+                and discovery
+              rule: self.kind != 'Robot' || (has(self.model) && has(self.access) &&
+                has(self.discovery))
         required:
         - spec
         type: object

@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	// DefaultOfflineAfter is the heartbeat freshness window in the API contract.
+	// DefaultOfflineAfter is how old a node's last report may be before the node is Offline: three reports missed. What
+	// the report says of other nodes counts for one more (ObservationFresh).
 	DefaultOfflineAfter = 90 * time.Second
 	// rebootMargin is how much later a reported boot time must be to count as a reboot.
 	rebootMargin = 30 * time.Second
@@ -86,17 +87,17 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 // noteReport keeps what the node's latest report says by itself: that it is there, since when, and that it is the record's.
 func noteReport(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv1alpha1.NodeObservation, now time.Time, fresh bool) {
 	node.State = stationv1alpha1.NodeStateOffline
-	observed := nodeCondition("Observed", metav1.ConditionFalse, "HeartbeatExpired",
+	observed := conditionOf("Observed", metav1.ConditionFalse, "HeartbeatExpired",
 		"last authenticated observation is outside the freshness window")
 	if fresh {
 		node.State = stationv1alpha1.NodeStateBound
-		observed = nodeCondition("Observed", metav1.ConditionTrue, "HeartbeatFresh", "a fresh authenticated observation is available")
+		observed = conditionOf("Observed", metav1.ConditionTrue, "HeartbeatFresh", "a fresh authenticated observation is available")
 	}
 	setNodeCondition(node, now, observed)
 	reported := observation.ReportedAt.Rfc3339Copy()
 	node.LastSeenTime = &reported
 	noteBoot(node, observation, now)
-	setNodeCondition(node, now, nodeCondition("IdentityMatched", metav1.ConditionTrue, "NodeUIDMatched",
+	setNodeCondition(node, now, conditionOf("IdentityMatched", metav1.ConditionTrue, "NodeUIDMatched",
 		"the reporting Node is the one this record is of"))
 }
 
@@ -116,11 +117,7 @@ func (r *NodeReconciler) verifiedConditions(
 	if err != nil {
 		return nil, err
 	}
-	identity, err := machineIdentityCondition(ctx, r.Reader, admission, enrollment.Status.Observation, fresh)
-	if err != nil {
-		return nil, fmt.Errorf("compare observed machine identity: %w", err)
-	}
-	return []metav1.Condition{network, linked, identity}, nil
+	return []metav1.Condition{network, linked, machineIdentityCondition(admission, enrollment.Status.Observation, fresh)}, nil
 }
 
 // linkedCondition says whether RLark has the node, and as Ready.
@@ -130,16 +127,16 @@ func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *statio
 		return metav1.Condition{}, fmt.Errorf("read RLark Node readiness: %w", err)
 	}
 	if !ready {
-		return nodeCondition("RLarkLinked", metav1.ConditionFalse, "NodeNotReady", "the corresponding RLark Node is missing or not Ready"), nil
+		return conditionOf("RLarkLinked", metav1.ConditionFalse, "NodeNotReady", "the corresponding RLark Node is missing or not Ready"), nil
 	}
-	return nodeCondition("RLarkLinked", metav1.ConditionTrue, "NodeReady", "the corresponding RLark Node is Ready"), nil
+	return conditionOf("RLarkLinked", metav1.ConditionTrue, "NodeReady", "the corresponding RLark Node is Ready"), nil
 }
 
 // networkCondition is what the node's probes of its peers say of its tunnel;
 // a peer that is offline itself does not count against it.
 func (r *NodeReconciler) networkCondition(ctx context.Context, observation *stationv1alpha1.NodeObservation) (metav1.Condition, error) {
 	if len(observation.Probes) == 0 {
-		return nodeCondition("NetworkVerified", metav1.ConditionUnknown, "NoProbeResults", "no network probes were reported"), nil
+		return conditionOf("NetworkVerified", metav1.ConditionUnknown, "NoProbeResults", "no network probes were reported"), nil
 	}
 	var failed []string
 	for _, probe := range observation.Probes {
@@ -153,11 +150,11 @@ func (r *NodeReconciler) networkCondition(ctx context.Context, observation *stat
 	}
 	probed, reached := len(observation.Probes), len(observation.Probes)-len(failed)
 	if len(unreachable) > 0 {
-		return nodeCondition("NetworkVerified", metav1.ConditionFalse, "ProbeFailed", fmt.Sprintf(
+		return conditionOf("NetworkVerified", metav1.ConditionFalse, "ProbeFailed", fmt.Sprintf(
 			"reached %d of %d peers through the tunnel; no reply from %d that are online: %s",
 			reached, probed, len(unreachable), strings.Join(unreachable[:min(5, len(unreachable))], ", "))), nil
 	}
-	return nodeCondition("NetworkVerified", metav1.ConditionTrue, "AllLivePeersReached", fmt.Sprintf(
+	return conditionOf("NetworkVerified", metav1.ConditionTrue, "AllLivePeersReached", fmt.Sprintf(
 		"reached %d of %d peers through the tunnel; the other %d are offline themselves", reached, probed, len(failed))), nil
 }
 
@@ -171,7 +168,7 @@ func noteBoot(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv
 	// recomputing its boot time when the clock is stepped.
 	if before := node.BootTime; before != nil && observation.BootTime.Time.After(before.Time.Add(rebootMargin)) {
 		node.Reboots++
-		setNodeCondition(node, now, nodeCondition("Rebooted", metav1.ConditionTrue, "BootTimeChanged", fmt.Sprintf(
+		setNodeCondition(node, now, conditionOf("Rebooted", metav1.ConditionTrue, "BootTimeChanged", fmt.Sprintf(
 			"booted at %s; the boot before was at %s", observation.BootTime.UTC().Format(time.RFC3339), before.UTC().Format(time.RFC3339))))
 	}
 	booted := observation.BootTime.Rfc3339Copy()
@@ -200,11 +197,11 @@ func (r *NodeReconciler) otherNode(
 		refuseNode(node, enrollment, now)
 		return r.patchNode(ctx, enrollment, node)
 	}
-	replaced := nodeCondition("Replaced", metav1.ConditionTrue, "SameMachine", fmt.Sprintf(
+	replaced := conditionOf("Replaced", metav1.ConditionTrue, "SameMachine", fmt.Sprintf(
 		"Node UID %s took the record over from UID %s: the same machine (systemUUID %s) joined again",
 		observation.NodeUID, enrollment.Spec.NodeUID, observation.SystemUUID))
 	if admitted {
-		replaced = nodeCondition("Replaced", metav1.ConditionTrue, "AdmittedAgain", fmt.Sprintf(
+		replaced = conditionOf("Replaced", metav1.ConditionTrue, "AdmittedAgain", fmt.Sprintf(
 			"Node UID %s took the record over from UID %s by the admission redeemed at %s",
 			observation.NodeUID, enrollment.Spec.NodeUID, admission.Spec.RedeemedAt.UTC().Format(time.RFC3339)))
 	}
@@ -224,7 +221,7 @@ func refuseNode(node *stationv1alpha1.NetworkEnrollmentNode, enrollment *station
 		return
 	}
 	node.State = stationv1alpha1.NodeStateConflict
-	setNodeCondition(node, now, nodeCondition("IdentityMatched", metav1.ConditionFalse, "NodeUIDChanged", fmt.Sprintf(
+	setNodeCondition(node, now, conditionOf("IdentityMatched", metav1.ConditionFalse, "NodeUIDChanged", fmt.Sprintf(
 		"Node %s now has UID %s, the record is of UID %s, and no admission let a machine in under the name since: "+
 			"delete this node record in the console and the node registers again as a new machine",
 		enrollment.Name, reporting, recorded)))
@@ -294,10 +291,6 @@ func (r *NodeReconciler) patchNode(
 	}
 	what := "patch the node status of NetworkEnrollment " + enrollment.Name
 	return patchStatus(ctx, r.Client, what, enrollment, func() { enrollment.Status.Node = node })
-}
-
-func nodeCondition(kind string, status metav1.ConditionStatus, reason, message string) metav1.Condition {
-	return metav1.Condition{Type: kind, Status: status, Reason: reason, Message: message}
 }
 
 func setNodeCondition(node *stationv1alpha1.NetworkEnrollmentNode, now time.Time, condition metav1.Condition) {
