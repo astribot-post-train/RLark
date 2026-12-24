@@ -21,12 +21,12 @@ func (p *networkPass) links(leaf string, config network.NodeConfig, memberOfKey 
 		}
 		hub := memberOfKey[peer.PublicKey]
 		var previous stationv1alpha1.NetworkEnrollmentLink
-		for _, stored := range p.enrollmentOf[leaf].Status.Links {
+		for _, stored := range p.members.enrollmentOf[leaf].Status.Links {
 			if stored.Hub == hub {
 				previous = stored
 			}
 		}
-		links = append(links, linkState(hub, leaf, p.enrollmentOf[hub], previous, now))
+		links = append(links, linkState(hub, leaf, p.members.enrollmentOf[hub], previous, now))
 	}
 	return links
 }
@@ -59,7 +59,9 @@ func linkSummary(links []stationv1alpha1.NetworkEnrollmentLink) string {
 
 // linkState is what a Hub's latest report says of its link with a Leaf,
 // against what was stored of it before.
-func linkState(hub, leaf string, hubEnrollment *stationv1alpha1.NetworkEnrollment, previous stationv1alpha1.NetworkEnrollmentLink, now time.Time) stationv1alpha1.NetworkEnrollmentLink {
+func linkState(
+	hub, leaf string, hubEnrollment *stationv1alpha1.NetworkEnrollment, previous stationv1alpha1.NetworkEnrollmentLink, now time.Time,
+) stationv1alpha1.NetworkEnrollmentLink {
 	link := stationv1alpha1.NetworkEnrollmentLink{Hub: hub, State: stationv1alpha1.NetworkLinkUnknown}
 	if seen, reported := currentReport(hubEnrollment, leaf, now); seen != nil {
 		link = seenLink(link, seen, reported, previous, now)
@@ -86,7 +88,10 @@ func currentReport(hub *stationv1alpha1.NetworkEnrollment, leaf string, now time
 }
 
 // seenLink judges a link its Hub reports. The counter a stale handshake is judged by is stored on the link.
-func seenLink(link stationv1alpha1.NetworkEnrollmentLink, seen *stationv1alpha1.WireguardPeerObservation, reported metav1.Time, previous stationv1alpha1.NetworkEnrollmentLink, now time.Time) stationv1alpha1.NetworkEnrollmentLink {
+func seenLink(
+	link stationv1alpha1.NetworkEnrollmentLink, seen *stationv1alpha1.WireguardPeerObservation, reported metav1.Time,
+	previous stationv1alpha1.NetworkEnrollmentLink, now time.Time,
+) stationv1alpha1.NetworkEnrollmentLink {
 	stale := link
 	stale.LatestHandshake, stale.ReceivedBytes, stale.ObservedAt = seen.LatestHandshake, seen.ReceivedBytes, &reported
 	switch {
