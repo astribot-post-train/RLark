@@ -1,6 +1,6 @@
 import type { CRDNode } from "../../types";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { formatMilliseconds } from "./format.js";
+import type { NodeClock } from "./nodeClock.js";
 import type { NodeSelfLink } from "./nodeSelfLink.js";
 
 // What the node pages show of a node's network: its WireGuard addresses as
@@ -39,32 +39,6 @@ export interface SiteNodeLinks {
   clock?: NodeClock;
 }
 
-// site-nodes clock: Off is further off than max_offset_ms, Unknown is not measured now (reason). A clock more than
-// one phc2sys sets is Unknown with a reason that starts with "Contested" (astribot/station/controller/clock.go).
-export interface NodeClock {
-  state: "Aligned" | "Off" | "Unknown";
-  since: string;
-  reason?: string;
-  offset_ms: number;
-  round_trip_ms: number;
-  max_offset_ms: number;
-  measured_at?: string;
-}
-
-export function nodeClockContested(clock: NodeClock): boolean {
-  return clock.state === "Unknown" && Boolean(clock.reason?.startsWith("Contested"));
-}
-
-export function nodeClockLine(clock: NodeClock, zh: boolean): string {
-  const t = bilingual(zh);
-  if (nodeClockContested(clock))
-    return t("不准：不止一个 phc2sys 在改系统时钟", "Contested: more than one phc2sys sets it");
-  if (clock.state === "Unknown") return t("测不到", "Not measured");
-  const offset = (clock.offset_ms < 0 ? "−" : "+") + formatMilliseconds(Math.abs(clock.offset_ms));
-  if (clock.state === "Aligned") return offset;
-  return t(`偏差 ${offset}，超过 ${clock.max_offset_ms} ms`, `${offset}, over ${clock.max_offset_ms} ms`);
-}
-
 // down: a Hub hears the node badly or not at all, or the node's heartbeat
 // stopped; unknown: no Hub has a recent report; connected otherwise.
 export function nodeLinkHealth(
@@ -81,16 +55,7 @@ export function nodeLinkHealth(
   return "connected";
 }
 
-type AddressedNode = Pick<CRDNode, "status">;
-
-// The S1U's vendor page, proxied by the console's nginx at the robot's node address, because the page's script dials
-// a fixed address only the robot's own network reaches. undefined for other nodes.
-export function vendorPageURL(node: { metadata: Pick<CRDNode["metadata"], "labels"> } & AddressedNode): string | undefined {
-  const address = nodeNetworkModel(node).addresses[0]?.address;
-  return node.metadata.labels?.["rlark.io/robot-model"] === "s1u" && address
-    ? `http://${window.location.hostname}:5141/${address}/`
-    : undefined;
-}
+export type AddressedNode = Pick<CRDNode, "status">;
 
 // The address a node is reached at: its InternalIP, else the first it reports; "" for none.
 export function nodePrimaryAddress(node: AddressedNode): string {
