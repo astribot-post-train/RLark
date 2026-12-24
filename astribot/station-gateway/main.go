@@ -1,5 +1,9 @@
 // station-gateway is a minimal WireGuard bootstrap reconciler. It manages only
 // the explicitly named and labelled link and its protocol-tagged routes.
+//
+// This package is that reconciler and the program's flags. What else a node or
+// a hub needs of the program is in packages of their own: clock, discovery and
+// hostprogram.
 package main
 
 import (
@@ -10,9 +14,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/hostprogram"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -31,27 +38,40 @@ var (
 	hostsPath = flag.String("hosts-file", os.Getenv("STATION_GATEWAY_HOSTS_FILE"),
 		"optional hosts file of the node, in which the configuration's names are kept")
 	resolvPath = flag.String("resolv-file", os.Getenv("STATION_GATEWAY_RESOLV_FILE"),
-		"optional file in which the configuration's name servers are kept, for the kubelet to give to pods; without any, the machine's own")
+		"optional file in which the configuration's name servers are kept, "+
+			"for the kubelet to give to pods; without any, the machine's own")
+	apiURL = flag.String("station-api-url", os.Getenv("STATION_API_URL"),
+		"Station API's address, for a hub whose tunnel a pod runs; "+
+			"with --station-api-directory: the address to keep there, as the machine reaches it")
+	apiCA = flag.String("station-api-ca", os.Getenv("STATION_API_CA_FILE"),
+		"the file that holds the CA of Station API's certificate, for --station-api-url")
 	machineResolv = cmp.Or(os.Getenv("STATION_GATEWAY_MACHINE_RESOLV"), "/run/systemd/resolve/resolv.conf,/etc/resolv.conf")
 	publicKey     = flag.Bool("public-key", false, "create the node's key if it has none, print the public key and exit")
 	await         = flag.Bool("await-peers", false,
-		"wait until a peer the --config document dials answers the running tunnel; fail when Station API's verdict on the peers' reports says none will")
+		"wait until a peer the --config document dials answers the running tunnel; "+
+			"fail when Station API's verdict on the peers' reports says none will")
+)
+
+// The flags of --keep-host-program, which the station-agent-host DaemonSet runs.
+var (
 	keepPath = flag.String("keep-host-program", "",
-		"instead of running the tunnel: keep the machine's own station-gateway, this file as the container sees it, at this program's version")
+		"instead of running the tunnel: keep the machine's own station-gateway, "+
+			"this file as the container sees it, at this program's version")
 	keepName = flag.String("host-program-name", "/opt/rlark/bin/station-gateway",
 		"the machine's station-gateway as its unit names it")
 	dropIn = flag.String("unit-drop-in-directory", "",
 		"with --keep-host-program: the drop-in directory of the machine's unit, as the container sees it")
 	settled = flag.Bool("host-program-settled", false,
-		"with --keep-host-program: exit 0 unless a new program is on trial, this version was rejected, or the machine has this version and does not run it")
+		"with --keep-host-program: exit 0 unless a new program is on trial, "+
+			"this version was rejected, or the machine has this version and does not run it")
 	apiDirectory = flag.String("station-api-directory", "",
-		"with --keep-host-program: the directory of the machine's service configuration, as the container sees it, in which to keep station-api.json and the CA")
-	apiURL = flag.String("station-api-url", "", "with --station-api-directory: Station API's address, as the machine reaches it")
-	apiCA  = flag.String("station-api-ca", "", "with --station-api-directory: the file that holds the CA of Station API's certificate")
+		"with --keep-host-program: the directory of the machine's service configuration, "+
+			"as the container sees it, in which to keep station-api.json and the CA")
 )
 
 func main() {
-	flag.Bool("prune-routes", true, "changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
+	flag.Bool("prune-routes", true,
+		"changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
 	flag.Parse()
 	from := sources{static: *configPath, computed: *computedPath}
 	if *computedPath != "" {
@@ -61,9 +81,9 @@ func main() {
 	case *keepPath != "":
 		keepHostProgram()
 	case *publicKey:
-		fmt.Println(loadKey().PublicKey())
+		fmt.Println(loadKey(*keyPath).PublicKey())
 	case *await:
-		if err := awaitPeers(*configPath, loadKey()); err != nil {
+		if err := awaitPeers(*configPath, loadKey(*keyPath)); err != nil {
 			log.Fatal(err)
 		}
 	case *status:
@@ -78,12 +98,14 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		runTunnel(from)
+		runTunnel(from, nodeFiles{key: *keyPath, identity: *identityPath, observation: *observationPath,
+			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")},
+			&stationapi.Client{Directory: filepath.Dir(*configPath), HubURL: *apiURL, HubCAFile: *apiCA})
 	}
 }
 
-func loadKey() wgtypes.Key {
-	key, err := keyFile(*keyPath)
+func loadKey(path string) wgtypes.Key {
+	key, err := keyFile(path)
 	if err != nil {
 		log.Fatalf("load identity: %v", err)
 	}
@@ -91,13 +113,13 @@ func loadKey() wgtypes.Key {
 }
 
 func keepHostProgram() {
-	k, err := newKeeper(*keepPath, *keepName, *observationPath, *dropIn)
+	k, err := hostprogram.New(*keepPath, *keepName, *observationPath, *dropIn,
+		stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA})
 	if err != nil {
 		log.Fatalf("keep host program: %v", err)
 	}
-	k.apiDirectory, k.apiURL, k.apiCA = *apiDirectory, *apiURL, *apiCA
 	if *settled {
-		if err := k.settledState(); err != nil {
+		if err := k.Readiness(); err != nil {
 			log.Print(err)
 			os.Exit(1)
 		}
@@ -105,7 +127,7 @@ func keepHostProgram() {
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	k.run(stop)
+	k.Run(stop)
 }
 
 func printStatus(from sources) {

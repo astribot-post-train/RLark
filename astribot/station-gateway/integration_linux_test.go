@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -31,17 +31,17 @@ func TestKernelReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("restart reconcile: %v", err)
 	}
 	changed, err := parse([]byte(`{"interface":"wg-st-test","address":"10.253.0.9/32","listenPort":51821,"mtu":1420}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(changed, key); err == nil {
+	if err = apply(changed, key, &redial{}); err == nil {
 		t.Fatal("accepted address migration on existing interface")
 	}
 	linkBefore, err := netlink.LinkByName("wg-st-test")
@@ -52,7 +52,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err != nil || len(addresses) != 1 || addresses[0].IPNet.String() != "10.253.0.1/32" {
 		t.Fatalf("address changed after rejected migration: %v %v", addresses, err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("recover original configuration: %v", err)
 	}
 	uplink := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: "station-uplink"}}
@@ -66,27 +66,27 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.LinkSetUp(uplink); err != nil {
 		t.Fatal(err)
 	}
-	d.UplinkRoutes = []tunneldoc.UplinkRoute{{Destination: "198.51.100.1/32", Gateway: "192.0.2.1"}}
-	if err = apply(d, key); err != nil {
+	_, uplinkDst, _ := net.ParseCIDR("198.51.100.1/32")
+	d.uplinks = []uplinkRoute{{dst: uplinkDst, gateway: net.ParseIP("192.0.2.1")}}
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("add uplink: %v", err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("reconcile uplink: %v", err)
 	}
-	d.UplinkRoutes[0].Gateway = "203.0.113.1"
-	if err = apply(d, key); err == nil {
+	d.uplinks[0].gateway = net.ParseIP("203.0.113.1")
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
-	d.UplinkRoutes[0].Gateway = "192.0.2.1"
-	_, uplinkDst, _ := net.ParseCIDR("198.51.100.1/32")
+	d.uplinks[0].gateway = net.ParseIP("192.0.2.1")
 	conflict := netlink.Route{LinkIndex: uplink.Attrs().Index, Dst: uplinkDst, Gw: net.ParseIP("192.0.2.1"), Src: net.ParseIP("192.0.2.10"), Protocol: 99, Priority: routePriority, Table: 254}
 	if err = netlink.RouteReplace(&conflict); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err == nil {
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted foreign uplink route")
 	}
-	d.UplinkRoutes = nil
+	d.uplinks = nil
 	link, err := netlink.LinkByName("wg-st-test")
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.RouteAdd(&foreignRoute); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	for destination, left := range map[*net.IPNet]int{dst: 0, foreignDst: 1} {
@@ -115,7 +115,7 @@ func TestKernelReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Interface = "wg-foreign"
-	if err = apply(d, key); err == nil {
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("adopted unowned interface")
 	}
 }
@@ -135,11 +135,10 @@ func TestKernelPassPublishesThoughAForwardFails(t *testing.T) {
 		"forwards":[{"destination":"198.18.0.0/24","sources":["10.253.7.2"]}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	*observationPath = filepath.Join(directory, "wireguard.json")
-	defer func() { *observationPath = "" }()
-	tunnel := tunnel{from: sources{static: document}, key: key, links: newHealer(filepath.Join(directory, "link.json"), time.Now())}
+	observation := filepath.Join(directory, "wireguard.json")
+	tunnel := tunnel{from: sources{static: document}, files: nodeFiles{observation: observation}, key: key, links: newHealer(filepath.Join(directory, "link.json"), &stationapi.Client{}, time.Now())}
 	tunnel.pass()
-	if _, err := os.Stat(*observationPath); err != nil {
+	if _, err := os.Stat(observation); err != nil {
 		t.Fatalf("the tunnel is up and not observed: %v", err)
 	}
 }
@@ -160,7 +159,7 @@ func TestKernelStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(d, private); err != nil {
+	if err := apply(d, private, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := filepath.Join(t.TempDir(), "observation.json")
@@ -242,7 +241,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	}
 	defer client.Close()
 	one := document(peer(first, "10.253.1.2"), `"10.253.1.2/32"`)
-	if err := apply(one, key); err != nil {
+	if err := apply(one, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	both := document(peer(first, "10.253.1.2")+","+peer(second, "10.253.1.3"), `"10.253.1.2/32","10.253.1.3/32"`)
@@ -250,7 +249,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	if config, changed := deviceConfig(both, key, device); !changed || len(config.Peers) != 1 || config.Peers[0].PublicKey != second.PublicKey() || config.PrivateKey != nil || config.ReplacePeers {
 		t.Fatalf("joining node must be the only change: %+v", config)
 	}
-	if err := apply(both, key); err != nil {
+	if err := apply(both, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	if device, _ = client.Device("wg-st-incr"); len(device.Peers) != 2 {
@@ -259,7 +258,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	if _, changed := deviceConfig(both, key, device); changed {
 		t.Fatal("reconciling the same document must not touch the device")
 	}
-	if err := apply(one, key); err != nil {
+	if err := apply(one, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	device, _ = client.Device("wg-st-incr")
@@ -287,8 +286,9 @@ func TestKernelTakesAnotherPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	var dialling redial
 	port := func() int {
-		if err := apply(d, key); err != nil {
+		if err := apply(d, key, &dialling); err != nil {
 			t.Fatal(err)
 		}
 		device, err := c.Device(d.Interface)
@@ -297,7 +297,6 @@ func TestKernelTakesAnotherPort(t *testing.T) {
 		}
 		return device.ListenPort
 	}
-	dialling = redial{}
 	first := port()
 	if again := port(); first == 0 || again != first {
 		t.Fatalf("ports %d then %d: the kernel's port must stay while the wait lasts", first, again)
@@ -351,7 +350,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The site's declaration: the gateway alone.
-	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.0.11"}}); err != nil {
+	if err := applyUplink([]uplinkRoute{{dst: hub, gateway: net.ParseIP("192.168.0.11")}}); err != nil {
 		t.Fatal(err)
 	}
 	found := routes(hub)
@@ -370,7 +369,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 	if left := routes(other); len(left) != 0 {
 		t.Fatalf("a route the document dropped stayed: %+v", left)
 	}
-	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.1.1"}}); err == nil {
+	if err := applyUplink([]uplinkRoute{{dst: hub, gateway: net.ParseIP("192.168.1.1")}}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
 }

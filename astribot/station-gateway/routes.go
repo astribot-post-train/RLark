@@ -1,12 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
-	"slices"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
@@ -18,6 +19,20 @@ const (
 	routePriority = 49321
 	routeTable    = 254
 )
+
+// wayTo asks the kernel for the node's route to address and the interface it
+// leaves through.
+func wayTo(address net.IP) (netlink.Route, netlink.Link, error) {
+	routes, err := netlink.RouteGet(address)
+	if err != nil {
+		return netlink.Route{}, nil, fmt.Errorf("no route to %s: %w", address, err)
+	}
+	link, err := netlink.LinkByIndex(routes[0].LinkIndex)
+	if err != nil {
+		return netlink.Route{}, nil, fmt.Errorf("interface of the route to %s: %w", address, err)
+	}
+	return routes[0], link, nil
+}
 
 // tunnelRoutes returns this program's routes on its own interface and those
 // among them that wanted does not list. Protocol and metric are not proof of
@@ -34,7 +49,7 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []net
 		listed[dst.String()] = true
 	}
 	for _, r := range existing {
-		if r.Priority == routePriority && r.Dst != nil && !listed[r.Dst.String()] {
+		if r.Priority == routePriority && !listed[r.Dst.String()] {
 			stale = append(stale, r)
 		}
 	}
@@ -44,15 +59,18 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []net
 // replaceTunnelRoutes adds the wanted routes that are not among the existing,
 // then removes the stale ones.
 func replaceTunnelRoutes(link netlink.Link, wanted []*net.IPNet, existing, stale []netlink.Route) error {
+	installed := map[string]bool{}
+	for _, r := range existing {
+		if r.Priority == routePriority && r.Gw == nil && r.Table == routeTable && r.Type == unix.RTN_UNICAST {
+			installed[r.Dst.String()] = true
+		}
+	}
 	for _, dst := range wanted {
-		if slices.ContainsFunc(existing, func(r netlink.Route) bool {
-			return r.Dst != nil && r.Dst.String() == dst.String() && r.Priority == routePriority &&
-				r.Gw == nil && r.Table == routeTable && r.Type == 1
-		}) {
+		if installed[dst.String()] {
 			continue
 		}
 		route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Protocol: routeProtocol,
-			Priority: routePriority, Table: routeTable, Type: 1}
+			Priority: routePriority, Table: routeTable, Type: unix.RTN_UNICAST}
 		if err := netlink.RouteAdd(&route); err != nil {
 			return fmt.Errorf("add route %s: %w", dst, err)
 		}
@@ -87,18 +105,37 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 	return nil, nil, fmt.Errorf("no address of this node is in the network of the uplink gateway %s", gateway)
 }
 
+// uplinkRoute is the way to one address outside the tunnel through a gateway of
+// the node's own network.
+type uplinkRoute struct {
+	dst     *net.IPNet // an IPv4 /32
+	gateway net.IP
+}
+
+func parseUplinks(routes []tunneldoc.UplinkRoute) ([]uplinkRoute, error) {
+	var uplinks []uplinkRoute
+	for _, route := range routes {
+		ip, dst, err := net.ParseCIDR(route.Destination)
+		gateway := net.ParseIP(route.Gateway).To4()
+		if err != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || gateway == nil {
+			return nil, errors.New("uplink route requires an IPv4 /32 destination and gateway")
+		}
+		uplinks = append(uplinks, uplinkRoute{dst, gateway})
+	}
+	return uplinks, nil
+}
+
 // applyUplink keeps this program's routes (its protocol and metric) through
 // the uplink gateways as the document has them, replaced in one step and
 // removed when it drops them. A route of another origin at another metric is left
 // alone; while its metric is lower the kernel uses it.
-func applyUplink(routes []tunneldoc.UplinkRoute) error {
+func applyUplink(uplinks []uplinkRoute) error {
 	wanted := map[string]bool{}
-	for _, r := range routes {
-		_, dst, _ := net.ParseCIDR(r.Destination)
-		if err := setUplinkRoute(dst, net.ParseIP(r.Gateway).To4()); err != nil {
+	for _, uplink := range uplinks {
+		if err := uplink.set(); err != nil {
 			return err
 		}
-		wanted[dst.String()] = true
+		wanted[uplink.dst.String()] = true
 	}
 	mine, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Protocol: routeProtocol, Table: routeTable},
 		netlink.RT_FILTER_PROTOCOL|netlink.RT_FILTER_TABLE)
@@ -106,8 +143,8 @@ func applyUplink(routes []tunneldoc.UplinkRoute) error {
 		return fmt.Errorf("inspect uplink routes: %w", err)
 	}
 	for i, r := range mine {
-		uplink := r.Priority == routePriority && r.Gw != nil && r.Dst != nil
-		if !uplink || wanted[r.Dst.String()] {
+		viaGateway := r.Priority == routePriority && r.Gw != nil
+		if !viaGateway || wanted[r.Dst.String()] {
 			continue
 		}
 		if err := netlink.RouteDel(&mine[i]); err != nil {
@@ -118,37 +155,44 @@ func applyUplink(routes []tunneldoc.UplinkRoute) error {
 	return nil
 }
 
-// setUplinkRoute puts the route to dst through gateway in place unless it is there already.
-func setUplinkRoute(dst *net.IPNet, gateway net.IP) error {
-	link, src, err := uplinkVia(gateway)
+// set puts the route in place unless it is there already.
+func (u uplinkRoute) set() error {
+	link, src, err := uplinkVia(u.gateway)
 	if err != nil {
 		return err
 	}
-	existing, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: dst, Table: routeTable},
+	route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: u.dst, Gw: u.gateway, Src: src,
+		Protocol: routeProtocol, Priority: routePriority, Table: routeTable}
+	installed, err := uplinkInstalled(route)
+	if err != nil || installed {
+		return err
+	}
+	if err := netlink.RouteReplace(&route); err != nil {
+		return fmt.Errorf("set uplink route %s: %w", u.dst, err)
+	}
+	log.Printf("uplink route %s via %s from %s", u.dst, u.gateway, src)
+	return nil
+}
+
+// uplinkInstalled is whether the kernel has the route. It refuses a route of
+// another origin that the kernel could not tell from this one by its metric.
+func uplinkInstalled(route netlink.Route) (bool, error) {
+	existing, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: route.Dst, Table: routeTable},
 		netlink.RT_FILTER_DST|netlink.RT_FILTER_TABLE)
 	if err != nil {
-		return fmt.Errorf("inspect uplink route: %w", err)
+		return false, fmt.Errorf("inspect uplink route: %w", err)
 	}
-	route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Gw: gateway, Src: src,
-		Protocol: routeProtocol, Priority: routePriority, Table: routeTable}
-	current := false
+	installed := false
 	for _, e := range existing {
 		if e.Priority != routePriority {
 			continue
 		}
 		if e.Protocol != routeProtocol {
-			return fmt.Errorf("uplink route %s conflicts with a route of another origin at the same metric", dst)
+			return false, fmt.Errorf("uplink route %s conflicts with a route of another origin at the same metric", route.Dst)
 		}
-		if e.LinkIndex == route.LinkIndex && e.Gw.Equal(gateway) && e.Src.Equal(src) {
-			current = true
+		if e.LinkIndex == route.LinkIndex && e.Gw.Equal(route.Gw) && e.Src.Equal(route.Src) {
+			installed = true
 		}
 	}
-	if current {
-		return nil
-	}
-	if err := netlink.RouteReplace(&route); err != nil {
-		return fmt.Errorf("set uplink route %s: %w", dst, err)
-	}
-	log.Printf("uplink route %s via %s from %s", dst, gateway, src)
-	return nil
+	return installed, nil
 }

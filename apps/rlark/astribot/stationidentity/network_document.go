@@ -152,12 +152,6 @@ func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) *NetworkD
 
 const documentChallengeLife = time.Minute
 
-type documentRequest struct {
-	PublicKey string `json:"public_key"`
-	Challenge string `json:"challenge,omitempty"`
-	Proof     string `json:"proof,omitempty"`
-}
-
 // serverKey is the server's key for one challenge of one node.
 func (d *NetworkDocuments) serverKey(challenge, publicKey []byte) *ecdh.PrivateKey {
 	// Neither call fails for these lengths.
@@ -168,7 +162,7 @@ func (d *NetworkDocuments) serverKey(challenge, publicKey []byte) *ecdh.PrivateK
 
 // proven says whether the request proves its public key; if not, it has
 // answered the request, with a challenge.
-func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest) bool {
+func (d *NetworkDocuments) proven(w http.ResponseWriter, request nodeapi.KeyProof) bool {
 	publicKey, err := base64.StdEncoding.DecodeString(request.PublicKey)
 	if err != nil || len(publicKey) != 32 {
 		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
@@ -194,9 +188,9 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 		challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
 		challenge = append(challenge, make([]byte, 16)...)
 		_, _ = rand.Read(challenge[8:])
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"challenge":  base64.StdEncoding.EncodeToString(challenge),
-			"server_key": base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
+		writeJSON(w, http.StatusUnauthorized, nodeapi.Challenge{
+			Challenge: base64.StdEncoding.EncodeToString(challenge),
+			ServerKey: base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
 		})
 		return false
 	}
@@ -204,7 +198,7 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 }
 
 func (d *NetworkDocuments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var request documentRequest
+	var request nodeapi.KeyProof
 	if !decodeBody(w, r, &request) || !d.proven(w, request) {
 		return
 	}
@@ -218,7 +212,7 @@ func (d *NetworkDocuments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no document for this key")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"config": json.RawMessage(config), "config_hash": hash})
+	writeJSON(w, http.StatusOK, nodeapi.Document{Config: json.RawMessage(config), ConfigHash: hash})
 }
 
 // document is the document of the node that holds the key (holder).

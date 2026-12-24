@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -100,7 +101,7 @@ func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string)
 // ServeDiscoveryScan returns an outstanding scan only to a Hub that proves
 // possession of the key of an enrollment targeted by that operation.
 func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Request) {
-	var request documentRequest
+	var request nodeapi.KeyProof
 	if !decodeBody(w, r, &request) || !d.proven(w, request) {
 		return
 	}
@@ -114,10 +115,7 @@ func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		ID       string    `json:"id"`
-		Deadline time.Time `json:"deadline"`
-	}{scan.ID, scan.StartedAt.Add(DiscoveryScanLifetime)})
+	writeJSON(w, http.StatusOK, nodeapi.DiscoveryScan{ID: scan.ID, Deadline: scan.StartedAt.Add(DiscoveryScanLifetime)})
 }
 
 var errDiscoveryHubChanged = errors.New("the discovery Hub enrollment changed")

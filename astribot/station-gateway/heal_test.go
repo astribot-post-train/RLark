@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -17,16 +18,14 @@ import (
 // once; restarts that do not hold the tunnel wait twice as long each time.
 func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}
+	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
+	l := &h.link
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	steps := func(d time.Duration, answered bool, keepUplink string) string {
-		step := l.next(answered, at(d), keepUplink)
-		if step == "restart" {
-			l.Restarts++
-			l.Restart = &nodeapi.LinkRestart{ID: l.Restarts, At: at(d).Unix()}
-		}
+		l.observe(answered, at(d))
+		step := l.step(at(d))
 		if step != "" {
-			l.Done = append(l.Done, step)
+			h.perform(step, "st-test-none", keepUplink, at(d))
 		}
 		return step
 	}
@@ -60,7 +59,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 		t.Fatalf("restarts not forgotten: %+v", l)
 	}
 	// An uplink kept as it is (whole, or the machine in use): the device is still made anew.
-	if got := steps(90*time.Minute, false, "the machine is in use"); got != "" || l.Actions[len(l.Actions)-1].Result != "skipped: the machine is in use" {
+	if got := steps(90*time.Minute, false, "the machine is in use"); got != "uplink" || l.Actions[len(l.Actions)-1].Result != "skipped: the machine is in use" {
 		t.Fatalf("in use: step %q, %+v", got, l.Actions)
 	}
 	if got := steps(91*time.Minute, false, "x"); got != "wireguard" {
@@ -71,16 +70,27 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	}
 }
 
+func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
+	last := time.Duration(0)
+	for restarts := range 100 {
+		wait := (&link{Link: nodeapi.Link{Restarts: restarts}}).restartWait()
+		if wait < last || restarts >= 5 && wait != healRestartLast {
+			t.Fatalf("after %d restarts: wait %s, before it %s", restarts, wait, last)
+		}
+		last = wait
+	}
+}
+
 // A machine nothing owns the restart of (a workstation, a GPU node) is not
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}
+	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
+	l := &h.link
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
-		if step := l.next(false, start.Add(d), "whole"); step != "" && step != "wireguard" {
-			t.Fatalf("at %s: step %q", d, step)
-		} else if step != "" {
-			l.Done = append(l.Done, step)
+		l.observe(false, start.Add(d))
+		if step := l.step(start.Add(d)); step != "" {
+			h.perform(step, "st-test-none", "whole", start.Add(d))
 		}
 	}
 	var unowned []nodeapi.LinkAction
@@ -109,14 +119,14 @@ func TestLinkKeepsTheLastActions(t *testing.T) {
 func TestLinkHearsStationAPI(t *testing.T) {
 	started := time.Unix(1_800_000_000, 0)
 	var l link
-	l.heard(false, time.Time{}, started.Add(time.Hour), started)
+	l.noteStationAPI(false, time.Time{}, started.Add(time.Hour), started)
 	if len(l.Actions) != 0 {
 		t.Fatalf("not asked: %+v", l)
 	}
-	l.heard(true, time.Time{}, started.Add(time.Minute), started)
-	l.heard(true, time.Time{}, started.Add(4*time.Minute), started)
-	l.heard(true, time.Time{}, started.Add(5*time.Minute), started)
-	l.heard(true, started.Add(6*time.Minute), started.Add(6*time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(4*time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(5*time.Minute), started)
+	l.noteStationAPI(true, started.Add(6*time.Minute), started.Add(6*time.Minute), started)
 	if len(l.Actions) != 2 || l.RLarkLost || l.RLark != started.Add(6*time.Minute).Unix() || l.Actions[1].Result != "Station API answers again" {
 		t.Fatalf("heard: %+v", l)
 	}
@@ -135,7 +145,7 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h := newHealer(filepath.Join(directory, "link.json"), start)
+		h := newHealer(filepath.Join(directory, "link.json"), &stationapi.Client{}, start)
 		for _, after := range []time.Duration{handshakeAge, handshakeAge + healTunnelAfter, handshakeAge + healRestartAfter} {
 			h.pass(d, nil, start.Add(after))
 		}
@@ -153,6 +163,34 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 			t.Fatalf("with an owner: %+v", kept)
 		case owner == "" && (kept.RestartOwner != "" || kept.Restart != nil || last.Step != "unowned"):
 			t.Fatalf("without an owner: %+v", kept)
+		}
+	}
+}
+
+// The peer on the way to Station API speaks for the tunnel; without one, any
+// peer the node dials does, and one that dials the node never.
+func TestTheTunnelAnswersThroughTheWayToStationAPI(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	hub, other, leaf := wgtypes.Key{1}, wgtypes.Key{2}, wgtypes.Key{3}
+	endpoint := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 51820}
+	allowed := func(last byte) []net.IPNet {
+		return []net.IPNet{{IP: net.IPv4(10, 254, 240, last).To4(), Mask: net.CIDRMask(32, 32)}}
+	}
+	d := &desired{peers: []wgtypes.PeerConfig{{PublicKey: hub, Endpoint: endpoint, AllowedIPs: allowed(1)},
+		{PublicKey: other, Endpoint: endpoint, AllowedIPs: allowed(2)}, {PublicKey: leaf, AllowedIPs: allowed(3)}}}
+	for _, test := range []struct {
+		url      string
+		answered wgtypes.Key
+		want     bool
+	}{
+		{"https://10.254.240.1:18443", hub, true},
+		{"https://10.254.240.1:18443", other, false},
+		{"", other, true},
+		{"", leaf, false},
+	} {
+		device := &wgtypes.Device{Peers: []wgtypes.Peer{{PublicKey: test.answered, LastHandshakeTime: now.Add(-time.Minute)}}}
+		if got := tunnelAnswers(d, device, test.url, now); got != test.want {
+			t.Errorf("asked %q, handshake with peer %d: %v", test.url, test.answered[0], got)
 		}
 	}
 }

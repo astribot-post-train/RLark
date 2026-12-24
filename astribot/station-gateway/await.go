@@ -8,20 +8,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// awaitKeyWindow is twice the time peers' agents and gateways take to pick up a new node's key
-// (apps/rlark/astribot/stationidentity PropagationKeyWindow). Without Station API's answer,
-// waiting stops after this window plus two keepalives and 15s.
-const awaitKeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
-
 // propagation is Station API's answer to a node that waits for its peers (/v1/network/propagation).
-type propagation struct {
-	State   json.RawMessage `json:"state"`
-	Message string          `json:"message"`
-	Failure string          `json:"failure"`
-}
+type propagation = nodeapi.PropagationAnswer[json.RawMessage]
 
 // awaiter waits until a dialled peer completes a tunnel handshake, or fails when Station API's
 // verdict on peer reports says none will.
@@ -38,7 +31,8 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 		return nil
 	}
 	start := a.now()
-	fallback := start.Add(awaitKeyWindow + 2*keepalive + 15*time.Second)
+	// Without Station API's answer the wait ends when the propagation has taken as long as it may.
+	fallback := start.Add(nodeapi.KeyWindow + 2*keepalive + 15*time.Second)
 	var state json.RawMessage
 	said := time.Time{}
 	for {
@@ -81,43 +75,46 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 	}
 	dialled := map[string]bool{}
 	keepalive := 25 * time.Second
-	for _, p := range d.Peers {
-		if p.Endpoint != "" {
-			dialled[p.PublicKey] = true
-			keepalive = max(keepalive, time.Duration(p.KeepaliveSeconds)*time.Second)
-		}
+	for _, p := range d.dialled() {
+		dialled[p.PublicKey.String()] = true
+		keepalive = max(keepalive, *p.PersistentKeepaliveInterval)
 	}
-	directory := filepath.Dir(configPath)
+	api := &stationapi.Client{Directory: filepath.Dir(configPath), Key: key}
 	a := awaiter{
-		handshakes: func() (map[string]time.Time, error) {
-			device, err := readDevice(d.Interface)
-			if err != nil {
-				return nil, err
-			}
-			out := map[string]time.Time{}
-			for _, p := range device.Peers {
-				out[p.PublicKey.String()] = p.LastHandshakeTime
-			}
-			return out, nil
-		},
+		handshakes: func() (map[string]time.Time, error) { return lastHandshakes(d.Interface) },
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			request := map[string]any{"handshakes": handshakes}
-			if state != nil {
-				request["state"] = state
-			}
-			url, status, data, err := ask(directory, key, "/v1/network/propagation", request)
-			if err != nil {
-				return propagation{}, err
-			}
-			if status != http.StatusOK {
-				return propagation{}, fmt.Errorf("Station API at %s answered %d", url, status)
-			}
-			var answer propagation
-			return answer, json.Unmarshal(data, &answer)
+			return askPropagation(api, state, handshakes)
 		},
 		say:   func(text string) { fmt.Println(time.Now().Format("15:04:05") + " " + text) },
 		now:   time.Now,
 		sleep: time.Sleep,
 	}
 	return a.run(dialled, keepalive)
+}
+
+// lastHandshakes are the interface's, by the peer's key.
+func lastHandshakes(name string) (map[string]time.Time, error) {
+	device, err := readDevice(name)
+	if err != nil {
+		return nil, err
+	}
+	handshakes := map[string]time.Time{}
+	for _, p := range device.Peers {
+		handshakes[p.PublicKey.String()] = p.LastHandshakeTime
+	}
+	return handshakes, nil
+}
+
+func askPropagation(api *stationapi.Client, state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
+	request := &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes}
+	answer, err := api.Ask("/v1/network/propagation", request)
+	if err != nil {
+		return propagation{}, err
+	}
+	if answer.Status != http.StatusOK {
+		return propagation{}, errors.New(answer.String())
+	}
+	var verdict propagation
+	err = json.Unmarshal(answer.Body, &verdict)
+	return verdict, err
 }

@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 var (
@@ -47,15 +49,8 @@ type Observation struct {
 	// Gateway is what the node's station-gateway states of itself in its
 	// observation file (none while it is not reconciling), Agent the
 	// station-agent that sends the report.
-	Gateway *GatewayProgram `json:"gateway,omitempty"`
-	Agent   AgentProgram    `json:"agent"`
-}
-
-// GatewayProgram is a station-gateway by the sha256 of its file and the
-// newest configuration document it understands.
-type GatewayProgram struct {
-	DocumentLevel int32  `json:"documentLevel"`
-	Digest        string `json:"digest"`
+	Gateway *nodeapi.GatewayProgram `json:"gateway,omitempty"`
+	Agent   AgentProgram            `json:"agent"`
 }
 
 type AgentProgram struct {
@@ -273,22 +268,10 @@ const (
 // peers by public key and names none: the name a peer is stored under is the
 // member the server finds enrolled with that key.
 type wireguardObservation struct {
-	Interface string          `json:"interface"`
-	PublicKey string          `json:"publicKey,omitempty"`
-	Addresses []string        `json:"addresses,omitempty"`
-	Peers     []wireguardPeer `json:"peers,omitempty"`
-}
-
-type wireguardPeer struct {
-	PublicKey string `json:"publicKey"`
-	wireguardTraffic
-}
-
-// wireguardTraffic is what a peer of a node's tunnel has seen, as reported and as stored.
-type wireguardTraffic struct {
-	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
-	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
-	SentBytes       int64      `json:"sentBytes,omitempty"`
+	Interface string                  `json:"interface"`
+	PublicKey string                  `json:"publicKey,omitempty"`
+	Addresses []string                `json:"addresses,omitempty"`
+	Peers     []nodeapi.WireguardPeer `json:"peers,omitempty"`
 }
 
 // A handshake carries the node's clock, which may run ahead of the server's;

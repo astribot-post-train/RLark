@@ -34,14 +34,6 @@ var (
 	hostKeyPattern         = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 )
 
-type discoveredRequest struct {
-	documentRequest
-	Hosts  []nodeapi.Host `json:"hosts"`
-	ScanID string         `json:"scan_id,omitempty"`
-	Final  bool           `json:"final,omitempty"`
-	Failed bool           `json:"failed,omitempty"`
-}
-
 // ServeDiscovered takes what a hub of a site that declares discovery found on
 // the site's network, for the hub's own identity, and keeps a Machine for
 // every host whose key a NodeClass declares as its factory's. A host that
@@ -49,8 +41,8 @@ type discoveredRequest struct {
 // has put it. It writes what was seen and where; what the machine is,
 // station-controller reads.
 func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Request) {
-	var request discoveredRequest
-	if !decodeBody(w, r, &request) || !d.proven(w, request.documentRequest) {
+	var request nodeapi.DiscoveryReport
+	if !decodeBody(w, r, &request) || !d.proven(w, request.KeyProof) {
 		return
 	}
 	if len(request.Hosts) > nodeapi.MaxHosts {

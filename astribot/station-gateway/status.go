@@ -3,44 +3,22 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"sort"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
-	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-func readDevice(name string) (*wgtypes.Device, error) {
-	client, err := wgctrl.New()
-	if err != nil {
-		return nil, fmt.Errorf("open wireguard: %w", err)
-	}
-	defer client.Close()
-	device, err := client.Device(name)
-	if err != nil {
-		return nil, fmt.Errorf("read wireguard device: %w", err)
-	}
-	return device, nil
-}
-
-// peerObservation is what a hub knows of a node that has dropped off: whether
-// a session formed and whether anything still arrives.
-type peerObservation struct {
-	PublicKey       string     `json:"publicKey"`
-	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
-	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
-	SentBytes       int64      `json:"sentBytes,omitempty"`
-}
-
-func observedPeers(device *wgtypes.Device) []peerObservation {
-	peers := make([]peerObservation, 0, len(device.Peers))
+func observedPeers(device *wgtypes.Device) []nodeapi.WireguardPeer {
+	peers := make([]nodeapi.WireguardPeer, 0, len(device.Peers))
 	for _, peer := range device.Peers {
-		observed := peerObservation{PublicKey: peer.PublicKey.String(),
-			ReceivedBytes: peer.ReceiveBytes, SentBytes: peer.TransmitBytes}
+		observed := nodeapi.WireguardPeer{PublicKey: peer.PublicKey.String(),
+			WireguardTraffic: nodeapi.WireguardTraffic{ReceivedBytes: peer.ReceiveBytes, SentBytes: peer.TransmitBytes}}
 		if !peer.LastHandshakeTime.IsZero() {
 			handshake := peer.LastHandshakeTime.UTC()
 			observed.LatestHandshake = &handshake
@@ -48,21 +26,6 @@ func observedPeers(device *wgtypes.Device) []peerObservation {
 		peers = append(peers, observed)
 	}
 	return peers
-}
-
-// observation is the file station-agent forwards. Gateway is this program:
-// the sha256 of its file, which is what the keeper and an image digest tell
-// builds apart by, and the document level it was compiled with.
-type observation struct {
-	ObservedAt time.Time `json:"observedAt"`
-	Gateway    struct {
-		DocumentLevel int    `json:"documentLevel"`
-		Digest        string `json:"digest"`
-	} `json:"gateway"`
-	Interface string            `json:"interface"`
-	PublicKey string            `json:"publicKey"`
-	Addresses []string          `json:"addresses"`
-	Peers     []peerObservation `json:"peers"`
 }
 
 // publishObservation writes the observation of the interface. It never
@@ -82,20 +45,17 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	}
 	values := make([]string, 0, len(addresses))
 	for _, address := range addresses {
-		if address.IPNet != nil {
-			values = append(values, address.IPNet.String())
-		}
+		values = append(values, address.IPNet.String())
 	}
 	sort.Strings(values)
-	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
-		Addresses: values, Peers: observedPeers(device)}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, program
-	content, _ := json.Marshal(observed)
-	return replaceFile(path, bytes.NewReader(content), 0644)
+	content, _ := json.Marshal(nodeapi.GatewayObservation{ObservedAt: now.UTC(),
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: program},
+		Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)})
+	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }
 
-// peerStatus differs from peerObservation on purpose: its field names are the
-// --status contract that station bootstrap (control-plane.sh) and the
+// peerStatus differs from nodeapi.WireguardPeer on purpose: its field names are the
+// --status contract that station bootstrap (control-plane-preflight.sh) and the
 // provisioning node-join workflow read.
 type peerStatus struct {
 	PublicKey     string     `json:"publicKey"`

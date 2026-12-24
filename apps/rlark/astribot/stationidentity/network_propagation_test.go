@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -62,7 +63,7 @@ func TestPropagationAnswersThePeersReportsOfTheNode(t *testing.T) {
 	}
 	// Past the window, a peer whose fresh report still lacks the key is named.
 	state := answer["state"].(map[string]any)
-	now = now.Add(PropagationKeyWindow + time.Second)
+	now = now.Add(nodeapi.KeyWindow + time.Second)
 	if status, answer = ask(map[string]any{"state": state}); status != http.StatusOK || !strings.Contains(answer["failure"].(string), "office/desk 在") {
 		t.Fatalf("%d %v", status, answer)
 	}

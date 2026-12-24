@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -53,7 +54,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		BootTime:  &receivedAt,
 		Wireguard: json.RawMessage(`{"interface":"st-wg0","addresses":["10.254.240.10/32"]}`),
 		Probes:    []Probe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
-		Gateway:   &GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
 	resource := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a")

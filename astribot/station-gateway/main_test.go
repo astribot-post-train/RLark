@@ -107,11 +107,11 @@ func TestConfigurationSourcesPreferComputedThenLastApplied(t *testing.T) {
 		t.Fatalf("an invalid computed document must not be applied: %s", origin)
 	}
 	// A pod's gateway has no static file.
-	if _, _, origin, _ := (sources{computed: from.computed, lastApplied: from.lastApplied}).read(); origin != "last-applied" {
+	if _, _, origin, _ := (&sources{computed: from.computed, lastApplied: from.lastApplied}).read(); origin != "last-applied" {
 		t.Fatalf("pod gateway: %s", origin)
 	}
 	// Without enrollment only the static file is ever read.
-	if _, _, origin, _ := (sources{static: from.static}).read(); origin != "static" {
+	if _, _, origin, _ := (&sources{static: from.static}).read(); origin != "static" {
 		t.Fatalf("static-only deployment: %s", origin)
 	}
 }
@@ -202,7 +202,7 @@ func TestNodeUIDOwnershipMetadataIsOptionalAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(desired, other); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
+	if err := apply(desired, other, &redial{}); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
 		t.Fatalf("mismatched configured public key: %v", err)
 	}
 }
@@ -241,7 +241,7 @@ func TestParsesComputedDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Interface != "st-wg0" || len(d.peers) != 5 || len(d.routes) != 7 || len(d.UplinkRoutes) != 4 || d.peers[0].Endpoint.String() != "10.11.14.128:51820" || *d.peers[0].PersistentKeepaliveInterval != 25*time.Second {
+	if d.Interface != "st-wg0" || len(d.peers) != 5 || len(d.routes) != 7 || len(d.uplinks) != 4 || d.peers[0].Endpoint.String() != "10.11.14.128:51820" || *d.peers[0].PersistentKeepaliveInterval != 25*time.Second {
 		t.Fatalf("computed document parsed as %+v", d)
 	}
 }

@@ -12,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/holder"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -39,108 +41,20 @@ const (
 	healRestartFirst = 15 * time.Minute // the wait after the first restart, doubled after each
 	healRestartLast  = 4 * time.Hour
 	healSettled      = 30 * time.Minute // up this long: the restarts before are forgotten
-	inUseDirectory   = "/run/rlark/in-use"
 )
 
-// link is the file (link.json beside the node's key, kept across restarts):
-// the record Station API is given, and what only this machine reads.
-type link struct {
-	// RLark is when Station API last answered this node (0: not since
-	// this program started).
-	RLark int64 `json:"rlark,omitempty"`
-	nodeapi.Link
-}
-
-// next is the step the tunnel's state calls for now, "" for none. answered
-// says whether a dialled peer answered within handshakeAge; a node that dials
-// no one is never down. keepUplink, when not "", is why the uplink is not
-// taken up again.
-func (l *link) next(answered bool, now time.Time, keepUplink string) string {
-	if answered {
-		if l.State == "down" {
-			l.record(now, "recovered", fmt.Sprintf("the tunnel answers again after %s", time.Duration(now.Unix()-l.Since)*time.Second))
-		}
-		if l.State != "up" {
-			l.State, l.Since, l.Done = "up", now.Unix(), nil
-		}
-		if l.Restarts > 0 && now.Unix()-l.Since >= int64(healSettled/time.Second) {
-			l.Restarts = 0
-		}
-		return ""
-	}
-	if l.State != "down" {
-		l.State, l.Since, l.Done = "down", now.Unix(), nil
-		l.record(now, "down", fmt.Sprintf("no peer this node dials has answered for %s", handshakeAge))
-	}
-	elapsed := now.Sub(time.Unix(l.Since, 0))
-	switch {
-	case !slices.Contains(l.Done, "uplink"):
-		if keepUplink != "" {
-			l.Done = append(l.Done, "uplink")
-			l.record(now, "uplink", "skipped: "+keepUplink)
-			return ""
-		}
-		return "uplink"
-	case elapsed >= healTunnelAfter && !slices.Contains(l.Done, "wireguard"):
-		return "wireguard"
-	case elapsed >= healRestartAfter && l.RestartOwner == "":
-		if !slices.Contains(l.Done, "restart") {
-			l.Done = append(l.Done, "restart")
-			l.record(now, "unowned", "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
-		}
-		return ""
-	case elapsed >= healRestartAfter && (l.Restart == nil || now.Sub(time.Unix(l.Restart.At, 0)) >= l.restartWait()):
-		return "restart"
-	}
-	return ""
-}
-
-// heard keeps what the node knows of Station API: answered at reached (zero:
-// not yet), asked at all (a node without station-api.json is not).
-func (l *link) heard(asked bool, reached, now, started time.Time) {
-	if !asked {
-		return
-	}
-	if !reached.IsZero() {
-		l.RLark = reached.Unix()
-	}
-	last := started
-	if reached.After(started) {
-		last = reached
-	}
-	lost := now.Sub(last) > handshakeAge
-	switch {
-	case lost && !l.RLarkLost:
-		l.record(now, "rlark", fmt.Sprintf("Station API has not answered for %s", handshakeAge))
-	case !lost && l.RLarkLost:
-		l.record(now, "rlark", "Station API answers again")
-	}
-	l.RLarkLost = lost
-}
-
-// restartWait is how long after the last restart asked for another may be.
-func (l *link) restartWait() time.Duration {
-	if l.Restarts == 0 {
-		return 0
-	}
-	return min(healRestartFirst<<(l.Restarts-1), healRestartLast)
-}
-
-func (l *link) record(now time.Time, step, result string) {
-	log.Printf("link: %s: %s", step, result)
-	l.Actions = append(l.Actions, nodeapi.LinkAction{At: now.Unix(), Step: step, Result: result})
-	l.Actions = l.Actions[max(0, len(l.Actions)-nodeapi.MaxLinkActions):]
-}
-
-// healer keeps the file and takes the steps.
+// healer keeps link.json and takes its steps.
 type healer struct {
 	path    string
+	api     *stationapi.Client
 	started time.Time
+	// dialling is of the device the node has now: one made anew starts afresh.
+	dialling redial
 	link
 }
 
-func newHealer(path string, now time.Time) *healer {
-	h := &healer{path: path, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
+func newHealer(path string, api *stationapi.Client, now time.Time) *healer {
+	h := &healer{path: path, api: api, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &h.link); err != nil {
 			log.Printf("link: %s is unreadable, starting afresh: %v", path, err)
@@ -152,90 +66,103 @@ func newHealer(path string, now time.Time) *healer {
 // pass reads the tunnel and takes the step it calls for. current is nil when
 // the device is not there.
 func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
-	var dialled []net.IP
-	watched := map[wgtypes.Key]bool{}
-	for _, p := range d.peers {
-		if p.Endpoint != nil {
-			dialled = append(dialled, p.Endpoint.IP)
-			watched[p.PublicKey] = true
-		}
-	}
+	dialled := d.dialled()
 	if len(dialled) == 0 || now.Sub(h.started) < handshakeAge {
 		return // a hub, or too soon after this program started to tell
 	}
-	askedAPI.Lock()
-	url, reached := askedAPI.url, askedAPI.reached
-	askedAPI.Unlock()
-	h.heard(url != "", reached, now, h.started)
-	if peer, ok := peerTo(url, d); ok {
-		watched = map[wgtypes.Key]bool{peer: true}
-	}
-	answered := current != nil && slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
-		return watched[p.PublicKey] && now.Sub(p.LastHandshakeTime) < handshakeAge
-	})
-	keepUplink, whole := uplinkState(dialled[0])
-	if whole != "" && answered {
-		h.Uplink = whole // whole and answered, it is the one remembered
-	}
-	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
-	h.RestartOwner = string(bytes.TrimSpace(declared))
-	if step := h.next(answered, now, keepUplink); step != "" {
-		h.take(step, d.Interface, now)
+	hub := dialled[0].Endpoint.IP
+	uplink := wholeUplink(hub)
+	h.look(d, current, uplink, now)
+	if step := h.step(now); step != "" {
+		h.perform(step, d.Interface, uplinkKept(uplink, hub), now)
 	}
 	data, _ := json.Marshal(h.link)
-	if err := replaceFile(h.path, bytes.NewReader(data), 0644); err != nil {
+	if err := nodefile.Replace(h.path, bytes.NewReader(data), 0644); err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
 }
 
-// take does one step of next's, or asks for it, and records what came of it.
-func (h *healer) take(step, device string, now time.Time) {
-	switch step {
-	case "uplink":
-		h.record(now, step, uplinkAgain(h.Uplink))
-	case "wireguard":
-		h.record(now, step, deviceAgain(device))
-	case "restart":
-		h.Restarts++
-		id := 1
-		if h.Restart != nil {
-			id = h.Restart.ID + 1
+// look brings the record up to what the node sees now. uplink is the one that
+// is whole, "" when it is not: whole and answered over, it is the one remembered.
+func (h *healer) look(d *desired, current *wgtypes.Device, uplink string, now time.Time) {
+	url, reached := h.api.LastAsked()
+	h.noteStationAPI(url != "", reached, now, h.started)
+	answered := current != nil && tunnelAnswers(d, current, url, now)
+	if uplink != "" && answered {
+		h.Uplink = uplink
+	}
+	h.RestartOwner = holder.RestartOwner(filepath.Dir(h.path))
+	h.observe(answered, now)
+}
+
+// tunnelAnswers is whether the peer on the way to Station API at url has
+// answered within handshakeAge; any peer the node dials when none is.
+func tunnelAnswers(d *desired, current *wgtypes.Device, url string, now time.Time) bool {
+	onTheWay, known := peerTo(url, d)
+	return slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
+		watched := d.dials(p.PublicKey)
+		if known {
+			watched = p.PublicKey == onTheWay
 		}
-		since := time.Unix(h.Since, 0).UTC().Format(time.RFC3339)
-		h.Restart = &nodeapi.LinkRestart{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
-		h.record(now, step, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
-			id, h.RestartOwner, h.restartWait()))
+		return watched && now.Sub(p.LastHandshakeTime) < handshakeAge
+	})
+}
+
+// perform does the step, or asks for it, and records what came of it.
+// keepUplink, when not "", is why the uplink is not taken up again.
+func (h *healer) perform(step, device, keepUplink string, now time.Time) {
+	switch {
+	case step == stepUplink && keepUplink != "":
+		h.record(now, step, "skipped: "+keepUplink)
+	case step == stepUplink:
+		h.record(now, step, uplinkAgain(h.Uplink))
+	case step == stepWireguard:
+		h.record(now, step, h.deviceAgain(device))
+	case step == stepRestart && h.RestartOwner == "":
+		h.record(now, "unowned", "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
+	case step == stepRestart:
+		h.askRestart(now)
 	}
 	h.Done = append(h.Done, step)
 }
 
-// uplinkState says why the uplink is to be kept as it is ("" when it is not)
-// and names the uplink when it is whole: the hub has a route through a link
-// that has an IPv4 address.
-func uplinkState(hub net.IP) (keepUplink, whole string) {
-	if routes, err := netlink.RouteGet(hub); err == nil && len(routes) > 0 {
-		if uplink, err := netlink.LinkByIndex(routes[0].LinkIndex); err == nil {
-			addresses, err := netlink.AddrList(uplink, netlink.FAMILY_V4)
-			if name := uplink.Attrs().Name; err == nil && len(addresses) > 0 {
-				return fmt.Sprintf("%s has its address and a route to %s", name, hub), name
-			}
-		}
+func (h *healer) askRestart(now time.Time) {
+	h.Restarts++
+	id := 1
+	if h.Restart != nil {
+		id = h.Restart.ID + 1
 	}
-	if _, err := os.Stat(vendorMark); err == nil {
+	since := time.Unix(h.Since, 0).UTC().Format(time.RFC3339)
+	h.Restart = &nodeapi.LinkRestart{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
+	h.record(now, stepRestart, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
+		id, h.RestartOwner, h.restartWait()))
+}
+
+// wholeUplink names the uplink the hub has a route through when that has an
+// IPv4 address, "" otherwise.
+func wholeUplink(hub net.IP) string {
+	_, uplink, err := wayTo(hub)
+	if err != nil {
+		return ""
+	}
+	if addresses, err := netlink.AddrList(uplink, netlink.FAMILY_V4); err != nil || len(addresses) == 0 {
+		return ""
+	}
+	return uplink.Attrs().Name
+}
+
+// uplinkKept says why the uplink is to be kept as it is, "" when it is not.
+func uplinkKept(whole string, hub net.IP) string {
+	if whole != "" {
+		return fmt.Sprintf("%s has its address and a route to %s", whole, hub)
+	}
+	if holder.Vendor() {
 		// Taking the uplink down and up moves the machine's own network (a
 		// robot's x86 and its Orin talk over it): not under its vendor. A Run
 		// that uses the machine is no reason: RLark's repairs wait for no Run.
-		return "the vendor holds the machine", ""
+		return "the vendor holds the machine"
 	}
-	return "", ""
-}
-
-// askedAPI is what the node's own asking (askStationAPI) last saw: Station
-// API's address and when it last answered, whatever it answered.
-var askedAPI struct {
-	sync.Mutex
-	url     string
-	reached time.Time
+	return ""
 }
 
 // peerTo is the peer whose allowed addresses hold Station API's.
@@ -250,10 +177,8 @@ func peerTo(url string, d *desired) (wgtypes.Key, bool) {
 	}
 	for _, p := range d.peers {
 		for _, allowed := range p.AllowedIPs {
-			for _, address := range addresses {
-				if allowed.Contains(address) {
-					return p.PublicKey, true
-				}
+			if slices.ContainsFunc(addresses, allowed.Contains) {
+				return p.PublicKey, true
 			}
 		}
 	}
@@ -292,7 +217,7 @@ func uplinkAgain(name string) string {
 
 // deviceAgain removes the WireGuard device this program made; the pass that
 // follows makes it anew from the document.
-func deviceAgain(name string) string {
+func (h *healer) deviceAgain(name string) string {
 	l, err := netlink.LinkByName(name)
 	var notFound netlink.LinkNotFoundError
 	switch {
@@ -300,12 +225,12 @@ func deviceAgain(name string) string {
 		return "no device to make anew"
 	case err != nil:
 		return err.Error()
-	case l.Type() != "wireguard" || l.Attrs().Alias != owner:
+	case !owned(l):
 		return fmt.Sprintf("%s is not this program's", name)
 	}
 	if err := netlink.LinkDel(l); err != nil {
 		return err.Error()
 	}
-	dialling = redial{}
+	h.dialling = redial{}
 	return name + " removed, made anew by this pass"
 }

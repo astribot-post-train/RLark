@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // namesMarker ends every line of the node's hosts file that this program
@@ -67,6 +68,6 @@ func writeResolv(path string, servers []string, machine []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	_, err := storeFile(path, []byte(wanted), 0644)
+	_, err := nodefile.Store(path, []byte(wanted), 0644)
 	return err
 }

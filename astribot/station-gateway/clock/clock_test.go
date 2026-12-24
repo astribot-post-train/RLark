@@ -1,44 +1,44 @@
-package main
+package clock
 
 import (
 	"context"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/vishvananda/netlink"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
 func TestTheTimeServerIsTheOneTheConfigurationNamesAndNeverThisNode(t *testing.T) {
-	address, _ := netlink.ParseAddr("10.254.240.12/32")
-	d := &desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: []tunneldoc.HostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}}}, address: address}
-	if got := timeServer(d); got.String() != "10.254.240.1" {
+	names := []tunneldoc.HostName{{Name: "gateway.rlark.internal", Address: "10.254.240.2"}, {Name: timeName, Address: "10.254.240.1"}}
+	if got := timeServer("10.254.240.12", names); got.String() != "10.254.240.1" {
 		t.Fatal(got)
 	}
-	if got := timeServer(&desired{config: config{NodeConfig: tunneldoc.NodeConfig{Names: d.Names[:1]}}, address: address}); got.String() != "10.254.240.2" {
+	if got := timeServer("10.254.240.12", names[:1]); got.String() != "10.254.240.2" {
 		t.Fatalf("a site that names no time service follows the management plane's machine: %s", got)
 	}
-	d.address, _ = netlink.ParseAddr("10.254.240.1/32")
-	if got := timeServer(d); got.IsValid() {
+	if got := timeServer("10.254.240.1", names); got.IsValid() {
 		t.Fatalf("the time service follows itself: %s", got)
+	}
+	if got := timeServer("", nil); got.IsValid() {
+		t.Fatalf("a node without a document follows %s", got)
 	}
 }
 
 func TestAClockAheadIsSlowedWithinItsLimitAndSettles(t *testing.T) {
-	servo, offset := &clockServo{}, 1.0 // a second ahead
+	servo, offset := &servo{}, 1.0 // a second ahead
 	for pass := range 1500 {
 		rate := servo.frequency(time.Duration(offset*1e9), time.Millisecond)
-		if rate > clockLimitPPM || rate < -clockLimitPPM {
+		if rate > limitPPM || rate < -limitPPM {
 			t.Fatalf("pass %d: %v ppm", pass, rate)
 		}
-		if pass == 0 && rate != -clockLimitPPM {
+		if pass == 0 && rate != -limitPPM {
 			t.Fatalf("a second ahead is made up at the limit: %v", rate)
 		}
-		offset += (rate + 20) * 1e-6 * clockPeriod.Seconds() // the oscillator is 20 ppm fast
+		offset += (rate + 20) * 1e-6 * period.Seconds() // the oscillator is 20 ppm fast
 	}
 	if offset > 0.001 || offset < -0.001 {
 		t.Fatalf("still %v s off", offset)
@@ -60,7 +60,7 @@ func TestAQueuedExchangeSteersOnlyByWhatItProves(t *testing.T) {
 		{-505 * time.Millisecond, time.Second, -5 * time.Millisecond},
 		{4 * time.Millisecond, 8 * time.Millisecond, 4 * time.Millisecond},
 	} {
-		queued, proven := &clockServo{}, &clockServo{}
+		queued, proven := &servo{}, &servo{}
 		if got, want := queued.frequency(test.offset, test.roundTrip), proven.frequency(test.proven, 0); got != want || queued.Sum != proven.Sum {
 			t.Errorf("%v in %v: %v ppm, want %v", test.offset, test.roundTrip, got, want)
 		}
@@ -103,8 +103,8 @@ func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	go serveTime(conn)
-	sample, err := sntp.Measure(context.Background(), conn.LocalAddr().String(), clockExchanges)
+	go answer(conn, &atomic.Bool{})
+	sample, err := sntp.Measure(context.Background(), conn.LocalAddr().String(), exchanges)
 	if err != nil || sample.Offset.Abs() > 20*time.Millisecond || sample.RoundTrip > 100*time.Millisecond {
 		t.Fatal(sample, err)
 	}
@@ -115,17 +115,17 @@ func TestTheClockIsSteeredOnlyByWhatAlreadyHoldsIt(t *testing.T) {
 	for _, c := range []struct {
 		device                       string
 		vendorHeld, contested, robot bool
-		want                         clockRegime
+		want                         regime
 	}{
-		{device, false, false, true, clockOfAddon},
-		{device, false, true, true, clockOfAddon},
-		{device, true, true, true, clockOfManyPhc2sys},
-		{device, true, false, true, clockOfVendor},
-		{"", true, false, false, clockOfStoppedRobot},
-		{"", false, false, true, clockOfStoppedRobot},
-		{"", false, false, false, clockOfDaemon},
+		{device, false, false, true, ofAddon},
+		{device, false, true, true, ofAddon},
+		{device, true, true, true, ofManyPhc2sys},
+		{device, true, false, true, ofVendor},
+		{"", true, false, false, ofStoppedRobot},
+		{"", false, false, true, ofStoppedRobot},
+		{"", false, false, false, ofDaemon},
 	} {
-		if got := clockRegimeOf(c.device, c.vendorHeld, c.contested, c.robot); got != c.want {
+		if got := regimeOf(c.device, c.vendorHeld, c.contested, c.robot); got != c.want {
 			t.Errorf("%+v: regime %d", c, got)
 		}
 	}

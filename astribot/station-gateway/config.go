@@ -7,19 +7,21 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // config is the document as a machine may hold it. parse refuses unknown
 // fields: the ownership fields, which station-controller does not write, are
-// those of documents laid down by hand.
+// those of documents laid down by hand. Nothing reads a node UID.
 type config struct {
 	tunneldoc.NodeConfig
 	Peers     []peer `json:"peers"` // in place of NodeConfig's
@@ -35,6 +37,24 @@ type desired struct {
 	address *netlink.Addr
 	peers   []wgtypes.PeerConfig
 	routes  []*net.IPNet
+	// uplinks and forwards are the document's, in the types they are applied in.
+	uplinks  []uplinkRoute
+	forwards []forward
+}
+
+// dialled are the peers this node dials: those the document gives an endpoint.
+func (d *desired) dialled() []wgtypes.PeerConfig {
+	var peers []wgtypes.PeerConfig
+	for _, p := range d.peers {
+		if p.Endpoint != nil {
+			peers = append(peers, p)
+		}
+	}
+	return peers
+}
+
+func (d *desired) dials(key wgtypes.Key) bool {
+	return slices.ContainsFunc(d.dialled(), func(p wgtypes.PeerConfig) bool { return p.PublicKey == key })
 }
 
 func parse(data []byte) (*desired, error) {
@@ -69,35 +89,35 @@ func parse(data []byte) (*desired, error) {
 		}
 		d.routes = append(d.routes, n)
 	}
+	if d.uplinks, err = parseUplinks(c.UplinkRoutes); err != nil {
+		return nil, err
+	}
+	if d.forwards, err = parseForwards(c.Forwards); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
 // validate checks the fields of the document that parse does not turn into
 // kernel values.
 func (c *config) validate() error {
-	if c.Interface == "" || len(c.Interface) > 15 || strings.ContainsAny(c.Interface, "/ \t\n") {
+	const longestName = unix.IFNAMSIZ - 1
+	if c.Interface == "" || len(c.Interface) > longestName || strings.ContainsAny(c.Interface, "/ \t\n") {
 		return errors.New("invalid interface name")
 	}
-	if c.ListenPort < 0 || c.ListenPort > 65535 || c.MTU < 576 || c.MTU > 9000 {
+	validPort := c.ListenPort >= 0 && c.ListenPort <= 65535
+	validMTU := c.MTU >= 576 && c.MTU <= 9000
+	if !validPort || !validMTU {
 		return errors.New("invalid listen port or MTU")
 	}
-	if c.Discovery != nil {
-		if err := (*discovery)(c.Discovery).validate(); err != nil {
-			return err
-		}
-	}
-	if strings.ContainsAny(c.NodeUID+c.PublicKey, " \t\r\n\x00") || len(c.NodeUID) > 128 {
-		return errors.New("invalid node ownership metadata")
+	// Station API puts the site's Secret into the document whatever it holds.
+	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
+		return errors.New("invalid discovery relay token")
 	}
 	if c.PublicKey != "" {
-		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil {
+		// Base64 decoding passes over line ends, which apply's comparison does not.
+		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil || strings.ContainsAny(c.PublicKey, "\r\n") {
 			return errors.New("invalid interface public key")
-		}
-	}
-	for _, route := range c.UplinkRoutes {
-		ip, dst, e := net.ParseCIDR(route.Destination)
-		if e != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || net.ParseIP(route.Gateway).To4() == nil {
-			return errors.New("uplink route requires an IPv4 /32 destination and gateway")
 		}
 	}
 	for _, name := range c.Names {
@@ -110,17 +130,6 @@ func (c *config) validate() error {
 			return errors.New("a name server is an address")
 		}
 	}
-	for _, f := range c.Forwards {
-		destination, err := netip.ParsePrefix(f.Destination)
-		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(f.Sources) == 0 {
-			return errors.New("a forward requires a non-default IPv4 destination prefix and sources")
-		}
-		for _, source := range f.Sources {
-			if address, err := netip.ParseAddr(source); err != nil || !address.Is4() {
-				return errors.New("a forward's sources are IPv4 addresses")
-			}
-		}
-	}
 	return nil
 }
 
@@ -128,49 +137,55 @@ func (c *config) validate() error {
 // an allowed prefix that two peers share.
 func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
 	var configs []wgtypes.PeerConfig
-	seen := map[string]bool{}
+	keys := map[wgtypes.Key]bool{}
 	prefixes := map[string]bool{}
 	for _, p := range peers {
-		if strings.ContainsAny(p.NodeUID, " \t\r\n\x00") || len(p.NodeUID) > 128 {
-			return nil, errors.New("invalid peer node UID")
+		config, err := p.config()
+		if err != nil {
+			return nil, err
 		}
-		key, e := wgtypes.ParseKey(p.PublicKey)
-		if e != nil {
-			return nil, fmt.Errorf("peer public key: %w", e)
-		}
-		if seen[key.String()] {
+		if keys[config.PublicKey] {
 			return nil, errors.New("duplicate peer key")
 		}
-		seen[key.String()] = true
-		if p.KeepaliveSeconds < 0 || p.KeepaliveSeconds > 3600 {
-			return nil, errors.New("invalid keepalive")
-		}
-		pc := wgtypes.PeerConfig{PublicKey: key, ReplaceAllowedIPs: true}
-		if p.Endpoint != "" {
-			pc.Endpoint, e = net.ResolveUDPAddr("udp", p.Endpoint)
-			if e != nil {
-				return nil, fmt.Errorf("endpoint: %w", e)
+		keys[config.PublicKey] = true
+		for _, allowed := range config.AllowedIPs {
+			if prefixes[allowed.String()] {
+				return nil, fmt.Errorf("duplicate allowed prefix %s", &allowed)
 			}
+			prefixes[allowed.String()] = true
 		}
-		keep := time.Duration(p.KeepaliveSeconds) * time.Second
-		pc.PersistentKeepaliveInterval = &keep
-		for _, s := range p.AllowedIPs {
-			_, n, e := net.ParseCIDR(s)
-			if e != nil {
-				return nil, fmt.Errorf("allowed IP: %w", e)
-			}
-			if prefixes[n.String()] {
-				return nil, fmt.Errorf("duplicate allowed prefix %s", n)
-			}
-			prefixes[n.String()] = true
-			pc.AllowedIPs = append(pc.AllowedIPs, *n)
-		}
-		if len(pc.AllowedIPs) == 0 {
-			return nil, errors.New("peer requires allowed IPs")
-		}
-		configs = append(configs, pc)
+		configs = append(configs, config)
 	}
 	return configs, nil
+}
+
+// config is the peer as the kernel takes it.
+func (p peer) config() (wgtypes.PeerConfig, error) {
+	key, err := wgtypes.ParseKey(p.PublicKey)
+	if err != nil {
+		return wgtypes.PeerConfig{}, fmt.Errorf("peer public key: %w", err)
+	}
+	if p.KeepaliveSeconds < 0 || p.KeepaliveSeconds > 3600 {
+		return wgtypes.PeerConfig{}, errors.New("invalid keepalive")
+	}
+	keepalive := time.Duration(p.KeepaliveSeconds) * time.Second
+	config := wgtypes.PeerConfig{PublicKey: key, ReplaceAllowedIPs: true, PersistentKeepaliveInterval: &keepalive}
+	if p.Endpoint != "" {
+		if config.Endpoint, err = net.ResolveUDPAddr("udp", p.Endpoint); err != nil {
+			return wgtypes.PeerConfig{}, fmt.Errorf("endpoint: %w", err)
+		}
+	}
+	for _, text := range p.AllowedIPs {
+		_, allowed, err := net.ParseCIDR(text)
+		if err != nil {
+			return wgtypes.PeerConfig{}, fmt.Errorf("allowed IP: %w", err)
+		}
+		config.AllowedIPs = append(config.AllowedIPs, *allowed)
+	}
+	if len(config.AllowedIPs) == 0 {
+		return wgtypes.PeerConfig{}, errors.New("peer requires allowed IPs")
+	}
+	return config, nil
 }
 
 // sources are the places a node's configuration can come from, in order of
@@ -186,13 +201,12 @@ type sources struct {
 	// static is the installer's file on a machine whose service this is. It
 	// bootstraps a node that cannot reach Station API without the tunnel.
 	static string
+	// passedOver is what read last said of an unusable document.
+	passedOver statelog.Last
 }
 
-// passedOver is what read last said of an unusable document. Only the passes of the tunnel read more than once.
-var passedOver lastSaid
-
 // read returns the first document that exists and parses, and its origin.
-func (s sources) read() ([]byte, *desired, string, error) {
+func (s *sources) read() ([]byte, *desired, string, error) {
 	var firstErr error
 	candidates := []struct{ origin, path string }{
 		{"computed", s.computed}, {"last-applied", s.lastApplied}, {"static", s.static},
@@ -202,6 +216,9 @@ func (s sources) read() ([]byte, *desired, string, error) {
 			continue
 		}
 		data, err := os.ReadFile(candidate.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err == nil {
 			var d *desired
 			if d, err = parse(data); err == nil {
@@ -210,9 +227,9 @@ func (s sources) read() ([]byte, *desired, string, error) {
 			// A document this program cannot read is passed over for the
 			// next source, and said once: the node then runs on an older
 			// document than the one it was given.
-			passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+			s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
-		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
+		if firstErr == nil {
 			firstErr = err
 		}
 	}

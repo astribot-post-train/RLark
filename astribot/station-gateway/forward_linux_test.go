@@ -10,14 +10,12 @@ import (
 	"testing"
 
 	"github.com/vishvananda/netlink"
-
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // chain lists one of this program's chains and the entries into it, as iptables -S does.
 func chain(t *testing.T, table, hook, name string) []string {
 	t.Helper()
-	listed, err := iptables("", "-w", "5", "-t", table, "-S")
+	listed, err := runIptables("iptables", "", "-w", "5", "-t", table, "-S")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +56,7 @@ func TestKernelForwards(t *testing.T) {
 		}
 	}
 
-	forwards := []tunneldoc.Forward{{Destination: "198.51.100.0/24", Sources: []string{"10.253.0.2", "10.253.0.4"}}}
+	forwards := []forward{forwardTo(t, "198.51.100.0/24", "10.253.0.2", "10.253.0.4")}
 	if err := applyForwards(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +80,15 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatalf("nat:\n%s", strings.Join(got, "\n"))
 	}
 	// What is as stated is not written again: the rules keep their counters.
-	if _, err := iptables("", "-w", "5", "-Z", forwardChain); err != nil {
+	if _, err := runIptables("iptables", "", "-w", "5", "-Z", forwardChain); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iptables("", "-w", "5", "-A", "FORWARD", "-s", "10.253.0.4", "-d", "198.51.100.7", "-p", "tcp", "--dport", "445",
+	if _, err := runIptables("iptables", "", "-w", "5", "-A", "FORWARD", "-s", "10.253.0.4", "-d", "198.51.100.7", "-p", "tcp", "--dport", "445",
 		"-m", "comment", "--comment", "rlark-station-forwarder-v1", "-j", "ACCEPT"); err != nil {
 		t.Fatal(err)
 	}
 	// A source fewer, and the retired forwarder's rule goes with the change.
-	forwards[0].Sources = forwards[0].Sources[1:]
+	forwards[0].sources = forwards[0].sources[1:]
 	if err := applyForwards(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +99,7 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := applyForwards([]tunneldoc.Forward{{Destination: "203.0.113.0/24", Sources: []string{"10.253.0.2"}}}, "tun-test"); err == nil {
+	if err := applyForwards([]forward{forwardTo(t, "203.0.113.0/24", "10.253.0.2")}, "tun-test"); err == nil {
 		t.Fatal("forwarded a network routed back into the tunnel")
 	}
 	if err := applyForwards(nil, "tun-test"); err != nil {
@@ -120,7 +118,7 @@ func TestKernelForwardsTheNAS(t *testing.T) {
 	if os.Getenv("STATION_FORWARD_TOPOLOGY") != "1" {
 		t.Skip("run by tests/forward-namespace.sh")
 	}
-	if err := applyForwards([]tunneldoc.Forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}, "wg-test"); err != nil {
+	if err := applyForwards([]forward{forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4")}, "wg-test"); err != nil {
 		t.Fatal(err)
 	}
 }

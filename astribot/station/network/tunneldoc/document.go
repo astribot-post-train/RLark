@@ -4,6 +4,8 @@
 // takes none of the controller's dependencies.
 package tunneldoc
 
+import "encoding/base64"
+
 // DocumentLevel is the level of NodeConfig as it is written here, which a
 // gateway built with it understands together with every level before. A
 // gateway refuses a field it does not know, so the commit that gives
@@ -74,8 +76,11 @@ type Discovery struct {
 	// host that shows any key, at Ports and SSHPorts.
 	HostKeys            []string `json:"hostKeys"`
 	IncludeUnclassified bool     `json:"includeUnclassified"`
-	IntervalSeconds     int      `json:"intervalSeconds"`
-	Ports               []int    `json:"ports"`
+	// IntervalSeconds is read by no gateway: a scan runs when it is asked for.
+	// It stays while documents carry it, since a gateway refuses a field it
+	// does not know.
+	IntervalSeconds int   `json:"intervalSeconds"`
+	Ports           []int `json:"ports"`
 	// Ranges are the IPv4 prefixes to look in besides the networks the hub
 	// is attached to.
 	Ranges []string `json:"ranges"`
@@ -87,4 +92,10 @@ type Discovery struct {
 	RelayPort  int    `json:"relayPort"`
 	RelayToken string `json:"relayToken,omitempty"`
 	SSHPorts   []int  `json:"sshPorts,omitempty"`
+}
+
+// ValidRelayToken is whether a RelayToken is 32 bytes in canonical base64.
+func ValidRelayToken(token string) bool {
+	decoded, err := base64.StdEncoding.DecodeString(token)
+	return err == nil && len(decoded) == 32 && base64.StdEncoding.EncodeToString(decoded) == token
 }

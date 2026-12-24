@@ -9,10 +9,19 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
-var nas = []tunneldoc.Forward{{Destination: "10.11.5.12/32", Sources: []string{"10.254.240.2", "10.254.240.4"}}}
+// forwardTo is a forward as parse makes it.
+func forwardTo(t *testing.T, destination string, sources ...string) forward {
+	t.Helper()
+	forwards, err := parseForwards([]tunneldoc.Forward{{Destination: destination, Sources: sources}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return forwards[0]
+}
 
 func TestForwardRulesAreWhatIptablesLists(t *testing.T) {
-	filter, nat := forwardRules(nas, []egress{{link: "enp5s0", source: netip.MustParseAddr("10.11.14.128")}}, "st-wg0")
+	filter, nat := forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4").rules(
+		egress{link: "enp5s0", source: netip.MustParseAddr("10.11.14.128")}, "st-wg0")
 	wantFilter := []string{
 		"-A RLARK-STATION-FORWARD -s 10.254.240.2/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT",
 		"-A RLARK-STATION-FORWARD -s 10.254.240.4/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT",
@@ -53,7 +62,7 @@ func TestTableScript(t *testing.T) {
 
 func TestParseForwards(t *testing.T) {
 	const base = `{"interface":"st-wg0","address":"10.254.240.1/32","listenPort":51820,"mtu":1380,"peers":[],"routes":[],"forwards":`
-	if d, err := parse([]byte(base + `[{"destination":"10.11.5.12/32","sources":["10.254.240.2"]}]}`)); err != nil || len(d.Forwards) != 1 {
+	if d, err := parse([]byte(base + `[{"destination":"10.11.5.12/32","sources":["10.254.240.2"]}]}`)); err != nil || len(d.forwards) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
 	for _, refused := range []string{

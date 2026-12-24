@@ -2,11 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -16,6 +13,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 func TestStatusOmitsSecretsAndShowsHandshake(t *testing.T) {
@@ -80,8 +78,9 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 // file its test reads (TestAgentForwardsWhatTheGatewayStates in
 // apps/rlark/astribot/stationidentity).
 func TestObservationStatesTheProgram(t *testing.T) {
-	observed := observation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC), Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []peerObservation{}}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, strings.Repeat("ab", 32)
+	observed := nodeapi.GatewayObservation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC),
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: strings.Repeat("ab", 32)},
+		Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}
 	data, err := json.Marshal(observed)
 	if err != nil {
 		t.Fatal(err)
@@ -89,21 +88,6 @@ func TestObservationStatesTheProgram(t *testing.T) {
 	want := `{"observedAt":"2026-11-14T01:02:03Z","gateway":{"documentLevel":4,"digest":"` + strings.Repeat("ab", 32) + `"},"interface":"st-wg0","publicKey":"","addresses":["10.254.240.9/32"],"peers":[]}`
 	if string(data) != want {
 		t.Fatalf("observation = %s, want %s", data, want)
-	}
-}
-
-func TestDigestOfTheRunningProgram(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := digest("/proc/self/exe")
-	if sum := sha256.Sum256(content); err != nil || got != hex.EncodeToString(sum[:]) {
-		t.Fatalf("digest = %s, %v", got, err)
 	}
 }
 

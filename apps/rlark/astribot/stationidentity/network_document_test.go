@@ -50,7 +50,7 @@ type documentAnswer struct {
 // ask sends the node's key with a challenge and its proof, or with neither.
 func (n documentNode) ask(server http.Handler, challenge, proof string) (int, documentAnswer) {
 	n.t.Helper()
-	body, _ := json.Marshal(documentRequest{PublicKey: n.public(), Challenge: challenge, Proof: proof})
+	body, _ := json.Marshal(nodeapi.KeyProof{PublicKey: n.public(), Challenge: challenge, Proof: proof})
 	response := apiRequest(server, http.MethodPost, "/v1/network/document", string(body), "")
 	var answer documentAnswer
 	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil {

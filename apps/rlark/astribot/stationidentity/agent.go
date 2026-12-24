@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 type AgentConfig struct {
@@ -192,7 +194,7 @@ func (a *Agent) Report(ctx context.Context) error {
 // identity heartbeat independent of the network container. What the gateway
 // states of itself goes with the snapshot: a gateway that is not reconciling
 // is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *nodeapi.GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -202,11 +204,7 @@ func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *Gatewa
 	if err != nil || len(data) > wireguardObservationBytes {
 		return nil, nil
 	}
-	var snapshot struct {
-		ObservedAt time.Time       `json:"observedAt"`
-		Gateway    *GatewayProgram `json:"gateway"`
-		wireguardObservation
-	}
+	var snapshot nodeapi.GatewayObservation
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&snapshot) != nil {
@@ -215,7 +213,8 @@ func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *Gatewa
 	if snapshot.Gateway == nil || snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
 		return nil, nil
 	}
-	raw, _ := json.Marshal(snapshot.wireguardObservation)
+	raw, _ := json.Marshal(wireguardObservation{Interface: snapshot.Interface, PublicKey: snapshot.PublicKey,
+		Addresses: snapshot.Addresses, Peers: snapshot.Peers})
 	if validateWireguardObservation(raw, now) != nil {
 		return nil, nil
 	}
