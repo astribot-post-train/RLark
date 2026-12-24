@@ -1,5 +1,5 @@
 import { storageMountLabel } from "../astribot/lib/storageVolume";
-import { WorkerClusterChip, WorkerNodeChip } from "../astribot/components/WorkerChips";
+import { WorkerClusterChip, WorkerNodeChip, type WorkerNames } from "../astribot/components/WorkerChips";
 import { clusterIDsLabel, clusterLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
 import { bilingual } from "../astribot/i18n";
@@ -49,7 +49,7 @@ import {
 } from "../data";
 import { storageClassesApi } from "../backend";
 import type { Copy as CopyType } from "../i18n";
-import type { ClusterSummary, CRDNode, NodeEventEntry } from "../types";
+import type { CRDNode, NodeEventEntry } from "../types";
 import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
@@ -2985,8 +2985,7 @@ export function JobDetailPage({
                           )}
                           onSelectNode={onSelectNode}
                           onSelectCluster={onSelectCluster}
-                          clusters={clusters}
-                          nodes={networkNodes}
+                          names={{ clusters, nodes: networkNodes }}
                           diskWarning={
                             detailNodeDiskWarningMap[worker.node] ?? false
                           }
@@ -5114,8 +5113,7 @@ function WorkerTableRow({
   createdAt,
   onSelectNode,
   onSelectCluster,
-  clusters,
-  nodes,
+  names,
   diskWarning,
   tasks,
 }: {
@@ -5128,8 +5126,7 @@ function WorkerTableRow({
   createdAt: string;
   onSelectNode?: (name: string) => void;
   onSelectCluster?: (id: string) => void;
-  clusters: ClusterSummary[];
-  nodes: CRDNode[];
+  names: WorkerNames;
   diskWarning: boolean;
   tasks: CRDTask[];
 }) {
@@ -5267,7 +5264,7 @@ function WorkerTableRow({
         <td>
           <WorkerClusterChip
             cluster={worker.cluster}
-            clusters={clusters}
+            names={names}
             onSelectCluster={onSelectCluster}
           />
         </td>
@@ -5275,7 +5272,7 @@ function WorkerTableRow({
           <span
             className={`worker-node-with-warning${diskWarning ? " is-warning" : ""}`}
           >
-            <WorkerNodeChip worker={worker} nodes={nodes} onSelectNode={onSelectNode} />
+            <WorkerNodeChip worker={worker} names={names} onSelectNode={onSelectNode} />
             {diskWarning && (
               <PullProgressInfo
                 progress={[]}
