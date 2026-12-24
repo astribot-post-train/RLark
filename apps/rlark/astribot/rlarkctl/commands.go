@@ -14,7 +14,11 @@ import (
 
 // Commands are our rlarkctl commands, added to its root.
 func Commands() []*cobra.Command {
-	return append(apiCommands(), releaseCommand())
+	commands := append(apiCommands(), releaseCommand())
+	for _, cmd := range commands {
+		quietAtWork(cmd)
+	}
+	return commands
 }
 
 // options are the flags every API command has.
@@ -43,11 +47,7 @@ func apiCommands() []*cobra.Command {
 		commands = append(commands, cmd)
 	}
 	o.addComposites(byGroup, lists)
-	commands = append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
-	for _, cmd := range commands {
-		quiet(cmd)
-	}
-	return commands
+	return append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
 }
 
 // addComposites adds the commands that take more than one request, or none of the table's kind, to their groups.
@@ -65,11 +65,16 @@ func (o *options) addComposites(byGroup map[string]*cobra.Command, lists map[str
 	byGroup["user"].AddCommand(o.userDisabled("disable", true), o.userDisabled("enable", false))
 }
 
-// quiet: what the server refuses is not a mistake in the command line, whose usage would hide it.
-func quiet(cmd *cobra.Command) {
-	cmd.SilenceUsage = true
+// quietAtWork: what fails once a command runs is not a mistake in its command line, whose usage would hide it.
+func quietAtWork(cmd *cobra.Command) {
 	for _, below := range cmd.Commands() {
-		quiet(below)
+		quietAtWork(below)
+	}
+	if work := cmd.RunE; work != nil {
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			return work(cmd, args)
+		}
 	}
 }
 

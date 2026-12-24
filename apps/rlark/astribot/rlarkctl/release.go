@@ -14,21 +14,7 @@ func releaseCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "release", Short: "Make a release and bring an environment to it."}
 	cmd.AddCommand(applyCommand(), stateCommand(), candidateCommand(), sourceCommand(), copyCommand(), archiveCommand(),
 		credentialCommand(), kubectlCommand(), stationOperatorReleaseCommand())
-	quietAtWork(cmd)
 	return cmd
-}
-
-// quietAtWork: what fails once a command runs is not a mistake in its command line, whose usage would hide it.
-func quietAtWork(cmd *cobra.Command) {
-	for _, below := range cmd.Commands() {
-		quietAtWork(below)
-	}
-	if work := cmd.RunE; work != nil {
-		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			cmd.SilenceUsage = true
-			return work(cmd, args)
-		}
-	}
 }
 
 // clients are the typed and dynamic clients of a cluster.
