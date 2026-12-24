@@ -420,7 +420,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 	s.reach["10.254.240.1:18443"] = true
 	s.precheck = "bundle=" + sha256Hex(fakeInstaller) + "\npublickey=" + joinKey + "\n"
 	s.enrolled()
-	before, _ := stationidentity.ReadSiteNetwork(context.Background(), s.g.stationClient)
+	before, _ := stationidentity.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
 	s.create()
 	j := s.wait()
 	if j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Status.Facts.Route != rlarkv1alpha1.NodeJoinRouteTunnelUp {
@@ -439,7 +439,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 			t.Fatal("the installer was taken from Station API")
 		}
 	}
-	after, _ := stationidentity.ReadSiteNetwork(context.Background(), s.g.stationClient)
+	after, _ := stationidentity.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
 	if after.GetResourceVersion() != before.GetResourceVersion() {
 		t.Fatal("the SiteNetwork was written")
 	}

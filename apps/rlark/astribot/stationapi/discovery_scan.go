@@ -40,7 +40,7 @@ func (d discoveryScans) pending(ctx context.Context, key string) (*pendingScan, 
 	if site == "" {
 		return nil, nil
 	}
-	network, err := stationidentity.ReadSiteNetwork(ctx, d.Client)
+	network, err := stationidentity.SiteNetworkOrEmpty(ctx, d.Client)
 	if err != nil {
 		return nil, err
 	}

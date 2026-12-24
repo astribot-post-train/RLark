@@ -122,7 +122,7 @@ func Admitted(client dynamic.Interface) *Index {
 // they redeem a code.
 func Declared(client dynamic.Interface) *Index {
 	return &Index{Now: time.Now, list: func(ctx context.Context) (map[string]*Holder, error) {
-		network, err := stationidentity.ReadSiteNetwork(ctx, client)
+		network, err := stationidentity.SiteNetworkOrEmpty(ctx, client)
 		if err != nil {
 			return nil, err
 		}

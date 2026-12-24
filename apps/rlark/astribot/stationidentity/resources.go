@@ -42,14 +42,20 @@ func Timestamp(t *metav1.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
-func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
-	siteNetworks := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)
+// ReadSiteNetwork reads the one SiteNetwork; its error is the API's own.
+func ReadSiteNetwork(ctx context.Context, management dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
+	siteNetworks := management.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)
 	network, err := typedobject.Get[v1alpha1.SiteNetwork](ctx, siteNetworks, "default")
-	if err != nil && !apierrors.IsNotFound(err) {
-		return nil, err
+	return &network, err
+}
+
+// SiteNetworkOrEmpty is ReadSiteNetwork, an empty one when none is declared.
+func SiteNetworkOrEmpty(ctx context.Context, management dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
+	network, err := ReadSiteNetwork(ctx, management)
+	if apierrors.IsNotFound(err) {
+		err = nil
 	}
-	return &network, nil
+	return network, err
 }
 
 func IsIPv4(address string) bool {

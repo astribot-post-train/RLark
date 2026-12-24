@@ -18,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -158,7 +159,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 		return "", "", err
 	}
 	name := cmp.Or(administrator.ServerName, api.Hostname())
-	network, err := observe.ReadSiteNetwork(ctx, management)
+	network, err := stationidentity.ReadSiteNetwork(ctx, management)
 	if err != nil {
 		return "", "", fmt.Errorf("SiteNetwork station-system/default: %w", err)
 	}

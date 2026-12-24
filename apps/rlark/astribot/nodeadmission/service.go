@@ -171,7 +171,7 @@ type joinCode struct {
 // newJoinCode reads what a machine's command is made of (the SiteNetwork, the digest of Station API's
 // bootstrap CA) and makes a code: nothing is admitted unless the command can be made.
 func (svc Service) newJoinCode(ctx context.Context) (joinCode, *refuse.Refusal) {
-	network, err := stationidentity.ReadSiteNetwork(ctx, svc.Client)
+	network, err := stationidentity.SiteNetworkOrEmpty(ctx, svc.Client)
 	if err != nil {
 		return joinCode{}, refuse.Unavailable("SiteNetwork request failed")
 	}

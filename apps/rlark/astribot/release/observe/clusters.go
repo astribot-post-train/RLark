@@ -4,10 +4,8 @@ import (
 	"context"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 )
@@ -33,9 +31,4 @@ func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rla
 // Addons are the Addons of the cluster whose objects the management plane keeps in namespace.
 func Addons(ctx context.Context, management dynamic.Interface, namespace string) ([]rlark.Addon, error) {
 	return typedobject.List[rlark.Addon](ctx, management.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace), metav1.ListOptions{})
-}
-
-// ReadSiteNetwork is the site's one SiteNetwork.
-func ReadSiteNetwork(ctx context.Context, management dynamic.Interface) (stationv1alpha1.SiteNetwork, error) {
-	return typedobject.Get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace), "default")
 }

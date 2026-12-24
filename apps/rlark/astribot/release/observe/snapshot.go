@@ -78,7 +78,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Observations: map[string]Observation{},
 	}
 
-	network, err := ReadSiteNetwork(ctx, client)
+	network, err := stationidentity.ReadSiteNetwork(ctx, client)
 	if err != nil {
 		return Snapshot{}, err
 	}
