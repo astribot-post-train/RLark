@@ -75,7 +75,8 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered rec
 		is := text(answer, w.field)
 		if is != last {
 			address, _, _ := strings.Cut(path, "?")
-			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(answer, "status.stage"))
+			fmt.Fprintln(cmd.ErrOrStderr(),
+				time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(answer, "status.stage"))
 			last = is
 		}
 		if slices.Contains(w.failed, is) {

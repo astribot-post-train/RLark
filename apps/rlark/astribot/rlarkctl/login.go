@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -18,7 +19,7 @@ func signIn(ctx context.Context, address, user, password string) (config, error)
 	if err != nil {
 		return config{}, err
 	}
-	answer, err := c.call(ctx, "POST", "/api/iam/login", map[string]string{"username": user, "password": password})
+	answer, err := c.call(ctx, http.MethodPost, "/api/iam/login", map[string]string{"username": user, "password": password})
 	if err != nil {
 		return config{}, err
 	}
@@ -49,7 +50,8 @@ user's configuration directory.`,
 			if err := session.save(); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "signed in to", strings.TrimSpace(session.URL+" "+session.User+" "+session.Role+" "+session.ExpiresAt))
+			said := session.URL + " " + session.User + " " + session.Role + " " + session.ExpiresAt
+			fmt.Fprintln(cmd.OutOrStdout(), "signed in to", strings.TrimSpace(said))
 			return nil
 		},
 	}
@@ -71,12 +73,12 @@ func logoutCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, ended := c.call(cmd.Context(), "POST", "/api/iam/logout", nil)
+			_, ended := c.call(cmd.Context(), http.MethodPost, "/api/iam/logout", nil)
 			if err := (config{URL: stored.URL}).save(); err != nil {
 				return err
 			}
 			var refused *apiError
-			if errors.As(ended, &refused) && (refused.status == 404 || refused.status == 401) {
+			if errors.As(ended, &refused) && (refused.status == http.StatusNotFound || refused.status == http.StatusUnauthorized) {
 				return nil
 			}
 			return ended
@@ -90,7 +92,7 @@ func signInWithToken(cmd *cobra.Command, t *target) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	if _, err := c.call(cmd.Context(), "GET", clusters, nil); err != nil {
+	if _, err := c.call(cmd.Context(), http.MethodGet, clusters, nil); err != nil {
 		return config{}, err
 	}
 	return config{URL: c.base.String(), Token: c.token}, nil

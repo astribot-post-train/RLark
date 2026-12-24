@@ -51,7 +51,9 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	}
 	for _, row := range rows {
 		name, label := text(row, columns[0].path), text(row, columns[1].path)
-		targets = append(targets, picked{name: name, namespace: text(row, "metadata.namespace"), shown: strings.TrimSpace(name + " " + label)})
+		targets = append(targets, picked{
+			name: name, namespace: text(row, "metadata.namespace"), shown: strings.TrimSpace(name + " " + label),
+		})
 	}
 	return targets, nil
 }
@@ -66,7 +68,9 @@ func (c *client) listed(ctx context.Context, address string, form answerForm, qu
 }
 
 // agree picks what a command acts on and asks about it: the question, each target and what follows from it.
-func (o *options) agree(cmd *cobra.Command, c *client, list operation, query url.Values, args []string, question, consequence string) ([]picked, error) {
+func (o *options) agree(
+	cmd *cobra.Command, c *client, list operation, query url.Values, args []string, question, consequence string,
+) ([]picked, error) {
 	targets, err := o.pick(cmd.Context(), c, list, query, args)
 	if err != nil {
 		return nil, err

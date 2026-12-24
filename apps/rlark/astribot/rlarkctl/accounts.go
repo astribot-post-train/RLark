@@ -66,7 +66,8 @@ func (o *options) deleteSSHKey(cmd *cobra.Command, user string, words []string) 
 	if found, err = c.sshKey(cmd.Context(), user, words); err != nil {
 		return err
 	}
-	_, err = c.call(cmd.Context(), http.MethodDelete, withQuery(sshKeys+"/"+strconv.Itoa(found.Index), url.Values{"user": {user}}), nil)
+	address := withQuery(sshKeys+"/"+strconv.Itoa(found.Index), url.Values{"user": {user}})
+	_, err = c.call(cmd.Context(), http.MethodDelete, address, nil)
 	return err
 }
 

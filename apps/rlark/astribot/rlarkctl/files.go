@@ -20,7 +20,8 @@ func storagePath(class string) string { return "/api/v1/storage/storageclass/" +
 func (o *options) storageUpload() *cobra.Command {
 	var prefix string
 	cmd := &cobra.Command{
-		Use: "upload <class> <file>...", Short: "Put files into a storage under --prefix (the console takes 500 MB a file)", Args: cobra.MinimumNArgs(2),
+		Use: "upload <class> <file>...", Args: cobra.MinimumNArgs(2),
+		Short: "Put files into a storage under --prefix (the console takes 500 MB a file)",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.uploadFiles(cmd, c, args[0], prefix, args[1:])
 		}),
@@ -40,7 +41,8 @@ func (o *options) uploadFiles(cmd *cobra.Command, c *client, class, prefix strin
 		keys[key] = name
 		files = append(files, picked{name: name, shown: name + " as " + key})
 	}
-	if err := o.confirm(cmd, "Put into the storage "+class+":"+shown(files)+"\nA file there of the same key is replaced."); err != nil {
+	question := "Put into the storage " + class + ":" + shown(files) + "\nA file there of the same key is replaced."
+	if err := o.confirm(cmd, question); err != nil {
 		return err
 	}
 	return inTurn(files, func(file picked) error {

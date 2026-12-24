@@ -71,7 +71,9 @@ func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Durati
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		hasWorkers := slices.ContainsFunc(job.Status.Tasks, func(task rlark.JobTaskStatus) bool { return task.Phase == rlark.TaskPhaseRunning })
+		hasWorkers := slices.ContainsFunc(job.Status.Tasks, func(task rlark.JobTaskStatus) bool {
+			return task.Phase == rlark.TaskPhaseRunning
+		})
 		return job.Status.Phase == rlark.JobPhaseStopped && !hasWorkers && job.Status.ObservedGeneration >= stopped.Generation, nil
 	})
 	if err != nil {

@@ -47,7 +47,8 @@ func (o *options) configureAddon(cmd *cobra.Command, c *client, cluster, name, v
 		}
 	}
 	was := installed.Data.Spec.Version
-	if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", name, cluster, was, cmp.Or(version, was), values)); err != nil {
+	question := fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", name, cluster, was, cmp.Or(version, was), values)
+	if err := o.confirm(cmd, question); err != nil {
 		return err
 	}
 	// Someone else may have configured it while the question waited.

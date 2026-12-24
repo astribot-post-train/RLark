@@ -48,8 +48,8 @@ type operation struct {
 	together bool
 }
 
-// arguments are the names a command line fills into {name} of the path, and the body's own function gets. With each, the last one takes
-// several values, and the request is repeated for each of them.
+// arguments are the names a command line fills into {name} of the path, and the body's own function gets. With each,
+// the last one takes several values, and the request is repeated for each of them.
 type arguments struct {
 	names []string
 	each  bool

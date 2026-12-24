@@ -23,7 +23,8 @@ func suspended(yes bool) object { return object{"spec": object{"suspended": yes}
 
 // restartedNow starts a stopped Job too.
 func restartedNow([]string) object {
-	return merge(suspended(false), object{"metadata": object{"annotations": object{restartedAt: time.Now().UTC().Format(time.RFC3339)}}})
+	now := time.Now().UTC().Format(time.RFC3339)
+	return merge(suspended(false), object{"metadata": object{"annotations": object{restartedAt: now}}})
 }
 
 var (

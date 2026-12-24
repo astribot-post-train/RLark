@@ -45,7 +45,8 @@ nothing that is as it should be.`,
 	flags.StringVar(&r.AgentImage, "agent-image", "", "The station agent's image")
 	flags.StringVar(&r.WireguardImage, "wireguard-image", "", "The station wireguard image")
 	flags.StringVar(&r.PullSecret, "pull-secret", "", "The image registry credential RLark delivers into station-system (ir-…)")
-	requireFlags(cmd, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret")
+	requireFlags(cmd, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url",
+		"agent-image", "wireguard-image", "pull-secret")
 	return cmd
 }
 
