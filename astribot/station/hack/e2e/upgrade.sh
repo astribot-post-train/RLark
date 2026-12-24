@@ -33,7 +33,8 @@ bundle() {
   refs=$("$KUBE_DIR/$version/kubeadm" config images list --kubernetes-version "$version")
   for ref in $refs; do docker image inspect "$ref" >/dev/null 2>&1 || docker pull -q "$ref"; done
   docker save $refs -o "$images/control-plane.tar"
-  KUBE_BIN=$KUBE_DIR/$version CONTAINERD_BIN=$CONTAINERD_BIN CNI_BIN= IMAGES=$images "$REPO/astribot/station/bootstrap/build.sh" "$(image "$version")" "$D/bundle-$version.tar"
+  KUBE_BIN=$KUBE_DIR/$version CONTAINERD_BIN=$CONTAINERD_BIN CNI_BIN= IMAGES=$images \
+    "$REPO/astribot/station/bootstrap/build.sh" "$(image "$version")" "$D/bundle-$version.tar"
 }
 
 up() {
@@ -70,6 +71,15 @@ POD
   witness
 }
 
+# at_new_address NODE ADDRESS: the control-plane node and its etcd say that they are at ADDRESS.
+at_new_address() {
+  local node etcd
+  node=$(k get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null) &&
+    etcd=$(k -n kube-system get pod "etcd-$1" \
+      -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' 2>/dev/null) &&
+    [[ $node == "$2" && $etcd == "https://$2:2379" ]]
+}
+
 # moved: the state a robot's control-plane node was found in. The node has a
 # new address beside the old one and one in the station's tunnel; its
 # manifests, every kubeconfig, cluster-info and kube-proxy name the new one;
@@ -93,31 +103,23 @@ moved() {
   } | docker exec -i $cp sh -c 'cat > /tmp/moved.yaml'
   docker exec $NAME-worker sed -i "s#server: https://.*#server: https://$new:6443#" /etc/kubernetes/kubelet.conf
   docker exec $NAME-worker systemctl restart kubelet
-  docker exec $cp sh -ec "
-    ip addr add $new/32 dev eth0
-    ip link add st-wg0 type dummy && ip addr add 10.254.240.3/32 dev st-wg0 && ip link set st-wg0 up
-    mkdir /tmp/moved && mv /etc/kubernetes/pki/apiserver.crt /etc/kubernetes/pki/apiserver.key /tmp/moved/
-    kubeadm init phase certs apiserver --config /tmp/moved.yaml >/dev/null 2>&1
-    sed -i 's#server: https://.*#server: https://$new:6443#' /etc/kubernetes/*.conf
-    sed -i 's/--node-ip=$old/--node-ip=$new/' /var/lib/kubelet/kubeadm-flags.env
-    printf 'cpuManagerPolicy: static\nreservedSystemCPUs: \"0\"\nsystemReserved: {memory: 300Mi}\n' >> /var/lib/kubelet/config.yaml
-    mv /var/lib/kubelet/cpu_manager_state /tmp/moved/
-    sed -i 's/$old/$new/g' /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests/kube-apiserver.yaml
-    systemctl restart kubelet"
-  until [[ $(k get node $cp -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null) == "$new" ]] &&
-    [[ $(k -n kube-system get pod etcd-$cp -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' 2>/dev/null) == "https://$new:2379" ]]; do sleep 2; done
+  docker exec -i $cp sh -es "$old" "$new" < "$HERE/upgrade/on-machine/new_address.sh"
+  until at_new_address "$cp" "$new"; do sleep 2; done
   k wait --for=condition=Ready node --all --timeout=120s >/dev/null
   k -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
   k -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
-  etcd() { node_etcdctl k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
+  etcd() { etcdctl_by k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
   etcd member update "$(etcd member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
   etcd member list
   k get nodes -o wide
 }
 
 witness() {
-  k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready={.status.conditions[?(@.type=="Ready")].status} maxPods={.status.capacity.pods}{"\n"}{end}'
-  k get pods -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} started={.status.containerStatuses[0].state.running.startedAt} id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
+  k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready='"$READY"' maxPods={.status.capacity.pods}{"\n"}{end}'
+  k get pods -o jsonpath='{range .items[*]}{.metadata.name}'\
+' restarts={.status.containerStatuses[0].restartCount}'\
+' started={.status.containerStatuses[0].state.running.startedAt}'\
+' id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
 }
 
 to() {
@@ -131,11 +133,12 @@ to() {
 # then the worker through the API.
 back() { # the version to return to; the bundle used is the one of the failed upgrade
   local image
-  image=$(image "$(k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')")
+  image=$(image "$(server_version k)")
   k create configmap written-after-the-snapshot --from-literal=a=b >/dev/null
   local t0=$(date +%s)
-  docker run --rm --privileged --pid=container:$NAME-control-plane --net=container:$NAME-control-plane -e PHASE=rollback -e KUBE_VERSION="$1" "$image" 2>&1 | sed 's/^/    /'
-  until k get --raw /readyz >/dev/null 2>&1; do sleep 1; done
+  docker run --rm --privileged --pid=container:$NAME-control-plane --net=container:$NAME-control-plane \
+    -e PHASE=rollback -e KUBE_VERSION="$1" "$image" 2>&1 | sed 's/^/    /'
+  until api_ready k; do sleep 1; done
   echo "$(date +%T) control plane back at $1 in $(( $(date +%s) - t0 )) s"
   ROLLBACK=yes "$REPO/astribot/station/hack/upgrade-cluster.sh" "$K" "$1" "$image"
   echo "$(date +%T) cluster back at $1 in $(( $(date +%s) - t0 )) s"

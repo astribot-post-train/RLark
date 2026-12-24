@@ -1,5 +1,5 @@
 #!/bin/sh
-# Moves the data of a node into its volumes (NODE_VOLUMES, lib.sh volumes):
+# Moves the data of a node into its volumes (NODE_VOLUMES, lib-volumes.sh):
 # the kubelet's (/var/lib/kubelet), its container runtime's, a site cache's.
 # A node made before its volumes were declared holds that data on the
 # machine's disk. The node is stopped while the data is copied, as for a
@@ -12,15 +12,14 @@
 #   volumes.sh confirm  PATH.before-volume removed
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-volumes.sh"
 export PATH=/opt/rlark/bin:$PATH
-NODE=${NODE_NAME:-$(hostname | tr '[:upper:]' '[:lower:]')}
+NODE=${NODE_NAME:-$(node_name)}
 SOCKET=$(kubelet_socket)
-CTR=$(ctr_of "$SOCKET")
 RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")
 # Where a new volume is mounted while its data is copied in.
 COPY=/var/lib/rlark/volumes/.copy
-declared_volumes() { echo "$NODE_VOLUMES" | tr , ' '; }
-annotate() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
+annotate() { as_node annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
 # The Job that started this has ended: the node says how it went.
 trap '[ $? = 0 ] || annotate failed' EXIT
 
@@ -28,9 +27,7 @@ trap '[ $? = 0 ] || annotate failed' EXIT
 # leaves its containers running), what pods had mounted, then the runtime.
 stop() {
   systemctl stop kubelet
-  for task in $("$CTR" -a "$SOCKET" -n k8s.io tasks ls -q); do
-    "$CTR" -a "$SOCKET" -n k8s.io tasks delete --force "$task" >/dev/null 2>&1 || true
-  done
+  every_task delete --force
   for volume in $(declared_volumes); do
     path=$(volume_path "$volume")
     findmnt -rn -o TARGET | grep "^$path/" | sort -r | xargs -r -n 1 umount -l
@@ -40,7 +37,7 @@ stop() {
 }
 # ready_since TIME: the node's kubelet has reported it Ready since TIME.
 ready_since() {
-  [ "$(kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' |
+  [ "$(as_node get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' |
     awk -v since="$1" '$1 == "True" && $2 >= since')" ]
 }
 # start: the runtime and the kubelet, until the node reports Ready anew.
@@ -62,7 +59,7 @@ back() {
     rmdir "$path" && mv "$path.before-volume" "$path"
     stamp "$path: the data as it was, on the machine's disk"
   done
-  ! mountpoint -q "$COPY" || umount "$COPY"
+  if mountpoint -q "$COPY"; then umount "$COPY"; fi
   systemctl daemon-reload
 }
 
@@ -77,7 +74,10 @@ confirm() {
   for volume in $(declared_volumes); do
     path=$(volume_path "$volume")
     mountpoint -q "$path" || fail "$path is not the volume ${volume%%=*}: nothing removed"
-    [ ! -d "$path.before-volume" ] || { rm -rf "$path.before-volume"; stamp "$path.before-volume removed"; }
+    if [ -d "$path.before-volume" ]; then
+      rm -rf "$path.before-volume"
+      stamp "$path.before-volume removed"
+    fi
   done
 }
 
@@ -93,7 +93,8 @@ room() {
     held=$(du -skx "$path" 2>/dev/null | cut -f1) held=${held:-0}
     size=$(($(volume_bytes "$volume") / 1024))
     [ $((held * 100)) -le $((size * 80)) ] ||
-      fail "$path holds $(numfmt --to=iec $((held * 1024))): the volume ${volume%%=*} of $(echo "${volume#*=}" | cut -d: -f1) would be more than 80 % full"
+      fail "$path holds $(numfmt --to=iec $((held * 1024))): the volume ${volume%%=*} of $(volume_size "$volume")" \
+        "would be more than 80 % full"
     [ -e "$(volume_image "$volume")" ] || need=$((need + size))
   done
   avail=$(df -P -k /var/lib/rlark | awk 'NR == 2 {print $4}')
@@ -108,7 +109,7 @@ recover() {
   trap - EXIT
   echo "$(date +%T) the move failed; the node goes back to its data as it was" >&2
   back
-  [ -z "$copying" ] || rm -f "$copying" "$copying.new"
+  if [ -n "$copying" ]; then rm -f "$copying" "$copying.new"; fi
   (start) || { annotate "failed; the node did not come back"; exit $code; }
   annotate "failed; back to the data as it was"
   exit $code
@@ -123,9 +124,9 @@ fill() {
   install -d "$COPY"
   mount -o loop "$(volume_image "$1")" "$COPY"
   t0=$(date +%s)
-  [ ! -d "$path" ] || cp -a "$path/." "$COPY/" || fail "copy $path into the volume ${1%%=*}"
+  if [ -d "$path" ]; then cp -a "$path/." "$COPY/" || fail "copy $path into the volume ${1%%=*}"; fi
   umount "$COPY"
-  [ ! -d "$path" ] || mv "$path" "$path.before-volume"
+  if [ -d "$path" ]; then mv "$path" "$path.before-volume"; fi
   copying=
   volume_mount "$1"
   stamp "$path: $(du -sh "$path" | cut -f1) in the volume ${1%%=*}, copied in $(( $(date +%s) - t0 )) s"
@@ -133,7 +134,11 @@ fill() {
 
 move() {
   room
-  [ -n "$moving" ] || { annotate "$NODE_VOLUMES"; echo "every path is its volume already: nothing to do"; return 0; }
+  if [ -z "$moving" ]; then
+    annotate "$NODE_VOLUMES"
+    echo "every path is its volume already: nothing to do"
+    return 0
+  fi
   annotate moving
   copying=
   trap recover EXIT

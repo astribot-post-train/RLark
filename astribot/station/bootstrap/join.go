@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/admission"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -38,35 +40,55 @@ func join() {
 
 	tunnel := tunnelInterface(granted.Config)
 	storeDocument(server, ca, granted.Config)
-	settings := append(os.Environ(), "PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "NODE_NAME="+granted.NodeName)
-	if c := granted.ControlPlane; c != nil {
-		// WORKLOADS: the cluster's first machine runs its work too.
-		runOnHost("control-plane.sh", append(settings, "CONTROL_PLANE_NAME="+c.Name, "TUNNEL_ADDRESS="+granted.TunnelAddress, "POD_SUBNET="+c.PodSubnet, "SERVICE_SUBNET="+c.ServiceSubnet, "WORKLOADS=yes"))
+	settings := append(os.Environ(),
+		"PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"NODE_NAME="+granted.NodeName,
+		"TUNNEL_ADDRESS="+granted.TunnelAddress,
+	)
+	if granted.ControlPlane != nil {
+		runOnHost("control-plane.sh", append(settings, controlPlaneSettings(granted)...))
 		if err := registerControlPlane(client, server, code, publicKey); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
-	// NODE_VOLUMES is empty, whatever this program was started with: a join makes no volumes of the node's.
-	settings = append(settings, "TUNNEL_ADDRESS="+granted.TunnelAddress, "TUNNEL_INTERFACE="+tunnel,
-		"JOIN_API_SERVER="+granted.Join.APIServer, "JOIN_TOKEN="+granted.Join.Token, "JOIN_CA_HASH="+granted.Join.CACertHash,
-		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES=")
+	settings = append(settings, workerSettings(granted, tunnel)...)
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
-		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"}, "RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")
+		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"},
+			"RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")
 		return
 	}
 	runOnHost("install.sh", settings)
 }
 
+// controlPlaneSettings are the parameters of control-plane.sh for the first machine of a new cluster, which runs its work too.
+func controlPlaneSettings(granted nodeapi.RedeemAnswer) []string {
+	return []string{
+		"CONTROL_PLANE_NAME=" + granted.ControlPlane.Name,
+		"POD_SUBNET=" + granted.ControlPlane.PodSubnet,
+		"SERVICE_SUBNET=" + granted.ControlPlane.ServiceSubnet,
+		"WORKLOADS=yes",
+	}
+}
+
+// workerSettings are the parameters of install.sh.
+func workerSettings(granted nodeapi.RedeemAnswer, tunnel string) []string {
+	return []string{
+		"TUNNEL_INTERFACE=" + tunnel,
+		"JOIN_API_SERVER=" + granted.Join.APIServer,
+		"JOIN_TOKEN=" + granted.Join.Token,
+		"JOIN_CA_HASH=" + granted.Join.CACertHash,
+		"NODE_LABELS=" + granted.Labels,
+		"NODE_TAINTS=" + granted.Taints,
+	}
+}
+
 // tunnelInterface is the interface a tunnel configuration names; one that names
 // none, or no peer, ends the run.
 func tunnelInterface(config json.RawMessage) string {
-	var tunnel struct {
-		Interface string            `json:"interface"`
-		Peers     []json.RawMessage `json:"peers"`
-	}
+	var tunnel tunneldoc.NodeConfig
 	if err := json.Unmarshal(config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
 		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
 	}
@@ -91,15 +113,7 @@ func storeDocument(server string, ca, document []byte) {
 // stationAPI is the client of Station API, which the machine trusts by the CA
 // it was given, once the machine's clock is seen to agree with the server's.
 func stationAPI(server, code string) (*http.Client, []byte) {
-	caFile := "/ca.crt"
-	if named := os.Getenv("RLARK_CA_FILE"); named != "" {
-		caFile = named
-	}
-	ca, err := os.ReadFile(caFile)
-	if err != nil && os.Getenv("RLARK_CA") != "" {
-		// migrate-node.sh's Job (RLARK_MIGRATE) hands the CA over in the environment.
-		ca, err = []byte(os.Getenv("RLARK_CA")), nil
-	}
+	ca, err := givenCA()
 	if server == "" || code == "" || err != nil {
 		log.Fatal("RLARK_SERVER, RLARK_CODE and the CA (/ca.crt, RLARK_CA_FILE or RLARK_CA) are required")
 	}
@@ -107,9 +121,21 @@ func stationAPI(server, code string) (*http.Client, []byte) {
 	if !pool.AppendCertsFromPEM(ca) {
 		log.Fatal("/ca.crt holds no certificate")
 	}
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	client := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+	}
 	checkClock(client, server)
 	return client, ca
+}
+
+// givenCA is the CA this program was started with: a file, or, in the Job of migrate-node.sh (RLARK_MIGRATE), which has
+// none, the environment.
+func givenCA() ([]byte, error) {
+	if os.Getenv("RLARK_MIGRATE") != "" {
+		return []byte(os.Getenv("RLARK_CA")), nil
+	}
+	return os.ReadFile(cmp.Or(os.Getenv("RLARK_CA_FILE"), "/ca.crt"))
 }
 
 // checkClock ends the run on a machine whose clock is off the server's. A wrong

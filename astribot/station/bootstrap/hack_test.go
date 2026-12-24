@@ -103,3 +103,66 @@ esac`, "migrate-node.sh", "old", "new", "new", "n1", "api:18443", "image")
 		t.Fatalf("the admission stays:\n%s", calls)
 	}
 }
+
+// A patch upgrade that is told no nodes puts the images on every one of them before the control plane's upgrade, and
+// looks at the certificates of every control-plane node.
+func TestAPatchUpgradePreparesEveryNode(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+"version -o json") echo '{"serverVersion":{"gitVersion":"v1.36.5"}}' ;;
+"get nodes -l node-role"*) printf 'node/cp1\nnode/cp2\n' ;;
+"get nodes -l !"*) printf 'node/w1\nnode/w2\n' ;;
+"get nodes -o jsonpath"*) printf '%s True\n' cp1 cp2 w1 w2 ;;
+"-n rlark-system get daemonset"*) exit 1 ;;
+"get node "*) echo True ;;
+*"get job kube-upgrade-control-"*) echo /1 ;;
+*"get job"*) echo 1/ ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
+	if err == nil || !strings.Contains(output, "phase control failed on cp1") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	for _, job := range []string{"certs-cp1", "certs-cp2", "images-cp1", "images-cp2", "images-w1", "images-w2"} {
+		if !strings.Contains(calls, "logs job/kube-upgrade-"+job+"\n") {
+			t.Errorf("no job %s:\n%s", job, output)
+		}
+	}
+}
+
+// A listing of the workers that fails ends the run: going on would upgrade the control plane alone and call it done.
+func TestAnUpgradeWithoutTheListOfWorkersStartsNothing(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+"version -o json") echo '{"serverVersion":{"gitVersion":"v1.36.5"}}' ;;
+"get nodes -l node-role"*) echo node/cp1 ;;
+"get nodes -l !"*) exit 1 ;;
+"-n rlark-system get daemonset"*) exit 1 ;;
+"get node "*) echo True ;;
+*"get job"*) echo /1 ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
+	if err == nil || !strings.Contains(calls, "get nodes -l !") || strings.Contains(calls, "kube-upgrade-") {
+		t.Fatalf("want a failed run that asked for the workers and started no job: %v\n%s\n%s", err, output, calls)
+	}
+}
+
+// A node is upgraded, and drained, only once its scheduling state is noted on it: a run that goes on after a failed one
+// would otherwise take the drain's cordon for the administrator's.
+func TestAnUpgradeStopsWhenTheSchedulingStateIsNotNoted(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+"version -o json") echo '{"serverVersion":{"gitVersion":"v1.36.5"}}' ;;
+"get nodes -l node-role"*) ;;
+"get nodes -l !"*) echo node/w1 ;;
+"get nodes -o jsonpath"*) echo w1 True ;;
+"-n rlark-system get daemonset"*) exit 1 ;;
+*jsonpath*unschedulable*) ;;
+"annotate node w1"*) exit 1 ;;
+"get node "*) echo True ;;
+*"get job"*) echo 1/ ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
+	if err == nil || !strings.Contains(calls, "annotate node w1 rlark.io/unschedulable-before-upgrade=false") || strings.Contains(calls, "kube-upgrade-control-w1") || strings.Contains(calls, "drain") {
+		t.Fatalf("want a run that ends at the note: %v\n%s\n%s", err, output, calls)
+	}
+}

@@ -62,9 +62,10 @@ declare -A IP=(
   [robot1]=172.18.0.$((B+3)) [robot2]=172.18.0.$((B+4)) [server]=172.18.0.$((B+9)))
 # A robot's own network: every robot's computer has this address in it.
 ROBOT_INNER=192.168.0.10
-[[ ! -e $D/ip-ws ]] || IP[ws]=$(cat "$D/ip-ws")
+if [[ -e $D/ip-ws ]]; then IP[ws]=$(cat "$D/ip-ws"); fi
 declare -A TUN=([office]=10.254.240.1 [ws]=10.254.240.5 [robot1]=10.254.240.3 [robot2]=10.254.240.4 [server]=10.254.240.9)
 . "$HERE/../lib.sh"
+. "$HERE/lib.sh"
 now() { date +%s.%N; }
 since() { printf '%.1f s' "$(echo "$(now) - $1" | bc)"; }
 on() { local node=$1; shift; docker exec -i "$P-$node" "$@"; }
@@ -78,8 +79,8 @@ down() {
   local name
   for name in $(docker ps -a --format '{{.Names}}' | grep "^$P-"); do docker rm -f -v "$name" >/dev/null; done
   # The machines wrote into the shared directory as root.
-  [[ ! -d $D/storage ]] || docker run --rm -v "$D:/d" busybox:1.36 rm -rf /d/storage /d/stub
-  rm -rf "$D/keys" "$D/pki" "$D"/hosts-* "$D"/tunnel-*.json "$D/admit.log"
+  if [[ -d $D/storage ]]; then docker run --rm -v "$D:/d" busybox:1.36 rm -rf /d/storage /d/stub; fi
+  rm -rf "$D/keys" "$D/pki" "$D"/hosts-* "$D"/tunnel-*.json "$D/admit.log" "$D/programs"
 }
 
 "$@"

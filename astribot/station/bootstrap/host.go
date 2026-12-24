@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // asUnit runs a script of the bundle (command: its path and arguments, given
@@ -95,9 +95,9 @@ func copyTree(from, to string) error {
 	})
 }
 
-// replaceFile puts a copy of the file from in the place of to by a rename: the
-// file there may be running (the snapshot service of a control plane that was
-// handed over).
+// replaceFile puts a copy of the file from in the place of to, never writing
+// into the file there: it may be running (the snapshot service of a control
+// plane that was handed over).
 func replaceFile(from, to string) error {
 	source, err := os.Open(from)
 	if err != nil {
@@ -108,15 +108,7 @@ func replaceFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	copied, err := os.OpenFile(to+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(copied, source)
-	if err := errors.Join(err, copied.Close()); err != nil {
-		return err
-	}
-	return os.Rename(to+".new", to)
+	return nodefile.Replace(to, source, info.Mode().Perm())
 }
 
 // onHost is the other use of the image: a script of the bundle that needs
@@ -131,7 +123,8 @@ func onHost(script string, arguments ...string) {
 	if os.Getenv("RLARK_DETACH") != "" {
 		name := strings.TrimSuffix(script, ".sh")
 		asUnit("rlark-"+name, stage+"/"+name+".log", settings, append([]string{stage + "/" + script}, arguments...),
-			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_", "NODE_NAME", "NODE_VOLUMES", "WORKLOADS", "TUNNEL_INTERFACE", "PATH")
+			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_",
+			"NODE_NAME", "NODE_VOLUMES", "WORKLOADS", "TUNNEL_INTERFACE", "PATH")
 		return
 	}
 	runOnHost(script, settings, arguments...)
@@ -139,7 +132,7 @@ func onHost(script string, arguments ...string) {
 
 // enterHost puts the bundle and this program on the host, where the image
 // started it, and enters the host's filesystem there. The scripts call this
-// program again on the host (kubelet-overrides, snapshot-fetch, cert-sans).
+// program again on the host (kubelet-overrides, document-address, snapshot-fetch, cert-sans).
 func enterHost() {
 	if !onMachine() {
 		log.Print("copying the bundle to the host")
@@ -175,7 +168,8 @@ func onMachine() bool {
 // and RHEL alike; a host without it fails here instead of running kubeadm in
 // the container's namespaces.
 func runOnHost(script string, settings []string, arguments ...string) {
-	run := exec.Command("/usr/bin/nsenter", append([]string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}, arguments...)...)
+	command := []string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}
+	run := exec.Command("/usr/bin/nsenter", append(command, arguments...)...)
 	run.Stdout, run.Stderr, run.Env = os.Stdout, os.Stderr, settings
 	if err := run.Run(); err != nil {
 		log.Fatalf("%s: %v", strings.TrimSuffix(script, ".sh"), err)

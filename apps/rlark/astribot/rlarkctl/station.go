@@ -3,8 +3,10 @@ package rlarkctl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
@@ -86,17 +88,18 @@ func (r memberRegistration) register(ctx context.Context) error {
 
 // stationManifests reads what a member cluster is given from the release's tree.
 func stationManifests(tree string) (stationmember.Manifests, error) {
-	var manifests stationmember.Manifests
-	for file, into := range map[string]*string{
-		"member-rbac.yaml":                &manifests.MemberRBAC,
-		"node-operation-member-rbac.yaml": &manifests.OperationRBAC,
-		"station-agent.yaml":              &manifests.StationAgent,
-	} {
+	files := map[string]string{}
+	for _, file := range append(slices.Collect(maps.Keys(release.StationAgentParts)),
+		"member-rbac.yaml", "node-operation-member-rbac.yaml", "station-agent.yaml") {
 		data, err := os.ReadFile(filepath.Join(tree, "astribot/station/deploy", file))
 		if err != nil {
-			return manifests, err
+			return stationmember.Manifests{}, err
 		}
-		*into = string(data)
+		files[file] = string(data)
 	}
-	return manifests, nil
+	return stationmember.Manifests{
+		MemberRBAC:    files["member-rbac.yaml"],
+		OperationRBAC: files["node-operation-member-rbac.yaml"],
+		StationAgent:  release.StationAgentManifest(files["station-agent.yaml"], files),
+	}, nil
 }

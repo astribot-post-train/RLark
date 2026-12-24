@@ -5,6 +5,7 @@
 # The names the site network declares (SiteNetwork, names) are in every
 # machine's document, and its tunnel service keeps them in /etc/hosts; with
 # NO_NAMES, a site network that declares no names and no name servers yet.
+# SITE_DNS is the name server it declares.
 document() {
   local node=$1 peer robot_cp names=()
   robot_cp=$(cat "$D/robot-cp" 2>/dev/null || echo ws)
@@ -22,7 +23,7 @@ tunnels() {
   for node in "${!IP[@]}"; do
     exists "$node" && [[ -e $D/keys/$node ]] || continue
     document "$node" > "$D/tunnel-$node.json"
-    on "$node" sh -c '[ ! -d /run/station-network ] || cat > /run/station-network/config.json' < "$D/tunnel-$node.json"
+    on "$node" sh -c 'if [ -d /run/station-network ]; then cat > /run/station-network/config.json; fi' < "$D/tunnel-$node.json"
   done
   if exists office && [[ -e $D/tunnel-ws.json ]] && k office get namespace station-system >/dev/null 2>&1; then
     k office -n station-system create configmap tunnel-documents --from-literal=ws.json="$(cat "$D/tunnel-ws.json")" --dry-run=client -o yaml |
@@ -34,7 +35,9 @@ name_robot_cp() { echo "$1" > "$D/robot-cp"; tunnels; }
 # name_moved_to ADDRESS: the same by the tunnel address, as the SiteNetwork is told it (stand-ins/kubectl).
 name_moved_to() {
   local node
-  for node in "${!TUN[@]}"; do [[ ${TUN[$node]} != "$1" ]] || name_robot_cp "$node"; done
+  for node in "${!TUN[@]}"; do
+    if [[ ${TUN[$node]} == "$1" ]]; then name_robot_cp "$node"; fi
+  done
 }
 # first_tunnel NODE: what an administrator gives a machine that is to become a
 # control plane and is in no cluster: its key is made and declared, and the
@@ -42,7 +45,8 @@ name_moved_to() {
 # machine gets its tunnel by joining a cluster as a node, admit-node.sh).
 first_tunnel() {
   local node=$1
-  on "$node" sh -c 'mkdir -p /opt/rlark/bin /etc/rlark/station && cat > /opt/rlark/bin/station-gateway && chmod 755 /opt/rlark/bin/station-gateway' < "$D/bin/station-gateway"
+  on "$node" sh -c 'mkdir -p /opt/rlark/bin /etc/rlark/station && cd /opt/rlark/bin &&
+    cat > station-gateway && chmod 755 station-gateway' < "$D/bin/station-gateway"
   on "$node" /opt/rlark/bin/station-gateway --public-key > "$D/keys/$node"
   tunnels
   on "$node" sh -c 'cat > /etc/rlark/station/bootstrap.json' < "$D/tunnel-$node.json"

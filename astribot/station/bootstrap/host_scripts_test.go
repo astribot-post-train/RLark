@@ -22,8 +22,13 @@ func newHost(t *testing.T) host {
 	for _, command := range []string{"systemctl", "kubeadm", "kubelet", "kubectl", "ip", "mount", "umount", "sleep", "mkfs.ext4", "debugfs", "ctr", "findmnt", "numfmt", "modprobe"} {
 		h.command(command, "")
 	}
-	h.command("id", "echo 0")
 	h.write("var/lib/rlark/bootstrap/import.log", "")
+	h.write("var/lib/rlark/bootstrap/cni/bridge", "")
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\nexec env AS_STATION_BOOTSTRAP=1 "+program+" \"$@\"\n")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
 	scripts, _ := filepath.Glob("*.sh")
 	for _, script := range scripts {
@@ -98,9 +103,60 @@ func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
 	h.command("df", "echo 99999999")
 	h.command("kubectl", "exit 1")
 	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; SOCKET=$(runtime_socket); preflight_runtime`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// The snapshot of another cluster, left by an earlier takeover, is refused in the pre-flight: before the old control
+// plane is stopped, and before this machine leaves its cluster. One of its own cluster is gone on with, also by a
+// machine that has left and holds no CA.
+func TestASnapshotLeftByAnotherClustersTakeoverIsRefused(t *testing.T) {
+	for _, test := range []struct {
+		trusted string
+		refused bool
+	}{{"other", true}, {"own", false}, {"", false}} {
+		h := newHost(t)
+		h.command("ss", "")
+		h.command("df", "echo 99999999")
+		h.write("snapshot/pki/ca.crt", "own")
+		h.write("var/lib/rlark/control-plane-handover/etcd-20260101-000000.db", "")
+		if output, err := h.run("tar -cf " + h.path("var/lib/rlark/control-plane-handover/pki.tar") + " -C " + h.path("snapshot") + " pki/ca.crt"); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		if test.trusted != "" {
+			h.write("etc/kubernetes/pki/ca.crt", test.trusted)
+		}
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; preflight_machine`,
+			"POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+		if refused := err != nil && strings.Contains(output, "holds the snapshot of another cluster"); refused != test.refused || (err != nil) != test.refused {
+			t.Errorf("the machine trusts %q: refused %v, want %v: %v\n%s", test.trusted, refused, test.refused, err, output)
+		}
+	}
+}
+
+// A machine leaves the cluster it is a node of without a drain only for that cluster's own control plane: the one that
+// hands over to it, or a snapshot with the CA it trusts.
+func TestAMachineKnowsItsOwnClustersControlPlane(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/kubernetes/pki/ca.crt", "own")
+	for _, cluster := range []string{"own", "other"} {
+		h.write(cluster+"/pki/ca.crt", cluster)
+		if output, err := h.run("tar -cf " + h.path(cluster+"/pki.tar") + " -C " + h.path(cluster) + " pki/ca.crt"); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+	}
+	for setting, want := range map[string]string{
+		"FROM_CONTROL_PLANE=198.18.99.1":       "yes from " + h.path("var/lib/rlark/control-plane-handover"),
+		"FROM_SNAPSHOT=" + h.path("own"):       "yes from " + h.path("own"),
+		"FROM_SNAPSHOT=" + h.path("other"):     " from " + h.path("other"),
+		"CONTROL_PLANE_NAME=cp.rlark.internal": " from ",
+	} {
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; echo "$own_cluster from $snapshots_from"`, setting)
+		if err != nil || output != want+"\n" {
+			t.Errorf("%s: %q %v, want %q", setting, output, err, want)
+		}
 	}
 }
 
@@ -241,7 +297,7 @@ func TestTheVolumesAMachineKept(t *testing.T) {
 	h.write("var/lib/rlark/volumes/kubelet.img", "1234")
 	h.command("findmnt", `case "$*" in *kubelet) echo /dev/loop7 ;; *) exit 1 ;; esac`)
 	h.command("losetup", `[ "$4" = /dev/loop7 ] && echo `+h.path("var/lib/rlark/volumes/kubelet.img"))
-	if output, err := h.run(". ./lib.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
+	if output, err := h.run(". ./lib.sh; . ./lib-volumes.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
 		t.Fatalf("%q, %v", output, err)
 	}
 }
@@ -252,7 +308,7 @@ func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h.write("var/lib/rlark/bootstrap/certs.d/registry/ca.crt", "")
 	h.write("etc/hosts", "")
 	h.command("containerd", `echo "      config_path = '`+h.path("certs.d")+`:`+h.path("docker")+`'"`)
-	output, err := h.run(`. ./lib.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
+	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
 	if err != nil || !h.exists("certs.d/registry/ca.crt") {
 		t.Fatalf("the CA is not in the first directory: %v\n%s", err, output)
 	}
@@ -292,6 +348,25 @@ func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
 	}
 }
 
+// Run by hand, the volumes script speaks for the node the machine is, which its kubelet may name by a flag.
+func TestTheVolumesScriptNamesTheNodeAsItsKubeletDoes(t *testing.T) {
+	h := newHost(t)
+	listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
+	if err != nil {
+		t.Skipf("no unix socket at this path: %v", err)
+	}
+	defer listener.Close()
+	h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String()+" --hostname-override=n1")
+	h.command("ss", "")
+	h.command("ps", "echo runtime.service")
+	h.command("mountpoint", "")
+	h.command("df", "printf 'h\n/dev/x 100 0 90 10%% /\n'")
+	output, err := h.run("./volumes.sh", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
+	if err != nil || !strings.Contains(h.calls(), "annotate node n1 --overwrite rlark.io/node-volumes=data=1M:") {
+		t.Fatalf("%v\n%s\n%s", err, output, h.calls())
+	}
+}
+
 // The snapshot a control plane takes: etcd's under its time, the keys beside it, and the newest that are to stay.
 func TestTheSnapshotServiceKeepsTheNewest(t *testing.T) {
 	h := newHost(t)
@@ -325,7 +400,7 @@ func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
 		h.write("etc/kubernetes/kubelet.conf", settings)
 		h.write("var/lib/kubelet/config.yaml", settings)
 		output, err := h.run(`set -eu; B=$PWD BIN=`+h.path("bin")+` from=v1.36.6 keep=`+h.path(kept)+`; as_node() { :; }
-sed -n '/^keep_before_upgrade() {/,/^}/p; /^keep_etcd_snapshot() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; keep_before_upgrade`, "KUBE_VERSION="+target)
+. ./lib-kubelet.sh; . ./upgrade-control.sh; keep_before_upgrade`, "KUBE_VERSION="+target)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, output)
 		}
@@ -349,11 +424,143 @@ sed -n '/^keep_before_upgrade() {/,/^}/p; /^keep_etcd_snapshot() {/,/^}/p' upgra
 	h.write("etc/systemd/system/.keep", "")
 	h.command("curl", "")
 	output, err := h.run(`set -eu; . ./lib.sh; BIN=`+h.path("bin")+`; disarm() { :; }
-sed -n '/^phase_rollback() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
+. ./upgrade-rollback.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
 	if got := run("v1.37.0", "d"); got != "d d d" {
 		t.Fatalf("after a rollback: kept %q", got)
+	}
+}
+
+// An upgrade that failed because the API did not answer keeps the node's own kubelet settings when it is run again.
+func TestAnUpgradeRunAgainStillKeepsTheKubeletSettings(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\ncat \"$2\"\n")
+	h.write("var/lib/kubelet/config.yaml", "cpuManagerPolicy: static")
+	h.write("var/lib/kubelet/kubeadm-flags.env", "")
+	h.write("etc/kubernetes/kubelet.conf", "")
+	h.write("keep/.keep", "")
+	run := func(api string) (string, error) {
+		return h.run(`set -eu; B=$PWD BIN=`+h.path("bin")+` from=v1.36.6 keep=`+h.path("keep")+`; as_node() { `+api+`; }
+. ./lib-kubelet.sh; . ./upgrade-control.sh; keep_before_upgrade`, "KUBE_VERSION=v1.37.0")
+	}
+	if output, err := run("false"); err == nil || h.exists("keep/kubelet-overrides.yaml") {
+		t.Fatalf("without the API: %v, or a patch file was left\n%s", err, output)
+	}
+	output, err := run(":")
+	kept, _ := os.ReadFile(h.path("keep/kubelet-overrides.yaml"))
+	if err != nil || string(kept) != "cpuManagerPolicy: static" {
+		t.Fatalf("run again: %v, kept %q\n%s", err, kept, output)
+	}
+}
+
+// Run again, the installer restarts the kubelet and takes a snapshot only where it wrote something they read, whatever
+// it changed before them.
+func TestAnotherRunRestartsOnlyWhatItRewrote(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/control-plane/initialized", "")
+	h.write("etc/systemd/system/.keep", "")
+	h.write("opt/rlark/bin/.keep", "")
+	run := func(reserved string) string {
+		t.Helper()
+		h.write("calls", "")
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+ctr_of() { echo ctr; }; SOCKET=/run/c.sock changed=images; install_kubelet; snapshots; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		return output
+	}
+	const kubelet, snapshot = "systemctl restart kubelet\n", "systemctl start rlark-etcd-snapshot.service\n"
+	run("1Gi")
+	if calls := h.calls(); !strings.Contains(calls, kubelet) || !strings.Contains(calls, snapshot) {
+		t.Fatalf("the first run:\n%s", calls)
+	}
+	output := run("1Gi")
+	if calls := h.calls(); strings.Contains(calls, kubelet) || strings.Contains(calls, snapshot) || !strings.Contains(output, "changed: images\n") {
+		t.Fatalf("the same again:\n%s%s", output, calls)
+	}
+	run("2Gi")
+	if calls := h.calls(); !strings.Contains(calls, kubelet) || strings.Contains(calls, snapshot) {
+		t.Fatalf("another reservation:\n%s", calls)
+	}
+}
+
+// What a control plane's machine keeps by default leaves the control plane what it may use.
+func TestTheDefaultReservationPassesThePreflight(t *testing.T) {
+	for _, workloads := range []string{"no", "yes"} {
+		h := newHost(t)
+		h.command("nproc", "echo 32")
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+awk() { case "$*" in *MemTotal*) echo 131072000 ;; *MemAvailable*) echo 100000000 ;; *) command awk "$@" ;; esac; }
+preflight_resources; echo "$SYSTEM_RESERVED_MEMORY"`, "WORKLOADS="+workloads)
+		if err != nil {
+			t.Errorf("WORKLOADS=%s: %v\n%s", workloads, err, output)
+		}
+	}
+}
+
+// Calico's manifest is set to the cluster: the pods' MTU, and the settings of calico-node before those of its address
+// pool, as deep as they are.
+func TestCalicoIsSetToTheCluster(t *testing.T) {
+	h := newHost(t)
+	h.write("calico.yaml", `  veth_mtu: "0"
+            # - name: CALICO_IPV4POOL_IPIP
+            - name: CALICO_IPV4POOL_IPIP
+              value: "Always"
+`)
+	output, err := h.run(". ./control-plane-cluster.sh; calico_for_this_cluster "+h.path("calico.yaml"), "POD_MTU=1360", "TUNNEL_INTERFACE=st-wg0", "POD_SUBNET=10.1.0.0/16")
+	const want = `  veth_mtu: "1360"
+            # - name: CALICO_IPV4POOL_IPIP
+            - name: IP_AUTODETECTION_METHOD
+              value: "interface=st-wg0"
+            - name: CALICO_IPV4POOL_CIDR
+              value: "10.1.0.0/16"
+            - name: FELIX_IGNORELOOSERPF
+              value: "true"
+            - name: CALICO_IPV4POOL_IPIP
+              value: "Always"
+`
+	if err != nil || output != want {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// The watchdog of an upgrade puts the node's old kubelet and its configuration back by itself, and says how that went.
+func TestTheWatchdogPutsTheOldKubeletBack(t *testing.T) {
+	for healthy, want := range map[string]struct {
+		says  string
+		fails bool
+	}{"exit 0": {"back on v1.36.6, whose kubelet is healthy", false}, "exit 1": {"whose kubelet is NOT healthy 2 min after its start either", true}} {
+		h := newHost(t)
+		h.command("curl", healthy)
+		h.command("journalctl", "echo its log")
+		h.write("keep/bin/kubelet", "old")
+		h.write("keep/kubelet/config.yaml", "old")
+		h.write("keep/kubelet/kubeadm-flags.env", "old")
+		h.write("var/lib/kubelet/config.yaml", "new")
+		h.write("node/kubelet", "new")
+		h.write("etc/systemd/system/.keep", "")
+		watch := h.path("var/lib/rlark/kube-upgrade")
+		if output, err := h.run(`set -eu; . ./lib.sh; . ./upgrade-kubelet.sh; arm_watchdog`,
+			"KUBE_VERSION=v1.37.0", "from=v1.36.6", "keep="+h.path("keep"), "BIN="+h.path("node"), "WATCH="+watch); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		output, err := h.run("env -i PATH=$PATH sh " + watch + "/restore.sh")
+		if (err != nil) != want.fails {
+			t.Fatalf("%s: %v\n%s", healthy, err, output)
+		}
+		for file, content := range map[string]string{"node/kubelet": "old", "var/lib/kubelet/config.yaml": "old", "keep/kubelet-failed.log": "its log\n"} {
+			if got, _ := os.ReadFile(h.path(file)); string(got) != content {
+				t.Errorf("%s: %q, want %q", file, got, content)
+			}
+		}
+		if said, _ := os.ReadFile(watch + "/restored"); !strings.Contains(string(said), want.says) {
+			t.Errorf("says %q, want %q", said, want.says)
+		}
+		if h.exists("node/kubectl") || !strings.Contains(h.calls(), "systemctl disable --now rlark-kube-upgrade-watchdog.timer\nsystemctl restart kubelet\n") {
+			t.Errorf("the timer goes before the kubelet starts, and no kubectl is given:\n%s", h.calls())
+		}
 	}
 }

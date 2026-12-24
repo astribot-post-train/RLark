@@ -45,8 +45,9 @@ subjects:
   name: station-api
   namespace: station-system
 ---
-# Station controller and Station API read per-site Gateway relay tokens from
-# this management Secrets namespace. Extend resourceNames when adding a site.
+# Station API reads the per-site Gateway relay tokens from RLark's namespace of the
+# management plane, and those alone: extend resourceNames when adding a site.
+# station-controller reads them by station-node-class-accounts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -69,17 +70,14 @@ roleRef:
   name: station-relay-tokens
 subjects:
 - kind: ServiceAccount
-  name: station-controller
-  namespace: station-system
-- kind: ServiceAccount
   name: station-api
   namespace: station-system
 ---
+# What station-controller does with a member cluster's kubeconfig, bound in each namespace that holds them.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
-  name: station-controller-member-credentials
-  namespace: rlark-release-member-credentials
+  name: station-controller-credentials
 rules:
 - apiGroups: [""]
   resources: ["secrets"]
@@ -88,12 +86,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: station-controller-member-credentials
+  name: station-controller-credentials
   namespace: rlark-release-member-credentials
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: station-controller-member-credentials
+  kind: ClusterRole
+  name: station-controller-credentials
 subjects:
 - kind: ServiceAccount
   name: station-controller
@@ -174,24 +172,14 @@ subjects:
   namespace: station-system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: station-controller-member-credentials
-  namespace: station-member-credentials
-rules:
-- apiGroups: [""]
-  resources: ["secrets"]
-  verbs: ["get", "list", "update"]
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: station-controller-member-credentials
+  name: station-controller-credentials
   namespace: station-member-credentials
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: station-controller-member-credentials
+  kind: ClusterRole
+  name: station-controller-credentials
 subjects:
 - kind: ServiceAccount
   name: station-controller
@@ -316,24 +304,14 @@ metadata:
   name: station-operation-member-credentials
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: station-node-operation-member-credentials
-  namespace: station-operation-member-credentials
-rules:
-- apiGroups: [""]
-  resources: ["secrets"]
-  verbs: ["get", "list", "update"]
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: station-node-operation-member-credentials
+  name: station-controller-credentials
   namespace: station-operation-member-credentials
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: station-node-operation-member-credentials
+  kind: ClusterRole
+  name: station-controller-credentials
 subjects:
 - kind: ServiceAccount
   name: station-controller
@@ -342,7 +320,8 @@ subjects:
 # The passwords of the NodeClasses (NodeClass, access.entry.password and
 # access.node.password): values of secrets kept in RLark, whose declarations
 # are Secrets of RLark's namespace of the management plane
-# (--rlark-secrets-namespace). Read for every login and never written.
+# (--rlark-secrets-namespace). Read for every login and never written. The sites'
+# Gateway relay tokens (station-relay-token-<site>) are Secrets there too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

@@ -1,0 +1,31 @@
+# The tunnel of the office cluster's nodes run by a pod, as the workstation's is: the gateway container of
+# deploy/station-agent.yaml, its document from a ConfigMap instead of an agent (scenarios.sh, up).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: station-agent-network, namespace: station-system}
+spec:
+  selector: {matchLabels: {app: station-agent-network}}
+  template:
+    metadata: {labels: {app: station-agent-network}}
+    spec:
+      hostNetwork: true
+      nodeSelector: {station.rlark.io/network: enabled}
+      tolerations: [{operator: Exists}]
+      containers:
+      - name: wireguard
+        image: REPLACE_GATEWAY_IMAGE
+        imagePullPolicy: IfNotPresent
+        env:
+        - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+        - {name: STATION_GATEWAY_COMPUTED_CONFIG, value: "/documents/$(NODE_NAME).json"}
+        - {name: STATION_GATEWAY_PRUNE_ROUTES, value: "true"}
+        - {name: STATION_GATEWAY_HOSTS_FILE, value: /host/etc/hosts}
+        securityContext: {runAsUser: 0, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
+        volumeMounts:
+        - {name: key, mountPath: /var/lib/station/wg}
+        - {name: documents, mountPath: /documents}
+        - {name: hosts, mountPath: /host/etc/hosts}
+      volumes:
+      - {name: hosts, hostPath: {path: /etc/hosts, type: File}}
+      - {name: key, hostPath: {path: /var/lib/station/wg, type: DirectoryOrCreate}}
+      - {name: documents, configMap: {name: tunnel-documents}}

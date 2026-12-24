@@ -21,17 +21,18 @@ esac`)
 		h.command(command, body)
 	}
 	for _, file := range []string{"etc/hosts", "etc/kubernetes/.keep", "etc/sysctl.d/.keep", "etc/modules-load.d/.keep", "etc/systemd/system/.keep", "var/lib/rlark/bootstrap/images/pause.ref",
-		"var/lib/rlark/bootstrap/images/node.tar", "var/lib/rlark/bootstrap/cni/bridge", "var/lib/rlark/bootstrap/tag"} {
+		"var/lib/rlark/bootstrap/images/node.tar", "var/lib/rlark/bootstrap/tag"} {
 		h.write(file, "")
 	}
 	return h.run("./install.sh", append([]string{"JOIN_API_SERVER=cp.test.rlark.internal:6443", "JOIN_TOKEN=token", "JOIN_CA_HASH=hash", "NODE_NAME=n1", "NODE_LABELS=",
-		"NODE_TAINTS=", "NODE_VOLUMES=", "TUNNEL_ADDRESS=198.18.99.8", "TUNNEL_INTERFACE=st-wg0"}, environment...)...)
+		"NODE_TAINTS=", "TUNNEL_ADDRESS=198.18.99.8", "TUNNEL_INTERFACE=st-wg0"}, environment...)...)
 }
 
 // A machine joins with its tunnel address, labels and taints, and says which Node it became.
 func TestAMachineJoins(t *testing.T) {
 	for taints, want := range map[string]string{
 		"":                                   "  taints: []\n",
+		"dedicated:NoSchedule":               "  taints:\n  - {key: \"dedicated\", value: \"\", effect: \"NoSchedule\"}\n",
 		"gpu=yes:NoSchedule,held=:NoExecute": "  taints:\n  - {key: \"gpu\", value: \"yes\", effect: \"NoSchedule\"}\n  - {key: \"held\", value: \"\", effect: \"NoExecute\"}\n",
 	} {
 		h := newHost(t)

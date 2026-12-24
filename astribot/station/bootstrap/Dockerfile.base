@@ -55,32 +55,8 @@ ARG IMAGES="\
   calico quay.io/calico/node:v3.32.3 mirror/calico-node@sha256:1c19a35b07b5b9bdaa8f1e86fd7eb0aae0898b4af2152a67f55f66418d7c590f \
   calico quay.io/calico/cni:v3.32.3 mirror/calico-cni@sha256:41bdf6ecb52f4cc80a581d28b956bfc8b48d929cfb416290dcb62156d6911d08 \
   calico quay.io/calico/kube-controllers:v3.32.3 mirror/calico-kube-controllers@sha256:dc43a461dcd159611c301cae4476881ade485df579615f2f1b3ce7eb868a32c8"
-# Each image saved alone (skopeo writes one image to a docker-archive), and the images of an archive unpacked into
-# one directory, their manifest.json entries joined: the archive docker save writes of several images.
-RUN --network=host set -e; \
-    [ "$(printf '%s\n' $IMAGES | awk 'NR % 3 == 2' | sort)" = "$({ /bundle/bin/kubeadm config images list --kubernetes-version "$VERSION"; \
-      sed -n 's/^ *image: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' /bundle/manifests/calico.yaml; } | sort -u)" ] || \
-      { echo "IMAGES are not the images of Kubernetes $VERSION and calico.yaml $CALICO" >&2; exit 1; }; \
-    set -- $IMAGES; n=0; \
-    while [ $# -gt 0 ]; do \
-      n=$((n + 1)); \
-      skopeo --insecure-policy copy -q --src-tls-verify=false \
-        "docker://$REGISTRY/$3" "docker-archive:/work/$n.tar:$2"; \
-      mkdir -p "/work/$1.d" && tar -C "/work/$1.d" -xf "/work/$n.tar" && mv "/work/$1.d/manifest.json" "/work/$1.d/manifest-$n.json"; \
-      rm "/work/$n.tar"; shift 3; \
-    done; \
-    for directory in $(find /work -name '*.d'); do \
-      jq -s add "$directory"/manifest-*.json > "$directory/manifest.json" && rm "$directory"/manifest-*.json "$directory/repositories"; \
-      archive=${directory#/work/}; mkdir -p "$(dirname "/bundle/images/$archive")"; \
-      tar -C "$directory" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "/bundle/images/${archive%.d}.tar" .; \
-    done; \
-    printf '%s\n' $IMAGES | grep '/pause:' > /bundle/images/pause.ref; \
-    tar -xzf /work/containerd.tar.gz -C /bundle/bin --strip-components=1 bin/containerd bin/containerd-shim-runc-v2 bin/ctr; \
-    mkdir /work/cni /bundle/cni && tar -xzf /work/cni.tgz -C /work/cni && \
-    find /work/cni -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} /bundle/cni/ \; ; \
-    rm -rf /work; \
-    echo "install-$VERSION" > /bundle/tag; \
-    mkdir /artifact && tar -C /bundle --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "/artifact/install-$VERSION.bundle.tar" .
+COPY astribot/station/bootstrap/lay-out-base.sh /
+RUN --network=host sh /lay-out-base.sh
 
 FROM scratch
 COPY --from=build /artifact/ /

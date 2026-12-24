@@ -30,7 +30,8 @@ ip link add robot0 type dummy 2>/dev/null
 ip addr replace $ROBOT_INNER/24 dev robot0 && ip link set robot0 up
 until ip -4 route show default | grep -q via; do sleep 0.2; done
 ip route replace default via \$(ip -4 route show default | awk '{print \$3; exit}') dev eth0 src $ROBOT_INNER
-iptables -t nat -C POSTROUTING -o eth0 -s $ROBOT_INNER -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o eth0 -s $ROBOT_INNER -j MASQUERADE
+translation="POSTROUTING -o eth0 -s $ROBOT_INNER -j MASQUERADE"
+iptables -t nat -C \$translation 2>/dev/null || iptables -t nat -A \$translation
 SHAPE
   on "$1" sh -c 'cat > /etc/systemd/system/robot-network.service' <<'UNIT'
 [Unit]
@@ -47,16 +48,25 @@ UNIT
 
 # import_images NODE: the image archive on standard input into the runtime of
 # NODE's kubelet, found as the installer finds it (bootstrap/lib.sh).
-import_images() { on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh; SOCKET=$(kubelet_socket); "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io images import - >/dev/null'; }
+import_images() {
+  on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh
+    SOCKET=$(kubelet_socket)
+    "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io images import - >/dev/null'
+}
 
 # run_cp NODE [undo|check] [NAME=VALUE ...]: the mode, as the person's one command
 # runs it, except that the installer shares the machine's namespaces by
 # container name, the machine being a container without a docker of its own.
+# DOCKER_ARGS are further flags of that docker run.
 run_cp() {
   local node=$1 action= env=(); shift
-  [[ ! ${1:-} =~ ^(undo|check|handover|resume)$ ]] || { action=$1; shift; }
+  if [[ ${1:-} =~ ^(undo|check|handover|resume)$ ]]; then
+    action=$1
+    shift
+  fi
   for pair in "$@"; do env+=(-e "$pair"); done
-  docker run --rm --name "$P-run-$node" --privileged --net="container:$P-$node" --pid="container:$P-$node" ${DOCKER_ARGS:-} "${env[@]}" "$INSTALLER" control-plane $action
+  docker run --rm --name "$P-run-$node" --privileged --net="container:$P-$node" --pid="container:$P-$node" \
+    ${DOCKER_ARGS:-} "${env[@]}" "$INSTALLER" control-plane $action
 }
 robot_cp() { run_cp "$1" "${@:2}" CONTROL_PLANE_NAME=$ROBOT "${ROBOT_SUBNETS[@]}" ETCD_SNAPSHOT_DIR=/mnt/site/etcd-robot; }
 
@@ -72,21 +82,22 @@ admit() {
     cp "$D/stub/redeem/$code.key" "$D/keys/$node"
     tunnels
     token=${BAD_TOKEN:-$(on "$cp" env PATH=/opt/rlark/bin:/usr/bin:/bin kubeadm token create --ttl 30m)}
-    hash=sha256:$(on "$cp" cat /etc/kubernetes/pki/ca.crt | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | sha256sum | cut -d' ' -f1)
+    hash=sha256:$(on "$cp" cat /etc/kubernetes/pki/ca.crt | openssl x509 -pubkey -noout |
+      openssl pkey -pubin -outform der | sha256sum | cut -d' ' -f1)
     cat > "$D/stub/answers/$code.json.part" <<ANSWER
 {"state":"ready","cluster_id":"cpr","node_name":"$node","tunnel_address":"${TUN[$node]}","config":$(cat "$D/tunnel-$node.json"),
  "join":{"api_server":"$api","token":"$token","ca_cert_hash":"$hash"},
- "labels":"${LABELS:-}","taints":"${TAINTS:-}","volumes":"${VOLUMES:-}"}
+ "labels":"${LABELS:-}","taints":"${TAINTS:-}"}
 ANSWER
     mv "$D/stub/answers/$code.json.part" "$D/stub/answers/$code.json"
   ) >>"$D/admit.log" 2>&1 &
   echo "$code"
 }
-# worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine.
+# worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine, with the volumes VOLUMES.
 worker() {
   local code; code=$(admit "$@")
   docker run --rm --name "$P-run-$1" --privileged --net="container:$P-$1" --pid="container:$P-$1" -v "$D/pki/ca.crt:/ca.crt:ro" \
-    -e RLARK_SERVER=https://$P-station-api:18443 -e RLARK_CODE="$code" "$INSTALLER"
+    -e RLARK_SERVER=https://$P-station-api:18443 -e RLARK_CODE="$code" -e NODE_VOLUMES="${VOLUMES:-}" "$INSTALLER"
 }
 # join_worker NODE CONTROL_PLANE: NODE, made if it is not there, is a Ready worker of the robot cluster.
 join_worker() {

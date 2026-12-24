@@ -14,6 +14,14 @@
 # (e2e); two runs with different prefixes stand beside each other.
 # Images: IMAGES_TAG names station-v2/{rlark,station-controller,
 # station-agent,station-wireguard} in the local docker (build-local.sh).
+#
+# By hand, a function runs by its name (e2e.sh wg CLUSTER NODE), and the environment changes
+# what a run is made of:
+#   E2E_DIR, E2E_CLUSTERS, EXTRA_CLUSTERS     where it is kept; its clusters; further ones "down" removes
+#   NODE_IMAGE, KIND_NETWORKING, KIND_WAIT    kind's node image, a networking section of its configuration, its patience
+#   AGENT_IMAGE, WIREGUARD_IMAGE, AGENT_MANIFEST       the images and the manifest of the agents
+#   STATION_API_IP, STATION_API_ENDPOINT, STATION_API_ARGS    station-api's address, where agents call it, its flags
+#   STATION_CONTROLLER_RUN, STATION_CONTROLLER_ARGS    docker's and station-controller's flags
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +38,7 @@ WIREGUARD_IMAGE=${WIREGUARD_IMAGE:-station-v2/station-wireguard:$TAG}
 declare -A CLUSTERS
 for entry in ${E2E_CLUSTERS:-$X-office=2 $X-lab=1 $X-ksyun=2}; do CLUSTERS[${entry%=*}]=${entry#*=}; done
 
+. "$HERE/lib.sh"
 mgmt() { kubectl --kubeconfig "$D/kcp.kubeconfig" "$@"; }
 member() { local cluster=$1; shift; kubectl --kubeconfig "$D/$cluster.kubeconfig" "$@"; }
 ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
@@ -38,16 +47,6 @@ down() {
   for cluster in "${!CLUSTERS[@]}" ${EXTRA_CLUSTERS:-}; do kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; done
   docker rm -f $X-station-api $X-station-controller $X-kcp >/dev/null 2>&1 || true
   rm -rf "$D"
-}
-
-certificates() {
-  mkdir -p "$D/pki" && cd "$D/pki"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=station-$X-ca" -keyout ca.key -out ca.crt 2>/dev/null
-  local name=$X-station-api
-  openssl req -newkey rsa:2048 -nodes -subj "/CN=$name" -keyout "$name.key" -out "$name.csr" 2>/dev/null
-  openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out "$name.crt" \
-    -extfile <(echo "subjectAltName=DNS:$name${STATION_API_IP:+,IP:$STATION_API_IP}") 2>/dev/null
-  chmod 644 ./*.key
 }
 
 create_cluster() { # cluster nodes
@@ -106,9 +105,13 @@ EOF
 
 # agents installs the repository's DaemonSets with the images and endpoint filled in.
 agents() { # cluster [id]
-  sed -e "s#REPLACE_STATION_API_ENDPOINT#${STATION_API_ENDPOINT:-$X-station-api:18443}#" -e "s#REPLACE_REGISTERED_CLUSTER_ID#${2:-$1}#" \
-      -e "s#REPLACE_RLARK_IMAGE#$AGENT_IMAGE#" -e "s#REPLACE_PRIVATE_WIREGUARD_IMAGE#$WIREGUARD_IMAGE#" -e "s#REPLACE_IMAGE_PULL_SECRET#station-registry#" \
-      "${AGENT_MANIFEST:-$REPO/astribot/station/deploy/station-agent.yaml}" | member "$1" apply -f - >/dev/null
+  local deploy=$REPO/astribot/station/deploy
+  sed -e "/REPLACE_STATION_AGENT_CONTAINER/{r $deploy/station-agent-container.yaml" -e 'd}' \
+      -e "/REPLACE_STATION_AGENT_VOLUMES/{r $deploy/station-agent-volumes.yaml" -e 'd}' \
+      "${AGENT_MANIFEST:-$deploy/station-agent.yaml}" |
+    sed -e "s#REPLACE_STATION_API_ENDPOINT#${STATION_API_ENDPOINT:-$X-station-api:18443}#" -e "s#REPLACE_REGISTERED_CLUSTER_ID#${2:-$1}#" \
+      -e "s#REPLACE_RLARK_IMAGE#$AGENT_IMAGE#" -e "s#REPLACE_PRIVATE_WIREGUARD_IMAGE#$WIREGUARD_IMAGE#" -e "s#REPLACE_IMAGE_PULL_SECRET#station-registry#" |
+    member "$1" apply -f - >/dev/null
 }
 
 # services (re)starts station-controller and station-api from the images of IMAGES_TAG. No machine is admitted by a
@@ -117,7 +120,7 @@ services() {
   docker rm -f $X-station-api $X-station-controller >/dev/null 2>&1 || true
   docker run -d --restart unless-stopped --name $X-station-controller ${STATION_CONTROLLER_RUN:---network kind} \
     -v "$D/identity/station-controller:/identity:ro" -v "$D/pki:/pki:ro" station-v2/station-controller:"$TAG" \
-    --management-kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials ${STATION_CONTROLLER_ARGS:-} >/dev/null
+    --management-kubeconfig=/identity/kubeconfig ${STATION_CONTROLLER_ARGS:-} >/dev/null
   docker run -d --restart unless-stopped --name $X-station-api --network kind ${STATION_API_IP:+--ip $STATION_API_IP} --user 65532 \
     -v "$D/identity/station-api:/identity:ro" -v "$D/pki:/pki:ro" station-v2/rlark:"$TAG" \
     /usr/local/bin/station-api --addr=:18443 --kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials \
@@ -235,7 +238,7 @@ wg() {
 
 up() {
   down
-  certificates
+  server_certificate "$D/pki" "station-$X-ca" "$X-station-api" "${STATION_API_IP:-}"
   for cluster in "${!CLUSTERS[@]}"; do create_cluster "$cluster" "${CLUSTERS[$cluster]}"; done
   plane
   for cluster in "${!CLUSTERS[@]}"; do agents "$cluster"; done

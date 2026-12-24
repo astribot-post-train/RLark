@@ -43,22 +43,12 @@ for binary in containerd containerd-shim-runc-v2 ctr runc; do
   fi
   install -m 755 "$CONTAINERD_BIN/$binary" "$W/bundle/bin/"
 done
-[[ -z ${CNI_BIN:-} ]] || find "$CNI_BIN" -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} "$W/bundle/cni/" \;
+if [[ -n ${CNI_BIN:-} ]]; then find "$CNI_BIN" -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} "$W/bundle/cni/" \;; fi
 cp "$IMAGES"/*.tar "$W/bundle/images/"
-[[ ! -e $IMAGES/pause.ref ]] || cp "$IMAGES/pause.ref" "$W/bundle/images/"
-[[ ! -d $IMAGES/control-plane ]] || cp -r "$IMAGES/control-plane" "$W/bundle/images/"
-[[ -z ${MANIFESTS:-} ]] || cp -r "$MANIFESTS" "$W/bundle/manifests"
-# The tag is what a node says it was installed from (rlark.io/node-install-spec).
-echo "${REF##*:}" > "$W/bundle/tag"
-# Byte for byte what registry-trust writes (v0.2.4): the CA beside hosts.toml,
-# named relative to it, so that the two fit under any runtime's config_path.
-if [[ -n ${REGISTRY_CA:-} ]]; then
-  certs="$W/bundle/certs.d/registry.rlark.internal:5443"
-  mkdir -p "$certs"
-  printf '%s\n' "$(cat "$REGISTRY_CA")" > "$certs/ca.crt"
-  install -m 644 "$HERE/hosts.toml" "$certs/"
-fi
-for script in "$HERE"/*.sh; do [[ ${script##*/} == build.sh ]] || install -m 755 "$script" "$W/bundle/"; done
+if [[ -e $IMAGES/pause.ref ]]; then cp "$IMAGES/pause.ref" "$W/bundle/images/"; fi
+if [[ -d $IMAGES/control-plane ]]; then cp -r "$IMAGES/control-plane" "$W/bundle/images/"; fi
+if [[ -n ${MANIFESTS:-} ]]; then cp -r "$MANIFESTS" "$W/bundle/manifests"; fi
+sh "$HERE/lay-out-bundle.sh" "$W/bundle" "${REF##*:}" "${REGISTRY_CA:-}"
 cat > "$W/Dockerfile" <<'DOCKERFILE'
 FROM scratch
 COPY bundle /bundle

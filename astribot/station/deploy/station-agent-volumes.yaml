@@ -1,0 +1,13 @@
+      - name: token
+        projected:
+          sources:
+          - serviceAccountToken:
+              path: token
+              audience: station.rlark.io
+              expirationSeconds: 600
+      - name: station-api-ca
+        secret:
+          secretName: station-api-ca
+          items:
+          - key: ca.crt
+            path: ca.crt

@@ -13,12 +13,17 @@
 #   kubelet.service                     reads drop-ins from /etc/kubernetes/kubelet.conf.d
 #   /etc/hosts                          the site's names, kept by the tunnel service (lines ending in "# rlark names")
 #   /etc/rlark/station/resolv.conf      the site's name servers, likewise, for the kubelet to give to pods
-#   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, from its admission), each mounted at its
-#                                       path by a mount unit before the runtime and the kubelet start (lib.sh)
+#   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, else the ones it kept), each mounted at its
+#                                       path by a mount unit before the runtime and the kubelet start (lib-volumes.sh)
 # and on its Node the annotations rlark.io/node-install-spec, -state and rlark.io/node-volumes (lib.sh).
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
-SOCKET=/run/containerd-fleet/containerd.sock
+. "$B/lib-old-cluster.sh"
+. "$B/lib-tunnel.sh"
+. "$B/lib-runtime.sh"
+. "$B/lib-volumes.sh"
+. "$B/lib-kubelet.sh"
+SOCKET=$OWN_SOCKET
 # The site settings this node is installed from; what is this node's alone
 # (name, tunnel address, labels) is not among them.
 SETTINGS="worker api=$JOIN_API_SERVER interface=$TUNNEL_INTERFACE"
@@ -26,8 +31,8 @@ API_HOST=${JOIN_API_SERVER%:*}
 OLD=$B/old-cluster
 KUBELET_CONF=/etc/kubernetes/kubelet.conf
 
-# not_a_control_plane WHY: a cluster's control plane does not leave it.
-not_a_control_plane() { [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || fail "$1"; }
+# not_a_control_plane WHY...: a cluster's control plane does not leave it.
+not_a_control_plane() { [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || fail "$@"; }
 
 # clear_leftover: a machine that kept the installation of a node that is no more
 # (the node was removed, or its cluster is gone) has it cleared; one whose
@@ -40,12 +45,14 @@ clear_leftover() {
     old=$(as_old_node auth whoami -o jsonpath='{.status.userInfo.username}' || true)
     old=${old#system:node:}
     if [ -n "$old" ] && as_old_node get node "$old" >/dev/null; then
-      fail "this machine is still node $old of the cluster at $(sed -n 's/^ *server: *//p' $KUBELET_CONF | head -1); remove that node first"
+      fail "this machine is still node $old of the cluster at" \
+        "$(sed -n 's/^ *server: *//p' $KUBELET_CONF | head -1); remove that node first"
     fi
   fi
   kube_reset "$B"/bin/kubeadm "$(runtime_endpoint)" "$B"/reset.log \
     "kubeadm reset of the installation left on this machine"
-  stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot be reached"
+  stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot" \
+    "be reached"
 }
 
 # leave_old_cluster: a machine that is a node already leaves its cluster
@@ -55,7 +62,8 @@ clear_leftover() {
 # a node of the new one, it goes back by itself (back_to_old_cluster).
 leave_old_cluster() {
   [ -e $KUBELET_CONF ] || return 0
-  not_a_control_plane "this node is its cluster's control plane: the cluster would end with it. A control plane moves to another machine with its cluster (control-plane, FROM_SNAPSHOT), not into another cluster"
+  not_a_control_plane "this node is its cluster's control plane: the cluster would end with it. A control plane" \
+    "moves to another machine with its cluster (control-plane, FROM_SNAPSHOT), not into another cluster"
   SOCKET=$(kubelet_socket)
   # While the machine is still a node of its cluster: a kernel without the
   # modules is no reason to leave it.
@@ -79,26 +87,19 @@ back_to_old_cluster() {
   exit $code
 }
 
-install_programs() {
-  install -d /opt/rlark/bin /opt/cni/bin /etc/rlark/station /etc/kubernetes/kubelet.conf.d
-  install -m 755 "$B"/bin/* /opt/rlark/bin/
-  cp -n "$B"/cni/* /opt/cni/bin/
-}
-
-# install_tunnel: the tunnel as a host service (lib.sh), and a peer that answers
-# through it. The document Station API has just given this machine is the one it
-# runs on: what an agent stored while the machine was a node before is older, and
-# would be preferred (a machine that joins again kept the names of that time, and
-# looked for its control plane where it no longer was).
+# install_tunnel: the tunnel as a host service (lib-tunnel.sh), on the document Station
+# API has just given this machine, and a peer that answers through it.
 install_tunnel() {
-  rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
   tunnel_of_before "$TUNNEL_ADDRESS"
   tunnel_service
   # The peers learn this machine's key from their agents and gateways; Station
   # API says from their reports how far it has gone, and when it will not.
   station-gateway --config /etc/rlark/station/bootstrap.json --await-peers ||
     fail "no peer has answered through the tunnel: station-gateway --config /etc/rlark/station/bootstrap.json --status"
-  tunnel_address_is "$TUNNEL_ADDRESS"
+  # The peers may have answered an interface that runs on another document than this join's.
+  tunnel_ip | grep -qx "$TUNNEL_ADDRESS" ||
+    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $TUNNEL_ADDRESS ($(tunnel_ip | tr '\n' ' ')):" \
+      "journalctl -u rlark-station-gateway says why the document was not taken"
   stamp "tunnel up: $TUNNEL_ADDRESS on $TUNNEL_INTERFACE"
 }
 
@@ -126,22 +127,19 @@ HELD
 # install_runtime: a containerd for the kubelet, with the images a node needs
 # before it can pull anything.
 install_runtime() {
-  [ -n "${KEEP_RUNTIME:-}" ] || { kernel; own_runtime; }
+  if [ -z "${KEEP_RUNTIME:-}" ]; then
+    kernel
+    own_runtime
+  fi
   registry
   import_images "$B"/images
   stamp "container runtime ready, $(ls "$B"/images/*.tar | wc -l) image archives imported"
 }
 
-# api_resolves: a node joins at the control plane's name, which the tunnel
-# service has written into /etc/hosts from the site's names: the control plane
-# can move to another machine or network without any node's certificates or
-# kubeconfig changing. (An address needs no name.)
-api_resolves() {
-  case $API_HOST in *[a-z]*) getent hosts "$API_HOST" >/dev/null ;; esac
-}
-
-# join_configuration: kubeadm's. The node registers with the address it reaches
-# its cluster's API from (lib.sh, node_address), its labels and taints.
+# join_configuration NODE_ADDRESS SKIP: kubeadm's, with the preflight check SKIP ignored if
+# one is named. The node joins at the control plane's name, which the tunnel service has
+# written into /etc/hosts from the site's names: the control plane can move to another
+# machine or network without any node's certificates or kubeconfig changing.
 join_configuration() {
   cat <<JOIN
 apiVersion: kubeadm.k8s.io/v1beta4
@@ -154,24 +152,30 @@ discovery:
 nodeRegistration:
   name: "$NODE_NAME"
   criSocket: unix://$SOCKET
-  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${preflight:+, $preflight}]
+  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${2:+, $2}]
   kubeletExtraArgs:
-  - {name: node-ip, value: "$NODE_ADDRESS"}
+  - {name: node-ip, value: "$1"}
   - {name: node-labels, value: "${NODE_LABELS:+$NODE_LABELS,}station.rlark.io/network=host"}
 JOIN
-  [ -n "$NODE_TAINTS" ] || { echo "  taints: []"; return 0; }
+  if [ -z "$NODE_TAINTS" ]; then
+    echo "  taints: []"
+    return 0
+  fi
   echo "  taints:"
   for taint in $(echo "$NODE_TAINTS" | tr ',' ' '); do
     pair=${taint%:*}
-    echo "  - {key: \"${pair%%=*}\", value: \"${pair#*=}\", effect: \"${taint##*:}\"}"
+    key=${pair%%=*}
+    value=${pair#"$key"}
+    echo "  - {key: \"$key\", value: \"${value#=}\", effect: \"${taint##*:}\"}"
   done
 }
 
+# join SKIP: the machine is a node of its cluster (join_configuration, SKIP).
 join() {
-  NODE_ADDRESS=$(node_address "$API_HOST")
-  [ -n "$NODE_ADDRESS" ] || fail "this machine has no route to its cluster's API $API_HOST"
-  stamp "the node's address: $NODE_ADDRESS (the one it reaches its cluster's API $API_HOST from)"
-  join_configuration > "$B"/join.yaml
+  address=$(node_address "$API_HOST")
+  [ -n "$address" ] || fail "this machine has no route to its cluster's API $API_HOST"
+  stamp "the node's address: $address (the one it reaches its cluster's API $API_HOST from)"
+  join_configuration "$address" "$1" > "$B"/join.yaml
   if ! kubeadm join --config "$B"/join.yaml > "$B"/join.log 2>&1; then
     tail -20 "$B"/join.log >&2
     # A join that fails half-way leaves files that make the next try fail before it starts: they go with it.
@@ -184,8 +188,7 @@ join() {
 # joined_ready: readiness, boot identity and UID from the same Node read: the
 # installer that joined is the only process that can attest what it joined.
 joined_ready() {
-  observation=$(kubectl --kubeconfig $KUBELET_CONF get node "$NODE_NAME" \
-    -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}{.status.conditions[?(@.type=="Ready")].status}')
+  observation=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
   case "$observation" in *" $boot_id True") ;; *) return 1 ;; esac
 }
 confirm_ready() {
@@ -200,7 +203,7 @@ confirm_ready() {
 }
 
 modprobe wireguard || fail "the kernel has no wireguard module"
-[ -n "$NODE_VOLUMES" ] || NODE_VOLUMES=$(volumes_kept)
+: "${NODE_VOLUMES:=$(volumes_kept)}"
 disk 10
 [ -n "${RLARK_MIGRATE:-}" ] || clear_leftover
 leave_old_cluster
@@ -211,10 +214,8 @@ install_tunnel
 hold_for_vendor
 install_runtime
 kubelet_unit
-preflight=$(cgroup_v1 "$("$B"/bin/kubelet --version | awk '{print $2}')")
-api_resolves ||
-  fail "this machine cannot resolve $API_HOST, the name of its cluster's control plane: it is not among the names its site network gave it (SiteNetwork, names)"
-join
+skipped_check=$(cgroup_v1)
+join "$skipped_check"
 confirm_ready
 rm -rf "$B"/images "$B"/join.yaml
 echo "Done. Nothing else is needed on this machine."

@@ -13,9 +13,11 @@
 # the machine its cluster's control plane. Run again, it changes nothing.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-tunnel.sh"
 : "${TUNNEL_INTERFACE:=st-wg0}"
 D=/etc/rlark/station/bootstrap.json
-[ -s $D ] || fail "no document at $D: the SiteNetwork's status.declared holds this node's, for its key ($B/bin/station-gateway --public-key)"
+[ -s $D ] || fail "no document at $D: the SiteNetwork's status.declared holds this node's, for its key" \
+  "($B/bin/station-gateway --public-key)"
 install -d /opt/rlark/bin
 install -m 755 "$B"/bin/* /opt/rlark/bin/
 tunnel_service

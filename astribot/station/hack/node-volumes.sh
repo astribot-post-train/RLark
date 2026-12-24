@@ -41,13 +41,16 @@ ENV
 t0=$(date +%s)
 stamp "$NODE: ${ACTION:-move into $VOLUMES} (Job $NS/$name)"
 if [[ $ACTION == confirm ]]; then
-  k -n "$NS" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null || { k -n "$NS" logs "job/$name" >&2; exit 1; }
+  if ! k -n "$NS" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null; then
+    k -n "$NS" logs "job/$name" >&2
+    exit 1
+  fi
   k -n "$NS" logs "job/$name" | sed 's/^/    /'
   exit 0
 fi
 # The Job's pod ends with the node's containers; the node says how it went.
 settled() {
-  state=$(k get node "$NODE" -o jsonpath='{.metadata.annotations.rlark\.io/node-volumes} {.status.conditions[?(@.type=="Ready")].status}') || return 1
+  state=$(k get node "$NODE" -o jsonpath='{.metadata.annotations.rlark\.io/node-volumes} '"$READY") || return 1
   [[ $state == "$want True" || $state == failed* ]]
 }
 log="on the node: /var/lib/rlark/bootstrap/volumes.log"

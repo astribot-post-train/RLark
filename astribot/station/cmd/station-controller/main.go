@@ -62,7 +62,7 @@ func parseOptions() options {
 	var o options
 	flag.StringVar(&o.managementKubeconfig, "management-kubeconfig", os.Getenv("KUBECONFIG"),
 		"management API kubeconfig; omit to use in-cluster credentials")
-	flag.StringVar(&o.memberCredentials, "member-credentials-namespace", "station-system",
+	flag.StringVar(&o.memberCredentials, "member-credentials-namespace", "station-member-credentials",
 		"namespace containing per-member kubeconfig Secrets")
 	flag.StringVar(&o.operationCredentials, "node-operation-member-credentials-namespace", "station-operation-member-credentials",
 		"namespace containing least-privilege per-member kubeconfigs for node operations")

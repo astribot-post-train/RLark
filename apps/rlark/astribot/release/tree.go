@@ -49,6 +49,24 @@ var recordedFiles = map[string]string{
 	releaseMemberRBAC: "release-member-rbac.yaml",
 }
 
+const stationDeployDirectory = "astribot/station/deploy/"
+
+// StationAgentParts are the files beside station-agent.yaml that hold what both its DaemonSets have, each with the
+// line that stands for it there.
+var StationAgentParts = map[string]string{
+	"station-agent-container.yaml": "      - REPLACE_STATION_AGENT_CONTAINER\n",
+	"station-agent-volumes.yaml":   "      - REPLACE_STATION_AGENT_VOLUMES\n",
+}
+
+// StationAgentManifest is the tree's station-agent.yaml with StationAgentParts, whose content is in files, in their
+// places.
+func StationAgentManifest(manifest string, files map[string]string) string {
+	for file, line := range StationAgentParts {
+		manifest = strings.ReplaceAll(manifest, line, files[file])
+	}
+	return manifest
+}
+
 // Tree is the source of a release as `git archive <commit>` writes it: the commit is in the archive's own header, so
 // the files are known to be the release's and nobody else's.
 type Tree struct {
@@ -65,7 +83,8 @@ type Tree struct {
 	// Compose is the control plane's compose file (astribot/release/control-plane/rlark.compose.yaml).
 	Compose string
 	// Environments are the names of the tree's environments (astribot/release/environments/<name>.yaml).
-	Environments []string
+	Environments      []string
+	stationAgentParts map[string]string
 }
 
 // Pinned are images no build of a tree makes (component -> image by digest) and values of the catalog's Addons that
@@ -96,7 +115,7 @@ func ReadTree(file string) (Tree, error) {
 		return Tree{}, err
 	}
 	defer func() { _ = f.Close() }()
-	tree := Tree{AddonVersions: map[string]string{}, Files: map[string]string{}}
+	tree := Tree{AddonVersions: map[string]string{}, Files: map[string]string{}, stationAgentParts: map[string]string{}}
 	tree.Commit, err = gitarchive.Read(f, func(header *tar.Header, content io.Reader) error {
 		if matched(environmentFiles, header.Name) {
 			tree.Environments = append(tree.Environments, strings.TrimSuffix(path.Base(header.Name), ".yaml"))
@@ -107,23 +126,31 @@ func ReadTree(file string) (Tree, error) {
 	if err != nil {
 		return Tree{}, fmt.Errorf("%s: %w", file, err)
 	}
+	// A tree from before the parts had files of their own states them in the manifest.
+	if len(tree.stationAgentParts) > 0 {
+		tree.Files["station-agent.yaml"] = StationAgentManifest(tree.Files["station-agent.yaml"], tree.stationAgentParts)
+	}
 	tree.Definitions = append(tree.Definitions, identityDefinitions()...)
 	return tree, nil
 }
 
 func matched(pattern, name string) bool { ok, _ := path.Match(pattern, name); return ok }
 
-// read takes what the tree's file name is to the release: its catalog item, pinned images, compose file, definitions,
-// or a recorded file as it is; other files are skipped.
+// read takes what the tree's file name is to the release: its catalog item, pinned images, compose file, the
+// parts of station-agent.yaml, definitions, or a recorded file as it is; other files are skipped.
 func (tree *Tree) read(name string, file io.Reader) error {
 	matches := func(pattern string) bool { return matched(pattern, name) }
 	recorded, isRecorded := recordedFiles[name]
+	agentPart := strings.TrimPrefix(name, stationDeployDirectory)
+	_, isAgentPart := StationAgentParts[agentPart]
 	take := func(string, []byte) error { return nil }
 	switch {
 	case name == composeFile:
 		take = func(_ string, data []byte) error { tree.Compose = string(data); return nil }
 	case name == pinnedFile:
 		take = tree.readPinned
+	case isAgentPart:
+		take = func(_ string, data []byte) error { tree.stationAgentParts[agentPart] = string(data); return nil }
 	case slices.ContainsFunc(catalogFiles, matches):
 		take = tree.readCatalogItem
 	case slices.ContainsFunc(definitionFiles, matches):

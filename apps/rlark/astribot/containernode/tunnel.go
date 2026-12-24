@@ -14,7 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/netinterface"
 )
 
-// runTunnel is the tunnel unit of an admitted machine (lib.sh, tunnel_service)
+// runTunnel is the tunnel unit of an admitted machine (lib-tunnel.sh, tunnel_service)
 // with no systemd: its ExecStartPre, the ExecStartPre lines of its drop-ins
 // (the keeper's trial guard), and Restart=always with RestartSec=2, which the
 // keeper relies on after it stops the program to put a new one in its place.
