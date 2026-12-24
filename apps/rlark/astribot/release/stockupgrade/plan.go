@@ -135,21 +135,18 @@ func (p *Plan) Changes(commit string) []Change {
 	return changes
 }
 
-// Write writes what the member lacks. Each write is made only while held says the run still holds the member's lease
-// and the Cluster is the one the plan was read of.
+// Write writes what the member lacks, where its Cluster is still the one the plan was read of. Each write is made only
+// while held says the run still holds the member's lease.
 func (p *Plan) Write(ctx context.Context, held func(context.Context) error) error {
-	check := func(ctx context.Context) error {
-		live, err := p.member.cluster(ctx)
-		if err != nil {
-			return err
-		}
-		if live == nil || live.UID != p.clusterUID {
-			return fmt.Errorf("stock member %s changed during initialization", p.member.Name)
-		}
-		return held(ctx)
+	live, err := p.member.cluster(ctx)
+	if err != nil {
+		return err
+	}
+	if live == nil || live.UID != p.clusterUID {
+		return fmt.Errorf("stock member %s changed during initialization", p.member.Name)
 	}
 	for _, role := range p.roles {
-		if err := check(ctx); err != nil {
+		if err := held(ctx); err != nil {
 			return err
 		}
 		if err := role.write(ctx, p.member.Definitions); err != nil {
@@ -158,7 +155,7 @@ func (p *Plan) Write(ctx context.Context, held func(context.Context) error) erro
 	}
 	configs := p.member.Core.CoreV1().ConfigMaps(clusterupgrade.Namespace)
 	if p.stateMissing {
-		if err := check(ctx); err != nil {
+		if err := held(ctx); err != nil {
 			return err
 		}
 		state := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.StockStateName, Namespace: clusterupgrade.Namespace}}
@@ -169,7 +166,7 @@ func (p *Plan) Write(ctx context.Context, held func(context.Context) error) erro
 	if !p.policyStale() {
 		return nil
 	}
-	if err := check(ctx); err != nil {
+	if err := held(ctx); err != nil {
 		return err
 	}
 	return p.writePolicy(ctx)
