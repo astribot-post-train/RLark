@@ -36,10 +36,10 @@ func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.Clust
 	}
 }
 
-// Reconcile handles a ClusterUpgradeJob CR.
-func (r *pullReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	// Passes run side by side: the driver and the logger belong to one attempt's pass.
-	r = &pullReconciler{c: r.c, log: log.FromContext(ctx)}
+// Reconcile handles a ClusterUpgradeJob CR. Passes run side by side: the receiver is a copy, so the driver and the
+// logger belong to one attempt's pass.
+func (r pullReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	r.log = log.FromContext(ctx)
 	r.log.Info("reconciling cluster upgrade job", "name", req.Name)
 
 	var clusterUpgradeJob rlarkv1alpha1.ClusterUpgradeJob
@@ -147,38 +147,9 @@ func (r *pullReconciler) monitorUpgrade(ctx context.Context, job *rlarkv1alpha1.
 	case JobStatusFailed:
 		return r.handleUpgradeFailure(ctx, job, *result)
 
-	case JobStatusNotFound:
-		return r.handleJobNotFound(ctx, job)
-
 	default:
 		return ctrl.Result{RequeueAfter: RequeueInterval}, nil
 	}
-}
-
-// handleJobNotFound determines the outcome when the upgrade job disappears
-// before we can read its status (e.g. TTL-cleared or manually deleted).
-func (r *pullReconciler) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
-	r.log.Info("upgrade job not found, determining result from spec image", "name", job.Name)
-
-	observed := job.Spec.Image
-
-	state, err := r.driver.StateStore().Get(ctx)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("get state: %v", err))
-	}
-
-	stateImage := ""
-	if state != nil {
-		stateImage = state.Image
-	}
-
-	if stateImage == observed && observed != "" && r.driver.OwnsState(state) {
-		r.log.Info("state image matches spec target, upgrade succeeded", "image", stateImage)
-		return r.handleUpgradeSuccess(ctx, job)
-	}
-
-	r.log.Info("state image does not match observed target, upgrade failed", "state", stateImage, "observed", observed)
-	return r.handleUpgradeFailure(ctx, job, JobResult{ExitCode: -1})
 }
 
 // handleUpgradeSuccess marks the job succeeded.

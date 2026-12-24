@@ -18,9 +18,6 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// OwnsState reports whether the recorded state can speak for this attempt.
-	OwnsState(state *ClusterState) bool
-
 	// PrepareConfig persists the deploy config for an upgrade attempt.
 	// It returns an opaque configRef that is passed to StartUpgrade.
 	// The driver decides how to store it (e.g. ConfigMap in K8s mode).
@@ -36,8 +33,8 @@ type UpgradeDriver interface {
 	// configRef is the value returned by PrepareConfig.
 	StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (jobName string, err error)
 
-	// CheckJobResult returns the state of a running or finished job. It returns JobStatusNotFound
-	// when the job no longer exists (e.g. TTL-cleared) and the recorded state has to tell its outcome.
+	// CheckJobResult returns the state of a running or finished job, and decides the outcome
+	// of one that no longer exists (e.g. TTL-cleared).
 	CheckJobResult(ctx context.Context, jobName string) (*JobResult, error)
 }
 
@@ -68,8 +65,6 @@ const (
 
 // ClusterState represents the current version and config of a data-plane cluster.
 type ClusterState struct {
-	// AttemptUID is the attempt whose own Job wrote this state, empty when the agent did.
-	AttemptUID string
 	// Image is the currently deployed rlark-upgrade image tag.
 	Image string
 	// DeployConfig is the full deploy-config YAML captured at last upgrade time.

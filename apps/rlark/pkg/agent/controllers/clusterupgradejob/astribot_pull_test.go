@@ -13,20 +13,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/base"
 )
-
-type blockedStateStore struct {
-	t *testing.T
-}
-
-func (b blockedStateStore) Get(context.Context) (*ClusterState, error) {
-	b.t.Fatal("image-only attempt read the stock state")
-	return nil, nil
-}
 
 func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	scheme := runtime.NewScheme()
@@ -42,14 +34,17 @@ func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 		},
 	}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(child).WithObjects(child).Build()
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&batchv1.Job{}).Build()
-	upstream := NewK8sDriver(kube, "lab")
-	upstream.stateStore = blockedStateStore{t}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&batchv1.Job{}).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, member client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+			require.NotEqual(t, stockStateKey, key, "image-only attempt read the stock state")
+			return member.Get(ctx, key, object, options...)
+		},
+	}).Build()
 	policy := &clusterupgrade.JobPolicy{Deployment: "agent", ExecutorImage: image}
 	run := &pullReconciler{
 		c:      NewClusterUpgradeJobController(base.Controller{ManagementClient: management}),
 		log:    logr.Discard(),
-		driver: driverUnder(policy, upstream, management, child),
+		driver: driverUnder(policy, kube, management, "lab", child),
 	}
 	_, err := run.startUpgrade(t.Context(), child)
 	require.NoError(t, err)
@@ -61,7 +56,7 @@ func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	// A stale or unrelated Job must not be accepted through a reused name.
 	unowned := child.DeepCopy()
 	unowned.UID = "different-attempt"
-	foreign, err := driverUnder(policy, upstream, management, unowned).CheckJobResult(t.Context(), child.Status.JobName)
+	foreign, err := driverUnder(policy, kube, management, "lab", unowned).CheckJobResult(t.Context(), child.Status.JobName)
 	require.NoError(t, err)
 	require.Equal(t, JobStatusFailed, foreign.Status)
 	job.Status.Succeeded = 1

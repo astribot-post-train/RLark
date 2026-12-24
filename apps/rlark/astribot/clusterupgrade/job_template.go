@@ -28,7 +28,6 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 	*job.Spec.ActiveDeadlineSeconds += executorHandoffSeconds
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
-	pod.ServiceAccountName = JobServiceAccount
 	executor.VolumeMounts[0].ReadOnly = true
 	executor.Env = append(executor.Env, podIdentityEnv(policy.Mode, childUID)...)
 	executor.Env = append(executor.Env, corev1.EnvVar{Name: DeploymentEnv, Value: policy.Deployment})

@@ -3,7 +3,6 @@ package clusterupgradejob
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -14,24 +13,24 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // policyDriver is what the drivers under a member's policy share. Their objects carry the child's UID, their
 // configuration is immutable, and their Job reads its rollback baseline itself, under the member Lease.
 type policyDriver struct {
-	*K8sDriver
-	policy         clusterupgrade.JobPolicy
-	child          *rlarkv1alpha1.ClusterUpgradeJob
-	jobName        string
-	serviceAccount string
+	client            client.Client
+	managementCluster string
+	policy            clusterupgrade.JobPolicy
+	child             *rlarkv1alpha1.ClusterUpgradeJob
+	jobName           string
+	serviceAccount    string
 }
 
-func (d *policyDriver) OwnsState(state *ClusterState) bool {
-	return state.AttemptUID == string(d.child.UID)
-}
+const deployConfigKey = "deploy-config.yaml"
 
 func (d *policyDriver) configObject() *corev1.ConfigMap {
-	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: d.jobName + "-config", Namespace: d.namespace}}
+	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: d.jobName + "-config", Namespace: StateStoreNamespace}}
 }
 
 // createOrGet creates want, or reads the object of its name that exists already into existing: the caller accepts that
@@ -48,11 +47,10 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 	if err := d.policy.Validate(ctx, d.client, child.Spec.Image, config); err != nil {
 		return "", err
 	}
-	const key = "deploy-config.yaml"
 	want := d.configObject()
 	want.Labels = map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}
 	want.Immutable = ptr.To(true)
-	want.Data = map[string]string{key: config}
+	want.Data = map[string]string{deployConfigKey: config}
 
 	var existing corev1.ConfigMap
 	found, err := d.createOrGet(ctx, want, &existing)
@@ -60,7 +58,7 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 		return "", fmt.Errorf("create upgrade configmap: %w", err)
 	}
 	sameAttempt := existing.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID)
-	if found && (!sameAttempt || existing.Data[key] != config || !ptr.Deref(existing.Immutable, false)) {
+	if found && (!sameAttempt || existing.Data[deployConfigKey] != config || !ptr.Deref(existing.Immutable, false)) {
 		return "", fmt.Errorf("existing upgrade configuration does not belong to this immutable attempt")
 	}
 	return want.Name, nil
@@ -68,18 +66,6 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 
 func (d *policyDriver) CleanupConfig(ctx context.Context, _ *rlarkv1alpha1.ClusterUpgradeJob) error {
 	return client.IgnoreNotFound(d.client.Delete(ctx, d.configObject()))
-}
-
-// policyJob is the upstream upgrade Job under this attempt's name and without the recorded rollback configuration.
-func (d *policyDriver) policyJob(child *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) *batchv1.Job {
-	const volumeName = "rollback-config"
-	job := d.upgradeJob(child, rollbackImage, configRef)
-	job.Name = d.jobName
-	pod := &job.Spec.Template.Spec
-	executor := &pod.Containers[0]
-	pod.Volumes = slices.DeleteFunc(pod.Volumes, func(volume corev1.Volume) bool { return volume.Name == volumeName })
-	executor.VolumeMounts = slices.DeleteFunc(executor.VolumeMounts, func(mount corev1.VolumeMount) bool { return mount.Name == volumeName })
-	return job
 }
 
 func (d *policyDriver) startJob(ctx context.Context, job *batchv1.Job) (string, error) {
@@ -103,8 +89,9 @@ func (d *policyDriver) owns(job *batchv1.Job) bool {
 // Job is over.
 func (d *policyDriver) CheckJobResult(ctx context.Context, jobName string) (*JobResult, error) {
 	var job batchv1.Job
-	err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: jobName}, &job)
+	err := d.client.Get(ctx, client.ObjectKey{Namespace: StateStoreNamespace, Name: jobName}, &job)
 	if apierrors.IsNotFound(err) {
+		log.FromContext(ctx).Info("upgrade job not found, determining result from spec image", "name", d.child.Name)
 		return &JobResult{Status: JobStatusNotFound}, nil
 	}
 	if err != nil {
@@ -125,13 +112,4 @@ func (d *policyDriver) CheckJobResult(ctx context.Context, jobName string) (*Job
 		}
 	}
 	return &JobResult{Status: JobStatusRunning}, nil
-}
-
-// lockedStockDriver runs the upstream installer under the member's Lease; the Job itself writes rlark-state.
-type lockedStockDriver struct{ *policyDriver }
-
-func (d lockedStockDriver) StartUpgrade(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
-	job := d.policyJob(child, rollbackImage, configRef)
-	clusterupgrade.ConfigureLockedStock(job, string(child.UID), child.Spec.ConfigPatch == "")
-	return d.startJob(ctx, job)
 }

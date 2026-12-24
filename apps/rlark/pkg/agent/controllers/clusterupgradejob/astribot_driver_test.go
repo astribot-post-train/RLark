@@ -52,7 +52,7 @@ func TestCheckJobResultReportsOnlyOwnedUpgradeTerminations(t *testing.T) {
 	foreign := pod("earlier-job", "different-job-uid", 9, "secret")
 	owned := pod("owned-job", job.UID, 2, `{"kind":"rollout-failed"}`)
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, foreign, owned).Build()
-	result, err := driverUnder(&clusterupgrade.JobPolicy{}, NewK8sDriver(kube, "example"), nil, child).CheckJobResult(t.Context(), job.Name)
+	result, err := driverUnder(&clusterupgrade.JobPolicy{}, kube, nil, "example", child).CheckJobResult(t.Context(), job.Name)
 	if err != nil || result.Status != JobStatusFailed || result.ExitCode != 2 || result.Message != "the updated Agent failed to become ready" {
 		t.Fatalf("unexpected job result %+v, %v", result, err)
 	}
@@ -72,7 +72,7 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true},
 	}
 	policy := &clusterupgrade.JobPolicy{ExecutorImage: image, Deployment: "site-agent"}
-	driver := driverUnder(policy, NewK8sDriver(kube, "test-member"), nil, child)
+	driver := driverUnder(policy, kube, nil, "test-member", child)
 	conf := "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " + image + "\n  image: " + image + "\n"
 	if _, err := driver.PrepareConfig(t.Context(), child, conf+"  image-pull-policy: Always\n"); err == nil {
 		t.Fatal("forbidden field was accepted")
@@ -162,7 +162,7 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 				live.Status.ReadyReplicas = 0
 			}
 			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(live, receipt).Build()
-			driver := driverUnder(&clusterupgrade.JobPolicy{}, NewK8sDriver(kube, "member"), nil, job)
+			driver := driverUnder(&clusterupgrade.JobPolicy{}, kube, nil, "member", job)
 			result, err := driver.CheckJobResult(t.Context(), clusterupgrade.JobName(string(job.UID)))
 			if err != nil || (result.Status == JobStatusSucceeded) != tt.want {
 				t.Fatalf("expected verified=%v, got %+v, %v", tt.want, result, err)
@@ -231,7 +231,7 @@ func TestManagedUpgradeJobProjectsOnlyTheBrokerAudience(t *testing.T) {
 	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "managed-upgrade", UID: "managed-attempt"},
 		Spec: rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image}}
 	policy := &clusterupgrade.JobPolicy{Mode: clusterupgrade.ManagedNodeMode, ExecutorImage: image, Deployment: "site-agent"}
-	driver := driverUnder(policy, NewK8sDriver(kube, "lab"), nil, child)
+	driver := driverUnder(policy, kube, nil, "lab", child)
 	config := "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " + image + "\n  image: " + image + "\n"
 	if _, err := driver.PrepareConfig(t.Context(), child, config); err == nil {
 		t.Fatal("managed upgrade accepted a missing node Agent image")
@@ -308,7 +308,7 @@ func attemptPass(t *testing.T, policy *clusterupgrade.JobPolicy) (*pullReconcile
 	return &pullReconciler{
 		c:      NewClusterUpgradeJobController(base.Controller{ManagementClient: management}),
 		log:    logr.Discard(),
-		driver: driverUnder(policy, NewK8sDriver(kube, "member"), management, child),
+		driver: driverUnder(policy, kube, management, "member", child),
 	}, kube, child
 }
 
@@ -330,7 +330,7 @@ func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 		Status: batchv1.JobStatus{Failed: 1},
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(job).Build()
-	driver := driverUnder(&clusterupgrade.JobPolicy{}, NewK8sDriver(kube, "example"), nil, child)
+	driver := driverUnder(&clusterupgrade.JobPolicy{}, kube, nil, "example", child)
 	result, err := driver.CheckJobResult(ctx, job.Name)
 	if err != nil || result.Status != JobStatusRunning {
 		t.Fatalf("a failed Pod is not a failed Job: %+v %v", result, err)
@@ -361,8 +361,8 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true, TimeoutSeconds: 120},
 	}
 	policy := &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock, ExecutorImage: image}
-	driver := driverUnder(policy, NewK8sDriver(kube, "stock"), nil, child)
-	if _, ok := driver.StateStore().(*ConfigMapStateStore); !ok {
+	driver := driverUnder(policy, kube, nil, "stock", child)
+	if _, ok := driver.StateStore().(stockState); !ok {
 		t.Fatal("locked stock must read the upstream state")
 	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, config)

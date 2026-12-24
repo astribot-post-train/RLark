@@ -18,22 +18,19 @@ func (r *pullReconciler) attemptDriver(ctx context.Context, job *rlarkv1alpha1.C
 	if err != nil {
 		return nil, err
 	}
-	return driverUnder(policy, NewK8sDriver(r.c.LocalKubeClient, r.c.ManagementNamespace), r.c.ManagementClient, job), nil
+	return driverUnder(policy, r.c.LocalKubeClient, r.c.ManagementClient, r.c.ManagementNamespace, job), nil
 }
 
 // driverUnder is the driver a member's policy selects.
-func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, management client.Reader, child *rlarkv1alpha1.ClusterUpgradeJob) UpgradeDriver {
+func driverUnder(policy *clusterupgrade.JobPolicy, member client.Client, management client.Reader, cluster string, child *rlarkv1alpha1.ClusterUpgradeJob) UpgradeDriver {
+	driver := &policyDriver{client: member, managementCluster: cluster, policy: *policy, child: child}
 	uid := string(child.UID)
 	if policy.Mode == clusterupgrade.DriverStock {
-		return lockedStockDriver{&policyDriver{
-			K8sDriver: upstream, policy: *policy, child: child,
-			jobName: clusterupgrade.LockedStockJobName(uid), serviceAccount: clusterupgrade.StockJobServiceAccount,
-		}}
+		driver.jobName, driver.serviceAccount = clusterupgrade.LockedStockJobName(uid), clusterupgrade.StockJobServiceAccount
+		return lockedStockDriver{driver}
 	}
-	return &imagesDriver{management: management, policyDriver: &policyDriver{
-		K8sDriver: upstream, policy: *policy, child: child,
-		jobName: clusterupgrade.JobName(uid), serviceAccount: clusterupgrade.JobServiceAccount,
-	}}
+	driver.jobName, driver.serviceAccount = clusterupgrade.JobName(uid), clusterupgrade.JobServiceAccount
+	return &imagesDriver{policyDriver: driver, management: management}
 }
 
 // jobPolicy is the member policy an attempt runs under.
