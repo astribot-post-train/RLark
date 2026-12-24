@@ -121,6 +121,7 @@ One YAML file, read strictly (unknown fields are an error).
 | `provided` | | DaemonSets (`namespace/name`) whose pods are reported running and not started. |
 | `registryCAs` | | Registry `host:port` to the CA file of its certificate; these registries are reached directly, never through the proxy of the environment. |
 | `keepalive` | | Command run on every GPU no container holds, with `{gpu}` replaced by the N of `/dev/nvidiaN`. It is stopped before the GPU is given to a container. The platform reclaims GPUs that stay idle. |
+| `keepaliveHeld` | | The same on every GPU a container holds: a server without requests looks idle too. The command must yield to the container. For both, `astribot/container-node/gpu_keepalive.py` in `<state>/bin/`, with `--held` for this one; its header says when it computes and how much memory it takes. |
 
 ## proot
 
