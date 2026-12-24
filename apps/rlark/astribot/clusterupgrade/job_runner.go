@@ -3,11 +3,8 @@ package clusterupgrade
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -45,9 +42,6 @@ func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 }
 
 func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
-	if request.HealthTimeout <= 0 {
-		return errors.New("invalid image-only upgrade executor timeout")
-	}
 	policy, err := ResolveJobPolicy(ctx, reader)
 	if err != nil {
 		return executorInterrupted(ctx, err)
@@ -60,12 +54,9 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		return err
 	}
 	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, plan: plan}
-	approved := imageOnlyExecutor(request.ChildUID, policy.ExecutorImage)
-	lease, err := acquireExecutorLease(ctx, member, request.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
-		return readExecutor(ctx, member, request.ExecutorIdentity, approved)
-	})
+	lease, err := acquireExecutorLease(ctx, member, request.ExecutorIdentity, imageOnlyExecutor(request.ChildUID, policy.ExecutorImage))
 	if err != nil {
-		return executorInterrupted(ctx, fmt.Errorf("acquire upgrade executor lease: %w", err))
+		return err
 	}
 	err = attempt.run(lease)
 	cause := context.Cause(lease.work)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,11 +50,9 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 		return nil, errors.New("member has no enabled locked-stock upgrade policy")
 	}
 	approved := approvedExecutor{jobName: LockedStockJobName(identity.ChildUID), account: StockJobServiceAccount, image: policy.ExecutorImage}
-	lease, err := acquireExecutorLease(ctx, member, identity.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
-		return readExecutor(ctx, member, identity, approved)
-	})
+	lease, err := acquireExecutorLease(ctx, member, identity, approved)
 	if err != nil {
-		return nil, executorInterrupted(ctx, err)
+		return nil, err
 	}
 	return &LockedStock{
 		executorLease: lease, member: member,

@@ -3,6 +3,7 @@ package clusterupgrade
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -25,15 +26,18 @@ type executorLease struct {
 	read  func(context.Context) (*corev1.Pod, *batchv1.Job, error)
 }
 
-// acquireExecutorLease waits for an earlier Pod of the same Job to hand over
-// the Lease. On timeout it reports the last real error instead of the deadline.
-func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, childUID string, read func(context.Context) (*corev1.Pod, *batchv1.Job, error)) (*executorLease, error) {
-	holder := upgradeJobHolder + childUID
-	lease := &executorLease{read: read}
+// acquireExecutorLease verifies the approved executor and waits for an earlier
+// Pod of the same Job to hand over the Lease. On timeout it reports the last
+// real error instead of the deadline.
+func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, approved approvedExecutor) (*executorLease, error) {
+	holder := upgradeJobHolder + identity.ChildUID
+	lease := &executorLease{read: func(call context.Context) (*corev1.Pod, *batchv1.Job, error) {
+		return readExecutor(call, member, identity, approved)
+	}}
 	var lastErr error
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
 		var pod *corev1.Pod
-		if pod, lease.job, lastErr = read(call); lastErr == nil {
+		if pod, lease.job, lastErr = lease.read(call); lastErr == nil {
 			// The guard belongs to the Job lifetime ctx, not to call, which ends with the polling.
 			lease.guard, lease.work, lastErr = Acquire(ctx, member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
 				func(call context.Context, previousHolder, executor string) (bool, error) {
@@ -48,7 +52,10 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, chil
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && lastErr != nil {
 		err = lastErr
 	}
-	return lease, err
+	if err != nil {
+		return nil, executorInterrupted(ctx, fmt.Errorf("acquire upgrade executor lease: %w", err))
+	}
+	return lease, nil
 }
 
 // mayStillAcquire reports a failed attempt that passes by itself: the previous
