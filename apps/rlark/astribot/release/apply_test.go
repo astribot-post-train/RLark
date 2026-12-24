@@ -20,6 +20,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
@@ -1364,7 +1365,7 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 	// The office cluster holds the ClusterRole as it was put there before: without delete.
 	old := role.DeepCopy()
 	_ = unstructured.SetNestedSlice(old.Object, []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"list"}}}, "rules")
-	if _, err := s.memberDefinitions["office"].Resource(definitionKinds["ClusterRole"].resource).Create(context.Background(), old, metav1.CreateOptions{}); err != nil {
+	if _, err := declared.Client(s.memberDefinitions["office"], old).Create(context.Background(), old, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1440,7 +1441,8 @@ func TestAWidenedRuleIsAChange(t *testing.T) {
 		return object("rbac.authorization.k8s.io/v1", "Role", "rlark-system", "station-node-reset", map[string]any{"rules": []any{fields}})
 	}
 	plane := s.memberDefinitions["office"]
-	if _, err := plane.Resource(definitionKinds["Role"].resource).Namespace("rlark-system").Create(t.Context(), rule(map[string]any{"resourceNames": []any{"one"}}), metav1.CreateOptions{}); err != nil {
+	narrower := rule(map[string]any{"resourceNames": []any{"one"}})
+	if _, err := declared.Client(plane, narrower).Create(t.Context(), narrower, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	changes, err := definitionChanges(t.Context(), plane, []*unstructured.Unstructured{rule(map[string]any{})}, "office", "1111111")

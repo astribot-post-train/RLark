@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -42,11 +43,11 @@ func requireFiles(tree release.Tree, files ...string) error {
 }
 
 func applyFile(ctx context.Context, client dynamic.Interface, tree release.Tree, file, location string) error {
-	definitions, err := release.ParseDefinitions(file, []byte(tree.Files[file]))
+	definitions, err := declared.Definitions(file, []byte(tree.Files[file]))
 	if err != nil {
 		return err
 	}
-	return release.ApplyDefinitions(ctx, client, definitions, location, nil)
+	return declared.Apply(ctx, client, definitions, location, nil)
 }
 
 // BootstrapMember prepares policy before issuing any writer

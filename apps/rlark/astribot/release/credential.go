@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -49,11 +50,11 @@ func CredentialName(cluster string) string { return "release-" + cluster }
 func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, memberDefinitions dynamic.Interface, management kubernetes.Interface,
 	cluster, server, serverName string, rbac []byte, provisionUID types.UID,
 ) error {
-	definitions, err := ParseDefinitions(releaseMemberRBAC, rbac)
+	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
 	if err != nil {
 		return err
 	}
-	if err := ApplyDefinitions(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
+	if err := declared.Apply(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
 		return err
 	}
 	token, err := waitForReleaseToken(ctx, member)

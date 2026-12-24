@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/gitarchive"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -145,7 +146,7 @@ func (tree *Tree) read(name string, file io.Reader) error {
 // readDefinitions reads a file of definitions into the ones there are.
 func readDefinitions(into *[]*unstructured.Unstructured) func(name string, data []byte) error {
 	return func(name string, data []byte) error {
-		parsed, err := ParseDefinitions(name, data)
+		parsed, err := declared.Definitions(name, data)
 		*into = append(*into, parsed...)
 		return err
 	}

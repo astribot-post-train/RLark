@@ -1,4 +1,4 @@
-package release
+package declared
 
 import (
 	"encoding/json"
@@ -7,21 +7,28 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// difference is one place a JSON value is not what another states, and what each has there ("" for nothing).
-type difference struct{ path, from, to string }
+// Difference is one place a JSON value is not what another states, and what each has there ("" for nothing).
+type Difference struct{ Path, From, To string }
 
-// differences are where actual is not what desired states: a field by its name, an item of a list of named items
+// Differences are where actual is not what desired states: a field by its name, an item of a list of named items
 // (containers, env, volumes, mounts, a CRD's versions) by its name, of another list by its place. With exact a field
 // only actual has is one too; without, actual may hold more than desired states (what an API server fills in).
-func differences(actual, desired any, exact bool) []difference {
-	var out []difference
-	differ("", actual, desired, exact, &out)
+func Differences(actual, desired any, exact bool) []Difference {
+	var out []Difference
+	differ("", jsonValue(actual), jsonValue(desired), exact, &out)
 	return out
 }
 
-func differ(path string, actual, desired any, exact bool, into *[]difference) {
+// Lacks are the fields of a definition's content that current, the object a plane holds of it, does not have as declared.
+func Lacks(current, definition *unstructured.Unstructured) []Difference {
+	return Differences(current.Object, Content(definition), false)
+}
+
+func differ(path string, actual, desired any, exact bool, into *[]Difference) {
 	switch desired := desired.(type) {
 	case map[string]any:
 		if actual, both := actual.(map[string]any); both {
@@ -49,13 +56,13 @@ func differ(path string, actual, desired any, exact bool, into *[]difference) {
 		}
 	}
 	if !reflect.DeepEqual(actual, desired) {
-		*into = append(*into, difference{path, jsonLine(actual), jsonLine(desired)})
+		*into = append(*into, Difference{path, jsonLine(actual), jsonLine(desired)})
 	}
 }
 
 // differNamed compares lists of named items: item by item, then, where both hold the same ones, their order, which
 // counts too (a container's env refers to the ones before it).
-func differNamed(path string, has, want namedList, exact bool, into *[]difference) {
+func differNamed(path string, has, want namedList, exact bool, into *[]Difference) {
 	for _, name := range has.names {
 		differ(path+"["+name+"]", has.items[name], want.items[name], exact, into)
 	}
@@ -65,7 +72,7 @@ func differNamed(path string, has, want namedList, exact bool, into *[]differenc
 	}
 	kept := slices.DeleteFunc(slices.Clone(has.names), func(name string) bool { return !slices.Contains(want.names, name) })
 	if len(added) == 0 && !slices.Equal(kept, want.names) {
-		*into = append(*into, difference{path + " order", strings.Join(has.names, ","), strings.Join(want.names, ",")})
+		*into = append(*into, Difference{path + " order", strings.Join(has.names, ","), strings.Join(want.names, ",")})
 	}
 }
 

@@ -3,12 +3,14 @@ package release
 import (
 	"bytes"
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -68,7 +70,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 		}
 	}
 	policy, err := cm.Get(ctx, clusterupgrade.PolicyConfigMap, metav1.GetOptions{})
-	if err != nil || policy.Annotations[stockPolicyOwner] != "stock-member" || policy.Data["executorImage"] != desired.StockExecutor {
+	if err != nil || policy.Annotations["rlark.io/stock-policy-cluster-uid"] != "stock-member" || policy.Data["executorImage"] != desired.StockExecutor {
 		t.Fatalf("unexpected stock policy %v %v", policy, err)
 	}
 	state, err := cm.Get(ctx, clusterupgrade.StockStateName, metav1.GetOptions{})
@@ -93,12 +95,16 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 
 func verifyStockRBACUpgrade(t *testing.T, run *Run, ctx context.Context) {
 	t.Helper()
-	defs, err := ParseDefinitions("stock_member_rbac.yaml", stockMemberRBAC)
+	rbac, err := os.ReadFile("stockupgrade/member_rbac.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := declared.Definitions("member_rbac.yaml", rbac)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, definition := range defs {
-		client := definitionClient(run.Site.MemberDefinitions["lab"], definition)
+		client := declared.Client(run.Site.MemberDefinitions["lab"], definition)
 		current, err := client.Get(ctx, definition.GetName(), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -123,15 +129,15 @@ func verifyStockRBACUpgrade(t *testing.T, run *Run, ctx context.Context) {
 		t.Fatal(err)
 	}
 	for _, definition := range defs {
-		client := definitionClient(run.Site.MemberDefinitions["lab"], definition)
+		client := declared.Client(run.Site.MemberDefinitions["lab"], definition)
 		current, err := client.Get(ctx, definition.GetName(), metav1.GetOptions{})
 		if err != nil || current.GetUID() != types.UID("original-"+definition.GetKind()) || current.GetLabels()["existing"] != "preserved" ||
-			len(differences(jsonValue(current.Object), jsonValue(stated(definition)), false)) != 0 {
+			len(declared.Lacks(current, definition)) != 0 {
 			t.Fatalf("RBAC was not updated in place: %v, %v", current, err)
 		}
 	}
 	role := defs[0]
-	client := definitionClient(run.Site.MemberDefinitions["lab"], role)
+	client := declared.Client(run.Site.MemberDefinitions["lab"], role)
 	current, err := client.Get(ctx, role.GetName(), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)

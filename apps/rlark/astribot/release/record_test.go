@@ -15,6 +15,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry/registrytest"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 )
 
 func TestReadTree(t *testing.T) {
@@ -45,22 +46,22 @@ func TestReadTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	releaseDefinitions, err := ParseDefinitions(releaseMemberRBAC, releaseRBAC)
+	releaseDefinitions, err := declared.Definitions(releaseMemberRBAC, releaseRBAC)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ofTheRelease := map[string]bool{}
 	for _, definition := range releaseDefinitions {
-		ofTheRelease[definitionName(definition)] = true
+		ofTheRelease[declared.Name(definition)] = true
 	}
 	var names []string
 	for _, definition := range tree.Definitions {
-		names = append(names, definitionName(definition))
+		names = append(names, declared.Name(definition))
 	}
 	var members []string
 	for _, definition := range tree.MemberDefinitions {
-		if !ofTheRelease[definitionName(definition)] {
-			members = append(members, definitionName(definition))
+		if !ofTheRelease[declared.Name(definition)] {
+			members = append(members, declared.Name(definition))
 		}
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(members)), []string{"Role kube-system/station-api-join-token", "Role rlark-system/station-node-reset", "ServiceAccount station-system/station-node-operator"}) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -71,9 +72,9 @@ func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) 
 		return nil, fmt.Errorf("cluster %s: DaemonSet %s as the tree states it: %w", cluster, name, err)
 	}
 	var changes []Change
-	for _, differs := range differences(jsonValue(has.Spec), jsonValue(served.Spec), true) {
-		if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
-			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " spec." + differs.path, From: differs.from, To: differs.to})
+	for _, difference := range declared.Differences(has.Spec, served.Spec, true) {
+		if !strings.HasSuffix(difference.Path, "].image") && !strings.Contains(difference.Path, ".imagePullSecrets") {
+			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " spec." + difference.Path, From: difference.From, To: difference.To})
 		}
 	}
 	return changes, nil
@@ -203,7 +204,7 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
 	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
 		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
-	stated, err := parseObjects("station-agent.yaml", []byte(rendered))
+	stated, err := declared.Objects("station-agent.yaml", []byte(rendered))
 	if err != nil {
 		return nil, err
 	}

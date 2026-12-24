@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -61,7 +62,7 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definitions, err := ParseDefinitions(releaseMemberRBAC, rbac)
+	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if _, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("the identity has Lease permissions before the file is written: %v", err)
 	}
-	if err := ApplyDefinitions(ctx, admin, definitions, "member", nil); err != nil {
+	if err := declared.Apply(ctx, admin, definitions, "member", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := createMemberLease(ctx, member); err != nil {
