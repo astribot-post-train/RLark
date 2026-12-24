@@ -112,6 +112,12 @@ type PropagationAnswer[State any] struct {
 	Failure string `json:"failure,omitempty"`
 }
 
+// GatewayIdentity is the file station-gateway publishes for station-agent to
+// enroll the node with. It holds nothing secret.
+type GatewayIdentity struct {
+	PublicKey string `json:"publicKey"`
+}
+
 // GatewayObservation is the file station-gateway leaves for station-agent to
 // report: what it sees of the interface, and what program it is.
 type GatewayObservation struct {

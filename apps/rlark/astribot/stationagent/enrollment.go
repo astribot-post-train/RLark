@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
@@ -21,9 +22,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", errors.New("the gateway has not published its public key")
 	}
-	var published struct {
-		PublicKey string `json:"publicKey"`
-	}
+	var published nodeapi.GatewayIdentity
 	if err := json.Unmarshal(identity, &published); err != nil {
 		return "", errors.New("gateway identity file is invalid")
 	}
