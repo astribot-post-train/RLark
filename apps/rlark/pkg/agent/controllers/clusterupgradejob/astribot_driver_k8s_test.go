@@ -9,6 +9,7 @@ import (
 	"github.com/go-logr/logr"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/base"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -141,8 +142,8 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 		{name: "confirmed", receiptUID: job.UID, liveUID: deployment.UID, completed: true, ready: true, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			checkpoint := clusterupgrade.Checkpoint{
-				Deployment: clusterupgrade.DeploymentTarget{Name: deployment.Name, UID: deployment.UID, Container: "agent"},
+			checkpoint := imageupgrade.Checkpoint{
+				Deployment: imageupgrade.DeploymentTarget{Name: deployment.Name, UID: deployment.UID, Container: "agent"},
 				ImagePlan:  clusterupgrade.ImagePlan{Target: clusterupgrade.Images{Agent: image, Tools: image}}, Completed: tt.completed,
 			}
 			payload, err := json.Marshal(checkpoint)
@@ -150,7 +151,7 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 				t.Fatal(err)
 			}
 			receipt := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: clusterupgrade.CheckpointConfigMap},
+				ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: imageupgrade.CheckpointConfigMap},
 				Data:       map[string]string{"jobUID": string(tt.receiptUID), "snapshot.json": string(payload)},
 			}
 			live := deployment.DeepCopy()

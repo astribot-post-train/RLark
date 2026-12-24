@@ -41,7 +41,7 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 		}
 		leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
 		guard, held, err := clusterupgrade.Acquire(work, leases, clusterupgrade.ReleaseHolder+runID, runID, func(ctx context.Context, holder, executor string) (bool, error) {
-			return clusterupgrade.ExecutorExited(ctx, member, holder, executor, nil)
+			return clusterupgrade.ExecutorExited(ctx, member, holder, executor, "")
 		})
 		if err != nil {
 			release()

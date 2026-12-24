@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/lockedstock"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/upgrade"
@@ -64,7 +66,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 		log.GetLogger().Error(err, "read image-only upgrade config")
 		return ExitPrecheckFailed
 	}
-	request := clusterupgrade.JobRequest{
+	request := imageupgrade.Request{
 		ExecutorIdentity: identity,
 		Mode:             mode,
 		Cluster:          os.Getenv(clusterupgrade.ClusterEnv),
@@ -75,7 +77,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	}
 	member, reader, err := inClusterClients()
 	if err == nil {
-		err = clusterupgrade.RunImageJob(ctx, member, reader, request, nodeimage.Connect)
+		err = imageupgrade.Run(ctx, member, reader, request)
 	}
 	if err != nil {
 		return fail(ctx, err, "image-only upgrade completed with an error", exitCode(err))
@@ -95,18 +97,18 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 			return ExitPrecheckFailed
 		}
 	}
-	var stock *clusterupgrade.LockedStock
+	var stock *lockedstock.LockedStock
 	member, reader, err := inClusterClients()
 	if err == nil {
-		stock, err = clusterupgrade.HoldStock(ctx, member, reader, identity)
+		stock, err = lockedstock.Hold(ctx, member, reader, identity)
 	}
 	if err != nil {
 		return fail(ctx, err, "acquire stock upgrade lease", ExitPrecheckFailed)
 	}
-	request := clusterupgrade.StockRequest{
+	request := lockedstock.Request{
 		DeployConfig: string(requested), ConfigFromState: fromState, AutoRollback: config.AutoRollback,
 	}
-	err = stock.Run(request, func(effective, baseline string) (clusterupgrade.StockOperations, error) {
+	err = stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
 		config.StockDeployConfig = &effective
 		config.StockRollbackConfig = &baseline
 		config.CheckStockWrite = stock.Check

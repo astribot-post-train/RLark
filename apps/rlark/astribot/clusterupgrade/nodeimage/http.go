@@ -26,7 +26,7 @@ type imageRequest struct {
 	Executor clusterupgrade.ExecutorIdentity `json:"executor"`
 	Action   imageAction                     `json:"action"`
 	Plan     clusterupgrade.ImagePlan        `json:"plan"`
-	Recorded *clusterupgrade.NodeAgentTarget `json:"recorded,omitempty"`
+	Recorded *NodeAgentTarget                `json:"recorded,omitempty"`
 }
 
 func (r imageRequest) agreesWith(grant imageGrant) bool {

@@ -1,4 +1,4 @@
-package clusterupgrade
+package lockedstock
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -42,29 +43,28 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 	member, err := kubernetes.NewForConfig(config)
 	mustStockTest(t, err)
 	ctx := t.Context()
-	_, err = member.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: Namespace}}, metav1.CreateOptions{})
+	_, err = member.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.Namespace}}, metav1.CreateOptions{})
 	mustStockTest(t, err)
-	leases := member.CoordinationV1().Leases(Namespace)
-	_, err = leases.Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName}}, metav1.CreateOptions{})
+	leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
+	_, err = leases.Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName}}, metav1.CreateOptions{})
 	mustStockTest(t, err)
-	image := "registry.example/upgrade@" + digest
-	maps := member.CoreV1().ConfigMaps(Namespace)
+	maps := member.CoreV1().ConfigMaps(clusterupgrade.Namespace)
 	for name, data := range map[string]map[string]string{
-		PolicyConfigMap:     {"mode": DriverStock, "executorImage": image},
-		StockStateName:      {"image": "previous", "deploy-config": "baseline"},
-		"fixture-workloads": {"cluster": "baseline", "node": "baseline"},
+		clusterupgrade.PolicyConfigMap: {"mode": clusterupgrade.DriverStock, "executorImage": testImage},
+		clusterupgrade.StockStateName:  {"image": "previous", "deploy-config": "baseline"},
+		"fixture-workloads":            {"cluster": "baseline", "node": "baseline"},
 	} {
 		_, err = maps.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: data}, metav1.CreateOptions{})
 		mustStockTest(t, err)
 	}
 
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: LockedStockJobName("child")},
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LockedStockJobName("child")},
 		Spec: batchv1.JobSpec{ActiveDeadlineSeconds: ptr.To(int64(600)), Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-			RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: StockJobServiceAccount,
-			Containers: []corev1.Container{{Name: "upgrade", Image: image}},
+			RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: clusterupgrade.StockJobServiceAccount,
+			Containers: []corev1.Container{{Name: "upgrade", Image: testImage}},
 		}}}}
-	ConfigureLockedStock(job, "child", false)
-	job, err = member.BatchV1().Jobs(Namespace).Create(ctx, job, metav1.CreateOptions{})
+	clusterupgrade.ConfigureLockedStock(job, "child", false)
+	job, err = member.BatchV1().Jobs(clusterupgrade.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	mustStockTest(t, err)
 
 	path := filepath.Join(t.TempDir(), "kubeconfig")
@@ -76,7 +76,7 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 	}, path))
 	binary, err := os.Executable()
 	mustStockTest(t, err)
-	pods := member.CoreV1().Pods(Namespace)
+	pods := member.CoreV1().Pods(clusterupgrade.Namespace)
 	createPod := func(name string) *corev1.Pod {
 		t.Helper()
 		pod, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name,
@@ -121,15 +121,15 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 		}
 		mustStockTest(t, pods.Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To(int64(0)),
 			Preconditions: &metav1.Preconditions{UID: &pod.UID}}))
-		held, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
+		held, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{})
 		mustStockTest(t, err)
 		held.Spec.RenewTime = ptr.To(metav1.NewMicroTime(time.Now().Add(-time.Hour)))
 		_, err = leases.Update(ctx, held, metav1.UpdateOptions{})
 		mustStockTest(t, err)
-		_, _, err = Acquire(ctx, leases, "rlarkctl-release/unrelated", "unrelated", func(ctx context.Context, holder, executor string) (bool, error) {
-			return ExecutorExited(ctx, member, holder, executor, nil)
+		_, _, err = clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/unrelated", "unrelated", func(ctx context.Context, holder, executor string) (bool, error) {
+			return clusterupgrade.ExecutorExited(ctx, member, holder, executor, "")
 		})
-		var conflict *LeaseConflict
+		var conflict *clusterupgrade.LeaseConflict
 		if !errors.As(err, &conflict) {
 			t.Fatalf("active original Job did not fence unrelated release: %v", err)
 		}
@@ -137,15 +137,15 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 	killDuring(createPod("original"), "upgrade")
 	killDuring(createPod("first-replacement"), "rollback")
 	pod := createPod("second-replacement")
-	err = runStockRecoveryFixture(ctx, config, ExecutorIdentity{ChildUID: "child", PodName: pod.Name, PodUID: string(pod.UID)}, "")
-	if !errors.Is(err, ErrRolledBack) {
+	err = runStockRecoveryFixture(ctx, config, clusterupgrade.ExecutorIdentity{ChildUID: "child", PodName: pod.Name, PodUID: string(pod.UID)}, "")
+	if !errors.Is(err, clusterupgrade.ErrRolledBack) {
 		t.Fatalf("replacement did not finish rollback: %v", err)
 	}
 	live, err := maps.Get(ctx, "fixture-workloads", metav1.GetOptions{})
 	mustStockTest(t, err)
-	state, err := maps.Get(ctx, StockStateName, metav1.GetOptions{})
+	state, err := maps.Get(ctx, clusterupgrade.StockStateName, metav1.GetOptions{})
 	mustStockTest(t, err)
-	if live.Data["cluster"] != "baseline" || live.Data["node"] != "baseline" || state.Data["image"] != "previous" || state.Data[StockAttemptKey] != "" {
+	if live.Data["cluster"] != "baseline" || live.Data["node"] != "baseline" || state.Data["image"] != "previous" || state.Data[clusterupgrade.StockAttemptKey] != "" {
 		t.Fatalf("rollback did not restore baseline: workloads=%v state=%v", live.Data, state.Data)
 	}
 }
@@ -157,13 +157,13 @@ func TestStockRecoveryExecutorProcess(t *testing.T) {
 	}
 	config, err := clientcmd.BuildConfigFromFlags("", path)
 	mustStockTest(t, err)
-	err = runStockRecoveryFixture(t.Context(), config, ExecutorIdentity{
+	err = runStockRecoveryFixture(t.Context(), config, clusterupgrade.ExecutorIdentity{
 		ChildUID: "child", PodName: os.Getenv("RLARK_STOCK_TEST_POD"), PodUID: os.Getenv("RLARK_STOCK_TEST_UID"),
 	}, os.Getenv("RLARK_STOCK_TEST_KILL_STAGE"))
 	t.Fatalf("expected the test parent to kill the executor, got %v", err)
 }
 
-func runStockRecoveryFixture(ctx context.Context, config *rest.Config, identity ExecutorIdentity, killStage string) error {
+func runStockRecoveryFixture(ctx context.Context, config *rest.Config, identity clusterupgrade.ExecutorIdentity, killStage string) error {
 	member, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err
@@ -172,17 +172,17 @@ func runStockRecoveryFixture(ctx context.Context, config *rest.Config, identity 
 	if err != nil {
 		return err
 	}
-	stock, err := HoldStock(ctx, member, reader, identity)
+	stock, err := Hold(ctx, member, reader, identity)
 	if err != nil {
 		return err
 	}
 	defer stock.Finish(ctx, nil, "release")
-	return stock.Run(StockRequest{DeployConfig: "target", AutoRollback: true}, func(target, baseline string) (StockOperations, error) {
+	return stock.Run(Request{DeployConfig: "target", AutoRollback: true}, func(target, baseline string) (Operations, error) {
 		write := func(ctx context.Context, stage, clusterImage, nodeImage string) error {
 			if err := stock.Check(ctx); err != nil {
 				return err
 			}
-			maps := member.CoreV1().ConfigMaps(Namespace)
+			maps := member.CoreV1().ConfigMaps(clusterupgrade.Namespace)
 			live, err := maps.Get(ctx, "fixture-workloads", metav1.GetOptions{})
 			if err != nil {
 				return err

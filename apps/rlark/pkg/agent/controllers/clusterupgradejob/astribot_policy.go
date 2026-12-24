@@ -28,11 +28,10 @@ func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, manageme
 		return upstream
 	}
 	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
+	attempt.jobName, attempt.serviceAccount = policy.Executor(string(child.UID))
 	if policy.Mode == clusterupgrade.DriverStock {
-		attempt.jobName, attempt.serviceAccount = clusterupgrade.LockedStockJobName(string(child.UID)), clusterupgrade.StockJobServiceAccount
 		return lockedStockDriver{attempt}
 	}
-	attempt.jobName, attempt.serviceAccount = clusterupgrade.JobName(string(child.UID)), clusterupgrade.JobServiceAccount
 	return &imagesDriver{policyDriver: attempt, management: management}
 }
 

@@ -108,12 +108,9 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	trust := clusterupgrade.BrokerTrust{Origin: origin, Roots: x509.NewCertPool()}
 	trust.Roots.AddCert(server.Certificate())
-	newClient := func(cluster, token string) *brokerClient {
-		client := newBrokerClient(clusterupgrade.ImageAttempt{
-			JobRequest: clusterupgrade.JobRequest{ExecutorIdentity: id, Cluster: cluster}, Broker: trust,
-			Plan:        clusterupgrade.ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
-			Checkpoints: clusterupgrade.ConfigMapCheckpoint{CheckLease: func(context.Context) error { return nil }},
-		})
+	newClient := func(cluster, token string) *Client {
+		client := NewClient(trust, cluster, id, clusterupgrade.ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
+			func(context.Context) error { return nil })
 		client.token = func() (string, error) { return token, nil }
 		return client
 	}
@@ -126,16 +123,16 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	client := newClient("lab", "bound-token")
 	snap, err := client.Read(ctx)
 	require.NoError(t, err)
-	require.Equal(t, clusterupgrade.NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
+	require.Equal(t, NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
 	unapproved := newClient("lab", "bound-token")
-	unapproved.attempt.Plan.NodeImage = "unapproved"
+	unapproved.request.Plan.NodeImage = "unapproved"
 	require.ErrorIs(t, unapproved.Apply(ctx, snap), errNoGrant)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	fenced := newClient("lab", "bound-token")
-	fenced.attempt.Checkpoints.CheckLease = func(context.Context) error { return clusterupgrade.ErrLeaseLost }
+	fenced.checkLease = func(context.Context) error { return clusterupgrade.ErrLeaseLost }
 	require.ErrorIs(t, fenced.Apply(ctx, snap), clusterupgrade.ErrLeaseLost)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
-	replaced := clusterupgrade.NodeAgentTarget{ClusterUID: snap.ClusterUID, Before: "another baseline"}
+	replaced := NodeAgentTarget{ClusterUID: snap.ClusterUID, Before: "another baseline"}
 	require.ErrorIs(t, client.Apply(ctx, replaced), errNoGrant)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	require.NoError(t, client.Apply(ctx, snap))
@@ -269,21 +266,21 @@ func TestVerifyManagedCompletionRequiresAppliedAttemptAndSameReadyDaemonSet(t *t
 	job := &rlark.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{UID: grant.ChildUID},
 		Spec: rlark.ClusterUpgradeJobSpec{Image: grant.ExecutorImage, ConfigPatch: "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " +
 			images.Agent + "\n  image: " + images.Tools + "\n  node-agent-image: " + grant.Target + "\n"}}
-	checkpoint := clusterupgrade.Checkpoint{ImagePlan: clusterupgrade.ImagePlan{Target: images, NodeImage: grant.Target},
-		NodeAgent: clusterupgrade.NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, Completed: true}
-	require.True(t, VerifyCompletion(cluster, daemon, job, checkpoint), "expired grant should still provide read-only evidence")
+	plan := clusterupgrade.ImagePlan{Target: images, NodeImage: grant.Target}
+	baseline := NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}
+	require.True(t, VerifyCompletion(cluster, daemon, job, plan, baseline), "expired grant should still provide read-only evidence")
 	replaced := daemon.DeepCopy()
 	replaced.UID = "replacement"
-	require.False(t, VerifyCompletion(cluster, replaced, job, checkpoint))
+	require.False(t, VerifyCompletion(cluster, replaced, job, plan, baseline))
 	stale := daemon.DeepCopy()
 	stale.Status.ObservedGeneration--
-	require.False(t, VerifyCompletion(cluster, stale, job, checkpoint))
+	require.False(t, VerifyCompletion(cluster, stale, job, plan, baseline))
 	modified := cluster.DeepCopy()
 	modified.Spec.NodeAgents.Image = grant.Before
-	require.False(t, VerifyCompletion(modified, daemon, job, checkpoint))
+	require.False(t, VerifyCompletion(modified, daemon, job, plan, baseline))
 	newAttempt := job.DeepCopy()
 	newAttempt.UID = "different-attempt"
-	require.False(t, VerifyCompletion(cluster, daemon, newAttempt, checkpoint))
+	require.False(t, VerifyCompletion(cluster, daemon, newAttempt, plan, baseline))
 }
 
 func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {

@@ -1,4 +1,4 @@
-package clusterupgrade
+package imageupgrade
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,30 +23,30 @@ type fakeNodeImages struct {
 	readErr                  func() error
 }
 
-func (f *fakeNodeImages) Read(context.Context) (NodeAgentTarget, error) {
+func (f *fakeNodeImages) Read(context.Context) (nodeimage.NodeAgentTarget, error) {
 	if f.readErr != nil {
 		if err := f.readErr(); err != nil {
-			return NodeAgentTarget{}, err
+			return nodeimage.NodeAgentTarget{}, err
 		}
 	}
-	return NodeAgentTarget{ClusterUID: "cluster-uid", Before: f.image}, nil
+	return nodeimage.NodeAgentTarget{ClusterUID: "cluster-uid", Before: f.image}, nil
 }
-func (f *fakeNodeImages) Apply(_ context.Context, snapshot NodeAgentTarget) error {
+func (f *fakeNodeImages) Apply(_ context.Context, snapshot nodeimage.NodeAgentTarget) error {
 	return f.write(snapshot, f.target)
 }
-func (f *fakeNodeImages) Restore(_ context.Context, snapshot NodeAgentTarget) error {
+func (f *fakeNodeImages) Restore(_ context.Context, snapshot nodeimage.NodeAgentTarget) error {
 	return f.write(snapshot, snapshot.Before)
 }
-func (f *fakeNodeImages) write(snapshot NodeAgentTarget, next string) error {
+func (f *fakeNodeImages) write(snapshot nodeimage.NodeAgentTarget, next string) error {
 	if snapshot.ClusterUID != "cluster-uid" || (f.image != snapshot.Before && f.image != f.target) {
-		return ErrTargetChanged
+		return clusterupgrade.ErrTargetChanged
 	}
 	f.image = next
 	return nil
 }
-func (f *fakeNodeImages) WaitReady(_ context.Context, _ NodeAgentTarget, image string) error {
+func (f *fakeNodeImages) WaitReady(_ context.Context, _ nodeimage.NodeAgentTarget, image string) error {
 	if f.image != image {
-		return ErrTargetChanged
+		return clusterupgrade.ErrTargetChanged
 	}
 	if image == f.failImage {
 		return errors.New("node rollout could not become ready")
@@ -53,17 +55,17 @@ func (f *fakeNodeImages) WaitReady(_ context.Context, _ NodeAgentTarget, image s
 }
 
 func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
-	old := Images{Agent: "previous-agent", Tools: "previous-tools"}
-	target := Images{Agent: "broken-agent", Tools: "next-tools"}
+	old := clusterupgrade.Images{Agent: "previous-agent", Tools: "previous-tools"}
+	target := clusterupgrade.Images{Agent: "broken-agent", Tools: "next-tools"}
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: Namespace, UID: "agent-uid"},
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: clusterupgrade.Namespace, UID: "agent-uid"},
 		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "agent", Image: old.Agent, Args: []string{"--mode=cluster", "--image=" + old.Tools}}},
 		}}},
 		Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 	}
 	client := fake.NewClientset(deployment, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: clusterupgrade.Namespace},
 	})
 	client.PrependReactor("update", "deployments", func(action ktesting.Action) (bool, runtime.Object, error) {
 		object := action.(ktesting.UpdateAction).GetObject().(*appsv1.Deployment)
@@ -75,14 +77,14 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 		return false, nil, nil
 	})
 	held := func(context.Context) error { return nil }
-	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-one", CheckLease: held}
+	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: "job-one", CheckLease: held}
 	nodes := &fakeNodeImages{image: "previous-node-agent", target: "next-node-agent"}
 	executor := Executor{
-		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
+		Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		HealthTimeout: 5 * time.Millisecond,
 	}
 	for i := 0; i < 2; i++ {
-		if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, ErrRolledBack) {
+		if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, clusterupgrade.ErrRolledBack) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 		got, err := executor.Deployments.Get(t.Context(), deployment.Name, metav1.GetOptions{})
@@ -97,17 +99,17 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 }
 
 func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
-	target := Images{Agent: "cluster-target", Tools: "tools-target"}
+	target := clusterupgrade.Images{Agent: "cluster-target", Tools: "tools-target"}
 	const nodeTarget = "node-target"
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: Namespace, UID: "agent-uid"},
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: clusterupgrade.Namespace, UID: "agent-uid"},
 		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{Name: "agent", Image: "old-cluster", Args: []string{"--mode=cluster", "--image=old-tools"}}},
 		}}},
 		Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 	}
 	client := fake.NewClientset(deployment, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: clusterupgrade.Namespace},
 	})
 	checks := 0
 	held := func(context.Context) error {
@@ -117,20 +119,20 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 		}
 		return nil
 	}
-	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-two", CheckLease: held}
+	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: "job-two", CheckLease: held}
 	nodes := &fakeNodeImages{image: "old-node", target: nodeTarget}
 	executor := Executor{
-		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
+		Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		HealthTimeout: 3 * time.Second,
 	}
-	if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
+	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
 		t.Fatal(err)
 	}
 	state, found, err := store.Load(t.Context())
 	if err != nil || !found || !state.Completed || state.Target != target || state.NodeImage != nodeTarget || nodes.image != nodeTarget {
 		t.Fatalf("unexpected result: node image %q, checkpoint %+v, found %v, error %v", nodes.image, state, found, err)
 	}
-	if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: "another-node-target"}, true); err == nil {
+	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "another-node-target"}, true); err == nil {
 		t.Fatal("a resumed job accepted a changed node image target")
 	}
 	// A new attempt whose node rollout fails restores its own baseline,
@@ -138,8 +140,8 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	store.JobUID = "job-three"
 	executor.Checkpoints = store
 	nodes.target, nodes.failImage = "broken-node", "broken-node"
-	broken := Images{Agent: "different-cluster", Tools: "different-tools"}
-	if err := executor.Run(t.Context(), ImagePlan{Target: broken, NodeImage: nodes.failImage}, true); !errors.Is(err, ErrRolledBack) {
+	broken := clusterupgrade.Images{Agent: "different-cluster", Tools: "different-tools"}
+	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: broken, NodeImage: nodes.failImage}, true); !errors.Is(err, clusterupgrade.ErrRolledBack) {
 		t.Fatalf("failed node rollout was not rolled back: %v", err)
 	}
 	live, err := executor.Deployments.Get(t.Context(), deployment.Name, metav1.GetOptions{})
@@ -158,12 +160,12 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 		t.Run(read, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client := fake.NewClientset(&appsv1.Deployment{
-					ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: Namespace, UID: "agent-uid"},
+					ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: clusterupgrade.Namespace, UID: "agent-uid"},
 					Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 						Containers: []corev1.Container{{Name: "agent", Image: "old-agent", Args: []string{"--mode=cluster", "--image=old-tools"}}},
 					}}},
 					Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
-				}, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: Namespace}})
+				}, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: clusterupgrade.Namespace}})
 				failures := 0
 				refuse := func(called string) error {
 					if called != read || failures == 0 {
@@ -178,12 +180,12 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 				})
 				held := func(context.Context) error { return nil }
 				executor := Executor{
-					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", HealthTimeout: time.Second,
+					Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", HealthTimeout: time.Second,
 					NodeAgents:  &fakeNodeImages{image: "old-node", target: "next-node", readErr: func() error { return refuse("read node Agents") }},
-					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held},
+					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: "attempt", CheckLease: held},
 				}
 				run := func() error {
-					return executor.Run(t.Context(), ImagePlan{Target: Images{Agent: "next-agent", Tools: "next-tools"}, NodeImage: "next-node"}, true)
+					return executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: clusterupgrade.Images{Agent: "next-agent", Tools: "next-tools"}, NodeImage: "next-node"}, true)
 				}
 				if read == "get deployments" {
 					// Only a completed upgrade reads its Deployment outside the rollout.
@@ -192,7 +194,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 					}
 				}
 				failures = 1000
-				if err := run(); !errors.Is(err, ErrExecutorInterrupted) {
+				if err := run(); !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
 					t.Fatalf("a lasting outage must leave the attempt to the next Pod: %v", err)
 				}
 				failures = 1
@@ -213,16 +215,16 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
-				old := Images{Agent: "old-agent", Tools: "old-tools"}
-				target := Images{Agent: "next-agent", Tools: "next-tools"}
+				old := clusterupgrade.Images{Agent: "old-agent", Tools: "old-tools"}
+				target := clusterupgrade.Images{Agent: "next-agent", Tools: "next-tools"}
 				deployment := &appsv1.Deployment{
-					ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: Namespace, UID: "agent-uid"},
+					ObjectMeta: metav1.ObjectMeta{Name: "cluster-agent", Namespace: clusterupgrade.Namespace, UID: "agent-uid"},
 					Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 						Containers: []corev1.Container{{Name: "agent", Image: old.Agent, Args: []string{"--mode=cluster", "--image=" + old.Tools}}},
 					}}},
 					Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 				}
-				client := fake.NewClientset(deployment, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: Namespace}})
+				client := fake.NewClientset(deployment, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: clusterupgrade.Namespace}})
 				cmGVR := corev1.SchemeGroupVersion.WithResource("configmaps")
 				outage, completionWrites := true, 0
 				client.PrependReactor("update", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
@@ -239,26 +241,26 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 						return false, nil, nil
 					}
 					if lostResponse {
-						if err := client.Tracker().Update(cmGVR, next, Namespace); err != nil {
+						if err := client.Tracker().Update(cmGVR, next, clusterupgrade.Namespace); err != nil {
 							return true, nil, err
 						}
 					}
 					return true, nil, apierrors.NewServiceUnavailable("completion update response unavailable")
 				})
 				held := func(context.Context) error { return nil }
-				store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held}
+				store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: "attempt", CheckLease: held}
 				nodes := &fakeNodeImages{image: "old-node", target: "next-node"}
 				executor := Executor{
-					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
+					Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
 					Checkpoints: store, HealthTimeout: time.Second,
 				}
-				err := executor.Run(ctx, ImagePlan{Target: target, NodeImage: "next-node"}, true)
+				err := executor.Run(ctx, clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node"}, true)
 				if lostResponse {
 					if err != nil || completionWrites != 1 {
 						t.Fatalf("already persisted completion was written again: %d writes, %v", completionWrites, err)
 					}
 				} else {
-					if !errors.Is(err, ErrExecutorInterrupted) || !apierrors.IsServiceUnavailable(err) || completionWrites < 2 {
+					if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || !apierrors.IsServiceUnavailable(err) || completionWrites < 2 {
 						t.Fatalf("completion outage was not retryable: %d writes, %v", completionWrites, err)
 					}
 					saved, exists, err := store.Load(ctx)
@@ -267,7 +269,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 					}
 					outage = false
 					client.ClearActions()
-					if err := executor.Run(ctx, ImagePlan{Target: target, NodeImage: "next-node"}, true); err != nil {
+					if err := executor.Run(ctx, clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node"}, true); err != nil {
 						t.Fatalf("replacement executor did not finish the original attempt: %v", err)
 					}
 					for _, action := range client.Actions() {

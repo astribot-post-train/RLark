@@ -28,7 +28,8 @@ func TemporaryAPIError(err error) bool {
 	return overloaded || failing || badGateway || unreachable
 }
 
-func retryMemberAPI(ctx context.Context, action func(context.Context) error) error {
+// RetryMemberAPI repeats action for at most 45 seconds while the member API refuses it temporarily.
+func RetryMemberAPI(ctx context.Context, action func(context.Context) error) error {
 	retryCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var last error
@@ -45,9 +46,9 @@ func retryMemberAPI(ctx context.Context, action func(context.Context) error) err
 	return last
 }
 
-func readMemberAPI[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+func ReadMemberAPI[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
 	var value T
-	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
+	err := RetryMemberAPI(ctx, func(call context.Context) (err error) {
 		value, err = read(call)
 		return err
 	})
@@ -60,9 +61,9 @@ func Interrupted(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost)
 }
 
-// executorInterrupted marks an error that the Job's next Pod may not meet
+// ExecutorInterrupted marks an error that the Job's next Pod may not meet
 // again, which includes an outage of the member API.
-func executorInterrupted(ctx context.Context, err error) error {
+func ExecutorInterrupted(ctx context.Context, err error) error {
 	if Interrupted(ctx, err) || TemporaryAPIError(err) {
 		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
 	}

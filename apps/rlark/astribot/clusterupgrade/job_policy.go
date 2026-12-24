@@ -45,6 +45,14 @@ type BrokerTrust struct {
 	Roots  *x509.CertPool
 }
 
+// Executor names the Job and the ServiceAccount that run the attempt of childUID.
+func (p JobPolicy) Executor(childUID string) (jobName, serviceAccount string) {
+	if p.Mode == DriverStock {
+		return LockedStockJobName(childUID), StockJobServiceAccount
+	}
+	return JobName(childUID), JobServiceAccount
+}
+
 func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
 	parsed, err := url.Parse(origin)
 	bareHTTPS := err == nil && parsed.Hostname() != "" && *parsed == url.URL{Scheme: "https", Host: parsed.Host}

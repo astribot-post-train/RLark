@@ -44,11 +44,12 @@ func (e *LeaseConflict) Error() string {
 
 // Guard owns a provisioned member-cluster Lease for exactly one executor.
 type Guard struct {
-	leases                coordination.LeaseInterface
-	holder                string
-	executor              string
-	stockMutationRecorded bool
-	stopRenewing          func()
+	leases       coordination.LeaseInterface
+	holder       string
+	executor     string
+	stopRenewing func()
+	// StockMutationRecorded says that a stock installer may have changed the member before this executor came.
+	StockMutationRecorded bool
 }
 
 // exitProof independently proves that the executor of a Lease holder terminated.
@@ -81,7 +82,7 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 		return nil, ctx, fmt.Errorf("claim member upgrade lease: %w", err)
 	}
 	guard := &Guard{leases: leases, holder: holder, executor: executor,
-		stockMutationRecorded: current.Annotations[stockMutationAnnotation] != ""}
+		StockMutationRecorded: current.Annotations[stockMutationAnnotation] != ""}
 	work, stop := leaserenewal.Renewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
 		Renew: guard.extend, Lost: heldByAnother, Stopped: ErrLeaseLost,
@@ -135,8 +136,9 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	return current, nil
 }
 
-func (g *Guard) recordStockMutation(ctx context.Context) error {
-	return retryMemberAPI(ctx, func(call context.Context) error {
+// RecordStockMutation marks the Lease before the stock installer writes.
+func (g *Guard) RecordStockMutation(ctx context.Context) error {
+	return RetryMemberAPI(ctx, func(call context.Context) error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			current, err := g.checkedLease(call)
 			if err != nil || current.Annotations[stockMutationAnnotation] == g.executor {
