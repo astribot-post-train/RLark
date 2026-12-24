@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -46,14 +47,14 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		}}
 	}
 	management := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{clusterGVR: "ClusterList", enrollmentGVR: "NetworkEnrollmentList"},
+		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"},
 		cluster("cluster-a", "member-a"), cluster("cluster-b", "member-b"), record)
 	excluded := record.DeepCopy()
 	excluded.SetNamespace("member-b")
 	if err := unstructured.SetNestedField(excluded.Object, "cluster-b", "spec", "clusterID"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := management.Resource(enrollmentGVR).Namespace("member-b").Create(t.Context(), excluded, metav1.CreateOptions{}); err != nil {
+	if _, err := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("member-b").Create(t.Context(), excluded, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	scope, err := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})

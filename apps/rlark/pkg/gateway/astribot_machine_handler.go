@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"sort"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -54,7 +57,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		return
 	}
 	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
-	machine, err := getTyped[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
+	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, "MACHINE_NOT_FOUND", "machine not found")
 		return
@@ -87,7 +90,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		}
 		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": c.GetString(authSubjectKey)}})
 		if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-			latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+			latest, readErr := typedobject.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 			// A retry of the same request that raced this one has set it already.
 			if readErr == nil && latest.Spec.RejoinRequestID == request.RequestID {
 				g.respondRejoinPending(c, &latest, rejoin)
@@ -122,7 +125,7 @@ func (g *Gateway) rejoinRetryable(c *gin.Context, machine *stationv1alpha1.Machi
 	// A rejoin that was withdrawn leaves no operation, or the name of one that is gone.
 	withdrawn, previousPhase := machine.Status.Operation == "", ""
 	if !withdrawn {
-		previous, err := getTyped[stationv1alpha1.NodeOperation](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation)
+		previous, err := typedobject.Get[stationv1alpha1.NodeOperation](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation)
 		withdrawn = apierrors.IsNotFound(err)
 		if err != nil && !withdrawn {
 			respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
@@ -149,7 +152,7 @@ func nodeOperationEnded(phase string) bool {
 // observed as, and that no Join of the node is under way. On refusal it has answered.
 func (g *Gateway) rejoinIdentityMatches(c *gin.Context, machine *stationv1alpha1.Machine, rejoin machineRejoin) bool {
 	ctx := c.Request.Context()
-	admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(rejoin.namespace), rejoin.nodeName)
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(rejoin.namespace), rejoin.nodeName)
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusConflict, "NODE_ADMISSION_NOT_FOUND", "the existing NodeAdmission is missing")
 		return false
@@ -164,7 +167,7 @@ func (g *Gateway) rejoinIdentityMatches(c *gin.Context, machine *stationv1alpha1
 		respondError(c, http.StatusConflict, "NODE_IDENTITY_MISMATCH", "NodeAdmission identity does not match the Robot Machine")
 		return false
 	}
-	class, err := getTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), rejoin.className)
+	class, err := typedobject.Get[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), rejoin.className)
 	if err != nil {
 		respondError(c, http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 		return false
@@ -207,7 +210,7 @@ func (g *Gateway) rejoinIdentityMatches(c *gin.Context, machine *stationv1alpha1
 		respondError(c, http.StatusConflict, "NODE_CLASS_CREDENTIALS_UNAVAILABLE", "NodeClass access configuration is incomplete")
 		return false
 	}
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), metav1.ListOptions{})
+	operations, err := typedobject.List[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
 		return false
@@ -272,7 +275,7 @@ func (g *Gateway) respondRejoinPending(c *gin.Context, machine *stationv1alpha1.
 }
 
 // machineNamespace is where the Machines are: with the SiteNetwork.
-const machineNamespace = "station-system"
+const machineNamespace = identity.StationNamespace
 
 // machineOperationLabel is on the NodeOperation that joins a Machine and names
 // it, machineRequestAnnotation the Machine's generation it was started for
@@ -285,7 +288,7 @@ const (
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: machineOperationLabel})
+	joins, err := typedobject.List[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: machineOperationLabel})
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +382,7 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	ctx := c.Request.Context()
 	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
-	machine, err := getTyped[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
+	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, "MACHINE_NOT_FOUND", "machine not found")
 		return
@@ -411,7 +414,7 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 			return
 		}
 		operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
-		operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, operations, machine.Status.Operation)
+		operation, err := typedobject.Get[stationv1alpha1.NodeOperation](ctx, operations, machine.Status.Operation)
 		if err != nil && !apierrors.IsNotFound(err) {
 			respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
 			return
@@ -425,7 +428,7 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 		if _, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			// As for a rejoin: a status write only is judged once more, with the join it now names.
 			if apierrors.IsConflict(err) && !retried {
-				latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+				latest, readErr := typedobject.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 				if readErr == nil && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec) {
 					machine = latest
 					continue
@@ -456,7 +459,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		return
 	}
-	typedClasses, err := listTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	typedClasses, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return

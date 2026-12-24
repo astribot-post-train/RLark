@@ -84,7 +84,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	// The write is refused unless the object is still the one the caller read, and a field the schema does not have is
 	// refused rather than dropped.
 	network.SetResourceVersion(request.ResourceVersion)
-	updated, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+	updated, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 	switch {
 	case apierrors.IsConflict(err):
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the SiteNetwork changed meanwhile; reload and try again")

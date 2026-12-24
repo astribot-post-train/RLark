@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -80,7 +81,7 @@ func (r *Run) setAgents(ctx context.Context, _ State) error {
 
 // setNodeAgents changes each cluster's declared node agent image, which its cluster agent rolls out.
 func (r *Run) setNodeAgents(ctx context.Context, current State) error {
-	clusters := r.Site.Management.Resource(clusterGVR)
+	clusters := r.Site.Management.Resource(stationidentity.RLarkClusterGVR)
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		now, target := current.Clusters[name], r.Desired.Clusters[name].NodeAgent
 		if now.NodeAgent == target {

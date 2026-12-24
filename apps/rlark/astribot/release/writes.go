@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 )
 
@@ -26,8 +27,8 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 		return err
 	}
 	namespace := managed.Spec.AgentNamespace
-	client := s.Management.Resource(addonGVR).Namespace(namespace)
-	object := rlark.Addon{TypeMeta: metav1.TypeMeta{APIVersion: addonGVR.GroupVersion().String(), Kind: "Addon"},
+	client := s.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace)
+	object := rlark.Addon{TypeMeta: metav1.TypeMeta{APIVersion: stationidentity.RLarkAddonGVR.GroupVersion().String(), Kind: "Addon"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Spec: rlark.AddonSpec{AddonName: name}}
 	if !install {
 		current, err := client.Get(ctx, name, metav1.GetOptions{})

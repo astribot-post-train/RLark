@@ -2,23 +2,23 @@ package gateway
 
 import (
 	"cmp"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
-	siteNodeGVR           = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "nodes"}
 	siteNodeRobotLabel    = "rlark.io/robot-id"
 	siteNodeWorkstationID = "rlark.io/workstation-id"
 	siteNodeCameras       = "rlark.io/cameras"
@@ -116,19 +116,19 @@ func formatMetaTime(t *metav1.Time) string {
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
-	enrollments, err := listTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
+	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := listTyped[rlarkv1alpha1.Node](ctx, g.stationClient.Resource(siteNodeGVR).Namespace(namespace), metav1.ListOptions{})
+	nodes, err := typedobject.List[rlarkv1alpha1.Node](ctx, g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	admissions, err := listTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
+	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

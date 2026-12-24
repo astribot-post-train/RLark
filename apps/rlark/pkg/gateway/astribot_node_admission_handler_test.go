@@ -70,7 +70,7 @@ func nodeAdmissionGateway(objects ...runtime.Object) (*Gateway, *fakeStationBoot
 			"uplink": map[string]interface{}{"setup": map[string]interface{}{"addon": "s1u-robot", "path": "uplink.sh"}}},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
 	}, append([]runtime.Object{stationHandlerCluster("cluster-a", "agent-a"), network, class}, objects...)...)
 	bootstrap := &fakeStationBootstrap{}
 	return &Gateway{astribotState: astribotState{stationClient: client, stationBootstrap: bootstrap}, kubeClient: clientset.NewSimpleClientset()}, bootstrap

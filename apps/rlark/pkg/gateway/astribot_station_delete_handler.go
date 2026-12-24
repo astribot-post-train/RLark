@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"errors"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -39,7 +41,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "use the UID-bound action to clear this conflicting enrollment")
 		return
 	}
-	record, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](raw)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
@@ -49,7 +51,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		state = record.Status.Node.State
 	}
 	if !record.Spec.Retired && state != stationv1alpha1.NodeStateConflict {
-		_, err := g.stationClient.Resource(siteNodeGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		_, err := g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 			return

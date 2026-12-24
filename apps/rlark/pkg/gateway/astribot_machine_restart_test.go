@@ -40,7 +40,7 @@ func TestMachineRestartBlocksOutstandingRequestAndRecoversAfterCompletion(t *tes
 		"spec":     map[string]any{"agentNamespace": namespace},
 	}}
 	stationClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationClusterGVR: "ClusterList",
+		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkClusterGVR: "ClusterList",
 	}, enrollment, cluster)
 	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uid}})

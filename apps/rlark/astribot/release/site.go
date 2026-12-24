@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,7 +27,7 @@ import (
 const (
 	agentNamespace   = "rlark-system"
 	nodeAgentDaemon  = "rlark-agent-node"
-	stationNamespace = "station-system"
+	stationNamespace = identity.StationNamespace
 	// rolloutAnnotation hands a DaemonSet's rollout to the cluster agent.
 	rolloutAnnotation = "rlark.io/rollout"
 	// templateGenerationLabel is the label the DaemonSet controller gives each Pod, the template generation it was
@@ -101,7 +103,7 @@ type Site struct {
 // readCluster is the management plane's Cluster name.
 func readCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
 	var cluster rlark.Cluster
-	object, err := management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
+	object, err := management.Resource(stationidentity.RLarkClusterGVR).Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster)
 	}
@@ -109,7 +111,7 @@ func readCluster(ctx context.Context, management dynamic.Interface, name string)
 }
 
 func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {
-	return list[rlark.Addon](ctx, s.Management.Resource(addonGVR).Namespace(namespace))
+	return list[rlark.Addon](ctx, s.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace))
 }
 
 // Installed is every cluster of the site -> the Addons installed in it.

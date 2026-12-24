@@ -25,7 +25,7 @@ func TestRobotModelListCountsReferencesAndDeleteBlocksThenAllows(t *testing.T) {
 	class := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]interface{}{"name": "s1u"}, "spec": map[string]interface{}{"model": "s1u"}}}
 	node := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "rlinf.io/v1alpha1", "kind": "Node", "metadata": map[string]interface{}{"name": "robot-01", "namespace": "agent-a", "labels": map[string]interface{}{"rlark.io/robot-model": "s1u"}}}}
 	admission := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "robot-01", "namespace": "agent-a"}, "spec": map[string]interface{}{"machine": map[string]interface{}{"category": "Robot", "model": "s1u"}}}}
-	listKinds := map[schema.GroupVersionResource]string{stations.RobotModelsResource: "RobotModelList", stationidentity.NodeClassGVR: "NodeClassList", siteNodeGVR: "NodeList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList"}
+	listKinds := map[schema.GroupVersionResource]string{stations.RobotModelsResource: "RobotModelList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.RLarkNodeGVR: "NodeList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList"}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, model, class, node, admission)
 	joins := clientset.NewSimpleClientset(&rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.robot-01", Annotations: map[string]string{workflow.NodeJoinModelAnnotation: "s1u"}}})
 	gateway := &Gateway{kubeClient: joins, astribotState: astribotState{stationClient: station}}
@@ -55,7 +55,7 @@ func TestRobotModelListCountsReferencesAndDeleteBlocksThenAllows(t *testing.T) {
 	if response := delete(); response.Code != http.StatusConflict {
 		t.Fatalf("referenced model delete status %d: %s", response.Code, response.Body.String())
 	}
-	if err := station.Resource(siteNodeGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {
+	if err := station.Resource(stationidentity.RLarkNodeGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := station.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Delete(t.Context(), "robot-01", metav1.DeleteOptions{}); err != nil {

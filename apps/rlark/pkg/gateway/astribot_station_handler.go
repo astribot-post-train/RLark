@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"maps"
 	"net/http"
 	"slices"
@@ -12,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -174,11 +176,11 @@ func enrichStationNodes(c *gin.Context, client dynamic.Interface, items []statio
 	}
 	nodes := map[string]rlarkv1alpha1.Node{}
 	for namespace := range namespaces {
-		raw, err := listAllStations(c.Request.Context(), client.Resource(siteNodeGVR).Namespace(namespace))
+		raw, err := listAllStations(c.Request.Context(), client.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace))
 		if err != nil {
 			return err
 		}
-		list, err := listFromUnstructured[rlarkv1alpha1.Node](raw)
+		list, err := typedobject.DecodeAll[rlarkv1alpha1.Node](raw)
 		if err != nil {
 			return err
 		}
@@ -237,7 +239,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	raw, err := listAllStations(c.Request.Context(), scope)
 	var items []stationv1alpha1.NetworkEnrollment
 	if err == nil {
-		items, err = listFromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+		items, err = typedobject.DecodeAll[stationv1alpha1.NetworkEnrollment](raw)
 	}
 	if err == nil {
 		err = enrichStationNodes(c, g.stationClient, items)

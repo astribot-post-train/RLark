@@ -46,7 +46,7 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 	}
 	annotations := map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
-	nodes := d.Client.Resource(rlarkNodeGVR).Namespace(holder.namespace)
+	nodes := d.Client.Resource(RLarkNodeGVR).Namespace(holder.namespace)
 	_, err = nodes.Patch(r.Context(), holder.name, types.MergePatchType, patch, metav1.PatchOptions{})
 	switch {
 	case apierrors.IsNotFound(err):

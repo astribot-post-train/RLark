@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,7 +49,7 @@ func TestHungMembersLeaveTheListOfTheOthers(t *testing.T) {
 		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 		reads := ReadRoutes{Targets: KubernetesTargets{
 			Management: fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-				map[schema.GroupVersionResource]string{clusterGVR: "ClusterList", enrollmentGVR: "NetworkEnrollmentList"}, objects...),
+				map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, objects...),
 			Members: partlyHungMembers{kubefake.NewSimpleClientset(node)},
 			Scope:   kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace),
 		}}

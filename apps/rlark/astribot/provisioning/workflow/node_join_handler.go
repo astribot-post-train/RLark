@@ -20,6 +20,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -527,7 +528,7 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 	case err != nil:
 		return nil, false, err
 	default:
-		admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](rawAdmission)
+		admission, err := typedobject.Decode[stationv1alpha1.NodeAdmission](rawAdmission)
 		if err != nil {
 			return nil, false, err
 		}
@@ -540,7 +541,7 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 			}
 			return []string{"Preserved the admission and tunnel because native Node ownership could not be established"}, true, nil
 		}
-		if err := g.retireJoinAdmission(ctx, j, namespace, admission, receipt); err != nil {
+		if err := g.retireJoinAdmission(ctx, j, namespace, &admission, receipt); err != nil {
 			return nil, false, err
 		}
 	}
@@ -622,7 +623,7 @@ func (g *Service) removeJoinedNode(ctx context.Context, namespace string, j *rla
 	uid := j.Annotations[nodeJoinNodeUID]
 	requestID := "clear-" + string(j.UID)
 	name := stationidentity.NodeOperationName(j.Spec.ClusterID, requestID)
-	operation, err := toUnstructured(&stationv1alpha1.NodeOperation{
+	operation, err := typedobject.Encode(&stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,

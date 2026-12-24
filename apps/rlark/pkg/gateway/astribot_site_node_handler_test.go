@@ -56,7 +56,7 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 		"status":   map[string]interface{}{"clusterID": "cluster-a", "nodeName": "s1u-01-x86", "observedIdentity": map[string]interface{}{"category": "Robot", "model": "s1u-v2"}, "identityVerified": "False", "identityReason": "ModelMismatch"},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", siteNodeGVR: "NodeList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList",
 	}, stationHandlerCluster("cluster-a", "agent-a"), enrollment, node, admission, machine)
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}}
 

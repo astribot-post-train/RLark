@@ -19,26 +19,12 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 )
-
-func fromUnstructured[T any](u *unstructured.Unstructured) (*T, error) {
-	var out T
-	return &out, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &out)
-}
-
-func toUnstructured(obj any) (*unstructured.Unstructured, error) {
-	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-	if err != nil {
-		return nil, err
-	}
-	return &unstructured.Unstructured{Object: raw}, nil
-}
 
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
@@ -54,24 +40,21 @@ func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork
 
 // getSiteNetwork reads station-system/default, returning an empty SiteNetwork and found=false when absent.
 func (g *Service) getSiteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, bool, error) {
-	object, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
+	siteNetworks := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, siteNetworks, "default")
 	if apierrors.IsNotFound(err) {
 		return &stationv1alpha1.SiteNetwork{}, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	network, err := fromUnstructured[stationv1alpha1.SiteNetwork](object)
-	return network, err == nil, err
+	return &network, true, nil
 }
 
 // updateSiteNetwork writes the SiteNetwork back as read and changed, and answers the generation that holds it.
 func (g *Service) updateSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (int64, error) {
-	object, err := toUnstructured(network)
-	if err != nil {
-		return 0, err
-	}
-	written, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Update(ctx, object, metav1.UpdateOptions{})
+	siteNetworks := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+	written, err := typedobject.Update(ctx, siteNetworks, network)
 	if err != nil {
 		return 0, err
 	}
@@ -79,14 +62,15 @@ func (g *Service) updateSiteNetwork(ctx context.Context, network *stationv1alpha
 }
 
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
-	object, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return fromUnstructured[stationv1alpha1.NetworkEnrollment](object)
+	return &enrollment, nil
 }
 
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
@@ -98,7 +82,7 @@ func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for i := range admissions.Items {
-		admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](&admissions.Items[i])
+		admission, err := typedobject.Decode[stationv1alpha1.NodeAdmission](&admissions.Items[i])
 		if err != nil {
 			return nil, fmt.Errorf("decode node admission %s: %w", admissions.Items[i].GetName(), err)
 		}

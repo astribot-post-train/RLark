@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -128,7 +129,7 @@ func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, e
 	if err != nil {
 		return "", err
 	}
-	object, err := r.Site.Management.Resource(addonGVR).Namespace(managed.Spec.AgentNamespace).Get(ctx, name, metav1.GetOptions{})
+	object, err := r.Site.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(managed.Spec.AgentNamespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return "", err
 	}

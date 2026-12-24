@@ -113,7 +113,7 @@ func TestForgetConflictDeletesOnlySelectedEnrollment(t *testing.T) {
 	if got := call("enrollment-old", false); got != http.StatusConflict {
 		t.Fatalf("stale retry after same-name recreation: %d", got)
 	}
-	if got, err := client.Resource(siteNodeGVR).Namespace("agent-a").Get(t.Context(), "box", metav1.GetOptions{}); err != nil || got.GetUID() != "new-node" {
+	if got, err := client.Resource(stationidentity.RLarkNodeGVR).Namespace("agent-a").Get(t.Context(), "box", metav1.GetOptions{}); err != nil || got.GetUID() != "new-node" {
 		t.Fatalf("native/management replacement Node affected: %v %v", got, err)
 	}
 }

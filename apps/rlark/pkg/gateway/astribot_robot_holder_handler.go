@@ -3,9 +3,11 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -78,7 +80,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		now := time.Now().UTC()
 		// A robot that joined before it could change hands has no admission on its Machine at all: the cluster it is to
 		// change hands in is the one it joined.
-		typed, _ := fromUnstructured[stationv1alpha1.Machine](machine)
+		typed, _ := typedobject.Decode[stationv1alpha1.Machine](machine)
 		admittedCluster := ""
 		if typed.Spec.Admit != nil {
 			admittedCluster = typed.Spec.Admit.ClusterID
@@ -119,7 +121,7 @@ func (g *Gateway) joinedMachine(c *gin.Context, machines dynamic.ResourceInterfa
 		return nil, false
 	}
 	for i := range list.Items {
-		typed, err := fromUnstructured[stationv1alpha1.Machine](&list.Items[i])
+		typed, err := typedobject.Decode[stationv1alpha1.Machine](&list.Items[i])
 		if err == nil && typed.Status.NodeName == name && typed.Status.ClusterID != "" {
 			if agent, err := g.stationNamespace(c, typed.Status.ClusterID); err != nil {
 				return nil, false
@@ -136,7 +138,7 @@ func (g *Gateway) joinedMachine(c *gin.Context, machines dynamic.ResourceInterfa
 // it is held as its NodeAdmission says, as station-controller reads it too. One whose Machine still names a join that
 // stopped reads Admitted with a problem and is held the same way.
 func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstructured, view stations.Machine, namespace, name string) (string, error) {
-	typed, _ := fromUnstructured[stationv1alpha1.Machine](machine)
+	typed, _ := typedobject.Decode[stationv1alpha1.Machine](machine)
 	holder := ""
 	if typed.Spec.Admit != nil {
 		holder = typed.Spec.Admit.Holder
@@ -144,7 +146,7 @@ func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstruc
 	if holder != "" || view.Phase == "Discovered" {
 		return holder, nil
 	}
-	admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), name)
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), name)
 	if apierrors.IsNotFound(err) {
 		return "", nil
 	}

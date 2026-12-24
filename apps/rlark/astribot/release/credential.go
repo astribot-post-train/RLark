@@ -11,7 +11,9 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -142,7 +144,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 		return "", "", err
 	}
 	name := cmp.Or(administrator.ServerName, api.Hostname())
-	object, err := management.Resource(siteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	object, err := management.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Get(ctx, "default", metav1.GetOptions{})
 	var network siteNetworkObject
 	if err == nil {
 		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &network)
@@ -162,7 +164,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 // leaves out. Only an administrator's delisting (machines given back, declaration kept) leaves a cluster out: one that
 // is merely Offline, its heartbeat lost, may be one a release broke and is reached like any other.
 func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
-	clusters, err := list[rlark.Cluster](ctx, management.Resource(clusterGVR))
+	clusters, err := list[rlark.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -42,7 +42,7 @@ func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) boo
 
 // siteNetwork is the SiteNetwork; a missing one is a NotFound error.
 func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
 }
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:

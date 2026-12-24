@@ -3,13 +3,15 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -98,7 +100,7 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 
 // handleGetNodeClassAccess answers GET /api/v1/station/node-classes/{name}/access.
 func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
-	class, err := getTyped[stationv1alpha1.NodeClass](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeClassGVR), c.Param("name"))
+	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeClassGVR), c.Param("name"))
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no such NodeClass")
 		return
@@ -142,7 +144,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	}
 	ctx, name, actor := c.Request.Context(), c.Param("name"), c.GetString(authSubjectKey)
 	classes := g.stationClient.Resource(stationidentity.NodeClassGVR)
-	class, err := getTyped[stationv1alpha1.NodeClass](ctx, classes, name)
+	class, err := typedobject.Get[stationv1alpha1.NodeClass](ctx, classes, name)
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no such NodeClass")
 		return
@@ -187,7 +189,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return
 	}
-	updated, err := fromUnstructured[stationv1alpha1.NodeClass](patched)
+	updated, err := typedobject.Decode[stationv1alpha1.NodeClass](patched)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return

@@ -12,6 +12,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
@@ -344,7 +345,7 @@ func verifyStationOperatorMembers(ctx context.Context, management dynamic.Interf
 	if err != nil {
 		return err
 	}
-	clusters, err := list[rlark.Cluster](ctx, management.Resource(clusterGVR))
+	clusters, err := list[rlark.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR))
 	if err != nil {
 		return err
 	}

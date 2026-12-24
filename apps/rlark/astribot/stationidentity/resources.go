@@ -27,8 +27,8 @@ var (
 // The rlinf.io resources Station API reads.
 var (
 	RLarkClusterGVR = rlarkv1alpha1.GroupVersion.WithResource("clusters")
-	rlarkNodeGVR    = rlarkv1alpha1.GroupVersion.WithResource("nodes")
-	addonGVR        = rlarkv1alpha1.GroupVersion.WithResource("addons")
+	RLarkNodeGVR    = rlarkv1alpha1.GroupVersion.WithResource("nodes")
+	RLarkAddonGVR   = rlarkv1alpha1.GroupVersion.WithResource("addons")
 )
 
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.

@@ -72,7 +72,7 @@ func TestARefusedClusterLeavesTheCodeOpenAndSaysWhy(t *testing.T) {
 	digest := sha256.Sum256([]byte(code))
 	now := time.Unix(1_800_000_000, 0)
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", addonGVR: "AddonList"},
+		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", RLarkAddonGVR: "AddonList"},
 		&unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 			"metadata": map[string]interface{}{"name": "cailiang-desktop", "namespace": "agent-office"},
@@ -128,7 +128,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 			"labels": map[string]interface{}{"rlark.io/robot-id": "before", "rlark.io/robot-model": "s1u"}},
 	}}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", addonGVR: "AddonList"}, admission, known)
+		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", RLarkAddonGVR: "AddonList"}, admission, known)
 	member := joinableCluster(true)
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
@@ -167,7 +167,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 			"status":   map[string]interface{}{"phase": phase, "message": message, "observedGeneration": seen},
 		}}
 	}
-	addons := management.Resource(addonGVR).Namespace("rlark-local-dev-gpu")
+	addons := management.Resource(RLarkAddonGVR).Namespace("rlark-local-dev-gpu")
 	_, _ = addons.Create(ctx, addon("origin", "registry", "Failed", "站点缓存不可用: no", 1, 1), metav1.CreateOptions{})
 	_, _ = addons.Create(ctx, addon("cache", "cache", "Installing", "站点缓存预热中: pass 1", 1, 1), metav1.CreateOptions{})
 	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != nil {
@@ -187,7 +187,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	if stored, _ := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{}); stored.GetAnnotations()[v1alpha1.JoinTokenIssuedAnnotation] != now.UTC().Format(time.RFC3339) {
 		t.Fatalf("the admission does not say the machine has its join token: %v", stored.GetAnnotations())
 	}
-	node, err := management.Resource(rlarkNodeGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{})
+	node, err := management.Resource(RLarkNodeGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{})
 	if want := map[string]string{"rlark.io/robot-id": "s1u-01", "rlark.io/node-category": "robot", "rlark.io/robot-model": "s1u", "rlark.io/enabled": "true", "rlark.io/cluster-id": "rlark-local-dev-gpu"}; err != nil || !reflect.DeepEqual(node.GetLabels(), want) {
 		t.Fatalf("labels of the management Node after the admission: %v %v", node.GetLabels(), err)
 	}
@@ -353,7 +353,7 @@ func TestRedeemClearsWhatTheSameMachineLeftOfAnUnfinishedJoin(t *testing.T) {
 		}}
 	}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", addonGVR: "AddonList"},
+		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", RLarkAddonGVR: "AddonList"},
 		admission("nb260706069", map[string]interface{}{"codeHash": hex.EncodeToString(digest[:]), "expiresAt": now.Add(time.Hour).UTC().Format(time.RFC3339)}, map[string]interface{}{}),
 		admission("cailiang-desktop", map[string]interface{}{"codeHash": "x", "publicKey": key}, map[string]interface{}{"phase": "Redeemed", "address": "10.254.240.8"}),
 		admission("joined-elsewhere", map[string]interface{}{"codeHash": "y", "publicKey": key}, map[string]interface{}{"phase": "Joined"}),
@@ -454,7 +454,7 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 		},
 	}}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", addonGVR: "AddonList"}, admission)
+		map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList", RLarkAddonGVR: "AddonList"}, admission)
 	member := joinableCluster(true)
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}

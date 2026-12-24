@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -77,27 +77,23 @@ func (r ControlRoutes) keepStation(c *gin.Context, namespace, name, station stri
 		r.RespondKubeError(c, err.Error(), err)
 		return false
 	}
-	admissions := r.Admissions(namespace)
-	listed, err := admissions.List(ctx, metav1.ListOptions{})
-	var list stationv1alpha1.NodeAdmissionList
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(listed.UnstructuredContent(), &list)
-	}
+	resource := r.Admissions(namespace)
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, resource, metav1.ListOptions{})
 	if err != nil {
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "NodeAdmission request failed")
 		return false
 	}
-	if holder := stationHolder(name, station, others.Items, list.Items); holder != "" {
+	if holder := stationHolder(name, station, others.Items, admissions); holder != "" {
 		r.RespondError(c, http.StatusConflict, Conflict, station+" is the Station of "+holder)
 		return false
 	}
-	index := slices.IndexFunc(list.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
+	index := slices.IndexFunc(admissions, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
 	if index < 0 {
 		// The admissions are where the station-controller sees which Stations are taken.
 		r.RespondError(c, http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
 		return false
 	}
-	if _, err := admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list.Items[index], station), metav1.PatchOptions{}); apierrors.IsConflict(err) {
+	if _, err := resource.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(admissions[index], station), metav1.PatchOptions{}); apierrors.IsConflict(err) {
 		r.RespondError(c, http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
 		return false
 	} else if err != nil {

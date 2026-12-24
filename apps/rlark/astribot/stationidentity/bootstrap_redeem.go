@@ -183,7 +183,7 @@ func (b *Bootstrap) reclaim(
 // being filled waits: it would pull through the uplink what the cache is there
 // to spare it. A cluster with no cache waits for none.
 func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) (string, error) {
-	list, err := b.Management.Resource(addonGVR).Namespace(clusterID).List(ctx, metav1.ListOptions{})
+	list, err := b.Management.Resource(RLarkAddonGVR).Namespace(clusterID).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("list the Addons of %s: %w", clusterID, err)
 	}
@@ -217,7 +217,7 @@ func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeA
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
-	nodes := b.Management.Resource(rlarkNodeGVR).Namespace(admission.Namespace)
+	nodes := b.Management.Resource(RLarkNodeGVR).Namespace(admission.Namespace)
 	if _, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("declare the labels on management Node %s/%s: %w", admission.Namespace, admission.Name, err)
 	}

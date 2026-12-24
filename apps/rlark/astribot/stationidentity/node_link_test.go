@@ -41,7 +41,7 @@ func TestNodeLinkIsKeptOnTheRLarkNodeOfAnEnrolledNode(t *testing.T) {
 	if status, body := node.sendLink(api, record); status != http.StatusNoContent {
 		t.Fatalf("enrolled: %d %s", status, body)
 	}
-	stored, err := client.Resource(rlarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{})
+	stored, err := client.Resource(RLarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestNodeLinkIsKeptOnTheRLarkNodeOfAnEnrolledNode(t *testing.T) {
 			t.Errorf("a record %s: %d %s", name, status, body)
 		}
 	}
-	if stored, _ := client.Resource(rlarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{}); stored.GetAnnotations()["rlark.io/link"] != record {
+	if stored, _ := client.Resource(RLarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{}); stored.GetAnnotations()["rlark.io/link"] != record {
 		t.Fatalf("a refused record was written: %v", stored.GetAnnotations())
 	}
 
@@ -73,7 +73,7 @@ func TestNodeLinkIsKeptOnTheRLarkNodeOfAnEnrolledNode(t *testing.T) {
 	if status, body := admitted.sendLink(api, record); status != http.StatusNotFound {
 		t.Fatalf("admitted: %d %s", status, body)
 	}
-	if desk, _ := client.Resource(rlarkNodeGVR).Namespace("farm").Get(context.Background(), "desk", metav1.GetOptions{}); desk.GetAnnotations()["rlark.io/link"] != "" {
+	if desk, _ := client.Resource(RLarkNodeGVR).Namespace("farm").Get(context.Background(), "desk", metav1.GetOptions{}); desk.GetAnnotations()["rlark.io/link"] != "" {
 		t.Fatalf("an admission's record was written: %v", desk.GetAnnotations())
 	}
 	if status, body := unplaced.sendLink(api, record); status != http.StatusNotFound || !strings.Contains(body, "no RLark Node") {
@@ -86,7 +86,7 @@ func TestNodeLinkIsKeptOnTheRLarkNodeOfAnEnrolledNode(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &challenged); err != nil || response.Code != http.StatusUnauthorized || challenged.Challenge == "" {
 		t.Fatalf("no proof: %d %s", response.Code, response.Body)
 	}
-	if stored, _ := client.Resource(rlarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{}); stored.GetAnnotations()["rlark.io/link"] != record {
+	if stored, _ := client.Resource(RLarkNodeGVR).Namespace("farm").Get(context.Background(), "gpu-01", metav1.GetOptions{}); stored.GetAnnotations()["rlark.io/link"] != record {
 		t.Fatalf("an unproven record was written: %v", stored.GetAnnotations())
 	}
 }

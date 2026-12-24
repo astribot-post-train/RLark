@@ -12,24 +12,17 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
 
 // ObservationFresh is how old a node's last report may be: station-agent
 // reports every 30 s, so two minutes is four reports missed.
 const ObservationFresh = 2 * time.Minute
-
-var (
-	clusterGVR     = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
-	nodeGVR        = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "nodes"}
-	addonGVR       = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "addons"}
-	siteNetworkGVR = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "sitenetworks"}
-	enrollmentGVR  = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "networkenrollments"}
-)
 
 // Snapshot is everything the checks read. A site is never all green, so a
 // snapshot taken before a batch is the baseline a later one is compared
@@ -129,7 +122,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Observations: map[string]Observation{},
 	}
 
-	object, err := client.Resource(siteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	object, err := client.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Get(ctx, "default", metav1.GetOptions{})
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -145,7 +138,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Unreachable:    network.Status.Unreachable,
 	}
 
-	clusters, err := list[rlark.Cluster](ctx, client.Resource(clusterGVR))
+	clusters, err := list[rlark.Cluster](ctx, client.Resource(stationidentity.RLarkClusterGVR))
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -153,7 +146,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		snapshot.Clusters[clusterID] = string(cluster.Status.Phase)
 		namespace := cluster.Spec.AgentNamespace
 
-		nodes, err := list[rlark.Node](ctx, client.Resource(nodeGVR).Namespace(namespace))
+		nodes, err := list[rlark.Node](ctx, client.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace))
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -161,7 +154,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 			snapshot.Nodes[clusterID+"/"+name] = string(node.Status.Phase)
 		}
 
-		addons, err := list[rlark.Addon](ctx, client.Resource(addonGVR).Namespace(namespace))
+		addons, err := list[rlark.Addon](ctx, client.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace))
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -169,7 +162,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 			snapshot.Addons[clusterID+"/"+name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
 		}
 
-		if err := snapshot.readEnrollments(ctx, client.Resource(enrollmentGVR).Namespace(namespace), clusterID, now); err != nil {
+		if err := snapshot.readEnrollments(ctx, client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), clusterID, now); err != nil {
 			return Snapshot{}, err
 		}
 	}

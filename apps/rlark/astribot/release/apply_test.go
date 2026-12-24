@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -94,8 +95,8 @@ type fakeSite struct {
 }
 
 var listKinds = map[schema.GroupVersionResource]string{
-	clusterGVR: "ClusterList", nodeGVR: "NodeList", addonGVR: "AddonList", siteNetworkGVR: "SiteNetworkList",
-	enrollmentGVR: "NetworkEnrollmentList",
+	stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.RLarkNodeGVR: "NodeList", stationidentity.RLarkAddonGVR: "AddonList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
+	stationidentity.NetworkEnrollmentGVR:                                                  "NetworkEnrollmentList",
 	{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}: "CustomResourceDefinitionList",
 }
 
@@ -409,9 +410,9 @@ func (s *fakeSite) reactors() {
 			s.pod(addon.GetNamespace(), "rlark-system", "s1u-robot", "DaemonSet", "", corev1.Container{Name: "robot", Image: image})
 		}
 		if action.GetVerb() == "create" {
-			return true, addon, tracker.Create(addonGVR, addon, addon.GetNamespace())
+			return true, addon, tracker.Create(stationidentity.RLarkAddonGVR, addon, addon.GetNamespace())
 		}
-		return true, addon, tracker.Update(addonGVR, addon, addon.GetNamespace())
+		return true, addon, tracker.Update(stationidentity.RLarkAddonGVR, addon, addon.GetNamespace())
 	})
 	s.management.PrependReactor("update", "clusters", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		cluster := action.(k8stesting.UpdateAction).GetObject().(*unstructured.Unstructured)
@@ -429,7 +430,7 @@ func (s *fakeSite) reactors() {
 		daemonSet.Spec.Template.Spec.Containers[0].Image = image
 		_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, daemonSet, agentNamespace)
 		s.rollDaemonSet(cluster.GetName(), daemonSet)
-		return true, cluster, tracker.Update(clusterGVR, cluster, "")
+		return true, cluster, tracker.Update(stationidentity.RLarkClusterGVR, cluster, "")
 	})
 }
 
@@ -745,7 +746,7 @@ func TestAGatewayWithoutALevelStopsOnlyARaise(t *testing.T) {
 		s := newFakeSite(t)
 		s.documentLevel = running
 		off := object("station.rlark.io/v1alpha1", "NetworkEnrollment", "lab", "s1u-off", map[string]any{"status": map[string]any{"phase": "Enrolled", "configHash": "aaaa"}})
-		if err := s.management.Tracker().Create(enrollmentGVR, off, "lab"); err != nil {
+		if err := s.management.Tracker().Create(stationidentity.NetworkEnrollmentGVR, off, "lab"); err != nil {
 			t.Fatal(err)
 		}
 		_, environment, release := writeFiles(t)
@@ -803,13 +804,13 @@ func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 }
 
 func (s *fakeSite) setAddon(cluster, name, value string, field ...string) {
-	object, err := s.management.Tracker().Get(addonGVR, cluster, name)
+	object, err := s.management.Tracker().Get(stationidentity.RLarkAddonGVR, cluster, name)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	addon := object.(*unstructured.Unstructured).DeepCopy()
 	_ = unstructured.SetNestedField(addon.Object, value, field...)
-	if err := s.management.Tracker().Update(addonGVR, addon, cluster); err != nil {
+	if err := s.management.Tracker().Update(stationidentity.RLarkAddonGVR, addon, cluster); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -1446,9 +1447,9 @@ func TestTheReleaseASiteRunsIsRecorded(t *testing.T) {
 // reaches it, where they give none); the release reaches every cluster of the management plane by it.
 func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	s := newFakeSite(t)
-	network, _ := s.management.Resource(siteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+	network, _ := s.management.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 	_ = unstructured.SetNestedSlice(network.Object, []any{map[string]any{"name": "cp.lab.rlark.internal", "address": "10.254.240.5"}}, "spec", "names")
-	if _, err := s.management.Resource(siteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
+	if _, err := s.management.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	server, serverName, err := ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://cp.lab.rlark.internal:6443"})
@@ -1501,16 +1502,16 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	}
 
 	// Offline (its heartbeat lost) is reached like any other; only a delisted cluster is left out, and named.
-	office, _ := s.management.Resource(clusterGVR).Get(context.Background(), "office", metav1.GetOptions{})
+	office, _ := s.management.Resource(stationidentity.RLarkClusterGVR).Get(context.Background(), "office", metav1.GetOptions{})
 	_ = unstructured.SetNestedField(office.Object, "Offline", "status", "phase")
-	if office, err = s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+	if office, err = s.management.Resource(stationidentity.RLarkClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 2 || delisted != nil {
 		t.Errorf("with office Offline: %+v %v %v", configs, delisted, err)
 	}
 	_ = unstructured.SetNestedField(office.Object, true, "spec", "delisted")
-	if _, err := s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+	if _, err := s.management.Resource(stationidentity.RLarkClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 1 || configs["lab"] == nil || !slices.Equal(delisted, []string{"office"}) {

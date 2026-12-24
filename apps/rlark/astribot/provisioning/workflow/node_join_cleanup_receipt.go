@@ -10,6 +10,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -104,17 +105,11 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 	if marker == "" {
 		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationidentity.AdmissionCleanupAnnotation, string(j.UID))
 		admission.Spec.ExpiresAt = retiredAdmissionExpiry
-		raw, err := toUnstructured(admission)
-		if err != nil {
-			return err
-		}
-		written, err := resource.Update(ctx, raw, metav1.UpdateOptions{})
+		retired, err := typedobject.Update(ctx, resource, admission)
 		if err != nil {
 			return fmt.Errorf("retire the unused SSH admission: %w", err)
 		}
-		if admission, err = fromUnstructured[stationv1alpha1.NodeAdmission](written); err != nil {
-			return err
-		}
+		admission = &retired
 	} else if !admission.Spec.ExpiresAt.Equal(&retiredAdmissionExpiry) {
 		return admissionCleanupConflict(j, "the retired Admission expiry changed")
 	}

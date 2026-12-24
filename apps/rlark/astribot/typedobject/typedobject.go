@@ -1,0 +1,80 @@
+// Package typedobject reads and writes objects of the management plane in their API types through a dynamic client.
+package typedobject
+
+import (
+	"context"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+)
+
+// Decode is an object the dynamic client read in its API type T.
+func Decode[T any](object *unstructured.Unstructured) (T, error) {
+	var typed T
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &typed)
+	return typed, err
+}
+
+// DecodeAll decodes the items of a list, all or none.
+func DecodeAll[T any](items []unstructured.Unstructured) ([]T, error) {
+	typed := make([]T, len(items))
+	for i := range items {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(items[i].Object, &typed[i]); err != nil {
+			return nil, err
+		}
+	}
+	return typed, nil
+}
+
+// Encode is a typed object, given by pointer, as the dynamic client writes it.
+func Encode(typed any) (*unstructured.Unstructured, error) {
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(typed)
+	return &unstructured.Unstructured{Object: content}, err
+}
+
+// Get reads one object; the error of a read is the API's own.
+func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
+	object, err := resource.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return Decode[T](object)
+}
+
+// List reads the objects options select.
+func List[T any](ctx context.Context, resource dynamic.ResourceInterface, options metav1.ListOptions) ([]T, error) {
+	list, err := resource.List(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeAll[T](list.Items)
+}
+
+// Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.
+func Update[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	object, err := Encode(typed)
+	if err == nil {
+		object, err = resource.Update(ctx, object, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return Decode[T](object)
+}
+
+// Create writes a new typed object, its kind and API version set, and answers it as stored.
+func Create[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	object, err := Encode(typed)
+	if err == nil {
+		object, err = resource.Create(ctx, object, metav1.CreateOptions{})
+	}
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return Decode[T](object)
+}
