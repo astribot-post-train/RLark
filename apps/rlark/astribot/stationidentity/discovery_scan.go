@@ -95,7 +95,7 @@ func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string)
 		return nil, err
 	}
 	pending := &pendingScan{scan, hub, discovery}
-	if done, _ := DiscoveryScanHubResult(hub, scan.ID); done || !clock(d.Now).Before(pending.deadline()) {
+	if done, _ := DiscoveryScanHubResult(hub, scan.ID); done || !d.Now().Before(pending.deadline()) {
 		return nil, nil
 	}
 	return pending, nil

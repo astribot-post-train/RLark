@@ -206,7 +206,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 			}},
 		}},
 	)
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: DeclaredNodeKeys(client)}
+	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Enrolled: EnrolledKeys(client), Admitted: AdmittedKeys(client), Declared: DeclaredNodeKeys(client), Now: time.Now}
 	e := validEvidence()
 	e.ClusterID = "cluster-a"
 	e.NodeName = "hub"

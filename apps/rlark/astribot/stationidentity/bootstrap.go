@@ -116,7 +116,7 @@ func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // wrong codes a minute, for everyone. Every route a code opens asks it first.
 func (b *Bootstrap) refusesCodes(w http.ResponseWriter) bool {
 	b.mu.Lock()
-	cutoff := clock(b.Now).Add(-time.Minute)
+	cutoff := b.Now().Add(-time.Minute)
 	b.failures = slices.DeleteFunc(b.failures, func(at time.Time) bool { return at.Before(cutoff) })
 	refused := len(b.failures) > 10
 	b.mu.Unlock()
@@ -131,7 +131,7 @@ func (b *Bootstrap) refusesCodes(w http.ResponseWriter) bool {
 func (b *Bootstrap) countWrongCode() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.failures = append(b.failures, clock(b.Now))
+	b.failures = append(b.failures, b.Now())
 }
 
 // uplink serves the device a new leaf stands behind (a robot's router): until
@@ -173,7 +173,7 @@ func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte,
 		return nil, false, err
 	}
 	name := admission.Spec.NodeClass
-	if !clock(b.Now).Before(admission.Spec.ExpiresAt.Time) || admission.Spec.PublicKey != "" || name == "" {
+	if !b.Now().Before(admission.Spec.ExpiresAt.Time) || admission.Spec.PublicKey != "" || name == "" {
 		return nil, true, nil
 	}
 	object, err := b.Management.Resource(NodeClassGVR).Get(ctx, name, metav1.GetOptions{})

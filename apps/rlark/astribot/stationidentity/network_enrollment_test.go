@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"golang.org/x/time/rate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,7 +32,7 @@ func (e *testEnroller) Enroll(_ context.Context, _ Evidence, request NetworkEnro
 func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
 	enroller := &testEnroller{answer: NetworkEnrollmentAnswer{State: "enrolled", Address: "10.254.240.6", Config: json.RawMessage(`{"interface":"st-wg0"}`), ConfigHash: "h"}}
-	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Enrollments: enroller, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Enrollments: enroller, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
 	body := `{"cluster_id":"c","public_key":"` + testPublicKey + `","addresses":["10.11.13.192"]}`
 
 	w := apiRequest(api, http.MethodPost, "/v1/network/enrollments", body, "token")

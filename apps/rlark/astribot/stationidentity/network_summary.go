@@ -50,7 +50,7 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return NodeNetworkSummary{}, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
-	return SummaryOf(enrollment, nodeUID, clock(s.Now)), nil
+	return SummaryOf(enrollment, nodeUID, s.Now()), nil
 }
 
 // SummaryOf is the summary of a node's record, of the Node of this UID.

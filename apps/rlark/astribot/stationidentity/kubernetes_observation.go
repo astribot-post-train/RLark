@@ -37,7 +37,7 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence Evidence
 	if err != nil {
 		return err
 	}
-	status := observationStatus(evidence, observation, members, clock(s.Now))
+	status := observationStatus(evidence, observation, members, s.Now())
 	patch, _ := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
 	resource := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace)
 	_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")

@@ -141,7 +141,7 @@ func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
 
 func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	api := &API{Observations: &testObservationSink{err: errors.New("patch refused")}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
+	api := &API{Now: time.Now, Observations: &testObservationSink{err: errors.New("patch refused")}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
 		Enrollments: &testEnroller{err: errors.New("update refused")}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
 	registered := testRegistry{readers: map[string]IdentityReader{"c": reader}}
 	observation := `{"cluster_id":"c","observation":{` + testAgent + `}}`
@@ -265,7 +265,7 @@ func TestProgramObservationValidation(t *testing.T) {
 			t.Errorf("%s: error = %v, want valid = %v", name, err, tc.valid)
 		}
 	}
-	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{"gateway":{"documentLevel":1,"digest":"`+digest+`","image":"x"}}}`, "token"); w.Code != http.StatusBadRequest {
 		t.Fatalf("a field the gateway does not state was accepted: %d", w.Code)
 	}

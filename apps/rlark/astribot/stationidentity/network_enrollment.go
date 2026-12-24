@@ -75,7 +75,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !a.EnrollmentLimiter.Allow(e, clock(a.Now)) {
+	if !a.EnrollmentLimiter.Allow(e, a.Now()) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "enrollment rate limit exceeded")
 		return

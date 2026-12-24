@@ -40,7 +40,7 @@ func (s summaryRegistryStub) Reader(context.Context, string) (IdentityReader, er
 func TestNetworkSummaryEndpointRequiresDedicatedCredential(t *testing.T) {
 	registry := summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}
 	credentialFile := filepath.Join(t.TempDir(), "token")
-	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}}, GatewayCredentialFile: credentialFile}
+	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}, Now: time.Now}, GatewayCredentialFile: credentialFile}
 	for _, tc := range []struct {
 		name, credential, token string
 		status                  int

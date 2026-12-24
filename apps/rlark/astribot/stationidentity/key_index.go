@@ -34,7 +34,7 @@ type (
 
 // Lookup returns the map by key. The map is not written to again.
 func (x *keyCache[V]) Lookup(ctx context.Context, keys ...string) (map[string]V, error) {
-	now := clock(x.Now)
+	now := x.Now()
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	age := now.Sub(x.listed)
@@ -98,7 +98,7 @@ func admittedHolder(admission *v1alpha1.NodeAdmission) *KeyHolder {
 
 // holdersByKey indexes the objects of a resource that are holders, by their key.
 func holdersByKey[T any](client dynamic.Interface, resource schema.GroupVersionResource, holderOf func(*T) *KeyHolder) *KeyIndex {
-	return &KeyIndex{list: func(ctx context.Context) (map[string]*KeyHolder, error) {
+	return &KeyIndex{Now: time.Now, list: func(ctx context.Context) (map[string]*KeyHolder, error) {
 		list, err := client.Resource(resource).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, err
@@ -125,7 +125,7 @@ func AdmittedKeys(client dynamic.Interface) *KeyIndex {
 
 // DeclaredNodeKeys indexes the nodes the SiteNetwork declares with their key.
 func DeclaredNodeKeys(client dynamic.Interface) *DeclaredKeys {
-	return &DeclaredKeys{list: func(ctx context.Context) (map[string]string, error) {
+	return &DeclaredKeys{Now: time.Now, list: func(ctx context.Context) (map[string]string, error) {
 		network, err := ReadSiteNetwork(ctx, client)
 		if err != nil {
 			return nil, err

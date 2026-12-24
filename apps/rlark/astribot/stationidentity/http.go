@@ -161,12 +161,12 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		writeAuthError(w, req.ClusterID, err)
 		return
 	}
-	if err := validateObservation(req.Observation, clock(a.Now)); err != nil {
+	if err := validateObservation(req.Observation, a.Now()); err != nil {
 		log.Printf("observation of %s/%s rejected: %v", req.ClusterID, e.NodeName, err)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !a.ObservationLimiter.Allow(e, clock(a.Now)) {
+	if !a.ObservationLimiter.Allow(e, a.Now()) {
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "observation rate limit exceeded")
 		return
@@ -175,13 +175,5 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		unavailable(w, "observation of "+req.ClusterID+"/"+e.NodeName, err, "observation storage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": clock(a.Now).UTC()})
-}
-
-// clock is the time by now, the clock a test set, or else the system's.
-func clock(now func() time.Time) time.Time {
-	if now != nil {
-		return now()
-	}
-	return time.Now()
+	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC()})
 }

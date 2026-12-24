@@ -22,7 +22,7 @@ func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request, code string) 
 
 // allowBundleRead gives an answer that takes all of the installer, about 2 GB, longer than the server gives API calls.
 func (b *Bootstrap) allowBundleRead(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetWriteDeadline(clock(b.Now).Add(30 * time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(b.Now().Add(30 * time.Minute))
 }
 
 func (b *Bootstrap) bundle(w http.ResponseWriter, r *http.Request) {

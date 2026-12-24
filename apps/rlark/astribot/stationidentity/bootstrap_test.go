@@ -387,7 +387,7 @@ func TestBootstrapServesTheInstallersSHA256AndReadsTheFileAgainOnlyWhenItChanges
 	if err := os.WriteFile(bundle, []byte("installer one"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	b := &Bootstrap{BundleFile: bundle}
+	b := &Bootstrap{BundleFile: bundle, Now: time.Now}
 	get := func() (int, string) {
 		recorder := httptest.NewRecorder()
 		b.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/bootstrap/bundle.sha256", nil))
@@ -420,7 +420,7 @@ func TestBootstrapDigestOutlastsTheServersWriteTimeout(t *testing.T) {
 	if err := syscall.Mkfifo(bundle, 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewUnstartedServer(&Bootstrap{BundleFile: bundle})
+	server := httptest.NewUnstartedServer(&Bootstrap{BundleFile: bundle, Now: time.Now})
 	server.Config.WriteTimeout = 50 * time.Millisecond
 	server.Start()
 	defer server.Close()

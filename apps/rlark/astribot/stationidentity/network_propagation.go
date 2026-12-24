@@ -233,7 +233,7 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 		unavailable(w, "network propagation", err, "the peers' observations are unavailable")
 		return
 	}
-	now := clock(d.Now)
+	now := d.Now()
 	if request.State.Since.IsZero() || request.State.Since.After(now) {
 		request.State.Since = now
 	}

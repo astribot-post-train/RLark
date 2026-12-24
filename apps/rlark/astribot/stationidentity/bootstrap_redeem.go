@@ -85,7 +85,7 @@ func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeA
 	if err != nil {
 		return BootstrapAnswer{}, err
 	}
-	join, err := newJoinToken(ctx, member, clusterID, admission.Name, caHash, clock(b.Now))
+	join, err := newJoinToken(ctx, member, clusterID, admission.Name, caHash, b.Now())
 	if err != nil {
 		return BootstrapAnswer{}, err
 	}
@@ -108,7 +108,7 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 	if admission.Annotations[v1alpha1.JoinTokenIssuedAnnotation] >= timestamp(admission.Spec.RedeemedAt) {
 		return nil
 	}
-	setAnnotation(admission, v1alpha1.JoinTokenIssuedAnnotation, clock(b.Now).UTC().Format(time.RFC3339))
+	setAnnotation(admission, v1alpha1.JoinTokenIssuedAnnotation, b.Now().UTC().Format(time.RFC3339))
 	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
 	if _, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
 		return fmt.Errorf("record that the machine has its join token: %w", err)
@@ -122,7 +122,7 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 func (b *Bootstrap) bind(
 	ctx context.Context, admission *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string,
 ) (BootstrapAnswer, error) {
-	now := metav1.NewTime(clock(b.Now))
+	now := metav1.NewTime(b.Now())
 	if !now.Before(&admission.Spec.ExpiresAt) {
 		return BootstrapAnswer{}, errCodeExpired
 	}

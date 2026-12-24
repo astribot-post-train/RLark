@@ -68,7 +68,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 // takeScanResult keeps the hosts of one part of the scan's result, within the time the scan has left, and ends the
 // scan with its final part; full is that of discovered.
 func (d *NetworkDocuments) takeScanResult(ctx context.Context, scan *pendingScan, result discoveredRequest) (full bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, scan.deadline().Sub(clock(d.Now)))
+	ctx, cancel := context.WithTimeout(ctx, scan.deadline().Sub(d.Now()))
 	defer cancel()
 	if !result.Failed {
 		if full, err = d.discovered(ctx, result.Hosts, scan); err != nil {
@@ -88,7 +88,7 @@ func (d *NetworkDocuments) discovered(ctx context.Context, hosts []nodeapi.Host,
 	if err != nil {
 		return false, err
 	}
-	machines, now := d.Client.Resource(MachineGVR).Namespace(stationNamespace), clock(d.Now)
+	machines, now := d.Client.Resource(MachineGVR).Namespace(stationNamespace), d.Now()
 	for _, host := range hosts {
 		left, err := index.keep(ctx, machines, host, now)
 		if err != nil {

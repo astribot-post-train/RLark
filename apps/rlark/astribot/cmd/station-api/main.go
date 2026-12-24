@@ -86,12 +86,13 @@ func newAPI(o options) (*stationidentity.API, error) {
 	enrolled := stationidentity.EnrolledKeys(management)
 	documents := stationidentity.NewNetworkDocuments(management, enrolled)
 	return &stationidentity.API{
+		Now:                time.Now,
 		Registry:           registry,
 		Documents:          documents,
 		ObservationLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
 		Observations: &stationidentity.KubernetesObservationSink{
 			Client: management, Namespaces: namespaces, Enrolled: enrolled,
-			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management),
+			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management), Now: time.Now,
 		},
 		Enrollments:       &stationidentity.KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
 		EnrollmentLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
@@ -101,10 +102,10 @@ func newAPI(o options) (*stationidentity.API, error) {
 		},
 		Bootstrap: &stationidentity.Bootstrap{
 			Management: management, Member: registry.MemberClient, ControlPlanes: core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace),
-			CA: ca, BundleFile: o.bundleFile, AddonsDir: o.addonsDir,
+			CA: ca, BundleFile: o.bundleFile, AddonsDir: o.addonsDir, Now: time.Now,
 		},
 		GatewayCredentialFile: o.gatewayCredentialFile,
-		NetworkSummary:        &stationidentity.NodeNetworkSummaryReader{Registry: registry, Client: management, Namespaces: namespaces},
+		NetworkSummary:        &stationidentity.NodeNetworkSummaryReader{Registry: registry, Client: management, Namespaces: namespaces, Now: time.Now},
 	}, nil
 }
 

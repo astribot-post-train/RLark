@@ -47,7 +47,7 @@ type NetworkDocuments struct {
 }
 
 func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) *NetworkDocuments {
-	d := &NetworkDocuments{Client: client, Enrolled: enrolled, Admitted: AdmittedKeys(client)}
+	d := &NetworkDocuments{Client: client, Enrolled: enrolled, Admitted: AdmittedKeys(client), Now: time.Now}
 	_, _ = rand.Read(d.secret[:]) // crypto/rand does not fail
 	return d
 }
@@ -76,7 +76,7 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
 		return false
 	}
-	now := clock(d.Now)
+	now := d.Now()
 	challenge, _ := base64.StdEncoding.DecodeString(request.Challenge)
 	proof, _ := base64.StdEncoding.DecodeString(request.Proof)
 	if d.proves(publicKey, challenge, proof, now) {

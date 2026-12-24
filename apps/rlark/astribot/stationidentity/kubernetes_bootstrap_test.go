@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"golang.org/x/time/rate"
 	authv1 "k8s.io/api/authentication/v1"
@@ -50,9 +51,10 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 	namespaces := KubernetesClusterNamespaceResolver{Client: management}
 	api := &API{
 		Registry:           registry,
-		Observations:       &KubernetesObservationSink{Client: management, Namespaces: namespaces},
+		Observations:       &KubernetesObservationSink{Client: management, Namespaces: namespaces, Now: time.Now},
 		Enrollments:        &KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
 		ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf},
+		Now: time.Now,
 	}
 	enrollmentBody := `{"cluster_id":"cluster-a","public_key":"` + testPublicKey + `"}`
 	if response := apiRequest(api, http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusConflict {
