@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 )
 
 const (
@@ -38,41 +39,67 @@ const (
 	stage    = "/var/lib/rlark/bootstrap"
 )
 
-func main() {
-	log.SetFlags(log.Ltime)
-	command := ""
-	if len(os.Args) > 1 {
-		command = os.Args[1]
-	}
-	switch {
-	case command == "kubelet-overrides" && len(os.Args) == 4:
-		kubeletOverrides(os.Args[2], os.Args[3])
-	case command == "cert-sans" && len(os.Args) > 4:
-		certSANs(os.Args[2], os.Args[3], os.Args[4], os.Args[5:])
-	case command == "cert-addresses" && len(os.Args) > 2:
-		certAddresses(os.Args[2], os.Args[3:])
-	case command == "document-address" && len(os.Args) == 3:
-		fmt.Println(documentAddress(os.Args[2]))
-	case command == "document-interface" && len(os.Args) == 3:
-		fmt.Println(readDocument(os.Args[2]).Interface)
-	case command == "document-name" && len(os.Args) == 4:
-		fmt.Println(documentName(os.Args[2], os.Args[3]))
-	case command == "snapshot-serve" && len(os.Args) == 6:
-		snapshotServe(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
-	case command == "snapshot-fetch" && len(os.Args) == 5:
-		if err := snapshotFetch(os.Args[2], os.Args[3], os.Args[4]); err != nil {
+// helper is a command the scripts of the bundle run this program with on the host: with as many arguments as it names
+// and, where it has a name for more, any number of those.
+type helper struct {
+	arguments []string
+	more      string
+	run       func(arguments []string)
+}
+
+var helpers = map[string]helper{
+	"kubelet-overrides": {arguments: []string{"NODE_FILE", "CLUSTER_FILE"}, run: func(a []string) { kubeletOverrides(a[0], a[1]) }},
+	"cert-sans": {arguments: []string{"CONFIG_FILE", "PKI", "NEW_CONFIG_FILE"}, more: "ADDRESS",
+		run: func(a []string) { certSANs(a[0], a[1], a[2], a[3:]) }},
+	"cert-addresses":     {arguments: []string{"PKI"}, more: "ADDRESS", run: func(a []string) { certAddresses(a[0], a[1:]) }},
+	"document-address":   {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(documentAddress(a[0])) }},
+	"document-interface": {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(readDocument(a[0]).Interface) }},
+	"document-name":      {arguments: []string{"DOCUMENT", "NAME"}, run: func(a []string) { fmt.Println(documentName(a[0], a[1])) }},
+	"snapshot-serve":     {arguments: []string{"ADDRESS", "NODE", "DIR", "PKI"}, run: func(a []string) { snapshotServe(a[0], a[1], a[2], a[3]) }},
+	"snapshot-fetch": {arguments: []string{"ADDRESS", "NAME", "DIR"}, run: func(a []string) {
+		if err := snapshotFetch(a[0], a[1], a[2]); err != nil {
 			log.Fatal(err)
 		}
-	case os.Geteuid() != 0:
+	}},
+}
+
+// call runs the helper named command, or ends with its usage.
+func (h helper) call(command string, arguments []string) {
+	usage := "station-bootstrap " + command + " " + strings.Join(h.arguments, " ")
+	if h.more != "" {
+		usage += " [" + h.more + "...]"
+	}
+	tooFew, tooMany := len(arguments) < len(h.arguments), h.more == "" && len(arguments) > len(h.arguments)
+	if tooFew || tooMany {
+		log.Fatal("usage: " + usage)
+	}
+	h.run(arguments)
+}
+
+func main() {
+	log.SetFlags(log.Ltime)
+	command, arguments := "", []string{}
+	if len(os.Args) > 1 {
+		command, arguments = os.Args[1], os.Args[2:]
+	}
+	if helper, ok := helpers[command]; ok {
+		helper.call(command, arguments)
+		return
+	}
+	if os.Geteuid() != 0 {
 		log.Fatal("this must run as root: start the command with sudo, and give the container no other user")
-	case os.Getenv("PHASE") != "":
+	}
+	if os.Getenv("PHASE") != "" {
 		onHost("upgrade.sh")
-	case command == "control-plane":
-		onHost("control-plane.sh", os.Args[2:]...)
-	case command == "tunnel":
+		return
+	}
+	switch command {
+	case "control-plane":
+		onHost("control-plane.sh", arguments...)
+	case "tunnel":
 		onHost("tunnel.sh")
-	case command == "volumes":
-		onHost("volumes.sh", os.Args[2:]...)
+	case "volumes":
+		onHost("volumes.sh", arguments...)
 	default:
 		join()
 	}

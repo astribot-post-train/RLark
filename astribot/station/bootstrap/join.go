@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -120,15 +121,7 @@ func storeDocument(server string, ca, document []byte) {
 // stationAPI is the client of Station API, which the machine trusts by the CA
 // it was given, once the machine's clock is seen to agree with the server's.
 func stationAPI(server, code string) (*http.Client, []byte) {
-	caFile := "/ca.crt"
-	if named := os.Getenv("RLARK_CA_FILE"); named != "" {
-		caFile = named
-	}
-	ca, err := os.ReadFile(caFile)
-	if err != nil && os.Getenv("RLARK_CA") != "" {
-		// migrate-node.sh's Job (RLARK_MIGRATE) hands the CA over in the environment.
-		ca, err = []byte(os.Getenv("RLARK_CA")), nil
-	}
+	ca, err := givenCA()
 	if server == "" || code == "" || err != nil {
 		log.Fatal("RLARK_SERVER, RLARK_CODE and the CA (/ca.crt, RLARK_CA_FILE or RLARK_CA) are required")
 	}
@@ -139,6 +132,15 @@ func stationAPI(server, code string) (*http.Client, []byte) {
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 	checkClock(client, server)
 	return client, ca
+}
+
+// givenCA is the CA this program was started with: a file, or, in the Job of migrate-node.sh (RLARK_MIGRATE), which has
+// none, the environment.
+func givenCA() ([]byte, error) {
+	if os.Getenv("RLARK_MIGRATE") != "" {
+		return []byte(os.Getenv("RLARK_CA")), nil
+	}
+	return os.ReadFile(cmp.Or(os.Getenv("RLARK_CA_FILE"), "/ca.crt"))
 }
 
 // checkClock ends the run on a machine whose clock is off the server's. A wrong
