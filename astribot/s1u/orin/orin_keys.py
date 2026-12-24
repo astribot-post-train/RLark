@@ -11,10 +11,6 @@ import orin_ssh
 # known by, its host keys and its account's own keys, goes on the Node as SSH_KEYS_ANNOTATION.
 SSH_KEYS, OPERATOR, SSH_KEYS_ANNOTATION = "/ssh-keys/authorized_keys", " rlark-operator:", "rlark.io/orin-ssh-keys"
 LISTED = "grep '%s' ~/.ssh/authorized_keys 2>/dev/null | tr '\\n' ','" % OPERATOR
-PLACE_KEYS = ("umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; { grep -v '%s' ~/.ssh/authorized_keys; cat; } "
-              "> ~/.ssh/authorized_keys.rlark && mv ~/.ssh/authorized_keys.rlark ~/.ssh/authorized_keys" % OPERATOR)
-AUTHORIZE = ('umask 077; mkdir -p ~/.ssh; line=$(cat); grep -qxF "$line" ~/.ssh/authorized_keys 2>/dev/null '
-             '|| echo "$line" >> ~/.ssh/authorized_keys')
 
 
 def log_in(orin, key):
@@ -23,7 +19,7 @@ def log_in(orin, key):
         return ""
     public = subprocess.run(["ssh-keygen", "-y", "-f", orin_ssh.ACCESS + "/ssh_key"], capture_output=True,
                             text=True, check=True).stdout.strip() + " s1u-robot"
-    login = orin.login.ssh(key, AUTHORIZE, public.encode(), True)
+    login = orin.login.ssh(key, orin_ssh.script("authorize_key.sh"), public.encode(), True)
     if login.returncode:
         return orin_ssh.said(login)
     print("First login to the Orin by password: the site's ssh key is authorized there now", flush=True)
@@ -56,4 +52,5 @@ def place_operator_keys(orin, key, result):
     if placed == wanted:
         return []
     print("People's ssh keys on the Orin: %d" % len(wanted), flush=True)
-    return [orin.login.ssh(key, PLACE_KEYS, "".join(line + "\n" for line in wanted).encode())]
+    return [orin.login.ssh(key, orin_ssh.script("place_operator_keys.sh", OPERATOR),
+                           "".join(line + "\n" for line in wanted).encode())]

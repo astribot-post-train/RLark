@@ -18,7 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
-import camera_driver  # noqa: E402
+import camera_switch  # noqa: E402
 import convergence  # noqa: E402
 import host  # noqa: E402
 import monitor  # noqa: E402
@@ -1518,14 +1518,14 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
 
 
 def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypatch):
-    monkeypatch.setattr(camera_driver, "CAMERA_SWITCH", tmp_path / "driver-switch.lock")
+    monkeypatch.setattr(camera_switch, "LOCK", tmp_path / "driver-switch.lock")
     entered = threading.Event()
 
     def other():
-        with camera_driver.camera_switching():
+        with camera_switch.camera_switching():
             entered.set()
 
-    with camera_driver.camera_switching():
+    with camera_switch.camera_switching():
         threading.Thread(target=other, daemon=True).start()
         assert not entered.wait(0.2)  # a start waits for the restart under way
     assert entered.wait(2.0)

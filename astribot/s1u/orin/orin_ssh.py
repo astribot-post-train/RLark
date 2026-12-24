@@ -23,6 +23,11 @@ def fingerprint_of(line):
     return listing.split()[1]
 
 
+def script(name, *arguments):
+    """The command that runs remote/NAME, a shell script, for Login.sudo or where the script reads its standard input."""
+    return shlex.join(["sh", "-c", (HERE / "remote" / name).read_text(), name, *arguments])
+
+
 class Login:
     def __init__(self, address, user):
         self.address, self.user = address, user

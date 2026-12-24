@@ -1,22 +1,17 @@
 """What the Orin switches to only under the robot's maintenance (orin.py): the Addon's payloads as ~/rl/NAME.<version>, the
 MAXN power mode, the camera files (camera_timestamps.py). The node tuner says when, in /run/rlark/s1u/rollout."""
-import fcntl
 import hashlib
 import io
 import tarfile
 from pathlib import Path
 
 import camera_timestamps
+from camera_switch import camera_switching
+from orin_ssh import script
 
 HOST = "/host"  # the host's /run/rlark/s1u, the node tuner's word
-# The camera driver's stop and start one at a time across the Pod's containers (camera_driver.CAMERA_SWITCH): the
-# video container's revival waits instead of starting the driver while the head is still away.
-CAMERA_SWITCH = "/camera/driver-switch.lock"
 LOG_CHARACTERS = 200  # of each line of a payload's journal
 RESTARTED_SECONDS = 300  # a payload's service that restarted itself this recently is down
-# A payload whose service a robot's return removed (its files kept) is installed and started again; each one's status.
-STATUS = ("sh -c 'for name in %s; do i=~%s/rl/$name/install; ! $i status | grep -qx active=inactive "
-          "|| { $i && $i restart; }; echo payload=$name; $i status; done'")
 
 
 def payload(directory, environment):
@@ -86,7 +81,7 @@ def check(orin, key, states):
     current = sorted(name for name, versions in states.items() if versions["running"] == versions["wanted"])
     if not current:
         return []
-    step = orin.login.sudo(key, STATUS % (" ".join(current), orin.login.user))
+    step = orin.login.sudo(key, script("payload_status.sh", orin.login.user, *current))
     for name, health in parse_health(step.stdout.decode(errors="replace")).items():
         states[name]["health"] = health
     return [step]
@@ -116,8 +111,7 @@ def set_power_mode(orin, key, mode):
 
 
 def patch_cameras(orin, key):
-    with open(CAMERA_SWITCH, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with camera_switching():
         if orin.uvckeep:  # never written over the library the running driver has mapped: apply replaces that one
             orin.login.upload(key, "~/rl/.uvckeep.so", orin.uvckeep)
         step = orin.login.run(key, "camera_timestamps.py", "apply", orin.head, *(["uvckeep"] if orin.uvckeep else []))
@@ -147,7 +141,7 @@ def switch(orin, key, name, running, allowed):
 
 
 def parse_health(said):
-    """{payload: its install script's status} of STATUS's output: a "payload=NAME" line, then that payload's fields."""
+    """{payload: its install script's status} of what remote/payload_status.sh prints."""
     states = {}
     for line in said.splitlines():
         field, _, value = line.partition("=")

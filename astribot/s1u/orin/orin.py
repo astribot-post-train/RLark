@@ -40,7 +40,7 @@ import orin_payloads  # noqa: E402
 import orin_ssh  # noqa: E402
 import orin_trust  # noqa: E402
 import orin_vr  # noqa: E402
-from orin_ssh import Login, fingerprint_of, said  # noqa: E402
+from orin_ssh import Login, fingerprint_of, said, script  # noqa: E402
 from orin_trust import Trust  # noqa: E402
 
 PAYLOADS = Path("/payloads")  # one directory per declared payload, filled by the init containers
@@ -143,8 +143,7 @@ class Orin:
         steps = [step for name in declared for step in orin_payloads.drop(self, key, name)]
         steps += [
             self.login.run(key, "camera_timestamps.py", "restore", self.login.address, self.robot_address),
-            self.login.sudo(key, "sh -c \"rm -f %s && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' /etc/hosts\""
-                            % orin_host.CAMERA_RULE),
+            self.login.sudo(key, script("take_back_system.sh", orin_host.CAMERA_RULE)),
             self.login.run(key, "remote/take_back.sh", self.launcher, orin_keys.OPERATOR)]
         failed = next((step for step in steps if step.returncode), None)
         if failed:
@@ -183,8 +182,7 @@ def main():
         print(orin_host.uplink_setup(), end="")
         return
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
-    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too.
-    os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
+    kube.leave_the_robots_cpus(profile)
     depth = os.environ["S1U_HEAD_DEPTH"] == "true"
     orin = Orin(profile, camera_timestamps.HEAD_SDK if depth else camera_timestamps.HEAD_COLOR,
                 Path(__file__).with_name("uvckeep.so").read_bytes() if os.environ["S1U_HEAD_STREAM_KEEPER"] == "true" else b"")

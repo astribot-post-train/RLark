@@ -1,21 +1,10 @@
 """The vendor's camera driver restarted, by the video container's ladder and revival and by the power service's
 repair."""
-import contextlib
-import fcntl
 import time
-from pathlib import Path
+
+from camera_switch import camera_switching
 
 SERVICE = "/astribot_system_monitor/camera_control_command"
-CAMERA_SWITCH = Path("/camera/driver-switch.lock")  # in the Pod's camera directory, which the video container shares
-
-
-@contextlib.contextmanager
-def camera_switching():
-    """The camera driver's stop and start one at a time across the Pod's containers: a restart's stop is not answered
-    with a start before its own."""
-    with open(CAMERA_SWITCH, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
 
 
 def restart_camera_driver(call, stop=True):

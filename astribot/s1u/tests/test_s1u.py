@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -27,6 +28,7 @@ for directory in (TUNER, ORIN, CLOCK):
 specification = importlib.util.spec_from_file_location("node_tuner", TUNER / "node_tuner.py")
 node_tuner = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(node_tuner)
+import camera_switch  # noqa: E402
 import clock  # noqa: E402
 import link_restart  # noqa: E402
 import maintenance  # noqa: E402
@@ -996,8 +998,15 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
 
 
 def status_command(names):
-    return ("sh -c 'for name in %s; do i=~astribot/rl/$name/install; ! $i status | grep -qx active=inactive "
-            "|| { $i && $i restart; }; echo payload=$name; $i status; done'" % names)
+    return orin.orin_ssh.script("payload_status.sh", "astribot", *names.split())
+
+
+def as_root(home, command):
+    """``command`` of Login.sudo run by a real shell in PATH's ``home``/bin, the account's home directory ``home``."""
+    (home / "bin").mkdir(exist_ok=True)
+    (home / "bin/getent").write_text("#!/bin/sh\necho $2:x:1000:1000::%s:/bin/bash\n" % home)
+    (home / "bin/getent").chmod(0o755)
+    return subprocess.run(["sh", "-c", command], capture_output=True, text=True, env={"PATH": "%s/bin:/usr/bin:/bin" % home})
 
 
 def test_a_payload_the_return_stopped_is_started_again_on_its_version(tmp_path):
@@ -1008,13 +1017,12 @@ def test_a_payload_the_return_stopped_is_started_again_on_its_version(tmp_path):
                                      "[ \"$1\" != status ] || { [ -e %s/calls ] && grep -q restart %s/calls && echo active=active || echo active=inactive; }\n"
                                      % ((tmp_path,) * 3))
     (payload / "install").chmod(0o755)
-    command = status_command("quest-bridge").replace("~astribot", str(tmp_path))
-    said = subprocess.run(["sh", "-c", command[len("sh -c '"):-1]], capture_output=True, text=True, check=True).stdout
-    assert said == "payload=quest-bridge\nactive=active\n"
+    command = status_command("quest-bridge")
+    assert as_root(tmp_path, command).stdout == "payload=quest-bridge\nactive=active\n"
     assert (tmp_path / "calls").read_text().split() == ["status", "install", "restart", "status"]
     # Running: only read.
     (tmp_path / "calls").write_text("restart\n")
-    subprocess.run(["sh", "-c", command[len("sh -c '"):-1]], check=True, capture_output=True)
+    assert as_root(tmp_path, command).returncode == 0
     assert (tmp_path / "calls").read_text().split() == ["restart", "status", "status"]
 
 
@@ -1103,7 +1111,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     sudo = []
     monkeypatch.setattr(robot.login, "ssh", ssh)
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sudo.append(remote) or done(
-        "".join("payload=%s\n%s" % (name, status[name]) for names in re.findall("for name in ([^;]*);", remote) for name in names.split()).encode()))
+        "".join("payload=%s\n%s" % (name, status[name]) for name in shlex.split(remote)[5:]).encode()))
     monkeypatch.setattr(orin.kube, "patch_node", lambda metadata: None)
     result = robot.reconcile()
     assert result["label"] == "ok" and result["error"] is None
@@ -1125,7 +1133,7 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     on["quest-bridge"] = "0123456789abcdef"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
     result = robot.reconcile()
-    assert "health" not in result["payloads"]["quest-bridge"] and sudo[-1].startswith("sh -c 'for name in lamp-bridge; do")
+    assert "health" not in result["payloads"]["quest-bridge"] and sudo[-1] == status_command("lamp-bridge")
 
 
 def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, monkeypatch):
@@ -1161,10 +1169,8 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
     # The Orin's host keys of every kind, for the vendor account's known_hosts on the x86 (node_profile.sh).
     assert (tmp_path / "orin_host_keys").read_text() == "ecdsa-sha2-nistp256 AAAAE2Vj=\nssh-ed25519 AAAAC3Nz\n"
-    camera = next(line for line in sent if line.startswith("sudo sh -c 'install -m 644 ~astribot/rl/.s1u-camera.rules"))
-    assert camera.endswith("|| { rm -f /etc/udev/rules.d/70-s1u-camera.rules; exit 1; }'")  # retried while udev did not take it
     # The cameras of both vendors are the account's: Orbbec's (head, torso) and the wrists' RealSense.
-    assert "--attr-match=idVendor=2bc5 && udevadm trigger --subsystem-match=usb --attr-match=idVendor=8086 " in camera
+    assert "sudo " + orin.orin_ssh.script("place_camera_rule.sh", "astribot", "/etc/udev/rules.d/70-s1u-camera.rules", "2bc5", "8086") in sent
     # The unit as it is, the rule there: nothing as root.
     there.update(unit=hashlib.sha256(unit.encode()).hexdigest(), power_mode="0000",
                  camera='SUBSYSTEM=="usb", ATTR{idVendor}=="2bc5", OWNER="1000", MODE="0660" '
@@ -1983,9 +1989,15 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
         orin_facts(**there) if remote.startswith("sh -s ") else b"1000\n"))
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
-    started = [line for line in sent if "setsid nohup" in line]
-    assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
-    assert "-s $(ip route get 192.168.0.10 | grep -o 'dev [^ ]*' | cut -d' ' -f2) -c CLOCK_REALTIME -w -m -S 1.0" in started[1]
+    started = [line[len("sudo "):] for line in sent if "setsid nohup" in line]
+    (tmp_path / "bin").mkdir()
+    for name, body in dict(ip="echo 192.168.0.10 dev eno1 src 192.168.0.11", setsid='shift; echo "$*"').items():
+        (tmp_path / "bin" / name).write_text("#!/bin/sh\n%s\n" % body)
+        (tmp_path / "bin" / name).chmod(0o755)
+    ran = [as_root(tmp_path, line.replace("/tmp/s1u-", "%s/s1u-" % tmp_path) + "; sleep 0.2") for line in started]
+    assert [step.returncode for step in ran] == [0, 0]
+    assert (tmp_path / "s1u-ptp4l.log").read_text() == "ptp4l -i eno1 -s -m -H --tx_timestamp_timeout 100\n"
+    assert (tmp_path / "s1u-phc2sys.log").read_text() == "phc2sys -s eno1 -c CLOCK_REALTIME -w -m -S 1.0\n"
 
 
 def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_known_by(tmp_path, monkeypatch):
@@ -2022,6 +2034,42 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
     keys.unlink()
     orin.orin_keys.place_operator_keys(robot, "KEY", {})
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
+
+
+def test_the_cameras_rule_and_the_ntp_names_are_placed_as_root_and_taken_back(tmp_path):
+    hosts, rule = tmp_path / "hosts", tmp_path / "70-s1u-camera.rules"
+    hosts.write_text("127.0.0.1 localhost\n192.168.0.10 old.example # s1u-robot\n")
+    (tmp_path / "rl").mkdir()
+    (tmp_path / "rl/.s1u-camera.rules").write_text("RULE\n")
+    (tmp_path / "rl/.s1u-ntp-hosts").write_text("192.168.0.10 ntp.example # s1u-robot\n")
+    (tmp_path / "bin").mkdir()
+
+    def udevadm(body):
+        (tmp_path / "bin/udevadm").write_text("#!/bin/sh\necho \"$*\" >> %s/udevadm.calls\n%s\n" % (tmp_path, body))
+        (tmp_path / "bin/udevadm").chmod(0o755)
+
+    def run(name, *arguments):
+        return as_root(tmp_path, orin.orin_ssh.script(name, *arguments).replace("/etc/hosts", str(hosts))).returncode
+
+    udevadm("exit 0")
+    assert run("place_camera_rule.sh", "astribot", str(rule), "2bc5", "8086") == 0 and rule.read_text() == "RULE\n"
+    assert (tmp_path / "udevadm.calls").read_text().splitlines() == ["control --reload-rules"] + [
+        "trigger --subsystem-match=usb --attr-match=idVendor=" + vendor for vendor in ("2bc5", "8086")]
+    udevadm('[ "$1" != trigger ]')  # udev did not take it: no rule is left, the next pass tries again
+    assert run("place_camera_rule.sh", "astribot", str(rule), "2bc5", "8086") == 1 and not rule.exists()
+    assert run("place_ntp_hosts.sh", "astribot") == 0
+    assert hosts.read_text() == "127.0.0.1 localhost\n192.168.0.10 ntp.example # s1u-robot\n"
+    rule.touch()
+    assert run("take_back_system.sh", str(rule)) == 0
+    assert hosts.read_text() == "127.0.0.1 localhost\n" and not rule.exists()
+
+
+def test_the_sites_key_is_authorized_once(tmp_path):
+    for _ in range(2):
+        subprocess.run(["sh", "-c", orin.orin_ssh.script("authorize_key.sh")], input=b"ssh-ed25519 SITE s1u-robot", check=True,
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert (tmp_path / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\n"
+    assert (tmp_path / ".ssh/authorized_keys").stat().st_mode & 0o777 == 0o600
 
 
 def test_a_known_hosts_line_with_the_orins_address_and_no_key_is_replaced(tmp_path):
@@ -2121,7 +2169,7 @@ def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, 
 
 def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switch(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(orin.orin_payloads, "CAMERA_SWITCH", str(tmp_path / "driver-switch.lock"))
+    monkeypatch.setattr(camera_switch, "LOCK", tmp_path / "driver-switch.lock")
     sent, locked, uploaded = [], [], []
 
     def ssh(key, remote, data=b"", password=False):

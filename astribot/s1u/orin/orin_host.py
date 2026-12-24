@@ -5,7 +5,7 @@ from pathlib import Path
 
 import camera_timestamps
 import orin_cameras
-from orin_ssh import said
+from orin_ssh import said, script
 
 HERE = Path(__file__).resolve().parent
 HOST = "/host"  # the host's /run/rlark/s1u, the node profile's state
@@ -92,14 +92,9 @@ def camera_files_state(fact, head, uvckeep):
 
 
 def start_time_chain(orin, key, down):
-    """Started as the vendor's script starts them, on the interface towards the x86."""
     if not down:
         return []
-    device = "$(ip route get %s | grep -o 'dev [^ ]*' | cut -d' ' -f2)" % orin.robot_address
-    commands = dict(ptp4l="ptp4l -i %s -s -m -H --tx_timestamp_timeout 100" % device,
-                    phc2sys="phc2sys -s %s -c CLOCK_REALTIME -w -m -S 1.0" % device)
-    start = "sh -c \"setsid nohup %s > /tmp/s1u-%s.log 2>&1 < /dev/null &\""
-    steps = [orin.login.sudo(key, start % (commands[name], name)) for name in down]
+    steps = [orin.login.sudo(key, script("start_time_chain.sh", name, orin.robot_address)) for name in down]
     print("The Orin's time chain started: %s" % " ".join(down), flush=True)
     return steps
 
@@ -130,8 +125,7 @@ def place_ntp_hosts(orin, key, read):
     if read["ntp_hosts"] == orin.ntp_hosts.replace("\n", "|"):
         return []
     return [orin.login.upload(key, "~/rl/.s1u-ntp-hosts", orin.ntp_hosts.encode()),
-            orin.login.sudo(key, "sh -c \"sed -i '/ # s1u-robot$/d' /etc/hosts && cat ~%s/rl/.s1u-ntp-hosts >> /etc/hosts\""
-                            % orin.login.user)]
+            orin.login.sudo(key, script("place_ntp_hosts.sh", orin.login.user))]
 
 
 def place_camera_rule(orin, key, read):
@@ -141,8 +135,5 @@ def place_camera_rule(orin, key, read):
              for vendor in orin_cameras.CAMERA_VENDORS]
     if read["camera"] == " ".join(rules):  # as read: the file's lines on one
         return []
-    place = ["install -m 644 ~%s/rl/.s1u-camera.rules %s" % (orin.login.user, CAMERA_RULE), "udevadm control --reload-rules"]
-    place += ["udevadm trigger --subsystem-match=usb --attr-match=idVendor=%s" % vendor for vendor in orin_cameras.CAMERA_VENDORS]
-    # Taken out again when udev did not take it: the next pass sees no rule and tries again.
     return [orin.login.upload(key, "~/rl/.s1u-camera.rules", "".join(rule + "\n" for rule in rules).encode()),
-            orin.login.sudo(key, "sh -c '%s || { rm -f %s; exit 1; }'" % (" && ".join(place), CAMERA_RULE))]
+            orin.login.sudo(key, script("place_camera_rule.sh", orin.login.user, CAMERA_RULE, *orin_cameras.CAMERA_VENDORS))]
