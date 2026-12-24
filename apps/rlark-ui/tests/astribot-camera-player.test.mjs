@@ -7,7 +7,7 @@ const PATH = "/rlark/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras/head/video?na
 // The browser's part of a video: ranges are what the element holds, and operations what the buffer was told to do.
 function fakeBrowser(t, page) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const browser = { ranges: [], operations: [], sent: 0, frames: new Map(), closed: 0 };
+  const browser = { supported: true, ranges: [], operations: [], sent: 0, frames: new Map(), closed: 0 };
   const buffered = {
     get length() { return browser.ranges.length; },
     start: (index) => browser.ranges[index][0],
@@ -28,7 +28,7 @@ function fakeBrowser(t, page) {
   };
   globalThis.window = {};
   globalThis.location = page;
-  globalThis.MediaSource = class { constructor() { browser.source = this; this.readyState = "closed"; } addSourceBuffer(type) { browser.type = type; return buffer; } };
+  globalThis.MediaSource = class { static isTypeSupported = () => browser.supported; constructor() { browser.source = this; this.readyState = "closed"; } addSourceBuffer(type) { browser.type = type; return buffer; } };
   globalThis.WebSocket = class { constructor(url) { browser.socket = this; this.url = url; } send(data) { assert.equal(data, ""); browser.sent++; } close() { browser.closed++; } };
   t.mock.method(URL, "createObjectURL", () => "blob:video");
   t.mock.method(URL, "revokeObjectURL", () => {});
@@ -123,4 +123,17 @@ test("three seconds without a picture are reported, and an end is told once", (t
   browser.video.error = { message: "decode failed" };
   browser.video.onerror();
   assert.deepEqual(broken.events, [[0, "decode failed"]]);
+});
+
+test("a browser that cannot play the video is told so, and nothing is opened", (t) => {
+  const browser = fakeBrowser(t, { protocol: "http:", host: "a", hostname: "a" });
+  browser.supported = false;
+  const { events } = play(browser);
+  delete globalThis.MediaSource;
+  const without = play(browser);
+  play(browser).stop();
+  assert.deepEqual([events, without.events], [[], []]); // not before the caller has what stops it
+  t.mock.timers.tick(1);
+  assert.deepEqual([events, without.events], [[[0, "这个浏览器不能播放视频"]], [[0, "这个浏览器不能播放视频"]]]);
+  assert.equal(browser.socket, undefined);
 });

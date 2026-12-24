@@ -77,7 +77,9 @@ func (r *relay) page(origin string) http.HandlerFunc {
 			return
 		}
 		defer c.finish()
-		address, cookie := origin+q.URL.RequestURI(), q.Header["Cookie"]
+		// Fleet's office entry keeps its session under a name of its own, beside RLark's on the same host.
+		cookie := strings.ReplaceAll(q.Header.Get("Cookie"), "fleet_office_session=", "astribot_session=")
+		address := origin + q.URL.RequestURI()
 		source, refusal := r.ask(c.ctx, address, cookie)
 		if refusal != nil {
 			c.end(refusal)
@@ -94,7 +96,7 @@ func (r *relay) page(origin string) http.HandlerFunc {
 
 // askAgain ends the connection once its viewer may no longer watch. One failure to learn that is let pass: Fleet and
 // RLark restart.
-func (r *relay) askAgain(c *connection, address string, cookie []string) {
+func (r *relay) askAgain(c *connection, address, cookie string) {
 	failures := 0
 	for {
 		select {
@@ -116,14 +118,14 @@ func (r *relay) askAgain(c *connection, address string, cookie []string) {
 }
 
 // ask puts the viewer's own question, the address with its cookie, to Fleet or RLark: the robot's address, or why not.
-func (r *relay) ask(ctx context.Context, address string, cookie []string) (string, *websocket.CloseError) {
+func (r *relay) ask(ctx context.Context, address, cookie string) (string, *websocket.CloseError) {
 	asking, cancel := context.WithTimeout(ctx, askWithin)
 	defer cancel()
 	question, err := http.NewRequestWithContext(asking, http.MethodGet, address, nil)
 	if err != nil {
 		return "", noPicture(err.Error())
 	}
-	question.Header["Cookie"] = cookie
+	question.Header.Set("Cookie", cookie)
 	answer, err := r.transport.RoundTrip(question)
 	if err != nil {
 		if ctx.Err() == nil { // else the viewer left meanwhile

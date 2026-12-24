@@ -1,6 +1,6 @@
 # 相机直播：H.264，经 5090 和金山云 57 转发（设计）
 
-状态：设计已定，2026-12-24，已按两轮审查修改（§12）。正式代码已写完，和两个真实页面一起在工作站的模拟网络里试过（§9），没有上线，没有在真机和真实公网上跑过。
+状态：设计已定，2026-12-24，已按两轮审查修改（§12）。正式代码已写完，和两个真实页面一起在工作站的模拟网络里试过（§9），再审查一轮并改过，没有上线，没有在真机和真实公网上跑过。
 
 ## 1. 要做到什么
 
@@ -56,7 +56,7 @@
 | `hd` | 1280x720 | 15 | 2500 kbps | 每 1 秒 | 只有内网，点开单台时 |
 
 - 画面：`head`、`torso`、`wrist_left`、`wrist_right`，加上 `wall`（四格拼图，只有 `small`，每格 320x180）。四格的卡片用一路 `wall`，不开四路。
-- 编码：libx264、ultrafast、zerolatency、baseline、无 B 帧，`-g` 等于帧率并加 `-force_key_frames 'expr:gte(t,n_forced*1)'`（相机变慢时仍每秒一个关键帧），`-fps_mode passthrough`，`-movflags empty_moov+default_base_moof+frag_every_frame`。
+- 编码：libx264、ultrafast、zerolatency、baseline、无 B 帧，`-g` 等于帧率并加 `-force_key_frames 'expr:gte(t,n_forced*1)'`（相机变慢时仍每秒一个关键帧），`-fps_mode passthrough`，`-movflags empty_moov+default_base_moof+frag_every_frame+skip_trailer`。没有 `skip_trailer` 时 ffmpeg 为文件结尾记下每一帧的索引，看得越久内存越大。
 - 配了上级的转发（57）只向上级要 `small`，不看页面要什么，所以高清上不了云。
 
 ## 5. 接口
@@ -72,6 +72,8 @@
 | RLark | `/rlark/api/v1/rlinf.io/v1alpha1/nodes/{node}/cameras/{view}/video?namespace=<ns>&quality=small\|hd` |
 
 连哪里：页面是 `https:` 时连同一个来源（`wss://`，即 51821）；是 `http:` 时连同一个主机名的 8890 端口（`ws://<主机名>:8890`）。浏览器的 cookie 不分端口，所以内网直连转发也带着登录会话。
+
+办公室入口 `http://10.254.240.2:20005/fleet/` 连的是 57 的转发 `ws://10.254.240.2:8890`，按公网看待：只有 `small`，办公室仍只上传一份。这个入口的 nginx 把会话放在 cookie `fleet_office_session` 里，WebSocket 不经过它，所以转发问权限时把这个名字换成 `astribot_session`。
 
 ### 5.2 WebSocket 里的内容
 - 转发发出：第一条是 MP4 文件头，之后每条一帧，都是二进制。
@@ -117,8 +119,8 @@ handle @camera_video {
 
 ### 5.6 机器人（Addon `s1u-robot`）
 - 新容器 `h264`：一个小的 Python HTTP 服务（`camera_h264.py`），每个请求起一个 ffmpeg，从本机 18891 读 JPEG，把 fMP4 写给请求方；请求方断开就结束 ffmpeg。每路只有 5090 来拉一份。
-- 和相机看护容器 `video` 分开，编码出错或内存超限不会带倒看护。绑在 CPU 10-15，`nice 10`，上限 2 核、256 MiB，请求 64 MiB。
-- 256 MiB 是这个 Pod 剩下的全部：各容器上限已合计 8704 MiB，节点规格给 9216 - 256。工作站实测 9 路同时编码（四路 hd、四路 small、wall）加 Python 约 205 MiB 私有内存。真机用镜像里的 ffmpeg 8.1.2 复测；超过 230 MiB 就从 `episodes`（832，峰值约 560）挪 128 过来，不改节点规格（那要重启所有机器人的 kubelet）。
+- 和相机看护容器 `video` 分开，编码出错或内存超限不会带倒看护。绑在 CPU 10-15，上限 2 核、384 MiB，请求 0.1 核、64 MiB。和同一批 CPU 上的设备层（请求 2 核）、`video`（0.2 核）抢 CPU 时，按请求的比例它分得最少；不用 `nice`，它只在同一个容器里起作用。
+- 384 MiB 里有 128 是从 `episodes` 挪来的（832 改为 704，它的峰值约 560；请求 768 改为 640），各容器上限合计不变，不改节点规格（那要重启所有机器人的 kubelet）。工作站（FFmpeg 9.0.2）9 路同时编码（四路 hd、四路 small、wall）加 Python：开头约 210 MiB，约 8 分钟后停在 232 MiB 左右不再涨。真机用镜像里的 ffmpeg 8.1.2 复测（§11）。
 - 18891 的 `/stream` 在画面超过 5 秒没更新时结束。否则相机停了，编码器会一直编同一张旧图，页面看起来还是活的。
 
 ### 5.7 转发（Addon `video-relay`）
@@ -225,6 +227,7 @@ handle @camera_video {
 - 办公室上行只剩 300 kbps、10 路同看 8 秒：画面落后 6 到 10 秒，有的路断开重连，恢复后约 10 秒全部回到 0.5 秒以内。
 
 没试：
+- 真的办公室入口 20005：cookie 改名和换到 57 的转发是照现网 nginx 的配置写的，只有 Go 测试和模拟。
 - iPhone 和 Safari。
 - 真的 Caddy：试验里用 Go 写的 TLS 反向代理代替。
 - 真实公网；机器人上的 CPU 和对厂商驱动的影响；HTB 在真实 `st-wg0` 上。
@@ -233,16 +236,17 @@ handle @camera_video {
 
 ## 10. 上线顺序
 
-和 alexfu/raise45 的先后：本设计先进 `astribot/main`，`s1u-robot` 用 v1.10.18；raise45 之后合并时接受这里的删除，自己的改动用更大的版本号。合并由主会话做。不管谁后合，合并后这些都不能存在：Gateway 的 `astribot_camera_whep.go`、`astribot/camerarelay` 里的 WHEP 会话、`astribot/mediamtx`、`camera_rtsp.py`、`render_mediamtx_config.py`、`useStationWhep.ts`、`useCameraMjpegStream.ts`、`cameraWhep*.ts` 和 `VITE_STATION_WHEP`。
+和 alexfu/raise45 的先后：本设计先进 `astribot/main`，`s1u-robot` 用 v1.10.18；raise45 之后合并时接受这里的删除，自己的改动用更大的版本号。合并由主会话做。不管谁后合，合并后这些都不能存在：Gateway 的 `astribot_camera_whep.go`、`astribot/camerarelay` 里的 WHEP 会话、`astribot/mediamtx`、`camera_rtsp.py`、`render_mediamtx_config.py`、`useStationWhep.ts`、`useCameraMjpegStream.ts`、`cameraWhep*.ts` 和 `VITE_STATION_WHEP`；Gateway 的相机 WebSocket（`stations/camera_frames.go`、`astribot_camera_frames_test.go`）；raise45 拆出来的 `useCameraSnapshots.ts`、`useCardMedia.ts`、`useCameraTransport.ts`、`useCameraDialogMedia.ts`、`useCameraClock.ts`、`cameraPreview.ts`、`cameraLatency.ts`、`cameraStream.ts`，以及 `cameraRequests.ts` 里的 `cameraStreamPath` 和帧率选项。拆出来的这些文件 git 不报冲突，要自己删。`s1u-robot` 的版本号 git 也不报冲突：合并后内容变了，仍写着 v1.10.18，要手工升一个版本。
 
 1. 把 `video-relay` 和 `s1u-robot` v1.10.18 从已推送的提交拷进 `/home/server/rl/management/addons/<名字>-<版本>/`（现网 Gateway 内置的目录里没有它们），用 `rlarkctl addon show` 核对。
 2. 两台节点打标签，装两份 `video-relay`，5090 的 `uplinkInterface` 留空。此时没人用，也没有整形。
 3. 测办公室真实上行（隧道外的上传也在跑时），按九成填 `uplinkRate`，再填 `uplinkInterface` 打开整形。没有视频时比较开关前后推理图像上传的 p50 和 p90，变慢就置空。用 `tc -s class show dev st-wg0` 核对两类。
-4. 换 Gateway、IAM 和 nginx（18081），再给公网 Caddy 加 §5.5 那一条。
-5. 换 `s1u-robot`，所有机器人一起换。它会重启设备层，打断 Run。
-6. 紧接着换 Fleet Dashboard 和 RLark 控制台。`wall` 变大后，旧 Dashboard 的相机墙在这几分钟里没有画面。
+4. 给公网 Caddy 加 §5.5 那一条。
+5. 换 `s1u-robot`，所有机器人一起换。它会重启设备层，打断 Run。旧页面仍能看单路画面；`wall` 变大后，旧 Dashboard 的相机墙在这几分钟里没有画面。
+6. 紧接着一起换 Gateway、IAM、`rlark-ui`（控制台和 18081 的 nginx 是同一个镜像、同一个容器）和 Fleet Dashboard。新 Gateway 不再有旧控制台用的相机 WebSocket，新控制台要新 Gateway 的 `/video`，所以这几个不能拆开。
+7. 新 Dashboard 上线后的下一个 `s1u-robot` 版本：删掉 `/stream` 的 `scale`、`kbps` 和 `scaled()`，连同 Gateway 的转发。在这之前旧 Dashboard 还在用。
 
-回滚：页面和 Gateway 换回上一版；`s1u-robot` 用 `rlarkctl addon configure` 回到 v1.10.17 和原来的镜像取值；`video-relay` 用 `addon remove`。第 6 步回滚时第 5 步也要回滚（`wall` 的尺寸）。
+回滚：Fleet Dashboard、`rlark-ui`、Gateway、IAM 一起换回上一版（控制台退回时 18081 的 `/video` 也没了，两边都不需要它）；`s1u-robot` 用 `rlarkctl addon configure` 回到 v1.10.17 和原来的镜像取值；Caddy 换回原来的 Job 定义；`video-relay` 用 `addon remove`。第 6 步回滚时第 5 步也要回滚（`wall` 的尺寸）。
 
 ## 11. 怎么验收
 
@@ -251,13 +255,13 @@ handle @camera_video {
 | 两级转发、丢帧、拒绝规则 | Go 测试和 `astribot/test/video-relay/smoke.sh`，不用机器人 |
 | 只传一份 | 1 人和 5 人看同一台，5090 上视频类的速率相同 |
 | 延迟 1 秒内（公网要在没碰到 `viewerRate` 时；碰到时中位数 1 秒内） | 相机对着毫秒时钟，手机同时拍时钟和页面，内网公网各 20 次 |
-| 机器人负担 | 一台机器人上四路 hd 加 wall 播 30 分钟：`h264` 容器低于 2 核、内存峰值低于 230 MiB，驱动不报错 |
+| 机器人负担 | 一台机器人上9 路全开（四路 hd、四路 small、wall）至少 30 分钟：`h264` 容器低于 2 核、内存峰值低于 340 MiB，后 20 分钟不再涨，驱动不报错 |
 | 推理优先 | 压满隧道时，机器人到 57 的上传耗时与没有视频时相近。再加一路不走隧道的上传，记下结果，不要求相近 |
 | 公网总上限 | 临时把 `viewerRate` 设小，1、5、20 个观看者：57 的视频总量不超过它，没有人被拒绝 |
 | 没人看就停 | 正常关页面 20 秒后、断网 30 秒后，机器人上没有编码进程 |
 | 57 的转发停了 | 页面退到静态图，每路每分钟一张 |
 | 上线前后对比 | 同样的机器人和人数：上行总量、推理图像上传的 p50 和 p90 |
-| 权限 | 收回权限后约 15 秒内断开；看不到这台机器人的人得到 4403；成员在看时目录读失败一次，画面不断 |
+| 权限 | 收回权限后约 15 秒内断开；看不到这台机器人的人得到 4403；从 `http://10.254.240.2:20005/fleet/` 登录能看到画面；成员在看时目录读失败一次，画面不断 |
 
 ## 12. 审查意见的处理
 

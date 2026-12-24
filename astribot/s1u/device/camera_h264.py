@@ -23,7 +23,8 @@ QUALITIES = {"small": ("640:360", 10, 500), "hd": ("1280:720", 15, 2500)}  # siz
 
 def encoder_command(source, quality):
     """FFmpeg's command: the JPEGs of ``source``, each stamped with its arrival, as they come. Keyframes are forced by
-    time as well as by count, so that a camera slower than its rate still gives one a second."""
+    time as well as by count, so that a camera slower than its rate still gives one a second. Without skip_trailer the
+    muxer would keep an index of every frame for the end of the file, which never comes."""
     size, fps, kbps = QUALITIES[quality]
     return ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0", "-use_wallclock_as_timestamps", "1",
@@ -32,7 +33,7 @@ def encoder_command(source, quality):
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline", "-pix_fmt", "yuv420p",
             "-threads", "2", "-b:v", "%dk" % kbps, "-maxrate", "%dk" % kbps, "-bufsize", "%dk" % (kbps // 2),
             "-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)", "-bf", "0",
-            "-f", "mp4", "-movflags", "empty_moov+default_base_moof+frag_every_frame", "-flush_packets", "1", "pipe:1"]
+            "-f", "mp4", "-movflags", "empty_moov+default_base_moof+frag_every_frame+skip_trailer", "-flush_packets", "1", "pipe:1"]
 
 
 class VideoHandler(BaseHTTPRequestHandler):

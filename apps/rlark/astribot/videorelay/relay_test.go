@@ -469,6 +469,21 @@ func TestRefusals(t *testing.T) {
 	})
 }
 
+func TestTheOfficeEntrysSessionIsFleets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, judge := site(t, Config{})
+		conn, _, err := n.open("5090:8890", headVideo, http.Header{"Origin": {"http://5090:20005"}, "Cookie": {"other=1; fleet_office_session=mine"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		time.Sleep(time.Second)
+		if got := judge.asked[0].Header.Get("Cookie"); got != "other=1; astribot_session=mine" {
+			t.Fatalf("Fleet was asked with %q", got)
+		}
+	})
+}
+
 func TestPermissionIsAskedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, _, judge := site(t, Config{})

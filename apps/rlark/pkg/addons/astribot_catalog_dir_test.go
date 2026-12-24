@@ -308,9 +308,9 @@ func TestS1URobotRendersTheDeviceLayerAndEachPayload(t *testing.T) {
 	}
 	// Their H.264: beside the keeper, not in it, so that an encoder out of memory ends only itself.
 	h264 := pod.Containers[slices.Index(names, "h264")]
-	if h264.Image != values["image"] || !slices.Equal(h264.Command, []string{"nice", "-n", "10", "python3", "/s1u/device/camera_h264.py"}) ||
+	if h264.Image != values["image"] || !slices.Equal(h264.Command, []string{"python3", "/s1u/device/camera_h264.py"}) ||
 		h264.ReadinessProbe.TCPSocket.Port.IntValue() != 18892 || len(h264.SecurityContext.Capabilities.Add) != 0 ||
-		h264.Resources.Limits.Memory().String() != "256Mi" || h264.Resources.Limits.Cpu().String() != "2" || len(h264.VolumeMounts) != 0 {
+		h264.Resources.Limits.Memory().String() != "384Mi" || h264.Resources.Limits.Cpu().String() != "2" || len(h264.VolumeMounts) != 0 {
 		t.Fatalf("h264 %+v", h264)
 	}
 	// The Pod fits what the node profile leaves the Pods, with 256 MiB for the cluster's own Pods: its requests

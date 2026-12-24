@@ -56,7 +56,7 @@ restores the claim afterward.
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:
 
-- `GET /cameras`: overall state, per-view state/fps/age/ladder status/USB location, and `clock` sample.
+- `GET /cameras`: overall state, per-view state/fps/age/ladder status/USB location.
 - `GET /cameras/<view>.jpg`, `/cameras/<view>/stream?fps=N&scale=S&kbps=K`: raw JPEG or multipart stream (decoded only
   when `scale > 1` or for the wall).
 - `GET /cameras/wall.jpg`, `/cameras/wall/stream?fps=N`: 640×360 2×2 grid of the four views.
@@ -98,7 +98,7 @@ MP4, one frame a fragment, for as long as it is read. `small` is 640×360 at 10 
 - Each request runs one FFmpeg on the JPEG stream of port 18891, and nothing is encoded while nobody asks. A camera
   slower than the rate gives fewer frames, still with a keyframe a second.
 - The video ends with that stream, 5 s after the camera's last frame. 503 when there is no picture to begin with.
-- It runs on `S1U_DEVICE_CPUS` at nice 10, with at most 2 CPUs and 256 MiB. An encoder that fails or runs out of memory
+- It runs on `S1U_DEVICE_CPUS` with at most 2 CPUs and 384 MiB, and a small CPU request, so that it yields to the other containers there. An encoder that fails or runs out of memory
   leaves the cameras' keeper (`video`) alone.
 
 ## Repair pipeline (`device/repair.py`)

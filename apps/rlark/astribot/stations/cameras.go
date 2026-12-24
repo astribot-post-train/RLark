@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
@@ -70,7 +69,7 @@ func RobotCameraPath(camera string, stream bool) (string, bool) {
 
 // cameras answers GET /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras[/…]: what the robot's camera
 // service answers (its state, a view's newest JPEG or its stream, the wall), passed on as it comes, a stream part by
-// part, or over a WebSocket frame by frame (openCameraViewer). Anyone signed in may look, as anyone may claim a robot.
+// part. Anyone signed in may look, as anyone may claim a robot.
 func (r CameraRoutes) cameras(c *gin.Context) {
 	stream := strings.HasSuffix(c.FullPath(), "/stream")
 	path, ok := RobotCameraPath(c.Param("camera"), stream)
@@ -99,15 +98,6 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var viewer *cameraViewer
-	if stream && websocket.IsWebSocketUpgrade(c.Request) {
-		// From here a refusal is the WebSocket's close, and the requests to the cluster end with the viewer.
-		if viewer, ok = openCameraViewer(c); !ok {
-			return
-		}
-		defer viewer.close()
-		r.RespondError = viewer.refuse
-	}
 	pod, ok := r.robotAddonPod(c, agent)
 	if !ok {
 		return
@@ -123,10 +113,6 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	if answer.StatusCode != http.StatusOK {
 		status, kind, message := cameraRefusal(answer)
 		r.RespondError(c, status, kind, message)
-		return
-	}
-	if viewer != nil {
-		viewer.relay(answer.Body)
 		return
 	}
 	relayCameraAnswer(c, answer)

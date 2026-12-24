@@ -81,11 +81,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.answer(200, "application/json", json.dumps(snapshot, allow_nan=False).encode())
 
     def answer_report(self):
-        received_ms = self.wall() * 1000
         said = report(self.cameras, self.recovery, self.cameras.clock(), self.wall)
-        # Only the HTTP report carries clock samples. The Node annotation is
-        # still the state report, without per-request timestamps.
-        said["clock"] = dict(received_ms=received_ms, sent_ms=self.wall() * 1000)
         self.answer(200, "application/json", json.dumps(said, ensure_ascii=False).encode())
 
     def answer_stream(self, view, query):
@@ -117,11 +113,9 @@ class CameraHandler(BaseHTTPRequestHandler):
             if view == "wall":
                 jpeg, aged = self.cameras.wall(), ""
             else:
-                jpeg, age, sequence, captured = self.cameras.next(view, sequence)
+                jpeg, age, sequence = self.cameras.next(view, sequence)
                 jpeg = scaled(jpeg, scale) if scale > 1 else jpeg
                 aged = "X-Age-Seconds: %s\r\n" % age
-                if captured is not None:
-                    aged += "X-Camera-Capture-Ms: %.3f\r\n" % captured
             self.wfile.write(("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"
                               % (BOUNDARY, len(jpeg), aged)).encode() + jpeg + b"\r\n")
             self.wfile.flush()

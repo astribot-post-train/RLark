@@ -212,12 +212,13 @@ spec:
             - {name: camera, mountPath: /camera}
             - {name: in-use, mountPath: /in-use, readOnly: true}
         # The cameras as H.264 (device/camera_h264.py) on the node's address, port 18892, for the Addon video-relay: an FFmpeg for
-        # each picture someone watches, from the video container's JPEGs. Apart from it and nicer: an encoder that fails
-        # or runs out of memory leaves the cameras' keeper alone.
+        # each picture someone watches, from the video container's JPEGs. Apart from it: an encoder that fails or runs
+        # out of memory leaves the cameras' keeper alone. Its small CPU request makes it yield to the containers with larger
+        # ones, its limit and the device layer's CPUs, which it stays on, keep it off the vendor's.
         - name: h264
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
-          command: [nice, "-n", "10", python3, /s1u/device/camera_h264.py]
+          command: [python3, /s1u/device/camera_h264.py]
           env:
             - name: S1U_NODE_ADDRESS
               valueFrom: {fieldRef: {fieldPath: status.hostIP}}
@@ -231,7 +232,7 @@ spec:
               drop: [ALL]
           resources:
             requests: {cpu: 100m, memory: 64Mi}
-            limits: {cpu: "2", memory: 256Mi}
+            limits: {cpu: "2", memory: 384Mi}
         # The robot's clock held to the site's time (clock/clock.py): it trims the frequency of the NIC hardware clock
         # at the root of the vendor's own time chain. Privileged for that clock's device (/dev/ptpN) and to end the
         # surplus copies of that chain.
@@ -328,8 +329,8 @@ spec:
             capabilities:
               drop: [ALL]
           resources:
-            requests: {memory: 768Mi}
-            limits: {memory: 832Mi}
+            requests: {memory: 640Mi}
+            limits: {memory: 704Mi}
           volumeMounts:
             - {name: device-data, mountPath: /var/lib/fleet}
             - {name: device-token, mountPath: /site-token, readOnly: true}

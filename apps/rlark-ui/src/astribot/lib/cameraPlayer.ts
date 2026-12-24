@@ -27,9 +27,13 @@ export function playCamera(
   path: string,
   { onPlaying, onWaiting, onEnd }: CameraPlayerEvents,
 ): () => void {
-  // An iPhone has only ManagedMediaSource, which TypeScript's DOM types do not know.
-  const Source =
-    (window as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? MediaSource;
+  // An iPhone has only ManagedMediaSource, which TypeScript's DOM types do not know, and an older one neither.
+  const browser = globalThis as { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource };
+  const Source = browser.ManagedMediaSource ?? browser.MediaSource;
+  if (!Source?.isTypeSupported(CODEC)) {
+    const told = setTimeout(() => onEnd(0, "这个浏览器不能播放视频"));
+    return () => clearTimeout(told);
+  }
   const source = new Source();
   const sourceURL = URL.createObjectURL(source);
   const socket = new WebSocket(relayAddress(path));

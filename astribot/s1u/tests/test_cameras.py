@@ -37,19 +37,6 @@ def wrap(jpeg):
             + struct.pack("<I", len(jpeg)) + jpeg)
 
 
-def test_capture_timestamp_is_taken_from_the_matching_ros_frame():
-    raw = wrap(b"test jpeg")
-    wall = 1795000000.050
-    camera = cameras.Cameras(["head"], clock=lambda: 10, wall=lambda: wall)
-    camera.receive("head", raw)
-    jpeg, _, _, capture = camera.next("head", None)
-    assert jpeg == b"test jpeg"
-    assert capture == pytest.approx(1795000000000, abs=0.001)
-    assert camera_frames.capture_time_ms(raw, (wall + 6) * 1000) is None
-    assert camera_frames.capture_time_ms(raw, (wall - 1) * 1000) is None
-    assert camera_frames.capture_time_ms(bytes(16), wall * 1000) is None
-
-
 class Robot:
     """A body's cameras under a clock of the test's, with the ladder's doings recorded."""
 
@@ -570,7 +557,7 @@ def serving(handler):
 
 @pytest.fixture
 def served(tmp_path):
-    cameras_ = cameras.Cameras(BODIES["s1u_observer"], wall=lambda: 1795000000.05)
+    cameras_ = cameras.Cameras(BODIES["s1u_observer"])
     recovery = cameras.Recovery(cameras_, lambda: None, tmp_path, lambda *event: None)
     with serving(cameras.handler(cameras_, recovery)) as port:
         def get(path):
@@ -599,7 +586,7 @@ def part(response):
 
 def test_body_route_becomes_available_without_changing_camera_report(tmp_path):
     observed = None
-    cameras_ = cameras.Cameras(BODIES["s1u_observer"], wall=lambda: 1795000000.05)
+    cameras_ = cameras.Cameras(BODIES["s1u_observer"])
     recovery = cameras.Recovery(cameras_, lambda: None, tmp_path, lambda *event: None)
     with ThreadingHTTPServer(("127.0.0.1", 0), cameras.handler(cameras_, recovery, body_state=lambda: observed)) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -625,7 +612,6 @@ def test_body_route_becomes_available_without_changing_camera_report(tmp_path):
 def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(served):
     cameras_, get = served
     said = json.loads(get("/cameras").read())
-    assert 0 < said["clock"]["received_ms"] <= said["clock"]["sent_ms"]
     assert said["state"] == "recovering" and said["cameras"]["torso"]["state"] == "absent"
     assert get("/cameras/head.jpg").status == 503 and get("/cameras/head/stream").status == 503  # no frame yet
     assert get("/cameras/wall/stream").status == 503
@@ -644,7 +630,6 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
     assert response.getheader("Content-Type") == "multipart/x-mixed-replace; boundary=s1ucamera"
     assert response.getheader("X-Accel-Buffering") == "no"
     headers, first = part(response)
-    assert float(headers["X-Camera-Capture-Ms"]) == pytest.approx(1795000000000, abs=0.001)
     assert first == jpeg and headers["Content-Type"] == "image/jpeg" and float(headers["X-Age-Seconds"]) < 2
     other, second_jpeg = message((30, 200, 30))
     cameras_.receive("head", other)

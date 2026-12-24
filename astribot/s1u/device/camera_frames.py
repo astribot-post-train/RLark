@@ -25,15 +25,6 @@ def jpeg_of(raw):
     return raw[offset + 4:offset + 4 + length]
 
 
-def capture_time_ms(raw, received_ms):
-    """ROS header.stamp in Unix milliseconds, only when plausible on the robot clock."""
-    seconds, nanos = struct.unpack_from("<2I", raw, 4)
-    if not seconds or nanos >= 1_000_000_000:
-        return None
-    stamp = seconds * 1000 + nanos / 1_000_000
-    return stamp if -50 <= received_ms - stamp <= 5000 else None
-
-
 def state_of(frame, now, stale):
     if frame["received"] is None:
         return "absent"
@@ -74,10 +65,9 @@ def mosaic(jpegs):
 class Cameras:
     """The body's cameras' newest frames, and what each camera is."""
 
-    def __init__(self, views, clock=time.monotonic, wall=time.time):
+    def __init__(self, views, clock=time.monotonic):
         self.views = tuple(view for view in VIEWS if view in views)
         self.clock = clock
-        self.wall_clock = wall
         self.lock = threading.Lock()
         self.framed = threading.Condition(self.lock)
         # samples: (time, frames so far) of the last MEAN_SECONDS, one a second; slow_since: since when under SLOW_FPS.
@@ -88,8 +78,7 @@ class Cameras:
     def receive(self, view, raw):
         with self.lock:
             frame = self.frames[view]
-            frame.update(raw=raw, received=self.clock(), sequence=frame["sequence"] + 1,
-                         capture_ms=capture_time_ms(raw, self.wall_clock() * 1000))
+            frame.update(raw=raw, received=self.clock(), sequence=frame["sequence"] + 1)
             self.framed.notify_all()
 
     def fps(self, view, seconds=FPS_SECONDS):
@@ -128,12 +117,12 @@ class Cameras:
         return any(states[name] in ("ok", "slow") for name in (self.views if view == "wall" else (view,)))
 
     def next(self, view, sequence):
-        """(JPEG, age, sequence, capture timestamp) of the newest frame after ``sequence``; a camera that
-        stopped gives its last frame again each second, so a viewer sees its age grow, until it is not live."""
+        """(JPEG, age, sequence) of the newest frame after ``sequence``; a camera that stopped gives its last
+        frame again each second, so a viewer sees its age grow, until it is not live."""
         with self.lock:
             frame = self.frames[view]
             self.framed.wait_for(lambda: frame["sequence"] != sequence, timeout=1)
-            return jpeg_of(frame["raw"]), self.age(view, self.clock()), frame["sequence"], frame["capture_ms"]
+            return jpeg_of(frame["raw"]), self.age(view, self.clock()), frame["sequence"]
 
     def wall(self):
         """The four views as one JPEG, made at most ten times a second however many ask; a view without a fresh
