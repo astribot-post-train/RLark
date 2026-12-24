@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // discoverySource is the source (Machine spec.source) of a Machine kept for a host a hub reported.
@@ -86,5 +86,5 @@ func (m *siteMachines) nameOf(host discoveredHost) string {
 }
 
 func hostKeyMachineName(site, fingerprint string) string {
-	return site + "-hk" + stationidentity.HexDigest([]byte(fingerprint))[:12]
+	return site + "-hk" + digest.Hex([]byte(fingerprint))[:12]
 }

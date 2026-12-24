@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -81,7 +82,7 @@ func documentWithRelayToken(ctx context.Context, client dynamic.Interface, holde
 	}
 	payload["discovery"], _ = json.Marshal(discovery)
 	data, _ := json.Marshal(payload)
-	return string(data), stationidentity.HexDigest(data), nil
+	return string(data), digest.Hex(data), nil
 }
 
 // relayToken is the relay token of a site, "" when its Secret is not there or its Role does not name it: the Hub keeps

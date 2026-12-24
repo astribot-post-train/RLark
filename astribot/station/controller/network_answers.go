@@ -2,8 +2,6 @@ package controller
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -13,6 +11,7 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -159,6 +158,5 @@ func (p *networkPass) answerEnrolled(member network.Member, config network.NodeC
 // document is a node's configuration as it is served, and its SHA-256.
 func document(config network.NodeConfig) (string, string) {
 	data, _ := json.Marshal(config)
-	digest := sha256.Sum256(data)
-	return string(data), hex.EncodeToString(digest[:])
+	return string(data), digest.Hex(data)
 }

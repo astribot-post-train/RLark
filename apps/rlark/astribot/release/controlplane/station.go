@@ -6,10 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // Station's services of the control plane.
@@ -50,11 +49,11 @@ type StationServices struct {
 
 func (b *StationServices) Put(ctx context.Context, artifact string) (string, error) {
 	target := filepath.Join(b.Dir, artifact)
-	if sum, err := fileSum(target); err == nil {
+	if sum, err := digest.File(target); err == nil {
 		return sum, nil
 	}
-	repository, digest, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Name+"/"), "@")
-	stored, err := b.Registry.ReadManifest(ctx, repository, digest)
+	repository, reference, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Name+"/"), "@")
+	stored, err := b.Registry.ReadManifest(ctx, repository, reference)
 	if err != nil {
 		return "", err
 	}
@@ -72,8 +71,8 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 
 // unpack writes the .bundle.tar a layer (gzip-compressed, or a tar as it is) holds, if it holds one, to target and says
 // its SHA-256.
-func (b *StationServices) unpack(ctx context.Context, repository, digest, target string) (string, error) {
-	body, err := b.Registry.Blob(ctx, repository, digest)
+func (b *StationServices) unpack(ctx context.Context, repository, blob, target string) (string, error) {
+	body, err := b.Registry.Blob(ctx, repository, blob)
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +100,7 @@ func (b *StationServices) unpack(ctx context.Context, repository, digest, target
 			return "", err
 		}
 		defer func() { _ = os.Remove(temporary.Name()) }()
-		sum, err := sha256Of(io.TeeReader(archive, temporary))
+		sum, err := digest.Stream(io.TeeReader(archive, temporary))
 		if closed := temporary.Close(); err == nil {
 			err = closed
 		}
@@ -118,7 +117,7 @@ func (b *StationServices) Served(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer func() { _ = body.Close() }()
-	return sha256Of(body)
+	return digest.Stream(body)
 }
 
 func (b *StationServices) Ready(ctx context.Context, service string) error {
@@ -168,19 +167,4 @@ func (b *StationServices) get(ctx context.Context, url string) (io.ReadCloser, e
 		return nil, fmt.Errorf("%s answers %s", url, response.Status)
 	}
 	return response.Body, nil
-}
-
-func fileSum(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	return sha256Of(file)
-}
-
-func sha256Of(content io.Reader) (string, error) {
-	hash := sha256.New()
-	_, err := io.Copy(hash, content)
-	return hex.EncodeToString(hash.Sum(nil)), err
 }

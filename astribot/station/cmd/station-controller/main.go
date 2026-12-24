@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -35,9 +35,9 @@ const builtInAddonsDirectory = "/usr/share/rlark/addons"
 func programDigest() string {
 	path, err := os.Executable()
 	utilruntime.Must(err)
-	data, err := os.ReadFile(path)
+	sum, err := digest.File(path)
 	utilruntime.Must(err)
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	return sum
 }
 
 // options are the program's flags.

@@ -19,6 +19,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // Config is what the agent is started with.
@@ -67,7 +68,7 @@ func New(config Config) (*Agent, error) {
 		return nil, err
 	}
 	// The file this process was started from: read once, it cannot change.
-	if agent.program.Digest, err = stationidentity.FileDigest("/proc/self/exe"); err != nil {
+	if agent.program.Digest, err = digest.File("/proc/self/exe"); err != nil {
 		return nil, err
 	}
 	return agent, nil
