@@ -251,9 +251,9 @@ phase_confirm() {
   renew_tunnel_service
   # The kubelet's settings of this bundle, on a node the installer made.
   if [ -e /etc/kubernetes/kubelet.conf.d/10-rlark.conf ]; then
-    changed=
+    kubelet_changed=
     kubelet_settings
-    [ -z "$changed" ] || systemctl restart kubelet
+    [ -z "$kubelet_changed" ] || systemctl restart kubelet
     stamp "the kubelet has this bundle's settings"
   fi
   # The node's install annotations follow it (lib.sh, node_install): the

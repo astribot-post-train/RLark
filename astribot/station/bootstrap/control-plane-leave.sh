@@ -27,13 +27,13 @@ old_pods() {
 # restarted. What made it a node is kept for undo. This serves a machine that is a
 # worker of one cluster and becomes the control plane of another (a workstation of the
 # office cluster taking a robot cluster's), and the takeover of its own cluster's
-# control plane (same_cluster).
+# control plane (own_cluster).
 leave() {
   { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; } || [ -e "$S/leaving" ] || return 0
   if [ ! -e "$S/leaving" ]; then
     echo "$SOCKET" > "$S/socket"
     dirname "$kubelet" > "$S/old-bin"
-    if same_cluster; then
+    if [ -n "$own_cluster" ]; then
       # That control plane is handed over and answers nobody, and the node and
       # its pods are in the snapshot. What is this node's own in its kubelet
       # configuration is in its drop-ins, which stay.

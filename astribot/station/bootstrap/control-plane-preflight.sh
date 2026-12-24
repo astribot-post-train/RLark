@@ -25,12 +25,11 @@ tunnel_is_up() {
 is_a_name() { echo "$1" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$1" | grep -q '[a-z]'; }
 # takes_over_its_cluster: the machine is a worker of the cluster whose control plane it
 # becomes, or was until an earlier run.
-takes_over_its_cluster() { same_cluster || [ -e "$S/took-over" ]; }
+takes_over_its_cluster() { [ -n "$own_cluster" ] || [ -e "$S/took-over" ]; }
 # old_api: the API server of the cluster the machine is a node of.
 old_api() { sed -n 's/^ *server: //p' $K/kubelet.conf; }
 
 preflight_settings() {
-  [ "$(id -u)" = 0 ] || fail "this must run as root"
   [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at, cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets the control plane move to another machine later"
   is_a_name "$name" ||
     fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an address cannot move without every node's certificates and kubeconfig changing"
@@ -141,8 +140,7 @@ preflight_nothing_in_the_way() {
 }
 
 preflight_snapshot() {
-  snapshot=$(newest_snapshot "$FROM_SNAPSHOT")
-  [ -n "$snapshot" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] ||
+  [ -n "$(newest_snapshot "$FROM_SNAPSHOT")" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] ||
     fail "FROM_SNAPSHOT=$FROM_SNAPSHOT holds no etcd-*.db with a pki.tar: it is the directory another control plane's snapshot service writes"
 }
 
@@ -159,7 +157,7 @@ preflight_runtime() {
   unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
     fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot the control plane would not come back. systemctl enable $unit"
-  if ! same_cluster && ! old get node "$node" >/dev/null 2>&1; then
+  if [ -z "$own_cluster" ] && ! old get node "$node" >/dev/null 2>&1; then
     fail "the cluster this machine is a node of does not answer its kubelet ($(old_api)): the node cannot be drained there. Nothing was changed"
   fi
 }

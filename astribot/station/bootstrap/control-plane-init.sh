@@ -31,7 +31,7 @@ localAPIEndpoint: {advertiseAddress: "$ADDRESS", bindPort: 6443}
 nodeRegistration:
   name: "$NODE_NAME"
   criSocket: unix://$SOCKET
-  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${FROM_SNAPSHOT:+, DirAvailable--var-lib-etcd}${preflight:+, $preflight}]
+  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${snapshots_from:+, DirAvailable--var-lib-etcd}${preflight:+, $preflight}]
   kubeletExtraArgs:
   - {name: node-ip, value: "$ADDRESS"}
   - {name: node-labels, value: "station.rlark.io/network=host"}
@@ -60,15 +60,16 @@ KUBEADM
 # kubelet and every token go on being valid. The certificates are issued anew by
 # kubeadm, for this machine. etcd becomes a cluster of this one member.
 take_over_snapshot() {
+  snapshot=$(newest_snapshot "$snapshots_from")
   install -d $K
-  tar -xpf "$FROM_SNAPSHOT/pki.tar" -C $K
+  tar -xpf "$snapshots_from/pki.tar" -C $K
   rm -rf /var/lib/etcd
   logged "$S/etcd-restore.log" "etcd restore from $snapshot" \
     etcd_restore "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" \
     "$snapshot" "$NODE_NAME" "$NODE_NAME=https://$ADDRESS:2380" "https://$ADDRESS:2380"
   basename "$snapshot" > "$S/from-snapshot"
   touch "$S/restart-network"
-  stamp "etcd holds $(basename "$snapshot") of $FROM_SNAPSHOT"
+  stamp "etcd holds $(basename "$snapshot") of $snapshots_from"
 }
 
 # kubeadm_init: a control plane at the bundle's version, once. A run that stopped
@@ -81,7 +82,7 @@ kubeadm_init() {
   fi
   kubeadm_config
   touch "$S/init-started"
-  [ -z "${FROM_SNAPSHOT:-}" ] || take_over_snapshot
+  [ -z "$snapshots_from" ] || take_over_snapshot
   logged "$S/init.log" "kubeadm init; its log is $S/init.log. Run the same command again to start it over, or with undo to go back" \
     kubeadm init --config "$S/kubeadm.yaml"
   # Nodes join with a token Station API makes for each of them; none is left standing.

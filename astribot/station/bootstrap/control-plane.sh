@@ -97,11 +97,23 @@ old() { "$B/bin/kubectl" --kubeconfig $K/kubelet.conf "$@"; }
 initialized() { [ -e "$S/initialized" ]; }
 node=$(node_name)
 NODE_NAME=${NODE_NAME:-$node}
-kubelet=$(systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')
+kubelet=$(kubelet_binary)
 # What the control plane was made with: running this again does not change it.
 made_with() { echo "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME"; }
 # The newest snapshot of a control plane's snapshot service in DIR.
 newest_snapshot() { ls -1t "$1"/etcd-*.db 2>/dev/null | head -1; }
+# trusts_ca_of DIR: the snapshots in DIR are of the cluster this machine is a node of.
+trusts_ca_of() { [ -e $K/pki/ca.crt ] && tar -xOf "$1/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt; }
+# snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place;
+# own_cluster: yes when that is the control plane of the very cluster this machine is a node of. One that hands
+# over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA.
+snapshots_from=${FROM_SNAPSHOT:-} own_cluster=
+if [ -n "${FROM_CONTROL_PLANE:-}" ]; then
+  own_cluster=yes
+  initialized || snapshots_from=$HANDOVER
+elif [ -n "$snapshots_from" ] && trusts_ca_of "$snapshots_from"; then
+  own_cluster=yes
+fi
 # cpu request, cpu limit, memory request and limit (Mi) of the four static
 # pods: enough for a site of a hundred nodes, and no more than a workstation
 # can give beside its desktop. The API server's watch caches grow when a whole
@@ -138,29 +150,18 @@ named_elsewhere() {
     grep -o "{\"name\":\"$name\",\"address\":\"[0-9.]*\"}" |
     grep -v -F "\"$(tunnel_address | head -1)\"" || true
 }
-# same_cluster: this machine is a node of the very cluster whose control
-# plane it takes over: the snapshot's CA is the one it trusts. Before there is a
-# snapshot, FROM_CONTROL_PLANE says so: a control plane that hands over gives
-# its snapshot to a node of its own only.
-same_cluster() {
-  [ -n "${FROM_SNAPSHOT:-}" ] || { [ -n "${FROM_CONTROL_PLANE:-}" ]; return; }
-  [ -e $K/pki/ca.crt ] && tar -xOf "$FROM_SNAPSHOT/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt
-}
 # handed_over_snapshot: the control plane that was handed over to this node gives it its
 # last snapshot and the cluster's keys, for this node's kubelet certificate. It
 # may be asked before it is handed over: this waits (move-control-plane.sh hands
 # it over once the pre-flight has passed here).
 handed_over_snapshot() {
   { [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; } || return 0
-  # From here on the run is one that was given the snapshot's directory.
-  FROM_SNAPSHOT=$HANDOVER
   fetched() {
     [ -e $HANDOVER/pki.tar ] ||
       "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"
   }
   wait_for 120 5 fetched ||
     fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
-  snapshot=$(newest_snapshot "$FROM_SNAPSHOT")
 }
 
 # install_tunnel: the bundle's programs, and the tunnel as a host service
@@ -205,7 +206,7 @@ install_runtime() {
 # install_kubelet: the bundle's kubelet, and what it leaves to everything that is not
 # Kubernetes (SYSTEM_RESERVED_*).
 install_kubelet() {
-  changed_before=$changed changed=
+  kubelet_changed=
   kubelet_unit
   preflight=$(cgroup_v1)
   cat > "$B/20-rlark-control-plane.conf" <<CONF
@@ -215,10 +216,11 @@ systemReserved:
   cpu: "$SYSTEM_RESERVED_CPU"
   memory: $SYSTEM_RESERVED_MEMORY
 CONF
-  if update_file "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then changed=reservation; fi
+  if update_file "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then kubelet_changed=yes; fi
   # A kubelet that is running reads its unit and its drop-ins when it starts.
-  if [ -n "$changed" ] && initialized; then systemctl restart kubelet; fi
-  changed=${changed:-$changed_before}
+  [ -n "$kubelet_changed" ] || return 0
+  changed=kubelet
+  ! initialized || systemctl restart kubelet
 }
 
 # name_this_machine: the control plane's name, which this machine resolves by a line

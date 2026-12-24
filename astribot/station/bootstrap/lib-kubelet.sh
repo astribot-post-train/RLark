@@ -1,6 +1,6 @@
 #!/bin/sh
 # The kubelet as a service of the machine, and its settings of this bundle. A file that
-# is written anew sets changed=kubelet. Sourced after lib.sh by install.sh, control-plane.sh and upgrade.sh.
+# is written anew sets kubelet_changed. Sourced after lib.sh by install.sh, control-plane.sh and upgrade.sh.
 
 # kubelet_settings: what every node's kubelet is told, as a drop-in. Swap
 # stays on for the machine's own software; pods get none. Images are pulled
@@ -16,7 +16,7 @@ memorySwap:
 serializeImagePulls: false
 maxParallelImagePulls: 4
 CONF
-  if update_file "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; then changed=kubelet; fi
+  if update_file "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; then kubelet_changed=yes; fi
 }
 
 # cgroup_v1: from 1.35 a kubelet does not start on cgroup v1 unless told, and
@@ -50,7 +50,7 @@ apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 resolvConf: /etc/rlark/station/resolv.conf
 CONF
-    changed=kubelet
+    kubelet_changed=yes
   fi
   cat > "$B/kubelet.service" <<UNIT
 [Unit]
@@ -79,7 +79,7 @@ UNIT
   if update_file "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then rewritten=yes; fi
   if [ -n "$rewritten" ]; then
     systemctl daemon-reload
-    changed=kubelet
+    kubelet_changed=yes
   fi
   systemctl enable kubelet >/dev/null 2>&1
 }
