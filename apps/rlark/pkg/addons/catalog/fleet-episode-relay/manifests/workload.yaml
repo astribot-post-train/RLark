@@ -1,3 +1,4 @@
+{{- $directory := .Values.dataDir }}
 # A site's standing episode relay (Fleet's fleet.workers.relay_service): one process on the node the site chose, on
 # the node's own network, where the robots reach it by the node's address in the site tunnel.
 apiVersion: apps/v1
@@ -24,6 +25,8 @@ spec:
     spec:
       @shared node-selector.yaml
       @shared on-node-network.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       # The node volume is made in the node's own namespaces (the init container).
       hostPID: true
       @shared image-pull-secret.yaml
@@ -33,14 +36,7 @@ spec:
         # The data directory as a volume of its own on the node, made and mounted where it is not yet: episodes that
         # wait for the uplink fill this volume, never the disk the node itself runs on.
         - name: make-volume
-          @shared in-node-namespaces.yaml
-          args:
-            - |
-              @shared mount-unit.sh
-              @shared node-volume.sh
-            - make-volume
-            - {{ .Values.volumeSize | printf "%q" }}
-            - {{ .Values.dataDir | printf "%q" }}
+          @shared make-volume.yaml
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}

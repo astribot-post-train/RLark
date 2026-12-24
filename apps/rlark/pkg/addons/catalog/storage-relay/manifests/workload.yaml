@@ -23,6 +23,8 @@ spec:
     spec:
       @shared node-selector.yaml
       @shared on-node-network.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       containers:

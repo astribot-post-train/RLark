@@ -34,6 +34,8 @@ spec:
     spec:
       @shared node-selector.yaml
       @shared on-node-network.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       initContainers:
         - name: prewarm
           image: {{ .Values.image }}

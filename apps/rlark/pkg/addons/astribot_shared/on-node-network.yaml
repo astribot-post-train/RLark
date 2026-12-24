@@ -1,6 +1,3 @@
-# On the node's own network, whichever node was chosen: a control plane too.
 hostNetwork: true
 dnsPolicy: ClusterFirstWithHostNet
 automountServiceAccountToken: false
-tolerations:
-  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}

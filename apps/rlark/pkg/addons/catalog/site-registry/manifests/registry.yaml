@@ -1,7 +1,8 @@
 @shared site-registry-config.yaml
 {{- if eq .Values.role "registry" }}
-{{- $directory := .Values.dataDir }}
 {{- $onNode := eq .Values.storage "filesystem" }}
+{{- $directory := "" }}
+{{- if $onNode }}{{ $directory = .Values.dataDir }}{{ end }}
 # The site's registry: one process on the chosen node, its store in a volume of that node (storage filesystem) or in the
 # object store (storage s3).
 apiVersion: apps/v1
@@ -28,36 +29,7 @@ spec:
         rlark.io/config: |
           {{- template "config" . }}
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-        @shared node-pressure-tolerations.yaml
-      priorityClassName: system-node-critical
-      {{- if $onNode }}
-      {{- if .Values.volumeSize }}
-      hostPID: true
-      {{- end }}
-      initContainers:
-        {{- if .Values.volumeSize }}
-        # The node volume at the directory, made and mounted on the node where it is not yet.
-        - name: make-volume
-          @shared in-node-namespaces.yaml
-          args:
-            - |
-              @shared mount-unit.sh
-              @shared node-volume.sh
-            - make-volume
-            - {{ .Values.volumeSize | printf "%q" }}
-            - {{ $directory | printf "%q" }}
-        {{- end }}
-        # Refuses a directory on the disk the node itself runs on: volumeSize is empty, or the mount there is a bind of it.
-        - name: volume
-          @shared site-registry-volume-check.yaml
-          args:
-            - |
-              @shared site-registry-own-volume.sh
-            - volume
-            - {{ $directory | printf "%q" }}
-      {{- end }}
+      @shared site-registry-pod.yaml
       containers:
         - name: registry
           @shared site-registry-process.yaml
@@ -101,19 +73,4 @@ spec:
         {{- if not $onNode }}
         @shared site-registry-relay.yaml
         {{- end }}
-      volumes:
-        - name: config
-          configMap:
-            name: {{ .AddonName }}
-            defaultMode: 0755
-        {{- if $onNode }}
-        @shared site-registry-data-volumes.yaml
-        {{- end }}
-        - name: credentials
-          secret:
-            secretName: {{ .Values.secret }}
-            items:
-              - {key: htpasswd, path: htpasswd}
-              - {key: tls.crt, path: tls.crt}
-              - {key: tls.key, path: tls.key}
 {{- end }}

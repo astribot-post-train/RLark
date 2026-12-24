@@ -1,6 +1,0 @@
-image: {{ .Values.image }}
-imagePullPolicy: IfNotPresent
-command: [sh, -c]
-volumeMounts:
-  - {name: data, mountPath: /var/lib/registry}
-  - {name: cache-parent, mountPath: /run/parent, readOnly: true}
