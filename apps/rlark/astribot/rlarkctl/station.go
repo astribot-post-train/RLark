@@ -49,14 +49,16 @@ nothing that is as it should be.`,
 			if r.StationAPICA, err = os.ReadFile(caPath); err != nil {
 				return err
 			}
+			var agentContainer string
 			deploy := filepath.Join(tree, "astribot/station/deploy")
-			for file, into := range map[string]*string{"member-rbac.yaml": &r.Manifests.MemberRBAC, "node-operation-member-rbac.yaml": &r.Manifests.OperationRBAC, "station-agent.yaml": &r.Manifests.StationAgent} {
+			for file, into := range map[string]*string{"member-rbac.yaml": &r.Manifests.MemberRBAC, "node-operation-member-rbac.yaml": &r.Manifests.OperationRBAC, "station-agent.yaml": &r.Manifests.StationAgent, "station-agent-container.yaml": &agentContainer} {
 				data, err := os.ReadFile(filepath.Join(deploy, file))
 				if err != nil {
 					return err
 				}
 				*into = string(data)
 			}
+			r.Manifests.StationAgent = release.StationAgentManifest(r.Manifests.StationAgent, agentContainer)
 			m, err := stationmember.New(memberConfig)
 			if err != nil {
 				return err

@@ -519,13 +519,27 @@ func writeFiles(t *testing.T) (string, Environment, Release) {
 	return dir, environment, release
 }
 
-func newRun(t *testing.T, s *fakeSite, environment Environment, desired State, out *bytes.Buffer) *Run {
-	stationAgents, err := os.ReadFile("../../../../astribot/station/deploy/station-agent.yaml")
+// stationAgents is station-agent.yaml as a release reads it from this tree.
+func stationAgents(t *testing.T) string {
+	t.Helper()
+	files := map[string]string{}
+	for _, name := range []string{"station-agent.yaml", "station-agent-container.yaml"} {
+		data, err := os.ReadFile("../../../../astribot/station/deploy/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["astribot/station/deploy/"+name] = string(data)
+	}
+	tree, err := ReadTree(writeTar(t, "1111111111111111111111111111111111111111", files))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return tree.Files["station-agent.yaml"]
+}
+
+func newRun(t *testing.T, s *fakeSite, environment Environment, desired State, out *bytes.Buffer) *Run {
 	return &Run{
-		Site: s.site(environment), Desired: desired, Tree: &Tree{Commit: "1111111111111111111111111111111111111111", Files: map[string]string{"station-agent.yaml": string(stationAgents)}},
+		Site: s.site(environment), Desired: desired, Tree: &Tree{Commit: "1111111111111111111111111111111111111111", Files: map[string]string{"station-agent.yaml": stationAgents(t)}},
 		Name: "candidate", Timeout: 50 * time.Millisecond, Poll: time.Millisecond, Out: out,
 		RollbackCommand: func(before string) string { return "rlarkctl release apply -e live.yaml --to " + before + " --back" },
 	}
@@ -1299,11 +1313,7 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 		"rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"list", "delete"}}}})
 	reset := object("rbac.authorization.k8s.io/v1", "Role", "rlark-system", "station-node-reset", map[string]any{
 		"rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"get", "create"}}}})
-	stationAgents, err := os.ReadFile("../../../../astribot/station/deploy/station-agent.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree := &Tree{Commit: "1111111111111111111111111111111111111111", MemberDefinitions: []*unstructured.Unstructured{role, reset}, Files: map[string]string{"station-agent.yaml": string(stationAgents)}}
+	tree := &Tree{Commit: "1111111111111111111111111111111111111111", MemberDefinitions: []*unstructured.Unstructured{role, reset}, Files: map[string]string{"station-agent.yaml": stationAgents(t)}}
 	// The office cluster holds the ClusterRole as it was put there before: without delete.
 	old := role.DeepCopy()
 	_ = unstructured.SetNestedSlice(old.Object, []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"list"}}}, "rules")

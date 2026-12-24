@@ -1,4 +1,6 @@
-# Replace the images, endpoint, cluster ID and registry credentials.
+# Replace the images, endpoint, cluster ID and registry credentials, and first
+# the station-agent container, which is the same in both DaemonSets
+# (station-agent-container.yaml).
 # A node runs the agent its label station.rlark.io/network calls for: enabled
 # (station-agent-network, the gateway in the Pod) or host (station-agent-host,
 # the gateway a service of the host, as the installer leaves it).
@@ -51,77 +53,7 @@ spec:
       tolerations:
       - operator: Exists
       containers:
-      - name: station-agent
-        image: REPLACE_RLARK_IMAGE
-        imagePullPolicy: IfNotPresent
-        command:
-        - /usr/local/bin/station-agent
-        args:
-        - --api-url=$(STATION_API_URL)
-        - --cluster-id=$(STATION_CLUSTER_ID)
-        - --token-file=/var/run/secrets/station/token
-        - --ca-file=$(STATION_API_CA_FILE)
-        - --interval=30s
-        - --request-timeout=10s
-        - --probe-address=:18082
-        - --wireguard-observation-file=/var/run/station-observation/wireguard.json
-        - --network-identity-file=/var/run/station-observation/identity.json
-        - --network-config-file=/var/run/station-network/config.json
-        env:
-        - name: STATION_API_URL
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: api-url
-        - name: STATION_CLUSTER_ID
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: cluster-id
-        - name: STATION_API_CA_FILE
-          value: /var/run/secrets/station-api-ca/ca.crt
-        ports:
-        - name: health
-          containerPort: 18082
-        livenessProbe:
-          httpGet:
-            path: /healthz
-            port: health
-          periodSeconds: 20
-          timeoutSeconds: 3
-        readinessProbe:
-          httpGet:
-            path: /readyz
-            port: health
-          periodSeconds: 10
-          timeoutSeconds: 3
-        resources:
-          requests:
-            cpu: 10m
-            memory: 24Mi
-          limits:
-            cpu: 200m
-            memory: 128Mi
-        securityContext:
-          runAsNonRoot: true
-          runAsUser: 65532
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
-        volumeMounts:
-        - name: token
-          mountPath: /var/run/secrets/station
-          readOnly: true
-        - name: station-api-ca
-          mountPath: /var/run/secrets/station-api-ca
-          readOnly: true
-        - name: wireguard-observation
-          mountPath: /var/run/station-observation
-          readOnly: true
-        - name: wireguard-computed
-          mountPath: /var/run/station-network
+      - REPLACE_STATION_AGENT_CONTAINER
       - name: wireguard
         image: REPLACE_PRIVATE_WIREGUARD_IMAGE
         imagePullPolicy: IfNotPresent
@@ -234,8 +166,7 @@ spec:
 # bootstrap, started before the kubelet) is labelled
 # station.rlark.io/network=host and runs only the agent: it reads the public key
 # the host service publishes in /run/station-observation and stores the
-# computed configuration in /run/station-network, where the service reads it. The
-# station-agent container is the same as station-agent-network's: change both.
+# computed configuration in /run/station-network, where the service reads it.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -270,77 +201,7 @@ spec:
       tolerations:
       - operator: Exists
       containers:
-      - name: station-agent
-        image: REPLACE_RLARK_IMAGE
-        imagePullPolicy: IfNotPresent
-        command:
-        - /usr/local/bin/station-agent
-        args:
-        - --api-url=$(STATION_API_URL)
-        - --cluster-id=$(STATION_CLUSTER_ID)
-        - --token-file=/var/run/secrets/station/token
-        - --ca-file=$(STATION_API_CA_FILE)
-        - --interval=30s
-        - --request-timeout=10s
-        - --probe-address=:18082
-        - --wireguard-observation-file=/var/run/station-observation/wireguard.json
-        - --network-identity-file=/var/run/station-observation/identity.json
-        - --network-config-file=/var/run/station-network/config.json
-        env:
-        - name: STATION_API_URL
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: api-url
-        - name: STATION_CLUSTER_ID
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: cluster-id
-        - name: STATION_API_CA_FILE
-          value: /var/run/secrets/station-api-ca/ca.crt
-        ports:
-        - name: health
-          containerPort: 18082
-        livenessProbe:
-          httpGet:
-            path: /healthz
-            port: health
-          periodSeconds: 20
-          timeoutSeconds: 3
-        readinessProbe:
-          httpGet:
-            path: /readyz
-            port: health
-          periodSeconds: 10
-          timeoutSeconds: 3
-        resources:
-          requests:
-            cpu: 10m
-            memory: 24Mi
-          limits:
-            cpu: 200m
-            memory: 128Mi
-        securityContext:
-          runAsNonRoot: true
-          runAsUser: 65532
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
-        volumeMounts:
-        - name: token
-          mountPath: /var/run/secrets/station
-          readOnly: true
-        - name: station-api-ca
-          mountPath: /var/run/secrets/station-api-ca
-          readOnly: true
-        - name: wireguard-observation
-          mountPath: /var/run/station-observation
-          readOnly: true
-        - name: wireguard-computed
-          mountPath: /var/run/station-network
+      - REPLACE_STATION_AGENT_CONTAINER
       # Keeps the machine's own station-gateway (the service the installer put
       # there) at this image's version: this DaemonSet's image is the version
       # of every such node, whether or not a Run uses the machine (RLark waits

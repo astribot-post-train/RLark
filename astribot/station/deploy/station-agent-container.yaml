@@ -1,0 +1,71 @@
+      - name: station-agent
+        image: REPLACE_RLARK_IMAGE
+        imagePullPolicy: IfNotPresent
+        command:
+        - /usr/local/bin/station-agent
+        args:
+        - --api-url=$(STATION_API_URL)
+        - --cluster-id=$(STATION_CLUSTER_ID)
+        - --token-file=/var/run/secrets/station/token
+        - --ca-file=$(STATION_API_CA_FILE)
+        - --interval=30s
+        - --request-timeout=10s
+        - --probe-address=:18082
+        - --wireguard-observation-file=/var/run/station-observation/wireguard.json
+        - --network-identity-file=/var/run/station-observation/identity.json
+        - --network-config-file=/var/run/station-network/config.json
+        env:
+        - name: STATION_API_URL
+          valueFrom:
+            configMapKeyRef:
+              name: station-agent
+              key: api-url
+        - name: STATION_CLUSTER_ID
+          valueFrom:
+            configMapKeyRef:
+              name: station-agent
+              key: cluster-id
+        - name: STATION_API_CA_FILE
+          value: /var/run/secrets/station-api-ca/ca.crt
+        ports:
+        - name: health
+          containerPort: 18082
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: health
+          periodSeconds: 20
+          timeoutSeconds: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          periodSeconds: 10
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 10m
+            memory: 24Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: token
+          mountPath: /var/run/secrets/station
+          readOnly: true
+        - name: station-api-ca
+          mountPath: /var/run/secrets/station-api-ca
+          readOnly: true
+        - name: wireguard-observation
+          mountPath: /var/run/station-observation
+          readOnly: true
+        - name: wireguard-computed
+          mountPath: /var/run/station-network
