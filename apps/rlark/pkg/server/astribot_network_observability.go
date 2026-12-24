@@ -1,10 +1,7 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -14,17 +11,14 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
+// decodeNetworkRequest reports whether the request's body was read into dst; if not, the request has been answered.
 func decodeNetworkRequest(c *gin.Context, dst any, limit int64) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-	decoder.DisallowUnknownFields()
-	err := decoder.Decode(dst)
+	err := utils.DecodeJSONBody(c.Writer, c.Request, dst, limit)
 	if err == nil {
-		err = decoder.Decode(new(any))
-		if err == io.EOF {
-			return true
-		}
+		return true
 	}
 	var oversized *http.MaxBytesError
 	if errors.As(err, &oversized) {
@@ -130,26 +124,4 @@ func (s *Server) storeNetworkBatch(c *gin.Context, batch observability.Batch, no
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
 	}
 	return false
-}
-
-// Cleanup continues after an operator switches the preview off.
-func (s *Server) cleanupNetworkWindows(ctx context.Context) {
-	logger := log.FromContext(ctx)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-timer.C:
-			queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := s.dbClient.DeleteExpiredNetworkWindows(queryCtx, now.Add(-observability.Retention-2*db.NetworkSnapshotLifetime))
-			err = errors.Join(err, s.dbClient.DeleteExpiredNetworkSnapshots(queryCtx, now))
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				logger.Error(err, "Network telemetry retention cleanup failed")
-			}
-			timer.Reset(time.Minute)
-		}
-	}
 }

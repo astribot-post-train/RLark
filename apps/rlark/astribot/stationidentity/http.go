@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"mime"
 	"net"
@@ -19,6 +18,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 var (
@@ -337,15 +338,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		writeError(w, http.StatusUnsupportedMediaType, "application/json required")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if utils.DecodeJSONBody(w, r, dst, 1<<20) != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return false
 	}

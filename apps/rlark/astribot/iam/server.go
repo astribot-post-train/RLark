@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,9 +19,13 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/authorization"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
-const cookieName = "astribot_session"
+const (
+	cookieName      = "astribot_session"
+	maxRequestBytes = 1 << 20
+)
 
 type Server struct {
 	store         Store
@@ -71,7 +74,7 @@ type loginRequest struct {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
-	if decodeJSON(w, r, &req) != nil {
+	if utils.DecodeJSONBody(w, r, &req, maxRequestBytes) != nil {
 		writeError(w, 400, "invalid request")
 		return
 	}
@@ -199,7 +202,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
 	}
-	if decodeJSON(w, r, &req) != nil {
+	if utils.DecodeJSONBody(w, r, &req, maxRequestBytes) != nil {
 		writeError(w, 400, "invalid request")
 		return
 	}
@@ -436,19 +439,6 @@ func clientIP(r *http.Request) string {
 		return host
 	}
 	return r.RemoteAddr
-}
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	defer r.Body.Close()
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return errors.New("multiple JSON values")
-	}
-	return nil
 }
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")

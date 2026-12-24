@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 // handleMachineRestart records a single tuner request against the physical Node
@@ -22,9 +22,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		Version string `json:"resource_version"`
 	}
 	name, ns := c.Param("name"), c.Query("namespace")
-	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&input) != nil || dec.Decode(new(json.RawMessage)) != io.EOF ||
+	if utils.DecodeJSONBody(c.Writer, c.Request, &input, 4096) != nil ||
 		len(validation.IsDNS1123Subdomain(name)) != 0 || len(validation.IsDNS1123Label(ns)) != 0 ||
 		len(validation.IsDNS1123Label(input.ID)) != 0 || input.UID == "" || input.Version == "" {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "namespace, node, request_id, node_uid and resource_version are required")

@@ -3,7 +3,6 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"sort"
@@ -14,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,14 +27,11 @@ const (
 // decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing,
 // when emptyAllowed). On failure it has answered.
 func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-	decoder.DisallowUnknownFields()
-	err := decoder.Decode(into)
+	err := utils.DecodeJSONBody(c.Writer, c.Request, into, limit)
 	if err == io.EOF && emptyAllowed {
 		return true
 	}
-	var trailing any
-	if err != nil || decoder.Decode(&trailing) != io.EOF {
+	if err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "the request must be one JSON object of the documented fields")
 		return false
 	}

@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +40,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Password    string `json:"password"`
 		Disabled    bool   `json:"disabled"`
 	}
-	if decodeJSON(w, r, &req) != nil {
+	if utils.DecodeJSONBody(w, r, &req, maxRequestBytes) != nil {
 		writeError(w, 400, "invalid request")
 		return
 	}
@@ -106,7 +108,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Role        Role   `json:"role"`
 		Disabled    *bool  `json:"disabled"`
 	}
-	if decodeJSON(w, r, &req) != nil {
+	if utils.DecodeJSONBody(w, r, &req, maxRequestBytes) != nil {
 		writeError(w, 400, "invalid request")
 		return
 	}
@@ -153,7 +155,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NewPassword string `json:"newPassword"`
 	}
-	if decodeJSON(w, r, &req) != nil || !validPassword(req.NewPassword) {
+	if utils.DecodeJSONBody(w, r, &req, maxRequestBytes) != nil || !validPassword(req.NewPassword) {
 		writeError(w, 400, "password must be at least 8 characters")
 		return
 	}

@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 var (
@@ -34,6 +35,9 @@ const (
 	batchConcurrency = 16
 	batchTimeout     = 10 * time.Second
 )
+
+// maxCommandBytes bounds the body of a command.
+const maxCommandBytes = 64 << 10
 
 type Target struct {
 	ClusterID string `json:"cluster_id"`
@@ -92,7 +96,7 @@ func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 		Desired string     `json:"desired"`
 		Robots  []*Request `json:"robots"`
 	}
-	if !decode(w, r, &input) || input.Desired != "off" && input.Desired != "powered" && input.Desired != "ready" {
+	if utils.DecodeJSONBody(w, r, &input, maxCommandBytes) != nil || input.Desired != "off" && input.Desired != "powered" && input.Desired != "ready" {
 		http.Error(w, "invalid power request", http.StatusBadRequest)
 		return
 	}
@@ -104,7 +108,7 @@ func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 		Action string     `json:"action"`
 		Robots []*Request `json:"robots"`
 	}
-	if !decode(w, r, &input) {
+	if utils.DecodeJSONBody(w, r, &input, maxCommandBytes) != nil {
 		http.Error(w, "invalid pose request", http.StatusBadRequest)
 		return
 	}
@@ -184,7 +188,7 @@ func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
 		NodeUID   string `json:"node_uid"`
 		ID        string `json:"request_id"`
 	}
-	if !decode(w, r, &input) {
+	if utils.DecodeJSONBody(w, r, &input, maxCommandBytes) != nil {
 		http.Error(w, "invalid restart request", http.StatusBadRequest)
 		return
 	}
@@ -231,16 +235,6 @@ func (h CommandRoutes) submit(r *http.Request, request Request, kind, value, nam
 		result.Status, result.Reason, result.Created = http.StatusAccepted, "", created
 	}
 	return result
-}
-
-func decode(w http.ResponseWriter, r *http.Request, input any) bool {
-	parser := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	parser.DisallowUnknownFields()
-	if err := parser.Decode(input); err != nil {
-		return false
-	}
-	var extra json.RawMessage
-	return parser.Decode(&extra) == io.EOF
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
