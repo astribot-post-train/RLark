@@ -86,7 +86,7 @@ function RemovalBanner({ removals, onOpen, zh }: { removals: RemovalEntry[]; onO
   );
 }
 
-type NodeResourceBrowserProps = AdminActions & {
+interface NodeResourceBrowserProps {
   nodes: CRDNode[];
   // What the cluster column shows each node's namespace as.
   clusters: ClusterSummary[];
@@ -100,12 +100,13 @@ type NodeResourceBrowserProps = AdminActions & {
   selectedNodeKeys?: Set<string>;
   onSelectionChange?: (keys: Set<string>) => void;
   onClearSelection?: () => void;
-};
+  // An administrator's row actions, on the page that offers them.
+  admin?: AdminActions;
+}
 
 export function NodeResourceBrowser({
   nodes, clusters, nodeWorkloads = {}, copy: c, onSelectNode, onRefresh, refreshing,
-  initialCategory = "all", initialQuery = "", selectedNodeKeys, onSelectionChange, onClearSelection,
-  ...admin
+  initialCategory = "all", initialQuery = "", selectedNodeKeys, onSelectionChange, onClearSelection, admin,
 }: NodeResourceBrowserProps) {
   const zh = c.nav.overview === "总览";
   const t = bilingual(zh);

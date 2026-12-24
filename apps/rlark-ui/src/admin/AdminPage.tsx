@@ -2061,11 +2061,13 @@ export function AdminPage({
           refreshing={refreshing}
           onSelectNode={(name) => onNavigate(name)}
           nodeWorkloads={nodeWorkloads}
-          onToggleScheduling={toggleCordon}
-          updatingNode={cordoningNode ?? removingNode ?? drainingNode}
-          onUnmanageNode={unmanageNode}
-          onDrainNode={drainNode}
-          onUndrainNode={undrainNode}
+          admin={{
+            onToggleScheduling: toggleCordon,
+            updatingNode: cordoningNode ?? removingNode ?? drainingNode,
+            onUnmanageNode: unmanageNode,
+            onDrainNode: drainNode,
+            onUndrainNode: undrainNode,
+          }}
           selectedNodeKeys={selectedNodeKeys}
           onSelectionChange={setSelectedNodeKeys}
           onClearSelection={() => setSelectedNodeKeys(new Set())}

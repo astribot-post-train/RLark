@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Ban, LockOpen, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { AdminNodeRowMenu } from "../../components/NodeResourceBrowser";
 import type { CRDNode } from "../../types";
 import { nodeSchedulingState } from "../../utils/nodeState";
@@ -8,11 +8,12 @@ import type { RemovalOutcome } from "./removalEntries";
 import { useRemovalProgress } from "./removalProgressContext";
 
 export interface AdminActions {
-  onToggleScheduling?: (node: CRDNode) => void;
-  updatingNode?: string | null;
-  onUnmanageNode?: (node: CRDNode) => void;
-  onDrainNode?: (node: CRDNode) => void;
-  onUndrainNode?: (node: CRDNode) => void;
+  onToggleScheduling: (node: CRDNode) => void;
+  // The node a scheduling change is being written to.
+  updatingNode: string | null;
+  onUnmanageNode: (node: CRDNode) => void;
+  onDrainNode: (node: CRDNode) => void;
+  onUndrainNode: (node: CRDNode) => void;
   // Each row can remove its node; the list is refreshed once it is gone.
   removable?: boolean;
 }
@@ -25,39 +26,26 @@ const stopping = (action: () => void) => (event: MouseEvent) => {
 
 const actionButton = "secondary-button node-scheduling-button";
 
-// An administrator's row actions: cordon or the full scheduling menu, and the node's removal or its progress.
-export function NodeAdminActions({ node, zh, clusterID, removal, controlPlane, onRemove, admin, onToggleScheduling }: {
+// An administrator's row actions: the scheduling menu, and the node's removal or its progress.
+export function NodeAdminActions({ node, zh, clusterID, removal, controlPlane, onRemove, admin }: {
   node: CRDNode; zh: boolean; clusterID: string; removal?: RemovalOutcome;
-  controlPlane: boolean; onRemove: () => void; admin: AdminActions; onToggleScheduling: (node: CRDNode) => void;
+  controlPlane: boolean; onRemove: () => void; admin: AdminActions;
 }) {
   const t = bilingual(zh);
-  const { updatingNode, onUnmanageNode, onDrainNode, onUndrainNode, removable } = admin;
   const cordoned = node.spec.unschedulable;
-  const writing = updatingNode === node.metadata.name;
-  const updating = writing || removal === "active";
-  const cordonLabel = cordoned ? t("解封", "Uncordon") : t("封锁", "Cordon");
   return (
     <span className="node-scheduling-actions">
       <span className={`node-scheduling-state${cordoned ? " cordoned" : ""}`}>
         {cordoned ? t("已封锁", "Cordoned") : t("可调度", "Schedulable")}
       </span>
-      {onUnmanageNode && onDrainNode && onUndrainNode ? (
-        <AdminNodeRowMenu
-          node={node} schedulingKind={nodeSchedulingState(node).kind} updating={updating} zh={zh}
-          runningJobs={node.status?.activeWorkloads?.rlarkManaged ?? 0}
-          onToggleScheduling={() => onToggleScheduling(node)} onDrain={() => onDrainNode(node)}
-          onUndrain={() => onUndrainNode(node)} onUnmanage={() => onUnmanageNode(node)}
-        />
-      ) : (
-        <button
-          type="button" className={`secondary-button${cordoned ? "" : " danger"} node-scheduling-button`} disabled={updating}
-          onClick={stopping(() => onToggleScheduling(node))}
-        >
-          {cordoned ? <LockOpen size={14} /> : <Ban size={14} />}
-          {writing ? t("处理中", "Updating") : cordonLabel}
-        </button>
-      )}
-      {removable && <NodeRemovalActions name={node.metadata.name} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} zh={zh} />}
+      <AdminNodeRowMenu
+        node={node} schedulingKind={nodeSchedulingState(node).kind} zh={zh}
+        updating={admin.updatingNode === node.metadata.name || removal === "active"}
+        runningJobs={node.status?.activeWorkloads?.rlarkManaged ?? 0}
+        onToggleScheduling={() => admin.onToggleScheduling(node)} onDrain={() => admin.onDrainNode(node)}
+        onUndrain={() => admin.onUndrainNode(node)} onUnmanage={() => admin.onUnmanageNode(node)}
+      />
+      {admin.removable && <NodeRemovalActions name={node.metadata.name} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} zh={zh} />}
     </span>
   );
 }

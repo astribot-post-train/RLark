@@ -9,6 +9,7 @@ import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
 import { clusterLabel, nodeLabel } from "../lib/displayName";
 import { nodeNetworkKey, nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { clusterForStation } from "../lib/stationDisplay";
 
 export type CategoryFilter = "all" | NodeCategory;
 export type CategoryTab = { value: CategoryFilter; label: string; icon: typeof LayoutGrid };
@@ -19,8 +20,7 @@ const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown
 export const phaseOf = (node: CRDNode) => node.status?.phase ?? "Offline";
 // A management Node is always in the namespace of its cluster's agent.
 export const namespaceOf = (node: CRDNode) => node.metadata.namespace!;
-const clusterOf = (clusters: ClusterSummary[], node: CRDNode) =>
-  clusters.find((cluster) => cluster.agentNamespace === node.metadata.namespace);
+const clusterOf = (clusters: ClusterSummary[], node: CRDNode) => clusterForStation(clusters, namespaceOf(node));
 // A node's own place, else its cluster's.
 const locationOf = (clusters: ClusterSummary[], node: CRDNode) =>
   getNodeLocation(node) || clusterOf(clusters, node)?.location || "";

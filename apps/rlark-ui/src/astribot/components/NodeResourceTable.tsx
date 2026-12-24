@@ -17,7 +17,7 @@ export function NodeResourceTable({ browser, sources, openFor }: {
   // The node whose offline note is open: one at a time.
   const [offlineInfoKey, setOfflineInfoKey] = useState<string | null>(null);
   const t = bilingual(zh);
-  const columnsClass = `${admin.onToggleScheduling ? " has-admin-actions" : ""}${selection ? " has-selection" : ""}`;
+  const columnsClass = `${admin ? " has-admin-actions" : ""}${selection ? " has-selection" : ""}`;
   return (
     <div className="node-resource-table">
       <div className={`node-resource-table-head${columnsClass}`}>
@@ -29,7 +29,7 @@ export function NodeResourceTable({ browser, sources, openFor }: {
         <span>{t("节点 IP", "Node IP")}</span>
         <span>{t("资源与空闲", "Resources")}</span>
         <span>{t("任务", "Task")}</span>
-        <span>{admin.onToggleScheduling ? t("调度管理", "Scheduling") : ""}</span>
+        <span>{admin ? t("调度管理", "Scheduling") : ""}</span>
       </div>
       <div className="node-resource-table-body">
         {pagedNodes.map((node) => {

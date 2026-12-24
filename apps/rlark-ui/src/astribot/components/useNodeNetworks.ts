@@ -71,7 +71,7 @@ export function useNodeNetworks(nodes: CRDNode[]) {
   const [networks, setNetworks] = useState<Record<string, NodeNetworkDisplay>>({});
   // The same nodes in another order or with other states keep what was read.
   const targetsKey = useMemo(
-    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace ?? "", metadata.name]).sort()),
+    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace, metadata.name]).sort()),
     [nodes],
   );
   useEffect(() => {

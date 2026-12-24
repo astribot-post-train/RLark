@@ -27,7 +27,7 @@ function useHolderChange(zh: boolean) {
     setPending(true);
     setSent("");
     const results = await Promise.allSettled(
-      nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace ?? "", holder, offline)),
+      nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace!, holder, offline)),
     );
     const failed = results
       .flatMap((result, i) =>

@@ -3,6 +3,7 @@ import test from "node:test";
 import { buildNodeWorkloads, nodeWorkloadKey } from "../../dist/test/utils/nodeWorkloads.js";
 import * as displayName from "../../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../../dist/test/astribot/lib/nodeNetwork.js";
+import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import { findAll, withParts } from "./hooks.mjs";
 import { loadModule, mountHook } from "../react-hooks.mjs";
@@ -26,6 +27,7 @@ const shared = {
   "../lib/displayName": displayName,
   "../lib/nodeNetwork": nodeNetwork,
   "../lib/nodeRole": { isControlPlaneLabels: () => false },
+  "../lib/stationDisplay": stationDisplay,
 };
 
 test("the node table names the jobs of each node in its own cluster", () => {

@@ -4,6 +4,7 @@ import * as cameraLatency from "../dist/test/astribot/lib/cameraLatency.js";
 import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
+import * as stationDisplay from "../dist/test/astribot/lib/stationDisplay.js";
 import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
@@ -389,7 +390,7 @@ test("the node search finds the nodes that run a task", () => {
     "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
     "../../utils/nodeWorkloads": nodeWorkloads,
     "../lib/nodeRole": { isControlPlaneLabels: () => false },
-    "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork,
+    "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/stationDisplay": stationDisplay,
   }, (module) => module.useNodeBrowserFilters({
     nodes, clusters: [], nodeWorkloads: { "agent/node-b": { jobs: ["train-pick"], workers: 1 } }, nodeNetworks: {},
     c: { status: {} }, zh: false, initialCategory: "all", initialQuery: "train-pick",

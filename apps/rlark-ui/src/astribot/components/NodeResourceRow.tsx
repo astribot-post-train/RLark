@@ -35,7 +35,8 @@ export interface NodeRowSources {
   lan: Record<string, string>;
   // The nodes chosen, by namespace/name, where the page selects them.
   selection?: { keys: Set<string>; choose: (keys: string[], on: boolean) => void };
-  admin: AdminActions;
+  // What an administrator may do with a node, on the page that offers it.
+  admin?: AdminActions;
   onSelectNode: (name: string) => void;
   onRemove: (node: CRDNode) => void;
 }
@@ -72,8 +73,8 @@ export function NodeRow({ node, clusterID, location, columnsClass, sources, offl
         node={node} c={c} zh={zh} machine={sources.machines[name]} network={network}
         removal={removal} removalStage={removalStage} offlineInfoOpen={offlineInfoOpen} onToggleOfflineInfo={onToggleOfflineInfo}
       />
-      <span className="node-row-meta" title={namespaceOf(node) || "—"}>
-        <ClusterName clusters={clusters} namespace={namespaceOf(node) || "—"} stacked />
+      <span className="node-row-meta" title={namespaceOf(node)}>
+        <ClusterName clusters={clusters} namespace={namespaceOf(node)} stacked />
       </span>
       <span className="node-row-location" title={location}>{location}</span>
       <NodeNetworkAddresses node={node} network={network} lan={sources.lan[machineLANKey(clusterID, name)]} zh={zh} />
@@ -187,16 +188,11 @@ function NodeTaskCell({ workload, zh }: { workload?: NodeWorkload; zh: boolean }
 
 // The row's last cell: what an administrator may do with the node, or the way to its details.
 function NodeRowActions({ node, clusterID, removal, controlPlane, admin, onRemove, zh }: {
-  node: CRDNode; clusterID: string; removal?: RemovalOutcome; controlPlane: boolean; admin: AdminActions; onRemove: () => void; zh: boolean;
+  node: CRDNode; clusterID: string; removal?: RemovalOutcome; controlPlane: boolean; admin?: AdminActions; onRemove: () => void; zh: boolean;
 }) {
-  if (!admin.onToggleScheduling) return <ChevronRight size={15} className="node-row-chevron" />;
+  if (!admin) return <ChevronRight size={15} className="node-row-chevron" />;
   if (heldByVendor(node)) {
     return <span className="node-scheduling-actions"><span className="node-scheduling-state">{bilingual(zh)("归厂商使用", "Vendor's")}</span></span>;
   }
-  return (
-    <NodeAdminActions
-      node={node} zh={zh} clusterID={clusterID} removal={removal} controlPlane={controlPlane}
-      onRemove={onRemove} admin={admin} onToggleScheduling={admin.onToggleScheduling}
-    />
-  );
+  return <NodeAdminActions node={node} zh={zh} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} admin={admin} />;
 }
