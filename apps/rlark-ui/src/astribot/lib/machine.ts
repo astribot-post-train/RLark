@@ -112,6 +112,8 @@ const machineProblems: Record<string, ZhEn> = {
   ],
   NumberTaken: ["号已被占用", "Number is taken"],
   BodySerialUnreadable: ["读不到本体 SN", "Body SN could not be read"],
+  UnknownModel: ["机型未登记或与声明不符", "Robot model not registered or not the class's"],
+  JoinNotStarted: ["入网还没开始", "Join not started"],
   JoinBlocked: ["入网停住了", "Join stopped"],
 };
 

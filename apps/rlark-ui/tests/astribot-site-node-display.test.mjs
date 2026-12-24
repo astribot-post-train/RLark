@@ -94,6 +94,8 @@ test("the add-node list shows the machines that are not nodes, the ones that can
   assert.equal(machineStateLabel({ phase: "Discovered" }, true), "未加入");
   assert.equal(machineStateLabel({ phase: "Admitted" }, true), "入网中");
   assert.equal(machineStateLabel({ phase: "Discovered", problem: "SomethingNew" }, true), "SomethingNew");
+  assert.equal(machineStateLabel({ phase: "Discovered", problem: "UnknownModel" }, true), "机型未登记或与声明不符");
+  assert.equal(machineStateLabel({ phase: "Admitted", problem: "JoinNotStarted" }, false), "Join not started");
 });
 
 test("a class whose x86 password is not entered says so, and its machines cannot be ticked", () => {
