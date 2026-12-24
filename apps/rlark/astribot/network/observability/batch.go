@@ -101,7 +101,8 @@ var ErrBatchRejected = errors.New("network telemetry windows permanently rejecte
 
 func (b Batch) Validate(now time.Time) error {
 	epoch, err := uuid.Parse(b.Epoch)
-	if b.Version != BatchVersion || err != nil || b.Epoch != epoch.String() || epoch == uuid.Nil || !b.Source.Valid() {
+	canonicalEpoch := err == nil && epoch != uuid.Nil && b.Epoch == epoch.String()
+	if b.Version != BatchVersion || !canonicalEpoch || !b.Source.Valid() {
 		return fmt.Errorf("invalid version, source or process epoch")
 	}
 	if len(b.Windows) == 0 || len(b.Windows) > MaxWindowsPerBatch {
@@ -144,8 +145,9 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 	if !directInCluster && w.Transport != SSHRelay {
 		return fmt.Errorf("invalid transport for path")
 	}
-	if duration := w.End.Sub(w.Start); duration <= 0 || duration > maxWindowDuration ||
-		w.End.Before(now.Add(-Retention)) || w.End.After(now.Add(maxClockSkew)) {
+	duration := w.End.Sub(w.Start)
+	expired, ahead := w.End.Before(now.Add(-Retention)), w.End.After(now.Add(maxClockSkew))
+	if duration <= 0 || duration > maxWindowDuration || expired || ahead {
 		return fmt.Errorf("invalid window bounds")
 	}
 	if w.Business == nil && w.Probe == nil && !w.BusinessConfigured && !w.ProbeConfigured {
@@ -162,8 +164,9 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 
 func (p ProbeWindow) validate() error {
 	settled := p.TimeoutCount + len(p.RTTMicroseconds)
-	if p.TimeoutCount < 0 || p.TimeoutCount > maxProbeSamples || settled > maxProbeSamples || len(p.Outcomes) > maxProbeSamples ||
-		settled == 0 && len(p.Outcomes) == 0 {
+	tooMany := max(p.TimeoutCount, settled, len(p.Outcomes)) > maxProbeSamples
+	empty := settled == 0 && len(p.Outcomes) == 0
+	if p.TimeoutCount < 0 || tooMany || empty {
 		return fmt.Errorf("invalid settled probe count")
 	}
 	if len(p.Outcomes) > 0 {

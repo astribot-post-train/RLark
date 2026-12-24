@@ -100,7 +100,8 @@ func (r *Reporter) Run(ctx context.Context) error {
 }
 
 func (r *Reporter) write(ctx context.Context, value string) error {
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rlarkv1alpha1.NodeInUseAnnotation: value}}})
+	annotations := map[string]string{rlarkv1alpha1.NodeInUseAnnotation: value}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
 	if err != nil {
 		return err
 	}

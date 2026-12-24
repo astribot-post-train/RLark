@@ -56,7 +56,10 @@ type ControlPlane struct {
 // what for: the reason. It answers 503 while the management plane or the
 // machine's cluster does not answer and 429 after too many wrong codes: a reason
 // and an error. No answer at all is an error without a reason.
-func Redeem(ctx context.Context, client *http.Client, server, code, publicKey string, waiting func(reason string, unanswered error) error) (Answer, error) {
+func Redeem(
+	ctx context.Context, client *http.Client, server, code, publicKey string,
+	waiting func(reason string, unanswered error) error,
+) (Answer, error) {
 	request, _ := json.Marshal(map[string]string{"code": code, "public_key": publicKey})
 	for {
 		response, err := client.Post(server+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))

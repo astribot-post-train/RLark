@@ -45,7 +45,8 @@ func main() {
 	cmd.Flags().StringVar(&o.endpoint, "endpoint", "unix:///csi/csi.sock", "CSI endpoint")
 	cmd.Flags().StringVar(&o.nodeID, "node-id", os.Getenv("NODE_NAME"), "this node's name (defaults to $NODE_NAME)")
 	cmd.Flags().StringVar(&o.hostRoot, "host-root", "/host", "where the node's root file system is mounted in this container")
-	cmd.Flags().StringVar(&o.stateDir, "state-dir", "/csi/published", "where the node plugin records the volumes it bound (on the node, outliving the plugin)")
+	cmd.Flags().StringVar(&o.stateDir, "state-dir", "/csi/published",
+		"where the node plugin records the volumes it bound (on the node, outliving the plugin)")
 	cmd.Flags().BoolVar(&o.node, "node", false, "run as the node plugin: probe the node's storages, label the node and report remounts")
 	cmd.Flags().DurationVar(&o.probeInterval, "probe-interval", 30*time.Second, "how often the node plugin probes the node's storages")
 	if err := cmd.Execute(); err != nil {
@@ -68,7 +69,10 @@ func run(ctx context.Context, o options) error {
 		if err != nil {
 			return fmt.Errorf("kubernetes client: %w", err)
 		}
-		prober := &nodepath.Prober{Client: client, Node: o.nodeID, HostRoot: o.hostRoot, Mounts: nodepath.ReadMountInfo, Published: published, Now: time.Now}
+		prober := &nodepath.Prober{
+			Client: client, Node: o.nodeID, HostRoot: o.hostRoot,
+			Mounts: nodepath.ReadMountInfo, Published: published, Now: time.Now,
+		}
 		go prober.Run(ctx, o.probeInterval, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
 	}
 	driver := &nodepath.Driver{NodeID: o.nodeID, Version: version.String(), HostRoot: o.hostRoot, Mounter: nodepath.LinuxMounter{},

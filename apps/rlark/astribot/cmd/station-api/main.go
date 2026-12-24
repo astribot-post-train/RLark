@@ -47,13 +47,20 @@ func main() {
 	}
 	o.kubernetes.SetupFlags(cmd.Flags())
 	cmd.Flags().StringVar(&o.address, "addr", ":8443", "HTTPS listener address")
-	cmd.Flags().StringVar(&o.credentialsNamespace, "member-credentials-namespace", "station-member-credentials", "namespace containing registered member kubeconfig Secrets")
-	cmd.Flags().StringVar(&o.certFile, "tls-cert-file", os.Getenv("STATION_API_TLS_CERT_FILE"), "TLS certificate path mounted into the container")
-	cmd.Flags().StringVar(&o.keyFile, "tls-key-file", os.Getenv("STATION_API_TLS_KEY_FILE"), "TLS private key path mounted into the container")
-	cmd.Flags().StringVar(&o.gatewayCredentialFile, "gateway-credential-file", "", "Optional dedicated Gateway network-summary credential file")
-	cmd.Flags().StringVar(&o.bootstrapCAFile, "bootstrap-ca-file", "", "CA certificate machines verify this API with; enables node admission by one-time code")
-	cmd.Flags().StringVar(&o.bootstrap.BundleFile, "bootstrap-bundle-file", "", "Installer served to admitted machines, as the tar it is unpacked from on the machine")
-	cmd.Flags().StringVar(&o.bootstrap.AddonsDir, "bootstrap-addons-dir", "/var/lib/rlark/addons", "Directory of what the addons publish; a NodeClass's uplink.setup names a file in it")
+	cmd.Flags().StringVar(&o.credentialsNamespace, "member-credentials-namespace", "station-member-credentials",
+		"namespace containing registered member kubeconfig Secrets")
+	cmd.Flags().StringVar(&o.certFile, "tls-cert-file", os.Getenv("STATION_API_TLS_CERT_FILE"),
+		"TLS certificate path mounted into the container")
+	cmd.Flags().StringVar(&o.keyFile, "tls-key-file", os.Getenv("STATION_API_TLS_KEY_FILE"),
+		"TLS private key path mounted into the container")
+	cmd.Flags().StringVar(&o.gatewayCredentialFile, "gateway-credential-file", "",
+		"Optional dedicated Gateway network-summary credential file")
+	cmd.Flags().StringVar(&o.bootstrapCAFile, "bootstrap-ca-file", "",
+		"CA certificate machines verify this API with; enables node admission by one-time code")
+	cmd.Flags().StringVar(&o.bootstrap.BundleFile, "bootstrap-bundle-file", "",
+		"Installer served to admitted machines, as the tar it is unpacked from on the machine")
+	cmd.Flags().StringVar(&o.bootstrap.AddonsDir, "bootstrap-addons-dir", "/var/lib/rlark/addons",
+		"Directory of what the addons publish; a NodeClass's uplink.setup names a file in it")
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}

@@ -283,8 +283,11 @@ func RenderEndpoints(namespace, id string, stored StoredClass) ([]*v1.Secret, er
 	clusters := slices.Sorted(maps.Keys(stored.ClusterMountEndpoints))
 	secrets := make([]*v1.Secret, 0, len(clusters))
 	for _, cluster := range clusters {
-		meta := metav1.ObjectMeta{Name: storageEndpointSecretName(id, cluster), Namespace: namespace, Labels: map[string]string{EndpointLabel: id}}
-		secret, err := storageReplication(meta, id, stored, replicationTarget{[]string{cluster}, storageMountEndpoint(stored, cluster)})
+		meta := metav1.ObjectMeta{
+			Name: storageEndpointSecretName(id, cluster), Namespace: namespace, Labels: map[string]string{EndpointLabel: id},
+		}
+		target := replicationTarget{[]string{cluster}, storageMountEndpoint(stored, cluster)}
+		secret, err := storageReplication(meta, id, stored, target)
 		if err != nil {
 			return nil, err
 		}

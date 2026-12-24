@@ -146,7 +146,8 @@ func Resolve(spec *corev1.PodSpec, views []View, cluster string) error {
 		profile := cmp.Or(strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeProfile]), view.DefaultProfile)
 		class, found := view.StorageClasses[profile]
 		if !found {
-			return fmt.Errorf("volume %q: storage %q has no profile %q (it has %s)", volume.Name, name, profile, strings.Join(slices.Sorted(maps.Keys(view.StorageClasses)), ", "))
+			offered := strings.Join(slices.Sorted(maps.Keys(view.StorageClasses)), ", ")
+			return fmt.Errorf("volume %q: storage %q has no profile %q (it has %s)", volume.Name, name, profile, offered)
 		}
 		if ptr.Deref(volume.CSI.ReadOnly, false) || profile == ProfileRead {
 			setReadOnly(spec.InitContainers, volume.Name)
@@ -178,11 +179,12 @@ func referencedStorage(volume corev1.Volume) (string, error) {
 
 // ephemeralVolume is a claim of the StorageClass that lives as long as its Pod.
 func ephemeralVolume(class string) corev1.VolumeSource {
+	size := corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(claimSize)}
 	return corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{
 		VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 			StorageClassName: &class,
-			Resources:        corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(claimSize)}},
+			Resources:        corev1.VolumeResourceRequirements{Requests: size},
 		}},
 	}}
 }
@@ -206,7 +208,9 @@ func requireNodes(spec *corev1.PodSpec, selector map[string]string) {
 	}
 	requirements := make([]corev1.NodeSelectorRequirement, 0, len(selector))
 	for _, key := range slices.Sorted(maps.Keys(selector)) {
-		requirements = append(requirements, corev1.NodeSelectorRequirement{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{selector[key]}})
+		requirements = append(requirements, corev1.NodeSelectorRequirement{
+			Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{selector[key]},
+		})
 	}
 	terms := requiredNodeTerms(spec)
 	for i := range terms {

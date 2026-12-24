@@ -67,6 +67,9 @@ func nodeAgentDaemonSet(namespace string, pod corev1.PodSpec) *appsv1.DaemonSet 
 // credentialMounts carries only the cluster Agent's volumes that contain Server credentials.
 func credentialMounts(conn Connection, self *corev1.Pod) ([]corev1.Volume, []corev1.VolumeMount, error) {
 	var mounts []corev1.VolumeMount
+	mounted := func(name string) bool {
+		return slices.ContainsFunc(mounts, func(mount corev1.VolumeMount) bool { return mount.Name == name })
+	}
 	for _, path := range []string{conn.CACert, conn.ClientCert, conn.ClientKey} {
 		if path == "" {
 			continue
@@ -76,8 +79,10 @@ func credentialMounts(conn Connection, self *corev1.Pod) ([]corev1.Volume, []cor
 			return nil, nil, fmt.Errorf("the cluster Agent's %s is not on a volume of its Pod, so node Agents cannot mount it", path)
 		}
 		for _, mount := range covering {
-			if !slices.ContainsFunc(mounts, func(existing corev1.VolumeMount) bool { return existing.Name == mount.Name }) {
-				mounts = append(mounts, corev1.VolumeMount{Name: mount.Name, MountPath: mount.MountPath, SubPath: mount.SubPath, ReadOnly: true})
+			if !mounted(mount.Name) {
+				mounts = append(mounts, corev1.VolumeMount{
+					Name: mount.Name, MountPath: mount.MountPath, SubPath: mount.SubPath, ReadOnly: true,
+				})
 			}
 		}
 	}
@@ -103,9 +108,12 @@ func mountsCovering(pod *corev1.Pod, path string) []corev1.VolumeMount {
 }
 
 func hostVolumes() []corev1.Volume {
+	hostPath := func(path string, kind corev1.HostPathType) corev1.VolumeSource {
+		return corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: path, Type: &kind}}
+	}
 	return []corev1.Volume{
-		{Name: "nodeserver-socket", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/run/rlark", Type: ptr.To(corev1.HostPathDirectoryOrCreate)}}},
-		{Name: "host-run", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run", Type: ptr.To(corev1.HostPathDirectory)}}},
+		{Name: "nodeserver-socket", VolumeSource: hostPath("/var/run/rlark", corev1.HostPathDirectoryOrCreate)},
+		{Name: "host-run", VolumeSource: hostPath("/run", corev1.HostPathDirectory)},
 	}
 }
 
@@ -143,7 +151,8 @@ func nodeAgentArgs(conn Connection) []string {
 
 func nodeAgentEnvironment() []corev1.EnvVar {
 	field := func(name, path string) corev1.EnvVar {
-		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: path}}}
+		reference := &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: path}
+		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: reference}}
 	}
 	return []corev1.EnvVar{
 		field("POD_NAME", "metadata.name"),

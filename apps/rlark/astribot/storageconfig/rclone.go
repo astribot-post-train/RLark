@@ -26,8 +26,10 @@ func rcloneSecret(class storageProfileClass, remote rcloneRemote) v1.Secret {
 		config += fmt.Sprintf("%s = %s\n", key, class.Backend[key])
 	}
 	return v1.Secret{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: class.Secret, Namespace: metav1.NamespaceSystem, Labels: map[string]string{"controller": "rlark"}},
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: class.Secret, Namespace: metav1.NamespaceSystem, Labels: map[string]string{"controller": "rlark"},
+		},
 		StringData: map[string]string{"remote": remote.name, "remotePath": remote.path, "configData": config},
 	}
 }

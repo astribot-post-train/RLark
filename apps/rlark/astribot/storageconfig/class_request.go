@@ -160,7 +160,8 @@ func NormalizeClass(req ClassRequest) (StoredClass, error) {
 	}
 	for cluster := range stored.ClusterMountEndpoints {
 		if !slices.Contains(clusters, cluster) {
-			return StoredClass{}, fmt.Errorf("cluster_mount_endpoints names cluster %q, which is not one of the storage's clusters", cluster)
+			return StoredClass{}, fmt.Errorf(
+				"cluster_mount_endpoints names cluster %q, which is not one of the storage's clusters", cluster)
 		}
 	}
 	switch storageType {

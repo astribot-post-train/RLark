@@ -29,7 +29,8 @@ func ReadMountInfo() ([]Mount, error) {
 func mountsOf(table []*mountinfo.Info) []Mount {
 	mounts := make([]Mount, 0, len(table))
 	for _, line := range table {
-		mounts = append(mounts, Mount{Device: fmt.Sprintf("%d:%d", line.Major, line.Minor), MountPoint: line.Mountpoint, FSType: line.FSType})
+		device := fmt.Sprintf("%d:%d", line.Major, line.Minor)
+		mounts = append(mounts, Mount{Device: device, MountPoint: line.Mountpoint, FSType: line.FSType})
 	}
 	return mounts
 }
@@ -70,7 +71,8 @@ func CheckRoot(mounts []Mount, hostRoot, node, root, fsType string) (Mount, erro
 		if fsType != "" {
 			expected = ", expected " + fsType
 		}
-		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s", node, root, expected)
+		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s",
+			node, root, expected)
 	}
 	point := "/" + strings.TrimPrefix(strings.TrimPrefix(mount.MountPoint, nodeRoot), "/")
 	if fsType != "" && mount.FSType != fsType {

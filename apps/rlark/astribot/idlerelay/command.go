@@ -44,6 +44,7 @@ func Command() *cobra.Command {
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:3128", "Address to accept CONNECT requests on")
 	cmd.Flags().DurationVar(&idle, "idle", time.Minute, "Close a tunnel when nothing has moved in either direction for this long")
 	cmd.Flags().StringVar(&device, "interface", "", "Listen on this network interface's IPv4 address, with --listen's port")
-	cmd.Flags().StringSliceVar(&allow, "allow", nil, "Targets a tunnel may go to: host names, or .domain for a domain and the names under it (default: any)")
+	cmd.Flags().StringSliceVar(&allow, "allow", nil,
+		"Targets a tunnel may go to: host names, or .domain for a domain and the names under it (default: any)")
 	return cmd
 }

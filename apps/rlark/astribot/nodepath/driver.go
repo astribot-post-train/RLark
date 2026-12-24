@@ -74,9 +74,10 @@ func (d *Driver) GetPluginInfo(context.Context, *csi.GetPluginInfoRequest) (*csi
 }
 
 func (d *Driver) GetPluginCapabilities(context.Context, *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
-	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{{
-		Type: &csi.PluginCapability_Service_{Service: &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}},
-	}}}, nil
+	controller := &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}
+	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{
+		{Type: &csi.PluginCapability_Service_{Service: controller}},
+	}}, nil
 }
 
 func (d *Driver) Probe(context.Context, *csi.ProbeRequest) (*csi.ProbeResponse, error) {
@@ -84,9 +85,10 @@ func (d *Driver) Probe(context.Context, *csi.ProbeRequest) (*csi.ProbeResponse, 
 }
 
 func (d *Driver) ControllerGetCapabilities(context.Context, *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
-	return &csi.ControllerGetCapabilitiesResponse{Capabilities: []*csi.ControllerServiceCapability{{
-		Type: &csi.ControllerServiceCapability_Rpc{Rpc: &csi.ControllerServiceCapability_RPC{Type: csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME}},
-	}}}, nil
+	createDelete := &csi.ControllerServiceCapability_RPC{Type: csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME}
+	return &csi.ControllerGetCapabilitiesResponse{Capabilities: []*csi.ControllerServiceCapability{
+		{Type: &csi.ControllerServiceCapability_Rpc{Rpc: createDelete}},
+	}}, nil
 }
 
 // CreateVolume names a volume of the root: the claim's PersistentVolume. The
@@ -96,7 +98,9 @@ func (d *Driver) CreateVolume(_ context.Context, request *csi.CreateVolumeReques
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId:      request.GetName(),
 		CapacityBytes: request.GetCapacityRange().GetRequiredBytes(),
-		VolumeContext: map[string]string{ParameterRoot: class[ParameterRoot], ParameterReadOnly: class[ParameterReadOnly], ParameterFSType: class[ParameterFSType]},
+		VolumeContext: map[string]string{
+			ParameterRoot: class[ParameterRoot], ParameterReadOnly: class[ParameterReadOnly], ParameterFSType: class[ParameterFSType],
+		},
 	}}, nil
 }
 

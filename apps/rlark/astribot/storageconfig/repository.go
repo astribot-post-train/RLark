@@ -134,7 +134,9 @@ func AddClusterToSiteClasses(ctx context.Context, client kubernetes.Interface, n
 // addClusterToClass re-reads one declaration and, when it is an S3 class every
 // other cluster already uses, adds cluster to it and syncs its endpoints. It
 // returns the storage name when the class reaches cluster.
-func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespace, cluster string, others []string, identity *v1.Secret) (string, error) {
+func addClusterToClass(
+	ctx context.Context, client kubernetes.Interface, namespace, cluster string, others []string, identity *v1.Secret,
+) (string, error) {
 	current, err := client.CoreV1().Secrets(namespace).Get(ctx, identity.Name, metav1.GetOptions{})
 	if errors.IsNotFound(err) {
 		return "", nil
@@ -154,7 +156,8 @@ func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespa
 		return "", nil
 	}
 	if !slices.Contains(stored.Clusters, cluster) {
-		if slices.ContainsFunc(others, func(other string) bool { return !slices.Contains(stored.Clusters, other) }) {
+		lacks := func(other string) bool { return !slices.Contains(stored.Clusters, other) }
+		if slices.ContainsFunc(others, lacks) {
 			return "", nil
 		}
 		stored.Clusters = append(stored.Clusters, cluster)

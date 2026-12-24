@@ -104,7 +104,8 @@ func (p *Prober) storages(ctx context.Context) (map[string]storage, error) {
 	storages := map[string]storage{}
 	for _, class := range classes.Items {
 		if class.Provisioner == Name {
-			storages[class.Labels[StorageIDLabel]] = storage{root: class.Parameters[ParameterRoot], fsType: class.Parameters[ParameterFSType]}
+			parameters := class.Parameters
+			storages[class.Labels[StorageIDLabel]] = storage{root: parameters[ParameterRoot], fsType: parameters[ParameterFSType]}
 		}
 	}
 	return storages, nil
@@ -119,7 +120,8 @@ func (p *Prober) reportChanges(ctx context.Context, storages map[string]storage,
 			continue
 		}
 		if finding == "" {
-			p.event(ctx, p.nodeRef(), corev1.EventTypeNormal, reasonAvailable, fmt.Sprintf("storage %s (%s) is available on node %s", id, storages[id].root, p.Node))
+			p.event(ctx, p.nodeRef(), corev1.EventTypeNormal, reasonAvailable,
+				fmt.Sprintf("storage %s (%s) is available on node %s", id, storages[id].root, p.Node))
 		} else {
 			p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonUnavailable, fmt.Sprintf("storage %s: %s", id, finding))
 		}
@@ -179,11 +181,13 @@ func (p *Prober) reportStale(ctx context.Context, mounts []Mount) error {
 		if err != nil {
 			now = "not mounted: " + err.Error()
 		}
-		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now %s); the Pod still sees the old mount: restart the Pod",
+		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now %s); "+
+			"the Pod still sees the old mount: restart the Pod",
 			record.Root, record.Device, now)
 		pod := corev1.ObjectReference{Kind: "Pod", APIVersion: "v1", Namespace: record.PodNamespace, Name: record.PodName}
 		p.event(ctx, pod, corev1.EventTypeWarning, reasonRemounted, reason)
-		p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonRemounted, fmt.Sprintf("pod %s/%s: %s", record.PodNamespace, record.PodName, reason))
+		p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonRemounted,
+			fmt.Sprintf("pod %s/%s: %s", record.PodNamespace, record.PodName, reason))
 		record.Reported = true
 		if err := p.Published.Put(record); err != nil {
 			return err

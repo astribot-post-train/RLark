@@ -165,7 +165,12 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 
 // Run rotates windows independently of forwarding and keeps the last six
 // unsent batches. Retries send the original epoch, sequence and byte counts.
-func (c *BusinessCollector) Run(ctx context.Context, send func(context.Context, Batch) (time.Duration, error), onError func(error), onDrop func()) {
+func (c *BusinessCollector) Run(
+	ctx context.Context,
+	send func(context.Context, Batch) (time.Duration, error),
+	onError func(error),
+	onDrop func(),
+) {
 	const maxPending = 6
 	ticker := time.NewTimer(businessWindowInterval + rand.N(500*time.Millisecond))
 	defer ticker.Stop()

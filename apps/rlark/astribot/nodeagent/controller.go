@@ -193,7 +193,8 @@ var errNotManaged = errors.New("exists and is not managed by the cluster Agent")
 func (r *Reconciler) apply(ctx context.Context, obj client.Object, mutate func()) error {
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Local, obj, func() error {
 		if obj.GetResourceVersion() != "" && obj.GetLabels()[ManagedByLabel] != ManagedBy {
-			return fmt.Errorf("%T %s %w; label it %s=%s to hand it over", obj, client.ObjectKeyFromObject(obj), errNotManaged, ManagedByLabel, ManagedBy)
+			return fmt.Errorf("%T %s %w; label it %s=%s to hand it over",
+				obj, client.ObjectKeyFromObject(obj), errNotManaged, ManagedByLabel, ManagedBy)
 		}
 		mutate()
 		return nil
@@ -261,7 +262,8 @@ func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
 	}
 	var aliases []corev1.HostAlias
 	for _, host := range hosts {
-		if net.ParseIP(host) != nil || slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) }) {
+		aliased := slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) })
+		if net.ParseIP(host) != nil || aliased {
 			continue
 		}
 		addresses, err := r.LookupHost(host)
