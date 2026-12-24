@@ -62,8 +62,9 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 	}
 	ready := BootstrapAnswer{State: "ready", ClusterID: spec.ClusterID, NodeName: admission.Name,
 		TunnelAddress: status.Address, Config: json.RawMessage(status.Config)}
-	if c := spec.ControlPlane; c != nil {
-		ready.ControlPlane = &ControlPlane{Name: c.Name, PodSubnet: c.PodSubnet, ServiceSubnet: c.ServiceSubnet}
+	if spec.ControlPlane != nil {
+		controlPlane := BootstrapControlPlane(*spec.ControlPlane)
+		ready.ControlPlane = &controlPlane
 		return ready, nil
 	}
 	return b.withJoinToken(ctx, admission, ready)

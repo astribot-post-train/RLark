@@ -17,7 +17,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/dynamic"
 )
 
 const (
@@ -126,10 +125,14 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	issued, status, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
+	issued, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
+	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, issued)
@@ -140,9 +143,12 @@ func (g *Gateway) admissionService() stationidentity.AdmissionService {
 }
 
 func respondAdmissionError(c *gin.Context, refused *stationidentity.AdmissionError) {
-	code := map[int]string{http.StatusBadRequest: CodeInvalidRequest, http.StatusConflict: CodeResourceConflict,
-		http.StatusBadGateway: CodeUpstreamUnavailable, http.StatusServiceUnavailable: CodeUpstreamUnavailable}[refused.Status]
-	respondError(c, refused.Status, cmp.Or(code, CodeInternalError), refused.Error())
+	code := map[stationidentity.AdmissionRefusal]string{
+		stationidentity.AdmissionInvalid:     CodeInvalidRequest,
+		stationidentity.AdmissionConflict:    CodeResourceConflict,
+		stationidentity.AdmissionUnavailable: CodeUpstreamUnavailable,
+	}[refused.Refusal]
+	respondError(c, refused.HTTPStatus(), code, refused.Error())
 }
 
 // handleReissueNodeAdmission answers POST /api/v1/station/node-admissions/:name/reissue:
@@ -157,11 +163,11 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	admission, resource, ok := g.existingNodeAdmission(c)
+	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
 		return
 	}
-	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, resource, ttl)
+	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, ttl)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
@@ -175,11 +181,11 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 // station-controller already treat as the end of the code. A code a machine
 // has redeemed is that machine's; it is not withdrawn here.
 func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
-	admission, resource, ok := g.existingNodeAdmission(c)
+	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
 		return
 	}
-	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission, resource)
+	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
@@ -187,20 +193,20 @@ func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"admission": view})
 }
 
-func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructured, dynamic.ResourceInterface, bool) {
+func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructured, bool) {
 	_, namespace, ok := g.clusterNamespace(c)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
 	admission, err := resource.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node admission not found")
-		return nil, nil, false
+		return nil, false
 	}
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
-		return nil, nil, false
+		return nil, false
 	}
-	return admission, resource, true
+	return admission, true
 }

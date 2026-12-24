@@ -512,8 +512,7 @@ func TestRetiredAdmissionCannotBeRedeemedOrReissued(t *testing.T) {
 	if status != http.StatusGone || answer.State != "rejected" {
 		t.Fatalf("retired redemption: %+v %d", answer, status)
 	}
-	resource := client.Resource(NodeAdmissionGVR).Namespace(admission.GetNamespace())
-	if _, err := (AdmissionService{}).Reissue(t.Context(), "admin", admission, resource, time.Hour); err == nil || err.Status != http.StatusConflict {
+	if _, err := (AdmissionService{Client: client}).Reissue(t.Context(), "admin", admission, time.Hour); err == nil || err.HTTPStatus() != http.StatusConflict {
 		t.Fatalf("retired reissue: %v", err)
 	}
 }

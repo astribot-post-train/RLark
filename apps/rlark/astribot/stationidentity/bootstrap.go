@@ -62,17 +62,24 @@ type BootstrapJoin struct {
 	CACertHash string `json:"ca_cert_hash"`
 }
 
+// BootstrapControlPlane is v1alpha1.NodeAdmissionControlPlane as the installer reads it.
+type BootstrapControlPlane struct {
+	Name          string `json:"name"`
+	PodSubnet     string `json:"pod_subnet"`
+	ServiceSubnet string `json:"service_subnet"`
+}
+
 type BootstrapAnswer struct {
-	State         string          `json:"state"`
-	Reason        string          `json:"reason,omitempty"`
-	ClusterID     string          `json:"cluster_id,omitempty"`
-	NodeName      string          `json:"node_name,omitempty"`
-	TunnelAddress string          `json:"tunnel_address,omitempty"`
-	Config        json.RawMessage `json:"config,omitempty"`
-	Join          *BootstrapJoin  `json:"join,omitempty"`
-	ControlPlane  *ControlPlane   `json:"control_plane,omitempty"`
-	Labels        string          `json:"labels,omitempty"`
-	Taints        string          `json:"taints,omitempty"`
+	State         string                 `json:"state"`
+	Reason        string                 `json:"reason,omitempty"`
+	ClusterID     string                 `json:"cluster_id,omitempty"`
+	NodeName      string                 `json:"node_name,omitempty"`
+	TunnelAddress string                 `json:"tunnel_address,omitempty"`
+	Config        json.RawMessage        `json:"config,omitempty"`
+	Join          *BootstrapJoin         `json:"join,omitempty"`
+	ControlPlane  *BootstrapControlPlane `json:"control_plane,omitempty"`
+	Labels        string                 `json:"labels,omitempty"`
+	Taints        string                 `json:"taints,omitempty"`
 }
 
 func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {

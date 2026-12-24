@@ -36,23 +36,16 @@ type IssueAdmissionRequest struct {
 	// out, where its site declares no leafUplink.
 	Uplink string `json:"uplink,omitempty"`
 	// NodeClass names the NodeClass of the machine; the node follows it.
-	NodeClass  string                 `json:"node_class,omitempty"`
-	Taints     []string               `json:"taints,omitempty"`
-	Labels     map[string]string      `json:"labels,omitempty"`
-	Machine    map[string]interface{} `json:"machine,omitempty"`
-	TTLSeconds int64                  `json:"ttl_seconds,omitempty"`
+	NodeClass  string                `json:"node_class,omitempty"`
+	Taints     []string              `json:"taints,omitempty"`
+	Labels     map[string]string     `json:"labels,omitempty"`
+	Machine    *v1alpha1.NodeMachine `json:"machine,omitempty"`
+	TTLSeconds int64                 `json:"ttl_seconds,omitempty"`
 	// Public makes a code for a machine that reaches Station API through none of its sites' networks, as one on the
 	// Internet: its command opens the code's own tunnel to a public hub first.
 	Public bool `json:"public,omitempty"`
 	// ControlPlane makes the machine the control plane of its cluster (the Gateway's new clusters, not a request's).
-	ControlPlane *ControlPlane `json:"-"`
-}
-
-// ControlPlane is what the control plane of a new cluster is made with.
-type ControlPlane struct {
-	Name          string `json:"name"`
-	PodSubnet     string `json:"pod_subnet"`
-	ServiceSubnet string `json:"service_subnet"`
+	ControlPlane *v1alpha1.NodeAdmissionControlPlane `json:"-"`
 }
 
 // ReissueAdmissionRequest optionally overrides a replacement code’s lifetime.
@@ -111,6 +104,8 @@ type IssuedAdmission struct {
 	Admission Admission `json:"admission"`
 	Code      string    `json:"code"`
 	Command   string    `json:"command"`
+	// Created says the node had no admission before.
+	Created bool `json:"-"`
 }
 
 // AdmissionView projects an admission without disclosing its join code.

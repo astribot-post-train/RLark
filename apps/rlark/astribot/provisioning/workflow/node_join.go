@@ -395,12 +395,11 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	login := j.Spec.Machine.User + "@" + net.JoinHostPort(j.Spec.Machine.Address, strconv.Itoa(int(j.Spec.Machine.Port)))
 	joinLabels := map[string]string{}
 	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
-	machineIntent := map[string]interface{}{"category": "Server"}
-	if model := j.Annotations[NodeJoinModelAnnotation]; model != "" {
-		machineIntent["model"] = model
+	request := &stationidentity.IssueAdmissionRequest{
+		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels,
+		Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryServer, Model: j.Annotations[NodeJoinModelAnnotation]},
 	}
-	request := &stationidentity.IssueAdmissionRequest{ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent}
-	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
+	issued, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
 		stationidentity.AdmissionSSHLoginAnnotation: login, stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey, stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID),
 	})
 	if refused != nil {

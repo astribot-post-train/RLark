@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,13 +55,19 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		g.http.RespondKubeError(c, "make the cluster's namespace: "+err.Error(), err)
 		return
 	}
-	issued, status, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &stationidentity.IssueAdmissionRequest{
+	issued, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &stationidentity.IssueAdmissionRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: req.TTLSeconds, Public: true,
-		ControlPlane: &stationidentity.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
+		ControlPlane: &stationv1alpha1.NodeAdmissionControlPlane{
+			Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet,
+		},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
 	if refused != nil {
-		c.JSON(refused.Status, gin.H{"error": refused.Error()})
+		c.JSON(refused.HTTPStatus(), gin.H{"error": refused.Error()})
 		return
+	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, issued)

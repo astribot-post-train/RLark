@@ -5,9 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"time"
 
@@ -25,73 +23,73 @@ type AdmissionService struct {
 	Bootstrap AdmissionBootstrap
 }
 
-// AdmissionError carries the admission status and message for HTTP and internal callers.
-type AdmissionError struct {
-	Status int
-	err    error
-}
-
-func (e *AdmissionError) Error() string { return e.err.Error() }
-
-func refuseAdmission(status int, message string) *AdmissionError {
-	return &AdmissionError{Status: status, err: errors.New(message)}
-}
-
-var errAdmissionRetired = refuseAdmission(http.StatusConflict, "the admission is being retired")
-
 // Issue writes the admission of a machine in the cluster's namespace and
 // makes its code and its command: what the code tab and the SSH tab both do,
 // and what any part of the Gateway that joins a machine calls.
-func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, request *IssueAdmissionRequest, marks map[string]string) (IssuedAdmission, int, *AdmissionError) {
+func (svc AdmissionService) Issue(
+	ctx context.Context, actor, namespace string, request *IssueAdmissionRequest, marks map[string]string,
+) (IssuedAdmission, *AdmissionError) {
 	ttl, err := JoinCodeTTL(request.TTLSeconds)
 	if err == nil {
 		err = ValidateIssueAdmission(request)
 	}
 	if err != nil {
-		return IssuedAdmission{}, 0, &AdmissionError{Status: http.StatusBadRequest, err: err}
+		return IssuedAdmission{}, &AdmissionError{Refusal: AdmissionInvalid, err: err}
 	}
 	join, refused := svc.newJoinCode(ctx)
 	if refused != nil {
-		return IssuedAdmission{}, 0, refused
+		return IssuedAdmission{}, refused
 	}
-	declared := func(site v1alpha1.SiteNetworkSite) bool { return site.Name == request.Site }
-	if request.Site != "" && !slices.ContainsFunc(join.network.Spec.Sites, declared) {
-		return IssuedAdmission{}, 0, refuseAdmission(http.StatusBadRequest, "the SiteNetwork has no site "+request.Site)
+	requested := func(site v1alpha1.SiteNetworkSite) bool { return site.Name == request.Site }
+	if request.Site != "" && !slices.ContainsFunc(join.network.Spec.Sites, requested) {
+		return IssuedAdmission{}, refuseAdmission(AdmissionInvalid, "the SiteNetwork has no site "+request.Site)
 	}
 	spec := issuedSpec(request, actor, join.hash, ttl)
 	if request.Public {
 		join.privateKey = newJoinKey(&spec)
 	}
-	written, status, refused := svc.declareAdmission(ctx, namespace, request.NodeName, spec, marks)
+	declared, created, refused := svc.declareAdmission(ctx, metav1.ObjectMeta{
+		Namespace: namespace, Name: request.NodeName, Annotations: marks,
+	}, spec)
 	if refused != nil {
-		return IssuedAdmission{}, 0, refused
+		return IssuedAdmission{}, refused
 	}
-	issued, refused := svc.issuedNodeAdmission(ctx, "issue", written, join)
-	return issued, status, refused
+	issued, refused := svc.issuedNodeAdmission(ctx, "issue", declared, join)
+	issued.Created = created
+	return issued, refused
 }
 
-// declareAdmission creates the admission of the node (201), or replaces what the one it has declares (200).
-func (svc AdmissionService) declareAdmission(ctx context.Context, namespace, nodeName string, spec v1alpha1.NodeAdmissionSpec, marks map[string]string) (*unstructured.Unstructured, int, *AdmissionError) {
-	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(namespace)
-	existing, err := resource.Get(ctx, nodeName, metav1.GetOptions{})
+// declareAdmission creates the admission of the node meta names, with its annotations, or replaces what the one it
+// has declares.
+func (svc AdmissionService) declareAdmission(
+	ctx context.Context, meta metav1.ObjectMeta, spec v1alpha1.NodeAdmissionSpec,
+) (written *unstructured.Unstructured, created bool, refused *AdmissionError) {
+	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(meta.Namespace)
+	existing, err := resource.Get(ctx, meta.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		created, err := resource.Create(ctx, untyped(&v1alpha1.NodeAdmission{
+		written, err := resource.Create(ctx, untyped(&v1alpha1.NodeAdmission{
 			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NodeAdmission"},
-			ObjectMeta: metav1.ObjectMeta{Name: nodeName, Namespace: namespace, Annotations: marks}, Spec: spec,
+			ObjectMeta: meta, Spec: spec,
 		}), metav1.CreateOptions{})
-		return created, http.StatusCreated, nodeAdmissionWriteError(ctx, err)
+		return written, true, nodeAdmissionWriteError(ctx, err)
 	}
 	if err != nil {
-		return nil, 0, nodeAdmissionWriteError(ctx, err)
+		return nil, false, nodeAdmissionWriteError(ctx, err)
 	}
 	if retiring(existing) {
-		return nil, 0, errAdmissionRetired
+		return nil, false, errAdmissionRetired
 	}
 	admission := typed[v1alpha1.NodeAdmission](existing.Object)
 	admission.Spec = spec
-	dropJoinMarks(admission, marks)
-	updated, err := resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
-	return updated, http.StatusOK, nodeAdmissionWriteError(ctx, err)
+	dropJoinMarks(admission, meta.Annotations)
+	written, refused = svc.update(ctx, admission)
+	return written, false, refused
+}
+
+func (svc AdmissionService) update(ctx context.Context, admission *v1alpha1.NodeAdmission) (*unstructured.Unstructured, *AdmissionError) {
+	admissions := svc.Client.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
+	written, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{})
+	return written, nodeAdmissionWriteError(ctx, err)
 }
 
 // issuedSpec is the spec of the admission a request declares, with its new code.
@@ -100,23 +98,19 @@ func issuedSpec(request *IssueAdmissionRequest, actor, codeHash string, ttl time
 	issuedAt := metav1.NewTime(now)
 	spec := v1alpha1.NodeAdmissionSpec{
 		ClusterID: request.ClusterID, Site: request.Site, Address: request.Address, NodeClass: request.NodeClass,
-		Labels: request.Labels, Taints: request.Taints, CodeHash: codeHash, ExpiresAt: metav1.NewTime(now.Add(ttl)),
-		IssuedBy: actor, IssuedAt: &issuedAt,
+		Labels: request.Labels, Taints: request.Taints, Machine: request.Machine, ControlPlane: request.ControlPlane,
+		CodeHash: codeHash, ExpiresAt: metav1.NewTime(now.Add(ttl)), IssuedBy: actor, IssuedAt: &issuedAt,
 	}
 	if request.Uplink != "" {
 		spec.Uplink = &v1alpha1.SiteNetworkUplink{Gateway: request.Uplink}
-	}
-	if len(request.Machine) > 0 {
-		spec.Machine = typed[v1alpha1.NodeMachine](request.Machine)
-	}
-	if c := request.ControlPlane; c != nil {
-		spec.ControlPlane = &v1alpha1.NodeAdmissionControlPlane{Name: c.Name, PodSubnet: c.PodSubnet, ServiceSubnet: c.ServiceSubnet}
 	}
 	return spec
 }
 
 // Reissue replaces the code on a fetched admission, preserving its declared machine.
-func (svc AdmissionService) Reissue(ctx context.Context, actor string, object *unstructured.Unstructured, resource dynamic.ResourceInterface, ttl time.Duration) (IssuedAdmission, *AdmissionError) {
+func (svc AdmissionService) Reissue(
+	ctx context.Context, actor string, object *unstructured.Unstructured, ttl time.Duration,
+) (IssuedAdmission, *AdmissionError) {
 	if retiring(object) {
 		return IssuedAdmission{}, errAdmissionRetired
 	}
@@ -132,27 +126,30 @@ func (svc AdmissionService) Reissue(ctx context.Context, actor string, object *u
 		join.privateKey = newJoinKey(spec)
 	}
 	dropJoinMarks(admission, nil)
-	written, err := resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
-	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
+	written, refused := svc.update(ctx, admission)
+	if refused != nil {
 		return IssuedAdmission{}, refused
 	}
 	return svc.issuedNodeAdmission(ctx, "reissue", written, join)
 }
 
 // Revoke expires a pending code while leaving a previously redeemed admission intact.
-func (svc AdmissionService) Revoke(ctx context.Context, actor string, object *unstructured.Unstructured, resource dynamic.ResourceInterface) (Admission, *AdmissionError) {
+func (svc AdmissionService) Revoke(
+	ctx context.Context, actor string, object *unstructured.Unstructured,
+) (Admission, *AdmissionError) {
 	now := time.Now()
 	switch view := AdmissionView(object, now); view.State {
 	case "Pending":
 	case "Expired":
 		return view, nil
 	default:
-		return Admission{}, refuseAdmission(http.StatusConflict, "a machine has redeemed the code; remove the node instead (a removal by name also clears a join that never made a node)")
+		return Admission{}, refuseAdmission(AdmissionConflict,
+			"a machine has redeemed the code; remove the node instead (a removal by name also clears a join that never made a node)")
 	}
 	admission := typed[v1alpha1.NodeAdmission](object.Object)
 	admission.Spec.ExpiresAt = metav1.NewTime(now)
-	written, err := resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
-	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
+	written, refused := svc.update(ctx, admission)
+	if refused != nil {
 		return Admission{}, refused
 	}
 	view := AdmissionView(written, now)
@@ -175,12 +172,12 @@ type joinCode struct {
 func (svc AdmissionService) newJoinCode(ctx context.Context) (joinCode, *AdmissionError) {
 	object, err := ReadSiteNetwork(ctx, svc.Client)
 	if err != nil {
-		return joinCode{}, refuseAdmission(http.StatusBadGateway, "SiteNetwork request failed")
+		return joinCode{}, refuseAdmission(AdmissionUnavailable, "SiteNetwork request failed")
 	}
 	caDigest, err := svc.Bootstrap.Digest(ctx, "/v1/bootstrap/ca")
 	if err != nil {
 		log.FromContext(ctx).Error(err, "read Station API's bootstrap CA")
-		return joinCode{}, refuseAdmission(http.StatusBadGateway, "Station API does not serve its bootstrap CA")
+		return joinCode{}, refuseAdmission(AdmissionUnavailable, "Station API does not serve its bootstrap CA")
 	}
 	code, hash := NewJoinCode()
 	return joinCode{network: typed[v1alpha1.SiteNetwork](object.Object), caDigest: caDigest, code: code, hash: hash}, nil
@@ -201,10 +198,16 @@ func retiring(admission metav1.Object) bool {
 	return admission.GetAnnotations()[AdmissionCleanupAnnotation] != "" || admission.GetDeletionTimestamp() != nil
 }
 
+// joinMarks are the annotations that say how an admission's machine was joined.
+var joinMarks = []string{
+	AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation,
+	v1alpha1.JoinTokenIssuedAnnotation, v1alpha1.SelfHealedAnnotation, v1alpha1.SSHJoinUIDAnnotation,
+}
+
 // dropJoinMarks drops the marks of how the admission's machine was joined (a new code drops them) and sets marks.
 func dropJoinMarks(admission metav1.Object, marks map[string]string) {
 	annotations := admission.GetAnnotations()
-	for _, key := range []string{AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation, v1alpha1.JoinTokenIssuedAnnotation, v1alpha1.SelfHealedAnnotation, v1alpha1.SSHJoinUIDAnnotation} {
+	for _, key := range joinMarks {
 		delete(annotations, key)
 	}
 	if len(marks) > 0 && annotations == nil {
@@ -214,22 +217,10 @@ func dropJoinMarks(admission metav1.Object, marks map[string]string) {
 	admission.SetAnnotations(annotations)
 }
 
-func nodeAdmissionWriteError(ctx context.Context, err error) *AdmissionError {
-	switch {
-	case err == nil:
-		return nil
-	case apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err):
-		return refuseAdmission(http.StatusConflict, "the admission changed meanwhile; try again")
-	case apierrors.IsInvalid(err):
-		return refuseAdmission(http.StatusBadRequest, "the management plane rejected the admission")
-	default:
-		log.FromContext(ctx).Error(err, "write NodeAdmission")
-		return refuseAdmission(http.StatusBadGateway, "NodeAdmission request failed")
-	}
-}
-
 // issuedNodeAdmission is the one answer that carries the code and its command.
-func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, action string, written *unstructured.Unstructured, join joinCode) (IssuedAdmission, *AdmissionError) {
+func (svc AdmissionService) issuedNodeAdmission(
+	ctx context.Context, action string, written *unstructured.Unstructured, join joinCode,
+) (IssuedAdmission, *AdmissionError) {
 	view := AdmissionView(written, time.Now())
 	audit := []any{"action", action, "actor", view.IssuedBy, "cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt}
 	var command string
@@ -237,12 +228,13 @@ func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, action stri
 	// The admission is written: a command that cannot be made loses its code, and a new code replaces it.
 	if join.privateKey != "" {
 		if command, err = svc.publicCommand(ctx, written, join); err != nil {
-			return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
+			return IssuedAdmission{}, refuseAdmission(AdmissionUnavailable,
+				"the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
 		}
 		audit = append(audit, "public", true)
 	} else if command, err = svc.siteCommand(ctx, view, join); err != nil {
 		log.FromContext(ctx).Error(err, "make the join command", "cluster", view.ClusterID, "node", view.NodeName)
-		return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made; give out a new code")
+		return IssuedAdmission{}, refuseAdmission(AdmissionUnavailable, "the admission is written but its command cannot be made; give out a new code")
 	}
 	log.FromContext(ctx).WithName("audit").Info("node admission", audit...)
 	return IssuedAdmission{Admission: view, Code: join.code, Command: command}, nil
