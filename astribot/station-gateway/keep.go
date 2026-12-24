@@ -50,7 +50,6 @@ func newKeeper(target, name, observation, dropIn string) (*keeper, error) {
 // running lists the service's processes: pid and whether the file it was
 // started from is still the one at its path.
 func (k *keeper) running() (map[int]bool, error) {
-	found := map[int]bool{}
 	entries, err := os.ReadDir(k.proc)
 	if err != nil {
 		return nil, err
@@ -59,38 +58,48 @@ func (k *keeper) running() (map[int]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The pod shares the machine's process namespace, and so does every
-	// container on the machine: a program of the same path inside one of
-	// them (a node of a cluster run in containers, say) is not the
-	// machine's service. The machine's own processes are in the namespace
-	// of its first process.
-	own, err := os.Readlink(filepath.Join(k.proc, "1/ns/pid"))
+	// The machine's own processes are in the namespace of its first process.
+	machine, err := os.Readlink(filepath.Join(k.proc, "1/ns/pid"))
 	if err != nil {
 		return nil, fmt.Errorf("see the machine's process namespace: %w", err)
 	}
+	found := map[int]bool{}
 	for _, entry := range entries {
+		process := filepath.Join(k.proc, entry.Name())
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
+		if err != nil || !k.isService(process, machine) {
 			continue
 		}
-		cmdline, err := os.ReadFile(filepath.Join(k.proc, entry.Name(), "cmdline"))
-		if program, _, _ := strings.Cut(string(cmdline), "\x00"); err != nil || program != k.name {
-			continue
-		}
-		if namespace, err := os.Readlink(filepath.Join(k.proc, entry.Name(), "ns/pid")); err != nil || namespace != own {
-			continue
-		}
-		// The link leads to the file the process was started from, also
-		// when another file has taken its path since. Under proot (a
-		// container node) that file is not found: proot looks the kernel's
-		// "<path> (deleted)" up in the container. Either way it is not current.
-		exe, err := os.Stat(filepath.Join(k.proc, entry.Name(), "exe"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if found[pid], err = startedFrom(process, file); err != nil {
 			return nil, fmt.Errorf("see what process %d runs: %w", pid, err)
 		}
-		found[pid] = err == nil && os.SameFile(exe, file)
 	}
 	return found, nil
+}
+
+// isService is whether the process runs the service's program in the machine's
+// own process namespace. The pod sees every container's processes too: a
+// program of the same path inside one of them (a node of a cluster run in
+// containers, say) is not the machine's service.
+func (k *keeper) isService(process, machine string) bool {
+	cmdline, err := os.ReadFile(filepath.Join(process, "cmdline"))
+	if program, _, _ := strings.Cut(string(cmdline), "\x00"); err != nil || program != k.name {
+		return false
+	}
+	namespace, err := os.Readlink(filepath.Join(process, "ns/pid"))
+	return err == nil && namespace == machine
+}
+
+// startedFrom is whether the process was started from the file. Its exe leads
+// to the file it was started from, also when another file has taken its path
+// since. Under proot (a container node) that file is not found: proot looks
+// the kernel's "<path> (deleted)" up in the container.
+func startedFrom(process string, file os.FileInfo) (bool, error) {
+	exe, err := os.Stat(filepath.Join(process, "exe"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && os.SameFile(exe, file), err
 }
 
 // endOutdated tells every process of a file that is no longer at the path to
