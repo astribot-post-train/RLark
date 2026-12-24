@@ -4,6 +4,7 @@ DefaultDependencies=no
 After=local-fs.target
 
 [Service]
+EnvironmentFile=/etc/rlark/s1u/node_profile.env
 ExecStart=/usr/bin/python3 /usr/local/sbin/rlark-s1u-boot-report
 
 [Install]

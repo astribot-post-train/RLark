@@ -230,8 +230,9 @@ drop_ins() {  # the units install gave their CPUs: kubelet and its container run
 }
 
 host_cpus() {  # host_cpus move|check|reset: the CPUs the host's own threads run on (host_cpus.py)
-  python3 "$HOST_CPUS" "$1" --host "$S1U_HOST_CPUS" --realtime "$S1U_VENDOR_REALTIME_CPUS" \
-    --device "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS" --kubernetes "$S1U_KUBERNETES_CPUS" \
+  python3 "$HOST_CPUS" "$1" --host "$(cpus "$S1U_HOST_CPUS")" --realtime "$(cpus "$S1U_VENDOR_REALTIME_CPUS")" \
+    --device "$(cpus "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS")" --kubernetes "$(cpus "$S1U_KUBERNETES_CPUS")" \
+    --isolated "$(cpus "$(< /sys/devices/system/cpu/isolated)")" \
     --driver "$S1U_VENDOR_DRIVER" --units "$(drop_ins)"
 }
 

@@ -28,17 +28,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-PROFILE = "/etc/rlark/s1u/node_profile.env"
 LIVE = Path("/run/rlark/s1u/boot_report.json")
 BOOTS = Path("/var/lib/rlark/s1u/boots")
 LIMIT_SECONDS = 1800
 ORDER = ("ssh", "network", "registry", "ros_master", "tunnel", "kubelet", "node_ready", "driver")
-
-
-def profile():
-    """The node profile's values (KEY=VALUE lines, values possibly quoted)."""
-    lines = (line.split("=", 1) for line in open(PROFILE).read().splitlines() if "=" in line and line[0] != "#")
-    return {key: value.strip('"') for key, value in lines}
 
 
 def uptime():
@@ -74,10 +67,11 @@ def node_name():
     return named[1] if named else socket.gethostname().lower()
 
 
-def checks(values, node):
-    """Each milestone's check: reached when it returns something true."""
-    ros, gateway = values["S1U_ROS_IP_ADDRESS"], values["S1U_SITE_GATEWAY"]
-    registry, registry_port = values["S1U_IMAGE_REGISTRY"].split(":")
+def checks(node):
+    """Each milestone's check: reached when it returns something true. The node profile's values are in the unit's
+    environment."""
+    ros, gateway, driver = (os.environ[name] for name in ("S1U_ROS_IP_ADDRESS", "S1U_SITE_GATEWAY", "S1U_VENDOR_DRIVER"))
+    registry, registry_port = os.environ["S1U_IMAGE_REGISTRY"].split(":")
 
     def node_ready():
         # As kubelet itself asks: its own Node at the API server it is configured for, with its client certificate.
@@ -99,15 +93,13 @@ def checks(values, node):
         "tunnel": lambda: subprocess.run(["ping", "-c1", "-W1", "-q", gateway], capture_output=True).returncode == 0,
         "kubelet": lambda: active("kubelet"),
         "node_ready": node_ready,
-        "driver": lambda: subprocess.run(["pgrep", "-x", values["S1U_VENDOR_DRIVER"]],
-                                         capture_output=True).returncode == 0,
+        "driver": lambda: subprocess.run(["pgrep", "-x", driver], capture_output=True).returncode == 0,
     }
 
 
 def main():
-    values = profile()
     node = node_name()
-    offset, pending, reached = None, checks(values, node), {}
+    offset, pending, reached = None, checks(node), {}
     boot = open("/proc/sys/kernel/random/boot_id").read().strip()
     LIVE.parent.mkdir(parents=True, exist_ok=True)
     BOOTS.mkdir(parents=True, exist_ok=True)

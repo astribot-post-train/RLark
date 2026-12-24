@@ -5,7 +5,7 @@
     move     takes every thread of the host off the device layer's CPUs (--device), systemd itself among them, whose
              children inherit it; the --units (kubelet and its container runtime) go to --kubernetes
     check    changes nothing
-    reset    gives the host's threads back the CPUs the kernel gives them
+    reset    gives the host's threads back the CPUs the kernel gives them: all but the --isolated
 
 Left alone: kernel threads and the Pods'. The vendor driver's realtime threads belong on --realtime, where they pin
 themselves until a CPU shield of the vendor's teleoperation moves them. Prints "NAME:THREADS ..." of those moved (check:
@@ -20,8 +20,8 @@ PF_KTHREAD = 0x00200000
 
 
 def cpus(text):
-    """The CPUs of a list such as "0-2,16-19"."""
-    return {cpu for part in text.split(",") if part for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}
+    """The CPUs of a list such as "0 1 2 16" (node_profile.sh's cpus)."""
+    return {int(cpu) for cpu in text.split()}
 
 
 def wanted(sets, now, ours, realtime):
@@ -64,7 +64,7 @@ def host_threads():
 def options():
     parser = argparse.ArgumentParser()
     parser.add_argument("verb", choices=["move", "check", "reset"])
-    for name in ("host", "realtime", "device", "kubernetes"):
+    for name in ("host", "realtime", "device", "kubernetes", "isolated"):
         parser.add_argument("--" + name, type=cpus, required=True)
     parser.add_argument("--driver", required=True, help="the vendor driver's process name")
     parser.add_argument("--units", type=str.split, required=True)
@@ -74,7 +74,7 @@ def options():
 def main():
     asked = options()
     units = tuple("/%s.service" % unit for unit in asked.units)
-    kernels = set(range(os.cpu_count())) - cpus(open("/sys/devices/system/cpu/isolated").read().strip())
+    kernels = set(range(os.cpu_count())) - asked.isolated
     moved = Counter()
     for thread in host_threads():
         ours = any(line.endswith(units) for line in thread.cgroups.splitlines())
