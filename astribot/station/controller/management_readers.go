@@ -32,30 +32,26 @@ func managementNode(namespace, name string) *rlarkv1alpha1.Node {
 	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
 }
 
-// readAdmission, readOperation and readEnrollment read one record of a node. Their errors name it and wrap the API's:
+// readRecord reads one record of a node into record. Its error names the record and wraps the API's:
 // apierrors.IsNotFound tells a missing one.
-func readAdmission(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeAdmission, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, admission); err != nil {
-		return nil, fmt.Errorf("read NodeAdmission %s: %w", name, err)
+func readRecord[T client.Object](ctx context.Context, reader client.Reader, kind, namespace, name string, record T) (T, error) {
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, record); err != nil {
+		var none T
+		return none, fmt.Errorf("read %s %s: %w", kind, name, err)
 	}
-	return admission, nil
+	return record, nil
+}
+
+func readAdmission(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeAdmission, error) {
+	return readRecord(ctx, reader, "NodeAdmission", namespace, name, &stationv1alpha1.NodeAdmission{})
 }
 
 func readOperation(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeOperation, error) {
-	operation := &stationv1alpha1.NodeOperation{}
-	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, operation); err != nil {
-		return nil, fmt.Errorf("read NodeOperation %s: %w", name, err)
-	}
-	return operation, nil
+	return readRecord(ctx, reader, "NodeOperation", namespace, name, &stationv1alpha1.NodeOperation{})
 }
 
 func readEnrollment(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, enrollment); err != nil {
-		return nil, fmt.Errorf("read NetworkEnrollment %s: %w", name, err)
-	}
-	return enrollment, nil
+	return readRecord(ctx, reader, "NetworkEnrollment", namespace, name, &stationv1alpha1.NetworkEnrollment{})
 }
 
 // ManagementClusterResolver maps exactly one Cluster.spec.agentNamespace to its
