@@ -107,23 +107,9 @@ function StationMetadata(props: ComponentProps<typeof StationMetadataColumns>) {
   );
 }
 
-function StationOverview({
-  station,
-  cluster,
-  siteNode,
-  admission,
-  labels,
-  powerNote,
-  repairNote,
-  siteDataState,
-  refreshError,
-  now,
-  zh,
-  cameraActive,
-  onPower,
-  onRefresh,
-  onZoom,
-}: StationOverviewProps) {
+function StationOverview(props: StationOverviewProps) {
+  const { station, cluster, siteNode, admission, labels, siteDataState, now, zh } = props;
+  const { name } = station.metadata;
   const retired = stationPhase(station) === "Retired";
   const robot = isRobotNode(labels) && !retired;
   const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
@@ -131,35 +117,32 @@ function StationOverview({
     <>
       <StationNotices
         station={station}
-        refreshError={refreshError}
+        refreshError={props.refreshError}
         now={now}
         zh={zh}
-        onRefresh={onRefresh}
+        onRefresh={props.onRefresh}
       />
-
       {robot && (
         <StationRobotSection
           station={station}
           siteNode={siteNode}
           labels={labels}
-          powerNote={powerNote}
-          repairNote={repairNote}
-          cameraActive={cameraActive}
+          powerNote={props.powerNote}
+          repairNote={props.repairNote}
+          cameraActive={props.cameraActive}
           zh={zh}
-          onPower={onPower}
-          onZoom={onZoom}
+          onPower={props.onPower}
+          onZoom={props.onZoom}
         />
       )}
-
       {robot && bodyStateClusterID && (
         <StationBodyStatePanel
-          name={station.metadata.name}
+          name={name}
           clusterID={bodyStateClusterID}
           uid={station.spec.nodeUID}
           zh={zh}
         />
       )}
-
       <StationMetadata
         station={station}
         cluster={cluster}
@@ -170,10 +153,9 @@ function StationOverview({
         now={now}
         zh={zh}
       />
-
       {!retired && (
         <StationRunningImages
-          name={station.metadata.name}
+          name={name}
           clusterID={cluster?.id ?? ""}
           uid={station.spec.nodeUID}
           zh={zh}

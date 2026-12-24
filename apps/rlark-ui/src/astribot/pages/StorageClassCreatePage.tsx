@@ -54,6 +54,34 @@ function StorageFormHead({
   );
 }
 
+function ProviderSelect({
+  value,
+  providers,
+  s,
+  onChange,
+}: {
+  value: StorageProvider | "";
+  providers: ProviderOption[];
+  s: StorageStrings;
+  onChange: (provider: StorageProvider) => void;
+}) {
+  const unlisted = value && !providers.some((provider) => provider.value === value);
+  return (
+    <label>
+      {s.provider} *
+      <select required value={value} onChange={(e) => onChange(e.target.value as StorageProvider)}>
+        <option value="">{s.selectPlaceholder}</option>
+        {providers.map((provider, index) => (
+          <option key={`${provider.value}-${index}`} value={provider.value}>
+            {provider.name}
+          </option>
+        ))}
+        {unlisted && <option value={value}>{value}</option>}
+      </select>
+    </label>
+  );
+}
+
 function StorageBasicFields({
   isEdit,
   s,
@@ -67,8 +95,6 @@ function StorageBasicFields({
   providers: ProviderOption[];
   onChange: (patch: Partial<StorageClassFormState>) => void;
 }) {
-  const unlistedProvider =
-    value.provider && !providers.some((provider) => provider.value === value.provider);
   return (
     <div className="form-section">
       <strong>{s.basicInfo}</strong>
@@ -97,22 +123,12 @@ function StorageBasicFields({
           </select>
         </label>
         {value.type === "s3" && (
-          <label>
-            {s.provider} *
-            <select
-              required
-              value={value.provider}
-              onChange={(e) => onChange({ provider: e.target.value as StorageProvider })}
-            >
-              <option value="">{s.selectPlaceholder}</option>
-              {providers.map((provider, index) => (
-                <option key={`${provider.value}-${index}`} value={provider.value}>
-                  {provider.name}
-                </option>
-              ))}
-              {unlistedProvider && <option value={value.provider}>{value.provider}</option>}
-            </select>
-          </label>
+          <ProviderSelect
+            value={value.provider}
+            providers={providers}
+            s={s}
+            onChange={(provider) => onChange({ provider })}
+          />
         )}
       </div>
     </div>

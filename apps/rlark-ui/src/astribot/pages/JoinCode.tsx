@@ -11,7 +11,7 @@ import type { IssuedNodeAdmission, NodeAdmission } from "../lib/siteNodeDisplay"
 import { JoinCodeAdvanced } from "./JoinCodeAdvanced";
 import { JoinCodeFields } from "./JoinCodeFields";
 import { JoinCodeRecords } from "./JoinCodeRecords";
-import { IssuedJoinCode, MethodGuide } from "./JoinMethodShared";
+import { IssuedJoinCode, MethodGuide, MethodPanel } from "./JoinMethodShared";
 
 // The robot models and NodeClasses a robot is chosen from.
 function useRobotProfiles() {
@@ -82,26 +82,17 @@ export function JoinCode({
   const joinCode = useJoinCode(clusterID, reissued);
   const { admissions, facts } = joinCode;
   return (
-    <section className="join-method-panel astribot-panel-card">
-      <header className="join-method-head">
-        <div>
-          <h3>{t("入网码", "Join code")}</h3>
-          <p>
-            {t(
-              "为机器人或普通 Linux 服务器生成一次性入网码，在目标机执行命令。",
-              "Generate a one-time join code for a robot or a Linux server and run the command on the target machine.",
-            )}
-          </p>
-        </div>
-      </header>
-      <div className="join-method-body">
-        <div className="join-method-layout">
-          <IssueForm joinCode={joinCode} zh={zh} />
-          <JoinCodeGuide robot={facts.robot} zh={zh} />
-        </div>
-        {admissions.length > 0 && <JoinCodeRecords admissions={admissions} zh={zh} />}
-      </div>
-    </section>
+    <MethodPanel
+      title={t("入网码", "Join code")}
+      description={t(
+        "为机器人或普通 Linux 服务器生成一次性入网码，在目标机执行命令。",
+        "Generate a one-time join code for a robot or a Linux server and run the command on the target machine.",
+      )}
+      records={admissions.length > 0 && <JoinCodeRecords admissions={admissions} zh={zh} />}
+    >
+      <IssueForm joinCode={joinCode} zh={zh} />
+      <JoinCodeGuide robot={facts.robot} zh={zh} />
+    </MethodPanel>
   );
 }
 

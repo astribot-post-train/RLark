@@ -40,28 +40,9 @@ const confirmRevoke = (name: string, zh: boolean) => {
   );
 };
 
-// What RLark keeps of a node: its station record and its join code.
-export function useStationRecordActions({
-  clusters,
-  nodesByKey,
-  zh,
-  load,
-  onJoin,
-}: {
-  clusters: ClusterSummary[];
-  nodesByKey: Record<string, CRDNode>;
-  zh: boolean;
-  load: () => Promise<void>;
-  onJoin: (reissued: IssuedNodeAdmission) => void;
-}) {
-  const [deletePending, setDeletePending] = useState("");
-  const [admissionPending, setAdmissionPending] = useState<{
-    key: string;
-    kind: "reissue" | "revoke";
-  }>();
+// Does the work and reads the page again; a refusal is told at the station the action was for.
+function useStationAct(load: () => Promise<void>) {
   const [actionError, setActionError] = useState<{ key: string; message: string }>();
-
-  // Does the work and reads the page again; a refusal is told at the station the action was for.
   const act = async (key: string, work: () => Promise<unknown>) => {
     setActionError(undefined);
     try {
@@ -71,6 +52,31 @@ export function useStationRecordActions({
       setActionError({ key, message: (reason as Error).message });
     }
   };
+  return { act, actionError, setActionError };
+}
+
+type useStationRecordActionsProps = {
+  clusters: ClusterSummary[];
+  nodesByKey: Record<string, CRDNode>;
+  zh: boolean;
+  load: () => Promise<void>;
+  onJoin: (reissued: IssuedNodeAdmission) => void;
+};
+
+// What RLark keeps of a node: its station record and its join code.
+export function useStationRecordActions({
+  clusters,
+  nodesByKey,
+  zh,
+  load,
+  onJoin,
+}: useStationRecordActionsProps) {
+  const [deletePending, setDeletePending] = useState("");
+  const [admissionPending, setAdmissionPending] = useState<{
+    key: string;
+    kind: "reissue" | "revoke";
+  }>();
+  const { act, actionError, setActionError } = useStationAct(load);
 
   const removeRecord = async (item: StationItem) => {
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);

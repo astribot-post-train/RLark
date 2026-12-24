@@ -158,15 +158,34 @@ function credentialsOf(scanClasses: ScanClass[]): Credentials {
   return scanClasses.every(({ access }) => access.node.configured) ? "ready" : "missing";
 }
 
-export function ClassCredentialsPanel({
-  zh,
-  scanClasses,
-  onSaved,
-}: {
-  zh: boolean;
-  scanClasses: ScanClass[];
-  onSaved: () => Promise<unknown>;
-}) {
+type PanelProps = { zh: boolean; scanClasses: ScanClass[]; onSaved: () => Promise<unknown> };
+
+function CredentialsBody({ zh, scanClasses, onSaved }: PanelProps) {
+  const t = bilingual(zh);
+  return (
+    <div className="join-class-access-body">
+      {scanClasses.map(({ name, access }) => (
+        <ClassPasswords key={name} zh={zh} name={name} access={access} onSaved={onSaved} />
+      ))}
+      {scanClasses.length === 0 && (
+        <p className="muted">
+          {t(
+            "没有声明登录方式的机型；扫描到的机器无法自动登录。",
+            "No NodeClass declares how to log in; scanned machines cannot be joined automatically.",
+          )}
+        </p>
+      )}
+      <p className="join-class-access-note">
+        {t(
+          "手动添加的普通电脑/GPU 不使用机型凭据；它们用 SSH 表单里的账号和口令。",
+          "Manually added computers/GPUs do not use class credentials; their SSH account and password are in the SSH form.",
+        )}
+      </p>
+    </div>
+  );
+}
+
+export function ClassCredentialsPanel({ zh, scanClasses, onSaved }: PanelProps) {
   const t = bilingual(zh);
   const [accessOpen, setAccessOpen] = useState<boolean>();
   const credentials = credentialsOf(scanClasses);
@@ -198,25 +217,7 @@ export function ClassCredentialsPanel({
           <ChevronDown className="astribot-disclosure-chevron" size={14} aria-hidden="true" />
         </span>
       </summary>
-      <div className="join-class-access-body">
-        {scanClasses.map(({ name, access }) => (
-          <ClassPasswords key={name} zh={zh} name={name} access={access} onSaved={onSaved} />
-        ))}
-        {scanClasses.length === 0 && (
-          <p className="muted">
-            {t(
-              "没有声明登录方式的机型；扫描到的机器无法自动登录。",
-              "No NodeClass declares how to log in; scanned machines cannot be joined automatically.",
-            )}
-          </p>
-        )}
-        <p className="join-class-access-note">
-          {t(
-            "手动添加的普通电脑/GPU 不使用机型凭据；它们用 SSH 表单里的账号和口令。",
-            "Manually added computers/GPUs do not use class credentials; their SSH account and password are in the SSH form.",
-          )}
-        </p>
-      </div>
+      <CredentialsBody scanClasses={scanClasses} zh={zh} onSaved={onSaved} />
     </details>
   );
 }

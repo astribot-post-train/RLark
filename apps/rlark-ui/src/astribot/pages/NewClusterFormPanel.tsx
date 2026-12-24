@@ -149,17 +149,14 @@ function ClusterTypeField({
   );
 }
 
-function SiteSection({
-  form,
-  problems,
-  field,
-  zh,
-}: {
+type SiteSectionProps = {
   form: NewClusterForm;
   problems: NewClusterProblems;
   field: FieldBinding;
   zh: boolean;
-}) {
+};
+
+function SiteSection({ form, problems, field, zh }: SiteSectionProps) {
   const t = bilingual(zh);
   const defaultClusterHint = form.clusterType
     ? defaultClusterName(form.site || "<site>", form.clusterType)
@@ -328,18 +325,48 @@ export function NewClusterMessages({
   );
 }
 
-export function NewClusterFormPanel({
-  form,
-  problems,
+function MachineSection({
+  joinBy,
+  field,
   showPassword,
-  busy,
   zh,
-  children,
-  onUpdate,
   onTogglePassword,
-  onSubmit,
-  onReset,
+  children,
 }: {
+  joinBy: string;
+  field: FieldBinding;
+  showPassword: boolean;
+  zh: boolean;
+  onTogglePassword: () => void;
+  // What stands under the fields: the page's messages and the buttons.
+  children: ReactNode;
+}) {
+  const t = bilingual(zh);
+  return (
+    <section className="cluster-enrollment-card new-cluster-card">
+      <SectionHead
+        step="02"
+        title={t("第一台机器", "First machine")}
+        description={t(
+          "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。",
+          "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access.",
+        )}
+      />
+      <JoinByFields joinBy={joinBy} field={field} zh={zh} />
+      {joinBy === "ssh" && (
+        <SSHLoginFields
+          field={field}
+          showPassword={showPassword}
+          zh={zh}
+          onTogglePassword={onTogglePassword}
+        />
+      )}
+      {children}
+    </section>
+  );
+}
+
+type NewClusterFormPanelProps = {
   form: NewClusterForm;
   // Empty until the form was submitted once.
   problems: NewClusterProblems;
@@ -352,7 +379,20 @@ export function NewClusterFormPanel({
   onTogglePassword: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onReset: () => void;
-}) {
+};
+
+export function NewClusterFormPanel({
+  form,
+  problems,
+  showPassword,
+  busy,
+  zh,
+  children,
+  onUpdate,
+  onTogglePassword,
+  onSubmit,
+  onReset,
+}: NewClusterFormPanelProps) {
   const t = bilingual(zh);
   const remaining = Object.keys(problems).length;
   const field: FieldBinding = (name) => ({
@@ -379,24 +419,13 @@ export function NewClusterFormPanel({
         </div>
       )}
       <SiteSection form={form} problems={problems} field={field} zh={zh} />
-      <section className="cluster-enrollment-card new-cluster-card">
-        <SectionHead
-          step="02"
-          title={t("第一台机器", "First machine")}
-          description={t(
-            "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。",
-            "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access.",
-          )}
-        />
-        <JoinByFields joinBy={form.joinBy} field={field} zh={zh} />
-        {form.joinBy === "ssh" && (
-          <SSHLoginFields
-            field={field}
-            showPassword={showPassword}
-            zh={zh}
-            onTogglePassword={onTogglePassword}
-          />
-        )}
+      <MachineSection
+        joinBy={form.joinBy}
+        field={field}
+        showPassword={showPassword}
+        zh={zh}
+        onTogglePassword={onTogglePassword}
+      >
         {children}
         <NewClusterActionButtons
           busy={busy}
@@ -406,7 +435,7 @@ export function NewClusterFormPanel({
           showBusyLabel
           onReset={onReset}
         />
-      </section>
+      </MachineSection>
     </form>
   );
 }

@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, type LucideIcon } from "lucide-react";
 import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
@@ -26,6 +26,46 @@ function bestSampledLink(links: StationLinkRow[], history?: StationLinkHistory) 
   );
 }
 
+// One direction's rate, with a bar against the faster direction's.
+function FlowRow({
+  direction,
+  from,
+  to,
+  Arrow,
+  rate,
+  maximum,
+  zh,
+}: {
+  direction: "outbound" | "inbound";
+  from: string;
+  to: string;
+  Arrow: LucideIcon;
+  rate?: number;
+  maximum: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-flow-row" data-direction={direction}>
+      <div className="station-flow-names">
+        <span>{t(...linkWords[direction])}</span>
+        <strong>
+          {from}
+          <ArrowRight size={13} aria-hidden="true" />
+          {to}
+        </strong>
+      </div>
+      <strong className="station-flow-value">
+        {rate === undefined ? t(...linkWords.noSample) : formatByteRate(rate, zh)}
+      </strong>
+      <div className="station-flow-track" data-missing={rate === undefined} aria-hidden="true">
+        {rate !== undefined && <i style={{ width: `${maximum > 0 ? (100 * rate) / maximum : 0}%` }} />}
+        <Arrow size={13} />
+      </div>
+    </div>
+  );
+}
+
 function LinkReadout({
   sites: [first, second],
   reading,
@@ -47,34 +87,9 @@ function LinkReadout({
       aria-label={t("链路流量与时延", "Link traffic and latency")}
     >
       <div className="station-flow-readout">
-        {directions.map(({ key, from, to, Arrow }) => {
-          const rate = reading?.[key];
-          return (
-            <div className="station-flow-row" key={key} data-direction={key}>
-              <div className="station-flow-names">
-                <span>{t(...linkWords[key])}</span>
-                <strong>
-                  {from}
-                  <ArrowRight size={13} aria-hidden="true" />
-                  {to}
-                </strong>
-              </div>
-              <strong className="station-flow-value">
-                {rate === undefined ? t(...linkWords.noSample) : formatByteRate(rate, zh)}
-              </strong>
-              <div
-                className="station-flow-track"
-                data-missing={rate === undefined}
-                aria-hidden="true"
-              >
-                {rate !== undefined && (
-                  <i style={{ width: `${maximum > 0 ? (100 * rate) / maximum : 0}%` }} />
-                )}
-                <Arrow size={13} />
-              </div>
-            </div>
-          );
-        })}
+        {directions.map(({ key, ...flow }) => (
+          <FlowRow key={key} direction={key} {...flow} rate={reading?.[key]} maximum={maximum} zh={zh} />
+        ))}
       </div>
       <div className="station-latency-readout">
         <span>{t("最高 HTTP RTT", "Highest HTTP RTT")}</span>
@@ -133,6 +148,16 @@ function LinkControls({
   );
 }
 
+type StationLinkTrendsProps = {
+  links: StationLinkRow[];
+  selected?: string;
+  onSelect: (linkID: string) => void;
+  history?: StationLinkHistory;
+  now: number;
+  zh: boolean;
+  children?: ReactNode;
+};
+
 export function StationLinkTrends({
   links,
   selected,
@@ -141,15 +166,7 @@ export function StationLinkTrends({
   now,
   zh,
   children,
-}: {
-  links: StationLinkRow[];
-  selected?: string;
-  onSelect: (linkID: string) => void;
-  history?: StationLinkHistory;
-  now: number;
-  zh: boolean;
-  children?: ReactNode;
-}) {
+}: StationLinkTrendsProps) {
   const t = bilingual(zh);
   const id = useId();
   const [selection, setSelection] = useState({ link: "", time: "" });

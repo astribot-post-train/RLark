@@ -49,21 +49,21 @@ test("a record opened from the lists stays collapsed through the polls", async (
   const { react, render } = hookRuntime();
   let poll;
   const joins = ["a", "b"].map((name) => ({ metadata: { name }, spec: { machine: {} } }));
+  const shared = loadPage("JoinMethodShared.tsx", { react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n });
   const { SSHJoinRecords } = loadPage("SSHJoinRecords.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../lib/nodeJoin": { joinStageLabel: () => "" },
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./JoinMethodShared": shared,
+    "../lib/nodeJoin": { joinStageLabel: () => "", nodeJoinView: () => ({ stages: [] }) },
   });
   const { SSHJoin } = loadPage("SSHJoin.tsx", {
-    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./SSHJoinRecords": { SSHJoinRecords },
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./JoinMethodShared": shared, "./SSHJoinRecords": { SSHJoinRecords },
     "../api": { nodeJoinsApi: { list: async () => [...joins] } },
     "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
   });
   let selectedOperation = { record: "a" };
   const rows = () => {
-    const page = render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation }));
-    const [records] = findAll(page, ({ type }) => type === SSHJoinRecords);
-    return findAll(SSHJoinRecords(records.props), ({ props }) => props.className?.startsWith("cert-list-row"));
+    const page = withParts(render(() => SSHJoin({ zh: false, clusterID: "c", selectedOperation })));
+    return findAll(page, ({ props }) => props.className?.startsWith("cert-list-row"));
   };
   const expanded = () => rows().map(({ props }) => props.className.endsWith("expanded"));
   rows();
@@ -134,10 +134,10 @@ test("the SSH ports are typed as text and the draft gets the numbers", () => {
   const { react, render } = hookRuntime();
   const { UnclassifiedCandidates } = loadPage("SiteScanScope.tsx", { react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/siteNetwork": siteNetwork });
   let draft = { ranges: [""], from: {}, includeUnclassified: true, sshPorts: [22, 2222] };
-  const field = () => findAll(render(() => UnclassifiedCandidates({
+  const field = () => findAll(withParts(render(() => UnclassifiedCandidates({
     draft,
     onUpdateDraft: (update) => { draft = update(draft); },
-  })), ({ props }) => props.placeholder === "22, 2222")[0].props;
+  }))), ({ props }) => props.placeholder === "22, 2222")[0].props;
   assert.equal(field().value, "22, 2222");
   for (const [text, ports] of [["22, ", [22]], ["22", [22]], ["22,x", [22, 0]], ["", []]]) {
     field().onChange({ target: { value: text } });

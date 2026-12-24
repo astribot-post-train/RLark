@@ -223,28 +223,11 @@ type JoinMachinesDialogProps = {
 // with the same accounts. A stored password may be kept by leaving the field empty; a new one is written to the class
 // and used for this join. Nothing typed here is read back.
 export function JoinMachinesDialog({
-  zh,
-  clusterID,
-  clusterName,
-  machines,
-  classes,
-  labels,
-  canSubmitMachines,
-  onClose,
-  onJoined,
-  onUseCode,
+  clusterName, classes, onUseCode, ...joining
 }: JoinMachinesDialogProps) {
+  const { zh, machines, onClose } = joining;
   const form = useJoinMachinesForm(machines, classes);
-  const submission = useJoinMachinesSubmit({
-    ...form,
-    zh,
-    clusterID,
-    machines,
-    labels,
-    canSubmitMachines,
-    onJoined,
-    onClose,
-  });
+  const submission = useJoinMachinesSubmit(form, joining);
   const { pending } = submission;
   useNodeDialog(onClose, pending);
 

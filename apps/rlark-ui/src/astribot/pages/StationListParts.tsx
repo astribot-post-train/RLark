@@ -64,6 +64,36 @@ function InventoryName({
   );
 }
 
+function InventoryExpander({
+  item,
+  expanded,
+  zh,
+  onToggle,
+}: {
+  item: StationItem;
+  expanded: boolean;
+  zh: boolean;
+  onToggle: () => void;
+}) {
+  const t = bilingual(zh);
+  const label = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
+  return (
+    <button
+      id={stationExpanderID(item)}
+      type="button"
+      className="station-inv-expand"
+      aria-expanded={expanded}
+      aria-haspopup="dialog"
+      aria-controls={stationDetailsID(item)}
+      aria-label={label}
+      title={label}
+      onClick={onToggle}
+    >
+      <ChevronDown size={16} className={expanded ? "is-open" : ""} aria-hidden="true" />
+    </button>
+  );
+}
+
 // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a chevron.
 export function StationInventoryRow({ page, item }: StationPartProps) {
   const { admissions, data, fleet, selection, overlayState, zh } = page;
@@ -71,7 +101,6 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
   const expanded = overlayState.openKey === keyOf(item);
   const facts = stationFacts(item, page.clusterOf(item), data.now, zh);
   const phase = stationPhase(item);
-  const toggleLabel = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
   return (
     <div
       className={`station-inv${expanded ? " is-expanded" : ""}${phase === "Retired" ? " is-retired" : ""}`}
@@ -110,19 +139,12 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
             </div>
           ))}
         </dl>
-        <button
-          id={stationExpanderID(item)}
-          type="button"
-          className="station-inv-expand"
-          aria-expanded={expanded}
-          aria-haspopup="dialog"
-          aria-controls={stationDetailsID(item)}
-          aria-label={toggleLabel}
-          title={toggleLabel}
-          onClick={() => overlayState.toggleOpen(item)}
-        >
-          <ChevronDown size={16} className={expanded ? "is-open" : ""} aria-hidden="true" />
-        </button>
+        <InventoryExpander
+          item={item}
+          expanded={expanded}
+          zh={zh}
+          onToggle={() => overlayState.toggleOpen(item)}
+        />
       </div>
     </div>
   );

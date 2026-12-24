@@ -122,6 +122,56 @@ export function JoinAdvancedSummary({ zh, hint }: { zh: boolean; hint: string })
   );
 }
 
+// One way to join: what it is for, its form beside its guide, and the records of it.
+export function MethodPanel({
+  title,
+  description,
+  records,
+  children,
+}: {
+  title: string;
+  description: string;
+  records?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="join-method-panel astribot-panel-card">
+      <header className="join-method-head">
+        <div>
+          <h3>{title}</h3>
+          <p>{description}</p>
+        </div>
+      </header>
+      <div className="join-method-body">
+        <div className="join-method-layout">{children}</div>
+        {records}
+      </div>
+    </section>
+  );
+}
+
+export function MethodRecords({
+  title,
+  count,
+  zh,
+  children,
+}: {
+  title: string;
+  count: number;
+  zh: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className="join-method-records">
+      <header className="join-method-records-head">
+        <h4>{title}</h4>
+        <span>{bilingual(zh)(`${count} 条记录`, `${count} records`)}</span>
+      </header>
+      {children}
+    </section>
+  );
+}
+
 export function MethodGuide({
   zh,
   steps,

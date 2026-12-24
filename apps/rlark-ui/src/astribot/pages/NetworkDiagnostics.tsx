@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import type { SiteNetworkMember, SiteNetworkSite, SiteNetworkView } from "../api";
 import { DisclosureSummary } from "../components/DisclosureSummary";
@@ -8,6 +9,20 @@ import { SiteContextPanel } from "./SiteContextPanel";
 import type { useSiteInsights } from "./useSiteInsights";
 import "./NetworkDiagnostics.css";
 
+type NetworkDiagnosticsProps = {
+  data: SiteNetworkView;
+  site: SiteNetworkSite;
+  siteHubs: SiteNetworkMember[];
+  clusterTitle: (id: string) => string;
+  generationPending: boolean;
+  readOnly: boolean;
+  insights: ReturnType<typeof useSiteInsights>;
+  zh: boolean;
+  onSelectSite: (site: string) => void;
+  onRefresh: () => void;
+  onNavigateStations: () => void;
+};
+
 export function NetworkDiagnostics({
   data,
   site,
@@ -15,29 +30,14 @@ export function NetworkDiagnostics({
   clusterTitle,
   generationPending,
   readOnly,
-  contextOpen,
   insights,
   zh,
-  onToggleContext,
   onSelectSite,
   onRefresh,
   onNavigateStations,
-}: {
-  data: SiteNetworkView;
-  site: SiteNetworkSite;
-  siteHubs: SiteNetworkMember[];
-  clusterTitle: (id: string) => string;
-  generationPending: boolean;
-  readOnly: boolean;
-  contextOpen: boolean;
-  insights: ReturnType<typeof useSiteInsights>;
-  zh: boolean;
-  onToggleContext: (open: boolean) => void;
-  onSelectSite: (site: string) => void;
-  onRefresh: () => void;
-  onNavigateStations: () => void;
-}) {
+}: NetworkDiagnosticsProps) {
   const t = bilingual(zh);
+  const [contextOpen, setContextOpen] = useState(true);
   return (
     <details className="site-network-diagnostics astribot-panel-card astribot-disclosure">
       <summary className="site-network-diagnostics-summary">
@@ -57,7 +57,7 @@ export function NetworkDiagnostics({
           clusterTitle={clusterTitle}
           open={contextOpen}
           zh={zh}
-          onToggle={onToggleContext}
+          onToggle={setContextOpen}
         />
         <ScanRules zh={zh} />
         <ScanActivityPanel

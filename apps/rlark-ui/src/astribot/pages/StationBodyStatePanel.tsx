@@ -260,6 +260,25 @@ function JointsTable({
   );
 }
 
+// The hardware the robot declares, with the cameras that come with it.
+function VariantLine({ variant, zh }: { variant: BodyCapabilities["variants"][number]; zh: boolean }) {
+  return (
+    <p>
+      <code>{variant.id}</code>
+      <span>
+        {bilingual(zh)("配置相机", "Configured cameras")} ·{" "}
+        {variant.cameras.map((camera) => partLabel(camera, zh)).join(" / ")}
+      </span>
+    </p>
+  );
+}
+
+function noBodyStateText(state: string | undefined, failed: boolean, zh: boolean) {
+  const t = bilingual(zh);
+  if (failed) return t("暂时无法读取本体状态", "Body state is temporarily unavailable");
+  return t(...(BODY_STATE_MESSAGES[state ?? ""] ?? ["正在读取本体状态…", "Reading body state…"]));
+}
+
 export function StationBodyStatePanel({
   name,
   clusterID,
@@ -271,7 +290,6 @@ export function StationBodyStatePanel({
   uid: string;
   zh: boolean;
 }) {
-  const t = bilingual(zh);
   const headingId = useId();
   const readBodyState = useCallback(
     (signal: AbortSignal) => stationsApi.bodyState(name, clusterID, uid, signal),
@@ -286,50 +304,26 @@ export function StationBodyStatePanel({
   // Only an available state has a snapshot, and always its capabilities with it.
   const snapshot = data?.snapshot;
   const variant = capabilities?.variants.find((item) => item.id === data?.body);
-  const [zhStateMsg, enStateMsg] = BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
-    "正在读取本体状态…",
-    "Reading body state…",
-  ];
-  const unavailableText = failure
-    ? t("暂时无法读取本体状态", "Body state is temporarily unavailable")
-    : t(zhStateMsg, enStateMsg);
+  const tables = { headingId, zh };
 
   return (
     <section className="station-body" aria-labelledby={headingId}>
       <header className="station-body-heading">
         <h4 id={headingId}>
           <Activity size={16} aria-hidden="true" />
-          {t("本体状态", "Body state")}
+          {bilingual(zh)("本体状态", "Body state")}
         </h4>
-        {variant && (
-          <p>
-            <code>{variant.id}</code>
-            <span>
-              {t("配置相机", "Configured cameras")} ·{" "}
-              {variant.cameras.map((camera) => partLabel(camera, zh)).join(" / ")}
-            </span>
-          </p>
-        )}
+        {variant && <VariantLine variant={variant} zh={zh} />}
       </header>
       <div className="station-body-content">
         {capabilities && snapshot ? (
           <>
-            <EndpointPosesTable
-              headingId={headingId}
-              endpoints={capabilities.endpoints}
-              samples={snapshot.endpoints}
-              zh={zh}
-            />
-            <JointsTable
-              headingId={headingId}
-              jointGroups={capabilities.jointGroups}
-              samples={snapshot.joints}
-              zh={zh}
-            />
+            <EndpointPosesTable {...tables} endpoints={capabilities.endpoints} samples={snapshot.endpoints} />
+            <JointsTable {...tables} jointGroups={capabilities.jointGroups} samples={snapshot.joints} />
           </>
         ) : (
           <p className="muted" role="status">
-            {unavailableText}
+            {noBodyStateText(data?.state, Boolean(failure), zh)}
           </p>
         )}
       </div>

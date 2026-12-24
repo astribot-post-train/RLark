@@ -100,6 +100,26 @@ function TimeScrubber({
   );
 }
 
+const clockTime = (seconds: number, zh: boolean) =>
+  new Date(seconds * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+function Scale({ top, unit }: { top: number; unit: string }) {
+  return (
+    <div className="host-scale">
+      {[4, 3, 2, 1, 0].map((i) => (
+        <span key={i}>
+          {(top * i) / 4}
+          {unit}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function StationHardwareTrend({
   series,
   metric,
@@ -119,25 +139,13 @@ export function StationHardwareTrend({
     return <p>{t("此时段暂无样本", "No samples in this period")}</p>;
   }
 
-  const time = (i: number) =>
-    new Date((start + step * i) * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+  const time = (i: number) => clockTime(start + step * i, zh);
   const top = scaleTop(values, metric);
   const index = Math.min(point ?? last, last);
   const reading = formatMetric(values[index], metric);
   return (
     <div className="host-plot">
-      <div className="host-scale">
-        {[4, 3, 2, 1, 0].map((i) => (
-          <span key={i}>
-            {(top * i) / 4}
-            {metric === "temperature" ? "°" : "%"}
-          </span>
-        ))}
-      </div>
+      <Scale top={top} unit={metric === "temperature" ? "°" : "%"} />
       <div>
         <output>
           {time(index)} · {reading}

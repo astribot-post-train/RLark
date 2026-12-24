@@ -167,7 +167,6 @@ export function CameraPreviewDialog({
   const present = cell?.present !== false;
   const fetchable = present && (!mediaClient || Boolean(cell?.frames));
   const stillsOnly = Boolean(mediaClient && !allowWhep);
-
   const camera = { node, namespace, view, nodeUID };
   const transport = useCameraTransport(whepVideo, {
     ...camera,

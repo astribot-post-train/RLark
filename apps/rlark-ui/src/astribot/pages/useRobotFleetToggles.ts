@@ -62,19 +62,21 @@ function confirmHome(robots: ControlledRobot[], zh: boolean) {
   return confirmInPage(`${label}\n\n${names}\n${hint}${homeCaution(zh)}`, label, zh, true);
 }
 
+type useRobotFleetTogglesProps = {
+  heldRobots: ControlledRobot[];
+  chosenEntries: ControlledRobot[];
+  nodesByKey: Record<string, CRDNode>;
+  zh: boolean;
+  load: () => Promise<void>;
+};
+
 export function useRobotFleetToggles({
   heldRobots,
   chosenEntries,
   nodesByKey,
   zh,
   load,
-}: {
-  heldRobots: ControlledRobot[];
-  chosenEntries: ControlledRobot[];
-  nodesByKey: Record<string, CRDNode>;
-  zh: boolean;
-  load: () => Promise<void>;
-}) {
+}: useRobotFleetTogglesProps) {
   // The robots that refused, until the next press or a manual refresh; load() has its own error.
   const [error, setError] = useState("");
   const context = { zh, setError, load };

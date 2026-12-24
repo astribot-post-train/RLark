@@ -209,6 +209,25 @@ function JoinAction({
   );
 }
 
+// What keeps the machine from being joined, or did last time; a machine of no known class says nothing of itself.
+function joinBlocker(machine: Machine, knownClass: boolean, zh: boolean) {
+  if (machine.admissible && machine.problem) return machineStateLabel(machine, zh);
+  return knownClass ? machineNotTickable(machine, zh) : "";
+}
+
+type ScannedMachineCardProps = {
+  zh: boolean;
+  machine: Machine;
+  classes: MachineList["classes"];
+  clusterID: string;
+  now: number;
+  selectable: boolean;
+  checked: boolean;
+  onToggle: () => void;
+  onJoin: () => void;
+  onViewProgress: () => void;
+};
+
 export function ScannedMachineCard({
   zh,
   machine,
@@ -220,24 +239,10 @@ export function ScannedMachineCard({
   onToggle,
   onJoin,
   onViewProgress,
-}: {
-  zh: boolean;
-  machine: Machine;
-  classes: MachineList["classes"];
-  clusterID: string;
-  now: number;
-  selectable: boolean;
-  checked: boolean;
-  onToggle: () => void;
-  onJoin: () => void;
-  onViewProgress: () => void;
-}) {
+}: ScannedMachineCardProps) {
   const reach = hasRegisteredRobotClass(machine, classes) ? machineReach(machine, zh) : undefined;
   const inProgress = joiningCluster(machine, clusterID);
-  let blocker = "";
-  if (machine.admissible && machine.problem) blocker = machineStateLabel(machine, zh);
-  else if (reach) blocker = machineNotTickable(machine, zh);
-
+  const blocker = joinBlocker(machine, Boolean(reach), zh);
   const className = [
     "join-machine-card",
     !machine.admissible && "is-disabled",

@@ -105,6 +105,23 @@ function ClusterNameCell({ cluster }: { cluster: ClusterSummary }) {
   );
 }
 
+function ClusterNodeCounts({ cluster }: { cluster: ClusterSummary }) {
+  const rate = clusterOnlineRate(cluster);
+  return (
+    <>
+      <strong>{cluster.totalNodes}</strong>
+      <span>{cluster.onlineNodes}</span>
+      <span>{cluster.offlineNodes}</span>
+      <span className="cluster-list-rate">
+        <i>
+          <b style={{ width: `${rate}%` }} />
+        </i>
+        <small>{rate}%</small>
+      </span>
+    </>
+  );
+}
+
 function ClusterRow({
   cluster,
   adminMode,
@@ -116,7 +133,6 @@ function ClusterRow({
   onClusterAction,
 }: RowActions & { cluster: ClusterSummary }) {
   const t = bilingual(zh);
-  const rate = clusterOnlineRate(cluster);
   const menuOpen = actionClusterID === cluster.id;
   const openCluster = () => {
     onToggleActionMenu(undefined);
@@ -142,15 +158,7 @@ function ClusterRow({
       </span>
       <ClusterControlPlane cluster={cluster} zh={zh} />
       <span className="cluster-kubernetes-version">{kubernetesVersionText(cluster.kubernetes, zh)}</span>
-      <strong>{cluster.totalNodes}</strong>
-      <span>{cluster.onlineNodes}</span>
-      <span>{cluster.offlineNodes}</span>
-      <span className="cluster-list-rate">
-        <i>
-          <b style={{ width: `${rate}%` }} />
-        </i>
-        <small>{rate}%</small>
-      </span>
+      <ClusterNodeCounts cluster={cluster} />
       <ClusterStatus phase={cluster.phase} zh={zh} />
       {adminMode ? (
         <ClusterActionMenu

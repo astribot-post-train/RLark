@@ -7,6 +7,46 @@ import { parseSSHPorts } from "../lib/siteNetwork";
 
 export type UpdateDraft = (update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => void;
 
+function RangeRow({
+  number,
+  range,
+  locked,
+  removable,
+  zh,
+  onChange,
+  onRemove,
+}: {
+  number: number;
+  range: string;
+  locked: boolean;
+  removable: boolean;
+  zh: boolean;
+  onChange: (range: string) => void;
+  onRemove: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="site-network-range-row">
+      <input
+        aria-label={t(`网段 ${number}`, `Range ${number}`)}
+        value={range}
+        disabled={locked}
+        placeholder="192.168.31.0/24"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={t("删除网段", "Remove range")}
+        disabled={locked || !removable}
+        onClick={onRemove}
+      >
+        <Trash2 size={14} />
+      </button>
+    </div>
+  );
+}
+
 function ScanRanges({
   ranges,
   validation,
@@ -26,26 +66,16 @@ function ScanRanges({
   return (
     <div className="site-network-ranges">
       {ranges.map((range, index) => (
-        <div className="site-network-range-row" key={index}>
-          <input
-            aria-label={t(`网段 ${index + 1}`, `Range ${index + 1}`)}
-            value={range}
-            disabled={locked}
-            placeholder="192.168.31.0/24"
-            onChange={(event) =>
-              updateRanges((cur) => cur.map((item, at) => (at === index ? event.target.value : item)))
-            }
-          />
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t("删除网段", "Remove range")}
-            disabled={locked || ranges.length <= 1}
-            onClick={() => updateRanges((cur) => cur.filter((_, at) => at !== index))}
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
+        <RangeRow
+          key={index}
+          number={index + 1}
+          range={range}
+          locked={locked}
+          removable={ranges.length > 1}
+          zh={zh}
+          onChange={(value) => updateRanges((cur) => cur.map((item, at) => (at === index ? value : item)))}
+          onRemove={() => updateRanges((cur) => cur.filter((_, at) => at !== index))}
+        />
       ))}
       <div className="site-network-range-actions">
         <button
@@ -106,6 +136,39 @@ function UnclassifiedSwitch({
   );
 }
 
+function PortsField({
+  value,
+  locked,
+  zh,
+  onChange,
+}: {
+  value: string;
+  locked: boolean;
+  zh: boolean;
+  onChange: (text: string) => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <label className="site-network-field">
+      {t("额外 SSH 端口", "Additional SSH ports")}
+      <input
+        type="text"
+        inputMode="numeric"
+        value={value}
+        disabled={locked}
+        placeholder="22, 2222"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <small>
+        {t(
+          "逗号分隔，最多 4 个端口；留空时扫描 22。",
+          "Comma-separated, up to 4 ports. Empty uses port 22.",
+        )}
+      </small>
+    </label>
+  );
+}
+
 export function UnclassifiedCandidates({
   draft,
   open,
@@ -145,32 +208,31 @@ export function UnclassifiedCandidates({
           onUpdateDraft={onUpdateDraft}
         />
         {draft.includeUnclassified && (
-          <label className="site-network-field">
-            {t("额外 SSH 端口", "Additional SSH ports")}
-            <input
-              type="text"
-              inputMode="numeric"
-              value={portsText}
-              disabled={locked}
-              placeholder="22, 2222"
-              onChange={(event) => {
-                const sshPorts = parseSSHPorts(event.target.value);
-                setTypedPorts(event.target.value);
-                onUpdateDraft((cur) => ({ ...cur, sshPorts }));
-              }}
-            />
-            <small>
-              {t(
-                "逗号分隔，最多 4 个端口；留空时扫描 22。",
-                "Comma-separated, up to 4 ports. Empty uses port 22.",
-              )}
-            </small>
-          </label>
+          <PortsField
+            value={portsText}
+            locked={locked}
+            zh={zh}
+            onChange={(text) => {
+              const sshPorts = parseSSHPorts(text);
+              setTypedPorts(text);
+              onUpdateDraft((cur) => ({ ...cur, sshPorts }));
+            }}
+          />
         )}
       </div>
     </details>
   );
 }
+
+type SiteScanScopeProps = {
+  draft: SiteNetworkDiscovery;
+  validation: string;
+  unclassifiedOpen: boolean;
+  locked: boolean;
+  zh: boolean;
+  onToggleUnclassified: (open: boolean) => void;
+  onUpdateDraft: UpdateDraft;
+};
 
 // What a scan of the site covers: its extra ranges, and whether unknown SSH hosts are listed too.
 export function SiteScanScope({
@@ -181,15 +243,7 @@ export function SiteScanScope({
   zh,
   onToggleUnclassified,
   onUpdateDraft,
-}: {
-  draft: SiteNetworkDiscovery;
-  validation: string;
-  unclassifiedOpen: boolean;
-  locked: boolean;
-  zh: boolean;
-  onToggleUnclassified: (open: boolean) => void;
-  onUpdateDraft: UpdateDraft;
-}) {
+}: SiteScanScopeProps) {
   const t = bilingual(zh);
   return (
     <section className="site-network-editor-col">

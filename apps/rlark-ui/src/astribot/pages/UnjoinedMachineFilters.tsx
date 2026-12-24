@@ -32,6 +32,30 @@ function FilterGroup<T extends string>({
   );
 }
 
+function sourceOptions(
+  scannedCount: number,
+  manualCount: number,
+  zh: boolean,
+): FilterOption<MachineFilter["source"]>[] {
+  const t = bilingual(zh);
+  return [
+    { id: "all", label: t("全部", "All"), count: scannedCount + manualCount },
+    { id: "scanned", label: t("扫描发现", "Scanned"), count: scannedCount },
+    { id: "manual", label: t("手动添加", "Manual"), count: manualCount },
+  ];
+}
+
+function kindOptions(scanned: Machine[], zh: boolean): FilterOption<MachineFilter["kind"]>[] {
+  return [
+    { id: "all", label: bilingual(zh)("全部类型", "All types"), count: scanned.length },
+    ...(["Robot", "Server", "Unknown"] as const).map((type) => ({
+      id: type,
+      label: machineKindLabel(type, zh),
+      count: scanned.filter((machine) => machine.machine_type === type).length,
+    })),
+  ];
+}
+
 export function UnjoinedMachineFilters({
   zh,
   scanned,
@@ -48,32 +72,19 @@ export function UnjoinedMachineFilters({
   onAddOverSSH: () => void;
 }) {
   const t = bilingual(zh);
-  const sources: FilterOption<MachineFilter["source"]>[] = [
-    { id: "all", label: t("全部", "All"), count: scanned.length + manualCount },
-    { id: "scanned", label: t("扫描发现", "Scanned"), count: scanned.length },
-    { id: "manual", label: t("手动添加", "Manual"), count: manualCount },
-  ];
-  const kinds: FilterOption<MachineFilter["kind"]>[] = [
-    { id: "all", label: t("全部类型", "All types"), count: scanned.length },
-    ...(["Robot", "Server", "Unknown"] as const).map((type) => ({
-      id: type,
-      label: machineKindLabel(type, zh),
-      count: scanned.filter((machine) => machine.machine_type === type).length,
-    })),
-  ];
   return (
     <div className="join-machine-filters">
       <div className="join-filter-groups">
         <FilterGroup
           label={t("机器来源", "Machine source")}
-          options={sources}
+          options={sourceOptions(scanned.length, manualCount, zh)}
           value={source}
           onChange={(id) => onFilter({ source: id })}
         />
         {source !== "manual" && (
           <FilterGroup
             label={t("机器类型", "Machine type")}
-            options={kinds}
+            options={kindOptions(scanned, zh)}
             value={kind}
             onChange={(id) => onFilter({ kind: id })}
           />

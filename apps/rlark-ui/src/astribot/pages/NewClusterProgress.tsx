@@ -134,6 +134,47 @@ function FailedStage({
   );
 }
 
+type ClearingProps = {
+  current: ClusterProvision;
+  busy: boolean;
+  run: Run;
+  onCleared: (steps: string[]) => void;
+  onRefresh: () => Promise<unknown>;
+};
+
+function CreationRetryClear({
+  current,
+  view,
+  busy,
+  zh,
+  run,
+  onCleared,
+  onRefresh,
+}: ClearingProps & { view: ReturnType<typeof provisionView>; zh: boolean }) {
+  const t = bilingual(zh);
+  const { name } = current.metadata;
+  return (
+    <RetryClear
+      zh={zh}
+      view={view}
+      clearReach={t("要登录机器把它恢复原样", "to put the machine back")}
+      goneWhy={t("（重装或退还）", " (reinstalled or returned)")}
+      user={current.spec.machine?.user ?? ""}
+      pending={busy}
+      run={run}
+      retry={async (user, password) => {
+        await clusterProvisionsApi.retry(name, password, user);
+        await onRefresh();
+      }}
+      clear={async (user, password, machineGone) => {
+        onCleared(await selfHealApi.clearClusterProvision(name, password, user, machineGone));
+        await onRefresh();
+      }}
+      {...clearTexts(view.phase === "Succeeded", zh)}
+    />
+  );
+}
+
 function ProgressCard({
   current,
   lang,
@@ -142,15 +183,7 @@ function ProgressCard({
   run,
   onCleared,
   onRefresh,
-}: {
-  current: ClusterProvision;
-  lang: Lang;
-  code: JoinCodeState;
-  busy: boolean;
-  run: Run;
-  onCleared: (steps: string[]) => void;
-  onRefresh: () => Promise<unknown>;
-}) {
+}: ClearingProps & { lang: Lang; code: JoinCodeState }) {
   const zh = lang === "zh";
   const t = bilingual(zh);
   const { name } = current.metadata;
@@ -183,23 +216,14 @@ function ProgressCard({
         />
       )}
       <StageList stages={view.stages} zh={zh} />
-      <RetryClear
-        zh={zh}
+      <CreationRetryClear
+        current={current}
         view={view}
-        clearReach={t("要登录机器把它恢复原样", "to put the machine back")}
-        goneWhy={t("（重装或退还）", " (reinstalled or returned)")}
-        user={current.spec.machine?.user ?? ""}
-        pending={busy}
+        busy={busy}
+        zh={zh}
         run={run}
-        retry={async (user, password) => {
-          await clusterProvisionsApi.retry(name, password, user);
-          await onRefresh();
-        }}
-        clear={async (user, password, machineGone) => {
-          onCleared(await selfHealApi.clearClusterProvision(name, password, user, machineGone));
-          await onRefresh();
-        }}
-        {...clearTexts(view.phase === "Succeeded", zh)}
+        onCleared={onCleared}
+        onRefresh={onRefresh}
       />
     </section>
   );
@@ -210,14 +234,7 @@ function ProgressCard({
 export function NewClusterProgress({
   current,
   ...card
-}: {
-  current?: ClusterProvision;
-  lang: Lang;
-  busy: boolean;
-  run: Run;
-  onCleared: (steps: string[]) => void;
-  onRefresh: () => Promise<unknown>;
-}) {
+}: Omit<ClearingProps, "current"> & { current?: ClusterProvision; lang: Lang }) {
   const [ttl, setTTL] = useState(86400);
   const [issued, setIssued] = useState<IssuedNodeAdmission>();
   if (!current) return null;

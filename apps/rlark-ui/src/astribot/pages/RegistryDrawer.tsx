@@ -45,6 +45,31 @@ function VersionMeta({
   );
 }
 
+function VersionActions({ version, base, zh }: { version: RegistryVersion; base: string; zh: boolean }) {
+  const t = bilingual(zh);
+  const { digest, tags } = version;
+  const reference = `${base}:${tags[0]}`;
+  const button = { zh, className: "table-action-button" };
+  return (
+    <div className="registry-version-actions">
+      {digest && (
+        <code className="registry-digest" title={digest}>
+          {digest.slice(0, 19)}…
+        </code>
+      )}
+      <CopyButton {...button} value={reference} label={t("复制地址", "Copy reference")} />
+      <CopyButton {...button} value={pullCommand(reference)} label={t("复制 Pull", "Copy pull")} />
+      {digest && (
+        <CopyButton
+          {...button}
+          value={pullCommand(`${base}@${digest}`)}
+          label={t("按 digest Pull", "Pull by digest")}
+        />
+      )}
+    </div>
+  );
+}
+
 function RegistryVersionCard({
   version,
   base,
@@ -59,7 +84,6 @@ function RegistryVersionCard({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const reference = `${base}:${version.tags[0]}`;
   return (
     <article className={`registry-version${isLatest ? " is-latest" : ""}`}>
       <div className="registry-version-top">
@@ -76,33 +100,7 @@ function RegistryVersionCard({
       ) : (
         <VersionMeta version={version} now={now} zh={zh} />
       )}
-      <div className="registry-version-actions">
-        {version.digest && (
-          <code className="registry-digest" title={version.digest}>
-            {version.digest.slice(0, 19)}…
-          </code>
-        )}
-        <CopyButton
-          value={reference}
-          label={t("复制地址", "Copy reference")}
-          zh={zh}
-          className="table-action-button"
-        />
-        <CopyButton
-          value={pullCommand(reference)}
-          label={t("复制 Pull", "Copy pull")}
-          zh={zh}
-          className="table-action-button"
-        />
-        {version.digest && (
-          <CopyButton
-            value={pullCommand(`${base}@${version.digest}`)}
-            label={t("按 digest Pull", "Pull by digest")}
-            zh={zh}
-            className="table-action-button"
-          />
-        )}
-      </div>
+      <VersionActions version={version} base={base} zh={zh} />
     </article>
   );
 }
@@ -247,6 +245,27 @@ function VersionList({
   );
 }
 
+function SourceNote({ zh }: { zh: boolean }) {
+  return (
+    <p className="registry-source-note muted">
+      {bilingual(zh)(
+        "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
+        "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
+      )}
+    </p>
+  );
+}
+
+type RegistryDrawerProps = {
+  item: ImageRegistryItem;
+  repository: string;
+  initial?: RegistryTagDetailPage;
+  zh: boolean;
+  now: number;
+  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
+  onClose: () => void;
+};
+
 export function RegistryDrawer({
   item,
   repository,
@@ -255,16 +274,7 @@ export function RegistryDrawer({
   now,
   onFirstPage,
   onClose,
-}: {
-  item: ImageRegistryItem;
-  repository: string;
-  initial?: RegistryTagDetailPage;
-  zh: boolean;
-  now: number;
-  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
-  onClose: () => void;
-}) {
-  const t = bilingual(zh);
+}: RegistryDrawerProps) {
   const { cursor, setCursor, openFirstPage, page, onlyPage, error, loading, reload } = useRepositoryTags({
     registryID: item.id,
     repository,
@@ -304,17 +314,12 @@ export function RegistryDrawer({
             cursor={cursor}
             next={error ? undefined : page?.next}
             loading={loading}
-            nextLabel={t("下一页标签", "Next tags")}
+            nextLabel={bilingual(zh)("下一页标签", "Next tags")}
             zh={zh}
             onFirst={openFirstPage}
             onNext={setCursor}
           />
-          <p className="registry-source-note muted">
-            {t(
-              "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
-              "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
-            )}
-          </p>
+          <SourceNote zh={zh} />
         </div>
       </aside>
     </>

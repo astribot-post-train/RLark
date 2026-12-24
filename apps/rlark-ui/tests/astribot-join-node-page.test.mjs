@@ -120,10 +120,10 @@ test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialog, /aria-modal="true"/);
   assert.match(dialog, /joinCredentialGroups\(\s*machines\s*\.map\(/);
   assert.match(dialog, /joinCredentialProblem\(groups, credentials, zh\)/);
-  assert.match(dialog, /if \(!input\.canSubmitMachines\)/);
+  assert.match(dialog, /if \(!joining\.canSubmitMachines\(\)\)/);
   assert.match(dialog, /if \(validationError\) \{\s*setProblem\(validationError\);\s*return;\s*\}[\s\S]*?void run\(/);
-  assert.match(dialog, /await saveClassPasswords\(input\);\s*const result = await machinesApi\.admit\(/);
-  assert.ok(dialog.indexOf("!input.canSubmitMachines") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
+  assert.match(dialog, /await saveClassPasswords\(form\);\s*const result = await machinesApi\.admit\(/);
+  assert.ok(dialog.indexOf("!joining.canSubmitMachines()") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
   assert.ok(dialog.indexOf("machinesApi.setClassAccess") < dialog.indexOf("machinesApi.admit"), "credentials are written before admit");
   assert.match(dialog, /node_password: typed\.password/);
   assert.match(dialog, /cluster_id: clusterID/);

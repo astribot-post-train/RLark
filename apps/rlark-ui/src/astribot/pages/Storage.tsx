@@ -89,17 +89,40 @@ type StorageActions = {
   onDelete: StorageAction;
 };
 
-function StorageClassRow({
-  storage,
-  s,
-  browseLabel,
-  actions,
-}: {
+type StorageRowProps = {
   storage: StorageClass;
   s: StorageStrings;
   browseLabel: string;
   actions: StorageActions;
-}) {
+};
+
+function StorageRowActions({ storage, s, browseLabel, actions }: StorageRowProps) {
+  return (
+    <div className="row-actions">
+      {storage.type === "s3" && (
+        <button
+          className="icon-button"
+          title={browseLabel}
+          onClick={() => actions.onBrowseFiles(storage)}
+        >
+          <FolderOpen size={14} />
+        </button>
+      )}
+      <button
+        className="icon-button"
+        title={s.editStorageClass}
+        onClick={() => actions.onEdit(storage)}
+      >
+        <Pencil size={14} />
+      </button>
+      <button className="icon-button danger" onClick={() => actions.onDelete(storage)}>
+        <Trash2 size={14} />
+      </button>
+    </div>
+  );
+}
+
+function StorageClassRow({ storage, s, browseLabel, actions }: StorageRowProps) {
   return (
     <tr>
       <td>
@@ -126,29 +149,37 @@ function StorageClassRow({
         <span className="storage-description">{storage.description || "—"}</span>
       </td>
       <td className="storage-actions-col">
-        <div className="row-actions">
-          {storage.type === "s3" && (
-            <button
-              className="icon-button"
-              title={browseLabel}
-              onClick={() => actions.onBrowseFiles(storage)}
-            >
-              <FolderOpen size={14} />
-            </button>
-          )}
-          <button
-            className="icon-button"
-            title={s.editStorageClass}
-            onClick={() => actions.onEdit(storage)}
-          >
-            <Pencil size={14} />
-          </button>
-          <button className="icon-button danger" onClick={() => actions.onDelete(storage)}>
-            <Trash2 size={14} />
-          </button>
-        </div>
+        <StorageRowActions storage={storage} s={s} browseLabel={browseLabel} actions={actions} />
       </td>
     </tr>
+  );
+}
+
+function StorageTableHead({
+  s,
+  selectedProviders,
+  onOpenProviderFilter,
+}: {
+  s: StorageStrings;
+  selectedProviders: number;
+  onOpenProviderFilter: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <thead>
+      <tr>
+        <th>{s.name}</th>
+        <th>
+          <ColumnFilterButton
+            label={s.provider}
+            selectedCount={selectedProviders}
+            onClick={onOpenProviderFilter}
+          />
+        </th>
+        <th>{s.bucket}</th>
+        <th>{s.description}</th>
+        <th className="storage-actions-col">{s.actions}</th>
+      </tr>
+    </thead>
   );
 }
 
@@ -183,21 +214,11 @@ function StorageClassTable({
         <span>{s.itemsCount(total)}</span>
       </div>
       <table>
-        <thead>
-          <tr>
-            <th>{s.name}</th>
-            <th>
-              <ColumnFilterButton
-                label={s.provider}
-                selectedCount={providerFilter.length}
-                onClick={onOpenProviderFilter}
-              />
-            </th>
-            <th>{s.bucket}</th>
-            <th>{s.description}</th>
-            <th className="storage-actions-col">{s.actions}</th>
-          </tr>
-        </thead>
+        <StorageTableHead
+          s={s}
+          selectedProviders={providerFilter.length}
+          onOpenProviderFilter={onOpenProviderFilter}
+        />
         <tbody>
           {total === 0 && (loading || !failed) && (
             <tr>

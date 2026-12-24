@@ -211,6 +211,38 @@ const filterControl = ({ kpis, view, wall, filters, filter }: GuestFleet): Stati
   </div>,
 });
 
+const toolbarControl = (
+  { visible, clusters, filters, filter }: GuestFleet,
+  { userName, onRefresh, onLogout }: Pick<GuestStationsPageProps, "userName" | "onRefresh" | "onLogout">,
+) => ({
+  search: filters.search,
+  onSearch: (search: string) => filter({ search }),
+  searchCount: visible.length,
+  onRefresh,
+  refreshing: false,
+  clusters,
+  clusterID: filters.clusterID,
+  onCluster: (clusterID: string) => filter({ clusterID }),
+  extras: userName && <>
+    <span className="stations-guest-user">{userName}</span>
+    <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
+  </>,
+});
+
+function GuestOverlays({ zoom, detail, detailBody, onCloseZoom, onCloseDetail }: Pick<GuestStationsPageProps,
+  "detail" | "detailBody" | "onCloseDetail"
+> & { zoom?: GuestZoom; onCloseZoom: () => void }) {
+  return <>
+    {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
+      nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
+      mediaClient={guestCameraMedia} onDismiss={onCloseZoom} />}
+    {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
+      <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
+      {detailBody}
+    </StationDetailDialog>}
+  </>;
+}
+
 export function GuestStationsPage({
   stations, userName, onLogout, message, onRefresh, onCloseDetail, detailBody, operations, ...robotControls
 }: GuestStationsPageProps) {
@@ -219,7 +251,7 @@ export function GuestStationsPage({
   const selection = useGuestSelection(stations);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [zoom, setZoom] = useState<GuestZoom>();
-  const { visible, filters, filter } = fleet;
+  const { visible } = fleet;
 
   const toggleGroup = (id: string) => {
     setCollapsed((current) => (current.has(id) ? new Set([...current].filter((other) => other !== id)) : new Set([...current, id])));
@@ -242,20 +274,7 @@ export function GuestStationsPage({
     zh copy={copy.zh}
     phase={phaseControl(stations, fleet)}
     view={viewControl(fleet)}
-    toolbar={{
-      search: filters.search,
-      onSearch: (search) => filter({ search }),
-      searchCount: visible.length,
-      onRefresh,
-      refreshing: false,
-      clusters: fleet.clusters,
-      clusterID: filters.clusterID,
-      onCluster: (clusterID) => filter({ clusterID }),
-      extras: userName && <>
-        <span className="stations-guest-user">{userName}</span>
-        <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
-      </>,
-    }}
+    toolbar={toolbarControl(fleet, { userName, onRefresh, onLogout })}
     error={message}
     filters={filterControl(fleet)}
     selection={fleet.view !== "wall" && <GuestSelectionBar
@@ -267,15 +286,8 @@ export function GuestStationsPage({
       <h2>设备执行结果</h2>
       <ul>{operations.map((op) => <li key={op.id}>{op.name} · {op.action} · {op.state}</li>)}</ul>
     </section>}
-    overlays={<>
-      {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
-        nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
-        mediaClient={guestCameraMedia} onDismiss={() => setZoom(undefined)} />}
-      {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
-        <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
-        {detailBody}
-      </StationDetailDialog>}
-    </>}
+    overlays={<GuestOverlays zoom={zoom} detail={detail} detailBody={detailBody}
+      onCloseZoom={() => setZoom(undefined)} onCloseDetail={onCloseDetail} />}
   >
     <section className="stations-groups refreshable-region" aria-label="场站节点">
       {listing()}

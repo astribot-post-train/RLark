@@ -112,11 +112,12 @@ function useNewClusterForm(lang: Lang) {
   };
 }
 
-export function NewClusterPage({ lang }: { lang: Lang }) {
-  const zh = lang === "zh";
+// The form with its creation: submit sends it and shows the new cluster's progress, reset empties the page's form.
+function useNewCluster(lang: Lang) {
   const entry = useNewClusterForm(lang);
   const [cleared, setCleared] = useState<string[]>([]);
-  const { provisions, current, loadError, refresh, setSelected } = useClusterProvisions();
+  const provisioning = useClusterProvisions();
+  const { refresh, setSelected } = provisioning;
   const { pending: busy, error, setError, run } = useAction();
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -140,6 +141,16 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
     setError("");
     setCleared([]);
   };
+  const showCleared = (steps: string[]) => {
+    setCleared(steps);
+    setSelected("");
+  };
+  return { ...provisioning, entry, cleared, showCleared, busy, error, run, submit, reset };
+}
+
+export function NewClusterPage({ lang }: { lang: Lang }) {
+  const zh = lang === "zh";
+  const { entry, busy, run, current, refresh, reset, ...page } = useNewCluster(lang);
 
   return (
     <div className="page-content resource-page create-cluster-page">
@@ -153,13 +164,13 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
           zh={zh}
           onUpdate={entry.update}
           onTogglePassword={() => entry.setShowPassword((value) => !value)}
-          onSubmit={submit}
+          onSubmit={page.submit}
           onReset={reset}
         >
           <NewClusterMessages
-            error={error}
-            loadError={loadError}
-            cleared={cleared}
+            error={page.error}
+            loadError={page.loadError}
+            cleared={page.cleared}
             zh={zh}
             onRefresh={() => void refresh()}
           />
@@ -177,19 +188,16 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
             lang={lang}
             busy={busy}
             run={run}
-            onCleared={(steps) => {
-              setCleared(steps);
-              setSelected("");
-            }}
+            onCleared={page.showCleared}
             onRefresh={refresh}
           />
         </aside>
       </div>
       <NewClusterHistory
-        provisions={provisions}
+        provisions={page.provisions}
         currentName={current?.metadata.name}
         zh={zh}
-        onSelect={setSelected}
+        onSelect={page.setSelected}
       />
     </div>
   );

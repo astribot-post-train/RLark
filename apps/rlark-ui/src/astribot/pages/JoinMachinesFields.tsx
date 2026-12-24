@@ -192,6 +192,23 @@ export function RobotProfileFields({
   );
 }
 
+// The machine as the scan saw it: its address and the SSH host key it is held to.
+function ServerIdentity({ machine }: { machine: Machine }) {
+  return (
+    <>
+      <div className="join-machines-class-head">
+        <strong>{machine.serial || machine.name}</strong>
+        <span className="mono">
+          {machine.address}:{machine.port ?? 22}
+        </span>
+      </div>
+      <small className="join-machines-fingerprint">
+        {machine.host_key_algorithm} · {machine.host_key}
+      </small>
+    </>
+  );
+}
+
 export function ServerJoinFields({
   machine,
   server,
@@ -215,15 +232,7 @@ export function ServerJoinFields({
   });
   return (
     <section className="join-machines-class">
-      <div className="join-machines-class-head">
-        <strong>{machine.serial || machine.name}</strong>
-        <span className="mono">
-          {machine.address}:{machine.port ?? 22}
-        </span>
-      </div>
-      <small className="join-machines-fingerprint">
-        {machine.host_key_algorithm} · {machine.host_key}
-      </small>
+      <ServerIdentity machine={machine} />
       <p className="join-machines-hint">
         {t(
           "直连失败时，Gateway 会通过站点中继重试。",

@@ -135,19 +135,17 @@ function RepositoryResults({
 }
 
 // The search, namespace and order of a page of repositories, and the rows they leave.
-function useRepositoryFilter(
-  names: string[],
-  previews: ReturnType<typeof useRegistryRepositories>["previews"],
-) {
+function useRepositoryFilter({ page, previews }: ReturnType<typeof useRegistryRepositories>) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<RepositorySort>("time");
   const [namespace, setNamespace] = useState<string | null>(null);
+  const names = useMemo(() => page?.items ?? [], [page]);
   const namespaces = useMemo(() => namespaceCounts(names), [names]);
   const rows = useMemo(
     () => repositoryRows(names, previews, { query, namespace, sort }),
     [names, previews, query, namespace, sort],
   );
-  return { query, setQuery, sort, setSort, namespace, setNamespace, namespaces, rows };
+  return { query, setQuery, sort, setSort, namespace, setNamespace, namespaces, total: names.length, rows };
 }
 
 function RepositoryHeading({ zh }: { zh: boolean }) {
@@ -198,15 +196,7 @@ function RepositoryToolbar({
   );
 }
 
-// One page of the registry's repositories, searched, filtered and sorted.
-function RepositoryPanel({
-  item,
-  repositories,
-  selected,
-  zh,
-  copy,
-  onSelect,
-}: {
+type RepositoryPanelProps = {
   item: ImageRegistryItem;
   repositories: ReturnType<typeof useRegistryRepositories>;
   selected: string;
@@ -214,10 +204,12 @@ function RepositoryPanel({
   copy: Copy;
   // Opens a repository's drawer; "" closes it.
   onSelect: (repository: string) => void;
-}) {
-  const { page, cursor, setCursor, reload, loading, error, readAt, previews } = repositories;
-  const names = useMemo(() => page?.items ?? [], [page]);
-  const filter = useRepositoryFilter(names, previews);
+};
+
+// One page of the registry's repositories, searched, filtered and sorted.
+function RepositoryPanel({ item, repositories, selected, zh, copy, onSelect }: RepositoryPanelProps) {
+  const { page, cursor, setCursor, reload, loading, error, readAt } = repositories;
+  const filter = useRepositoryFilter(repositories);
   const { sort, namespace, setNamespace, namespaces, rows } = filter;
 
   const openPage = (next: string) => {
@@ -242,7 +234,7 @@ function RepositoryPanel({
       {namespaces.length > 1 && (
         <NamespaceChips
           namespaces={namespaces}
-          total={names.length}
+          total={filter.total}
           chosen={namespace}
           zh={zh}
           onChoose={setNamespace}

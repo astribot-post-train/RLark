@@ -124,6 +124,43 @@ const routeNames: Record<StationNodeRoute["kind"], ZhEn> = {
   unknown: ["路径待确认", "Path unconfirmed"],
 };
 
+type RouteHeadProps = {
+  directionSource: StationMember;
+  direction: StationNodeRoute;
+  labels: ReturnType<typeof stationClusterLabels>;
+  reversed: boolean;
+  zh: boolean;
+  onToggleReverse: () => void;
+};
+
+function RouteHead({ directionSource, direction, labels, reversed, zh, onToggleReverse }: RouteHeadProps) {
+  const t = bilingual(zh);
+  return (
+    <header className="station-node-detail-head">
+      <div>
+        <h3>
+          {directionSource.node}
+          <ArrowRight size={17} aria-hidden="true" />
+          {direction.target.node}
+        </h3>
+        <p>
+          {labels.cluster(directionSource.cluster)} → {labels.cluster(direction.target.cluster)} ·{" "}
+          {t(...routeNames[direction.kind])}
+        </p>
+      </div>
+      <button
+        type="button"
+        className="netobs-btn"
+        aria-pressed={reversed}
+        onClick={onToggleReverse}
+      >
+        <ArrowLeftRight size={15} aria-hidden="true" />
+        {t("查看反向", "Reverse direction")}
+      </button>
+    </header>
+  );
+}
+
 export function RouteDirectionDetail({
   directionSource,
   direction,
@@ -134,43 +171,19 @@ export function RouteDirectionDetail({
   paused,
   zh,
   onToggleReverse,
-}: {
-  directionSource: StationMember;
-  direction: StationNodeRoute;
-  labels: ReturnType<typeof stationClusterLabels>;
-  reversed: boolean;
-  trends: StationTrends | undefined;
-  trendNow: number;
-  paused: boolean;
-  zh: boolean;
-  onToggleReverse: () => void;
-}) {
+}: RouteHeadProps & { trends: StationTrends | undefined; trendNow: number; paused: boolean }) {
   const t = bilingual(zh);
   const { rtt, rate } = stationFormatters(zh);
   return (
     <section className="station-node-detail" aria-label={t("节点路径详情", "Node path details")}>
-      <header className="station-node-detail-head">
-        <div>
-          <h3>
-            {directionSource.node}
-            <ArrowRight size={17} aria-hidden="true" />
-            {direction.target.node}
-          </h3>
-          <p>
-            {labels.cluster(directionSource.cluster)} → {labels.cluster(direction.target.cluster)} ·{" "}
-            {t(...routeNames[direction.kind])}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="netobs-btn"
-          aria-pressed={reversed}
-          onClick={onToggleReverse}
-        >
-          <ArrowLeftRight size={15} aria-hidden="true" />
-          {t("查看反向", "Reverse direction")}
-        </button>
-      </header>
+      <RouteHead
+        directionSource={directionSource}
+        direction={direction}
+        labels={labels}
+        reversed={reversed}
+        zh={zh}
+        onToggleReverse={onToggleReverse}
+      />
       <PairMetrics probe={direction.probe} zh={zh} />
       <StationRouteGraph
         source={directionSource}

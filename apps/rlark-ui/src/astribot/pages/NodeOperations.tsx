@@ -14,6 +14,27 @@ function OperationPhase({ operation }: { operation: NodeOperation }) {
   return <StatusPill tone={operationStatusClass(phase)}>{phase ?? "Pending"}</StatusPill>;
 }
 
+function OperationRow({ operation, nodeAt, onOpen }: {
+  operation: NodeOperation;
+  nodeAt: NodeLookup;
+  onOpen: () => void;
+}) {
+  const { action, nodeName } = operation.spec;
+  return (
+    <button type="button" className="station-operation-history-row" onClick={onOpen}>
+      <span>
+        <strong>
+          <NodeName node={nodeAt(operation.metadata.namespace, nodeName)} />
+        </strong>
+        <small className="muted">
+          {action} · {operation.status?.stage ?? "—"}
+        </small>
+      </span>
+      <OperationPhase operation={operation} />
+    </button>
+  );
+}
+
 function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   operation: NodeOperation;
   error: string;
@@ -154,22 +175,12 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
         ) : (
           <div className="station-operation-history-list">
             {operations.map((operation) => (
-              <button
-                type="button"
-                className="station-operation-history-row"
+              <OperationRow
                 key={`${operation.metadata.namespace}/${operation.metadata.name}`}
-                onClick={() => show(operation)}
-              >
-                <span>
-                  <strong>
-                    <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
-                  </strong>
-                  <small className="muted">
-                    {operation.spec.action} · {operation.status?.stage ?? "—"}
-                  </small>
-                </span>
-                <OperationPhase operation={operation} />
-              </button>
+                operation={operation}
+                nodeAt={nodeAt}
+                onOpen={() => show(operation)}
+              />
             ))}
           </div>
         )}

@@ -26,31 +26,13 @@ type CameraTransportOptions = {
 // still frames while neither plays. With WHEP on, MJPEG starts only after a technical failure.
 export function useCameraTransport(
   whepVideo: RefObject<HTMLVideoElement | null>,
-  {
-    leaseID,
-    priority,
-    node,
-    namespace,
-    view,
-    fps,
-    nodeUID,
-    mediaClient,
-    allowWhep,
-    whepWanted,
-    mjpegWanted,
-    showing,
-  }: CameraTransportOptions,
+  { mediaClient, allowWhep, whepWanted, mjpegWanted, showing, ...camera }: CameraTransportOptions,
 ) {
+  const { leaseID, priority, node, namespace, nodeUID } = camera;
   const whepOn = allowWhep && stationWhepEnabled(node);
   const [liveGranted, setLiveGranted] = useState(false);
   const { granted: whepGranted, phase: whepPhase } = useStationWhep(whepVideo, {
-    leaseID,
-    priority,
-    node,
-    namespace,
-    view,
-    fps,
-    nodeUID,
+    ...camera,
     enabled: whepOn && whepWanted,
   });
 

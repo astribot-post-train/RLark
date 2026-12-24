@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
@@ -35,6 +35,27 @@ const asOffline = (item: StationItem): StationItem => ({
   ...item,
   status: { ...item.status, node: { ...item.status?.node, state: "Offline" } },
 });
+
+// The keys of the stations that are a robot's place: it is one, was one before, or its machine is known.
+function useRobotPlaces(
+  fleet: FleetStation[],
+  holderMachines: Record<string, Machine>,
+  seenRobots: RefObject<Map<string, StationItem>>,
+) {
+  const robotPlaces = useMemo(() => {
+    const isRobotPlace = (item: FleetStation) =>
+      Boolean(item.labels?.["rlark.io/robot-model"]) ||
+      seenRobots.current.has(keyOf(item)) ||
+      Boolean(holderMachines[item.metadata.name]);
+    return new Set(fleet.filter((item) => isRobotPlace(item) && !isRetired(item)).map(keyOf));
+  }, [fleet, holderMachines, seenRobots]);
+  useEffect(() => {
+    for (const item of fleet) {
+      if (item.labels?.["rlark.io/robot-model"]) seenRobots.current.set(keyOf(item), item);
+    }
+  }, [fleet, seenRobots]);
+  return robotPlaces;
+}
 
 // The site nodes with what their cluster, Node, site view and admission say of them. A robot whose record is gone
 // while its machine is still known (it changes hands) keeps its place, shown offline.
@@ -90,19 +111,7 @@ function useFleetItems({
     [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory],
   );
 
-  const robotPlaces = useMemo(() => {
-    const isRobotPlace = (item: FleetStation) =>
-      Boolean(item.labels?.["rlark.io/robot-model"]) ||
-      seenRobots.current.has(keyOf(item)) ||
-      Boolean(holderMachines[item.metadata.name]);
-    return new Set(fleet.filter((item) => isRobotPlace(item) && !isRetired(item)).map(keyOf));
-  }, [fleet, holderMachines]);
-  useEffect(() => {
-    for (const item of fleet) {
-      if (item.labels?.["rlark.io/robot-model"]) seenRobots.current.set(keyOf(item), item);
-    }
-  }, [fleet]);
-
+  const robotPlaces = useRobotPlaces(fleet, holderMachines, seenRobots);
   return { places, fleet, robotPlaces };
 }
 
@@ -134,7 +143,34 @@ function useFleetLookups(
   };
 }
 
+// The clusters that hold robots come first.
+function useClusterOrder(
+  clusters: StationsData["clusters"],
+  fleet: FleetStation[],
+  robotPlaces: Set<string>,
+) {
+  const robotClusterIDs = useMemo(
+    () => new Set(fleet.filter((item) => robotPlaces.has(keyOf(item))).map(groupOf)),
+    [fleet, robotPlaces],
+  );
+  const orderedClusters = useMemo(
+    () => orderClusters(clusters, robotClusterIDs),
+    [clusters, robotClusterIDs],
+  );
+  return { robotClusterIDs, orderedClusters };
+}
+
 const distinct = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+
+type useStationFleetProps = {
+  data: StationsData;
+  admissionsByKey: Map<string, NodeAdmission>;
+  holderMachines: Record<string, Machine>;
+  publicInventory: boolean;
+  filters: StationFilterValues;
+  layout: FleetLayout;
+  chosen: Set<string>;
+};
 
 export function useStationFleet({
   data,
@@ -144,15 +180,7 @@ export function useStationFleet({
   filters,
   layout,
   chosen,
-}: {
-  data: StationsData;
-  admissionsByKey: Map<string, NodeAdmission>;
-  holderMachines: Record<string, Machine>;
-  publicInventory: boolean;
-  filters: StationFilterValues;
-  layout: FleetLayout;
-  chosen: Set<string>;
-}) {
+}: useStationFleetProps) {
   const { clusters, nodesByKey } = data;
   const { places, fleet, robotPlaces } = useFleetItems({
     data,
@@ -174,14 +202,7 @@ export function useStationFleet({
     () => filterFleet({ fleet, nodesByKey, metaByKey, robotPlaces, filters }),
     [fleet, nodesByKey, metaByKey, robotPlaces, filters],
   );
-  const robotClusterIDs = useMemo(
-    () => new Set(fleet.filter((item) => robotPlaces.has(keyOf(item))).map(groupOf)),
-    [fleet, robotPlaces],
-  );
-  const orderedClusters = useMemo(
-    () => orderClusters(clusters, robotClusterIDs),
-    [clusters, robotClusterIDs],
-  );
+  const { robotClusterIDs, orderedClusters } = useClusterOrder(clusters, fleet, robotPlaces);
   const { groupedItems, groups } = groupFleet(visible, metaByKey, robotClusterIDs, filters.sort);
 
   const visibleRobots = visible.filter(isRobotItem);

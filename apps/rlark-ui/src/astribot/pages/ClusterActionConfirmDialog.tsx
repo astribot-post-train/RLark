@@ -21,6 +21,43 @@ function confirmText(danger: boolean | undefined, zh: boolean) {
       };
 }
 
+function ConfirmActions({
+  danger,
+  text,
+  pending,
+  zh,
+  onClose,
+  onConfirm,
+}: Pick<ClusterActionConfirmDialogProps, "pending" | "zh" | "onClose" | "onConfirm"> & {
+  danger?: boolean;
+  text: ReturnType<typeof confirmText>;
+}) {
+  return (
+    <div className="job-lifecycle-actions">
+      <button className="secondary-button" onClick={onClose} disabled={pending}>
+        {bilingual(zh)("取消", "Cancel")}
+      </button>
+      <button
+        className={danger ? "danger-button" : "primary-button"}
+        onClick={() => void onConfirm()}
+        disabled={pending}
+      >
+        {pending ? text.pending : text.confirm}
+      </button>
+    </div>
+  );
+}
+
+type ClusterActionConfirmDialogProps = {
+  cluster: ClusterSummary;
+  action: ClusterAction;
+  zh: boolean;
+  pending: boolean;
+  error: string;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+};
+
 export function ClusterActionConfirmDialog({
   cluster,
   action,
@@ -29,15 +66,7 @@ export function ClusterActionConfirmDialog({
   error,
   onClose,
   onConfirm,
-}: {
-  cluster: ClusterSummary;
-  action: ClusterAction;
-  zh: boolean;
-  pending: boolean;
-  error: string;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
+}: ClusterActionConfirmDialogProps) {
   useEscape(onClose, pending);
   const t = bilingual(zh);
   const { danger, description } = clusterActions[action];
@@ -75,18 +104,14 @@ export function ClusterActionConfirmDialog({
             </div>
           )}
         </div>
-        <div className="job-lifecycle-actions">
-          <button className="secondary-button" onClick={onClose} disabled={pending}>
-            {t("取消", "Cancel")}
-          </button>
-          <button
-            className={danger ? "danger-button" : "primary-button"}
-            onClick={() => void onConfirm()}
-            disabled={pending}
-          >
-            {pending ? text.pending : text.confirm}
-          </button>
-        </div>
+        <ConfirmActions
+          danger={danger}
+          text={text}
+          pending={pending}
+          zh={zh}
+          onClose={onClose}
+          onConfirm={onConfirm}
+        />
       </section>
     </div>
   );

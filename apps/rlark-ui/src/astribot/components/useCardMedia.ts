@@ -119,7 +119,6 @@ export function useCardMedia({
   const whepVideo = useRef<HTMLVideoElement>(null);
   const visible = useOnScreen(wall);
   const foreground = usePageForeground();
-
   const [big, ...small] = cells;
   // Only a camera that has sent a frame can be streamed; detail and zoom dialogs take over.
   const streamView = big?.frames && big.present !== false ? big.view : undefined;

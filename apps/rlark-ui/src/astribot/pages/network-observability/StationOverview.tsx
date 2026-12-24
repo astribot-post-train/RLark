@@ -32,17 +32,19 @@ type Props = {
   paused: boolean;
 };
 
+type RouteFiltersBarProps = {
+  filters: ReturnType<typeof useRouteFilters>;
+  labels: ClusterLabels;
+  zh: boolean;
+  onChange: (change: Partial<RouteChoice>) => void;
+};
+
 function RouteFiltersBar({
   filters: { sourceSites, activeSite, source, sourceOptions, clusters, activeCluster, query },
   labels,
   zh,
   onChange,
-}: {
-  filters: ReturnType<typeof useRouteFilters>;
-  labels: ClusterLabels;
-  zh: boolean;
-  onChange: (change: Partial<RouteChoice>) => void;
-}) {
+}: RouteFiltersBarProps) {
   const t = bilingual(zh);
   const nameOf = (member: StationMember) => `${member.node} (${labels.cluster(member.cluster)})`;
   return (

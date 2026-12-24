@@ -73,6 +73,67 @@ function LoginFields({ field, zh }: { field: FieldBinding; zh: boolean }) {
   );
 }
 
+function NodeNameField({ id, field, zh }: { id: string; field: FieldBinding; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <AdvancedField
+      id={id}
+      label={t("节点名", "Node name")}
+      help={t(
+        "用于 Kubernetes 调度，入网后只能修改显示名。",
+        "Used for Kubernetes scheduling. After joining, you can edit the display name.",
+      )}
+    >
+      {(tied) => (
+        <input
+          {...tied}
+          {...field("nodeName")}
+          maxLength={253}
+          autoComplete="off"
+          placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
+        />
+      )}
+    </AdvancedField>
+  );
+}
+
+function TunnelField({
+  id,
+  field,
+  problem,
+  zh,
+}: {
+  id: string;
+  field: FieldBinding;
+  problem: string;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <AdvancedField
+      id={id}
+      className="join-ssh-tunnel-field"
+      label={t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
+      help={t(
+        "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
+        "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
+      )}
+      problem={problem}
+    >
+      {(tied) => (
+        <input
+          {...tied}
+          {...field("tunnelEndpoint")}
+          aria-invalid={!!problem}
+          maxLength={21}
+          autoComplete="off"
+          placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
+        />
+      )}
+    </AdvancedField>
+  );
+}
+
 function AdvancedFields({
   field,
   endpointProblem,
@@ -95,24 +156,7 @@ function AdvancedFields({
         }
       />
       <div className="join-method-fields astribot-input-group join-advanced-body join-ssh-advanced-fields">
-        <AdvancedField
-          id={`${id}-name`}
-          label={t("节点名", "Node name")}
-          help={t(
-            "用于 Kubernetes 调度，入网后只能修改显示名。",
-            "Used for Kubernetes scheduling. After joining, you can edit the display name.",
-          )}
-        >
-          {(tied) => (
-            <input
-              {...tied}
-              {...field("nodeName")}
-              maxLength={253}
-              autoComplete="off"
-              placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
-            />
-          )}
-        </AdvancedField>
+        <NodeNameField id={`${id}-name`} field={field} zh={zh} />
         <AdvancedField
           id={`${id}-port`}
           label={t("SSH 端口", "SSH port")}
@@ -120,31 +164,23 @@ function AdvancedFields({
         >
           {(tied) => <input {...tied} {...field("port")} type="number" min={1} max={65535} />}
         </AdvancedField>
-        <AdvancedField
-          id={`${id}-tunnel`}
-          className="join-ssh-tunnel-field"
-          label={t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
-          help={t(
-            "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
-            "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
-          )}
-          problem={endpointProblem}
-        >
-          {(tied) => (
-            <input
-              {...tied}
-              {...field("tunnelEndpoint")}
-              aria-invalid={!!endpointProblem}
-              maxLength={21}
-              autoComplete="off"
-              placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
-            />
-          )}
-        </AdvancedField>
+        <TunnelField id={`${id}-tunnel`} field={field} problem={endpointProblem} zh={zh} />
       </div>
     </details>
   );
 }
+
+type SSHJoinFormProps = {
+  zh: boolean;
+  clusterID: string;
+  prefill?: NodeJoinTarget;
+  pending: boolean;
+  run: ReturnType<typeof useAction>["run"];
+  onSubmit: () => void;
+  onStarted: (record: string) => Promise<void>;
+  // The page's messages, above the submit button.
+  children: ReactNode;
+};
 
 export function SSHJoinForm({
   zh,
@@ -155,17 +191,7 @@ export function SSHJoinForm({
   onSubmit,
   onStarted,
   children,
-}: {
-  zh: boolean;
-  clusterID: string;
-  prefill?: NodeJoinTarget;
-  pending: boolean;
-  run: ReturnType<typeof useAction>["run"];
-  onSubmit: () => void;
-  onStarted: (record: string) => Promise<void>;
-  // The page's messages, above the submit button.
-  children: ReactNode;
-}) {
+}: SSHJoinFormProps) {
   const t = bilingual(zh);
   const [form, setForm] = useState(() => emptyForm(prefill));
   const update = (patch: Partial<SSHJoinFormState>) => setForm((cur) => ({ ...cur, ...patch }));
