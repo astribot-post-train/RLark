@@ -19,6 +19,9 @@ MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARA
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
 TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
 RLARKCTL=$WORK/rlarkctl
+# The release's name, the tag its images are pushed under, and the live release it is made from.
+NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} TAG=ci-${RLARK_COMMIT:0:7}
+BASE=$RELEASE/environments/$(awk '/^release:/ {print $2}' "$RELEASE/environments/live.yaml")
 # Where Go modules and npm packages come from, and the console's camera options; a Dockerfile without the argument
 # takes no notice.
 BUILD_ARGUMENTS=(
@@ -27,7 +30,7 @@ BUILD_ARGUMENTS=(
   --opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP"
   --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES"
 )
-# What the build has made so far: the release's components (--image component=reference …), and every reference pushed.
+# What the steps below add to: the release's components (--image component=reference …), and every reference pushed.
 images=() built=()
 
 failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
@@ -139,7 +142,7 @@ run_tests() {
 }
 
 # The images of the file images, pushed into the office registry at its local entry ($LOCAL, which every node names
-# $REGISTRY).
+# $REGISTRY). Adds each to images, once for every component it is, and to built.
 build_images() {
   local repository dockerfile components bases base options component reference log
   while read -r repository dockerfile components bases; do
@@ -181,7 +184,8 @@ archive_installer_images() {
   done
 }
 
-# build_installer <Dockerfile.installer's target> <repository> [the release's component it is]
+# build_installer <Dockerfile.installer's target> <repository> [the release's component it is]: adds it to built, and
+# with a component to images.
 build_installer() {
   local target=$1 repository=$2 component=${3:-} live=$RELEASE/environments/live.yaml log=build-installer-$1.log
   local tag=$TAG-installer-live base ca reference
@@ -200,7 +204,7 @@ build_installer() {
 
 # 5. Fleet's robot image, which Fleet's build Jobs push into the cloud's registry, copied into the site's by its digest;
 # not there, it stops the build. Fleet's other images are the base release's, as all are when FLEET_COMMIT is the
-# base's (a release of RLark alone).
+# base's (a release of RLark alone). Adds the robot's to images.
 copy_fleet_image() {
   local fleet=${FLEET_COMMIT:0:7} reference
   if [[ $FLEET_COMMIT == "$(yaml_value "$BASE" source fleet)" ]]; then
@@ -221,8 +225,6 @@ if [[ $what == base ]]; then
   exit 0
 fi
 
-NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} TAG=ci-${RLARK_COMMIT:0:7}
-BASE=$RELEASE/environments/$(awk '/^release:/ {print $2}' "$RELEASE/environments/live.yaml")
 run_tests
 build_images
 extract_rlarkctl
