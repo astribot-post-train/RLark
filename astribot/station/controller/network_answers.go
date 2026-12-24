@@ -60,9 +60,11 @@ func (p *networkPass) unreachablePairs(result network.Result) []string {
 
 func (p *networkPass) readyCondition() metav1.Condition {
 	if taken := p.members.addressTaken; len(taken) > 0 {
-		return metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "AddressTaken", Message: strings.Join(taken, "; ") + ": left out"}
+		return metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "AddressTaken",
+			Message: strings.Join(taken, "; ") + ": left out"}
 	}
-	return metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Computed", Message: "every enrollment is answered from the current topology"}
+	return metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Computed",
+		Message: "every enrollment is answered from the current topology"}
 }
 
 func connectedCondition(unreachable int) metav1.Condition {
@@ -70,7 +72,8 @@ func connectedCondition(unreachable int) metav1.Condition {
 		return metav1.Condition{Type: "FullyConnected", Status: metav1.ConditionFalse, Reason: "UnreachablePairs",
 			Message: strconv.Itoa(unreachable) + " ordered pairs of members have no path"}
 	}
-	return metav1.Condition{Type: "FullyConnected", Status: metav1.ConditionTrue, Reason: "AllPairsReachable", Message: "every pair of members has a path"}
+	return metav1.Condition{Type: "FullyConnected", Status: metav1.ConditionTrue, Reason: "AllPairsReachable",
+		Message: "every pair of members has a path"}
 }
 
 // keepLastAnswers answers the enrollments under a SiteNetwork that is invalid.

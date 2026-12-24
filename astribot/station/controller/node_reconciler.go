@@ -93,7 +93,8 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 // noteReport keeps what the node's latest report says by itself: that it is there, since when, and that it is the record's.
 func noteReport(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv1alpha1.NodeObservation, now time.Time, fresh bool) {
 	node.State = stationv1alpha1.NodeStateOffline
-	observed := nodeCondition("Observed", metav1.ConditionFalse, "HeartbeatExpired", "last authenticated observation is outside the freshness window")
+	observed := nodeCondition("Observed", metav1.ConditionFalse, "HeartbeatExpired",
+		"last authenticated observation is outside the freshness window")
 	if fresh {
 		node.State = stationv1alpha1.NodeStateBound
 		observed = nodeCondition("Observed", metav1.ConditionTrue, "HeartbeatFresh", "a fresh authenticated observation is available")
@@ -241,7 +242,8 @@ func refuseNode(node *stationv1alpha1.NetworkEnrollmentNode, enrollment *station
 	}
 	node.State = stationv1alpha1.NodeStateConflict
 	setNodeCondition(node, now, nodeCondition("IdentityMatched", metav1.ConditionFalse, "NodeUIDChanged", fmt.Sprintf(
-		"Node %s now has UID %s, the record is of UID %s, and no admission let a machine in under the name since: delete this node record in the console and the node registers again as a new machine",
+		"Node %s now has UID %s, the record is of UID %s, and no admission let a machine in under the name since: "+
+			"delete this node record in the console and the node registers again as a new machine",
 		enrollment.Name, reporting, recorded)))
 }
 

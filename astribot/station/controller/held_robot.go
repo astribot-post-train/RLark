@@ -123,7 +123,8 @@ func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1
 		return node, nil
 	}
 	// The console groups nodes by the management plane's annotation.
-	if category := admission.Spec.Labels[rlarkv1alpha1.LabelNodeCategory]; category != "" && node.Annotations[rlarkv1alpha1.LabelNodeCategory] != category {
+	category := admission.Spec.Labels[rlarkv1alpha1.LabelNodeCategory]
+	if category != "" && node.Annotations[rlarkv1alpha1.LabelNodeCategory] != category {
 		base := node.DeepCopy()
 		metav1.SetMetaDataAnnotation(&node.ObjectMeta, rlarkv1alpha1.LabelNodeCategory, category)
 		if err := r.Client.Patch(ctx, node, client.MergeFrom(base)); err != nil {
