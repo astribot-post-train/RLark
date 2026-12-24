@@ -47,12 +47,10 @@ station:
 installer:
   base: registry.rlark.internal:5443/rlark/staging-artifact@sha256:98104450c21a4d0c1ea679a55d9a8081b75140cae2f1872e34ece6cb5bd377e8
   registryCA: live.registry-ca.crt
-# The registries, as the management machine reaches them. source: the cloud's, which releases are kept in (their
-# images and installer, copied there by digest when they are built: rlarkctl release copy), through the tunnel,
-# trusted by the site's CA, with the account the management plane holds for it (credential), which the release's
-# identity reads there. site: the site's own, on the management machine's disk (site-registry's local entry,
-# HTTP, no account), which releases are built into and the robots' cluster pulls from: a run copies what of
-# the release it lacks into it first (stage images).
+# The registries, as the management machine reaches them. source: the cloud's, where releases are kept (rlarkctl release
+# copy), through the tunnel, with the account (credential) that the management plane holds and the release's identity
+# reads. site: the site's own on this machine's disk (site-registry's local entry, no account), which releases are built
+# into and the robots' cluster pulls from.
 registry:
   name: registry.rlark.internal:5443
   source: {address: "https://10.0.2.57:5443", ca: live.registry-ca.crt, credential: ir-667c8af90d294c2b}
@@ -60,10 +58,9 @@ registry:
 # The Addons the site itself has a release install and keep, with the site's values (cluster -> Addon -> values).
 addons:
   rlark-robot-s1u-01:
-    # The site's registry, on the management machine. A run copies the release's images into it (stage images) before
-    # it writes Addons, so it is first installed through the Gateway, with these values. Its images are the installer's
-    # (astribot/release/pinned.yaml site-registry and site-registry-relay): the node has them before it can pull. They
-    # are stated here and not taken from a release: what the site pulls through changes only when the site says so.
+    # On the management machine. A run fills it (stage images) before it writes Addons, so its first install is through
+    # the Gateway, with these values. Its images are the installer's (pinned.yaml), which a node has before it can pull;
+    # the site states them itself: what it pulls through changes only when the site says so.
     site-registry:
       role: registry
       storage: filesystem
