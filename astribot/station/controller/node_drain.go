@@ -135,17 +135,26 @@ func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node)
 	return nil
 }
 
+// podsOnNode are the pods of a namespace on the node, those the label selector picks.
+func podsOnNode(ctx context.Context, client kubernetes.Interface, namespace, node, labels string) ([]corev1.Pod, error) {
+	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + node, LabelSelector: labels})
+	if err != nil {
+		return nil, err
+	}
+	// Not every API in front of a cluster filters by the field, and a pod of another node must never be evicted or deleted.
+	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return pod.Spec.NodeName != node }), nil
+}
+
 // podsToDrain are the node's pods a drain moves: all but DaemonSet and mirror pods.
 func podsToDrain(ctx context.Context, client kubernetes.Interface, name string) ([]corev1.Pod, error) {
-	pods, err := client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + name})
+	pods, err := podsOnNode(ctx, client, metav1.NamespaceAll, name, "")
 	if err != nil {
 		return nil, fmt.Errorf("list node pods: %w", err)
 	}
-	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool {
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		owner := metav1.GetControllerOf(&pod)
 		daemon := owner != nil && owner.Kind == "DaemonSet"
 		mirror := metav1.HasAnnotation(pod.ObjectMeta, corev1.MirrorPodAnnotationKey)
-		// The field selector again: a pod of another node must never be evicted or deleted.
-		return daemon || mirror || pod.Spec.NodeName != name
+		return daemon || mirror
 	}), nil
 }

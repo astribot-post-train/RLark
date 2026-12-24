@@ -195,20 +195,17 @@ func (s StationTunnelRelease) stopNetworkPod(ctx context.Context, op *stationv1a
 			return false, fmt.Errorf("take the node out of the network DaemonSet: %w", err)
 		}
 	}
-	pods, err := member.CoreV1().Pods(stationSystemNamespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "spec.nodeName=" + op.Spec.NodeName,
-		LabelSelector: "app=station-agent-network",
-	})
+	pods, err := podsOnNode(ctx, member, stationSystemNamespace, op.Spec.NodeName, "app=station-agent-network")
 	if err != nil {
 		return false, fmt.Errorf("list the node's network DaemonSet pods: %w", err)
 	}
 	// No kubelet stops the pod on a node that no longer reports.
 	if !nodeReady(node) {
-		for _, pod := range pods.Items {
+		for _, pod := range pods {
 			if err := deleteNow(ctx, member, pod); err != nil {
 				return false, fmt.Errorf("delete network DaemonSet pod %s: %w", pod.Name, err)
 			}
 		}
 	}
-	return len(pods.Items) == 0, nil
+	return len(pods) == 0, nil
 }

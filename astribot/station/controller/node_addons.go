@@ -54,17 +54,8 @@ func addonReady(ctx context.Context, member kubernetes.Interface, addon, nodeNam
 
 // readyOn says whether the DaemonSet has a ready pod on the node.
 func readyOn(ctx context.Context, member kubernetes.Interface, set appsv1.DaemonSet, nodeName string) (bool, error) {
-	pods, err := member.CoreV1().Pods(set.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: metav1.FormatLabelSelector(set.Spec.Selector),
-		FieldSelector: "spec.nodeName=" + nodeName,
-	})
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
-		// The field selector again: not every API in front of a cluster filters by it.
-		return pod.Spec.NodeName == nodeName && pod.DeletionTimestamp == nil && podReady(pod)
-	}), nil
+	pods, err := podsOnNode(ctx, member, set.Namespace, nodeName, metav1.FormatLabelSelector(set.Spec.Selector))
+	return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return pod.DeletionTimestamp == nil && podReady(pod) }), err
 }
 
 func podReady(pod corev1.Pod) bool {
