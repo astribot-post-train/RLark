@@ -32,7 +32,7 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 		}}
 	pass := func() stationv1alpha1.NodeClock {
 		t.Helper()
-		if err := r.report(ctx); err != nil {
+		if err := r.Report(ctx); err != nil {
 			t.Fatal(err)
 		}
 		got := &stationv1alpha1.NetworkEnrollment{}

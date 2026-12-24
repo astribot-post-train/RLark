@@ -5,12 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/wait"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -30,18 +27,6 @@ type KubernetesVersionReporter struct {
 	Reader  client.Reader
 	Writer  client.Writer
 	Members NodeMemberClientSource
-	Every   time.Duration
-}
-
-// Start reports now and then every r.Every until ctx ends; it runs on the leader only.
-func (r *KubernetesVersionReporter) Start(ctx context.Context) error {
-	log := ctrl.Log.WithName("kubernetes-versions")
-	wait.NonSlidingUntilWithContext(ctx, func(ctx context.Context) {
-		if err := r.Report(ctx); err != nil {
-			log.Error(err, "report member Kubernetes versions")
-		}
-	}, r.Every)
-	return nil
 }
 
 // Report reads every registered cluster's versions once.
