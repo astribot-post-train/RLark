@@ -87,7 +87,7 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 		return NodeImageResult{}, err
 	}
 	grant, grantErr := currentNodeImageGrant(cluster, identity)
-	issue := action == ReadNodeImage && b.Issuer != nil && errors.Is(grantErr, ErrNodeImageGrant) && mayIssueGrant(cluster, identity, time.Now())
+	issue := action == ReadNodeImage && b.Issuer != nil && errors.Is(grantErr, ErrNodeImageGrant) && mayIssueGrant(cluster, identity)
 	if grantErr != nil && !issue {
 		return NodeImageResult{}, grantErr
 	}
@@ -194,11 +194,9 @@ func (b NodeImageBroker) change(ctx context.Context, cluster *rlark.Cluster, gra
 
 func (b NodeImageBroker) storeGrant(ctx context.Context, cluster *rlark.Cluster, grant NodeImageGrant, image string) error {
 	payload, _ := json.Marshal(grant)
-	receipt, _ := json.Marshal(grantReceipt{ClusterUID: grant.ClusterUID, ChildUID: grant.ChildUID, Expires: grant.Expires})
 	updated := cluster.DeepCopy()
 	updated.Spec.NodeAgents.Image = image
 	updated.Annotations[NodeImageGrantAnnotation] = string(payload)
-	updated.Annotations[nodeImageGrantReceipt] = string(receipt)
 	// A late apply cannot race a rollback. Their grant and image updates use
 	// the same Cluster resourceVersion, even if the rollback is a no-op.
 	return b.Management.Update(ctx, updated)

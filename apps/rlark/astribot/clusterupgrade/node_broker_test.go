@@ -296,3 +296,23 @@ func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok, "missing Pods do not prove offline targets")
 }
+
+func TestDamagedGrantBlocksIssuing(t *testing.T) {
+	readable, err := json.Marshal(NodeImageGrant{ChildUID: "before", Expires: time.Now().Add(-time.Minute)})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name, grant, child string
+		want               bool
+	}{
+		{"no grant", "", "next", true},
+		{"another attempt", string(readable), "next", true},
+		{"same attempt", string(readable), "before", false},
+		{"damaged", "damaged", "next", false},
+		{"incomplete", "{}", "next", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{NodeImageGrantAnnotation: test.grant}}}
+			require.Equal(t, test.want, mayIssueGrant(cluster, ExecutorIdentity{ChildUID: test.child}))
+		})
+	}
+}

@@ -104,4 +104,4 @@ The isolated API regression kills the executor with SIGKILL during the forward p
 
 The stage also defers members whose Agent has not settled or whose manually managed RBAC differs. The release prints a final summary of deferred members and reasons.
 
-A malformed grant can be replaced for a different approved child once its separately recorded receipt proves the original grant expired on the same Cluster. Legacy malformed annotations without a verifiable receipt require an operator to establish the prior attempt has finished before removing the annotation.
+A malformed grant annotation blocks further grants on its Cluster. An operator has to establish that the prior attempt has finished before removing the annotation.

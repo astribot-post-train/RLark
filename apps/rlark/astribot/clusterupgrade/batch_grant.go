@@ -133,29 +133,14 @@ func batchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
 	return err == nil && selector.Matches(labels.Set(cluster.Labels))
 }
 
-// nodeImageGrantReceipt is kept until production confirms no Cluster carries
-// a corrupt grant annotation; only such a Cluster needs the receipt to issue again.
-const nodeImageGrantReceipt = "rlark.io/node-image-upgrade-receipt"
-
-type grantReceipt struct {
-	ClusterUID types.UID
-	ChildUID   types.UID
-	Expires    time.Time
-}
-
-func mayIssueGrant(cluster *rlark.Cluster, identity ExecutorIdentity, now time.Time) bool {
+// mayIssueGrant admits a first grant or one for another child. A damaged grant
+// proves nothing about its attempt and blocks until an operator removes it.
+func mayIssueGrant(cluster *rlark.Cluster, identity ExecutorIdentity) bool {
 	existing := cluster.Annotations[NodeImageGrantAnnotation]
 	if existing == "" {
 		return true
 	}
 	var previous NodeImageGrant
-	if json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != "" && !previous.Expires.IsZero() {
-		return previous.ChildUID != types.UID(identity.ChildUID)
-	}
-	// Corrupt grants fail closed until a separately recorded, same-Cluster
-	// receipt proves that the different previous attempt's window ended.
-	var receipt grantReceipt
-	return json.Unmarshal([]byte(cluster.Annotations[nodeImageGrantReceipt]), &receipt) == nil &&
-		receipt.ClusterUID != "" && receipt.ClusterUID == cluster.UID && receipt.ChildUID != "" &&
-		receipt.ChildUID != types.UID(identity.ChildUID) && !receipt.Expires.IsZero() && !now.Before(receipt.Expires)
+	readable := json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != "" && !previous.Expires.IsZero()
+	return readable && previous.ChildUID != types.UID(identity.ChildUID)
 }
