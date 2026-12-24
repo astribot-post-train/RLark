@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
@@ -6,6 +6,7 @@ import type { ClusterSummary } from "../../types";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { OptionSelect } from "../components/OptionSelect";
 import { onTabKeyDown } from "../components/tabKeyboard";
+import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
@@ -28,19 +29,16 @@ function useJoinDestination(initialClusterID: string) {
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [siteNetwork, setSiteNetwork] = useState<SiteNetworkView>();
   const [clusterID, setClusterID] = useState(initialClusterID);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    clustersApi.list<ClusterSummary>().then(
-      (list) => {
-        const usable = list.filter((cluster) => !cluster.agentNamespaceConflict);
-        setClusters(usable);
-        setClusterID((current) => current || usable[0]?.id || "");
-      },
-      (reason) => setError((reason as Error).message),
-    );
+  const clustersRead = useAbortableRead(async (signal) => {
+    const list = await clustersApi.list<ClusterSummary>();
+    if (signal.aborted) return;
+    const usable = list.filter((cluster) => !cluster.agentNamespaceConflict);
+    setClusters(usable);
+    setClusterID((current) => current || usable[0]?.id || "");
   }, []);
-  useEffect(() => {
-    siteNetworkApi.get().then(setSiteNetwork, (reason) => setError((reason as Error).message));
+  const networkRead = useAbortableRead(async (signal) => {
+    const view = await siteNetworkApi.get();
+    if (!signal.aborted) setSiteNetwork(view);
   }, []);
 
   const site = siteOfCluster(siteNetwork, clusterID);
@@ -52,7 +50,7 @@ function useJoinDestination(initialClusterID: string) {
     siteNetwork,
     site,
     scanEnabled: Boolean(siteNetwork?.sites.find((item) => item.name === site)?.discovery?.enabled),
-    error,
+    error: clustersRead.error || networkRead.error,
   };
 }
 

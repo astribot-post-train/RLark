@@ -3,6 +3,7 @@ import { Fingerprint, KeyRound, ListFilter } from "lucide-react";
 import type { ClusterSummary } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import type { StationItem } from "../api";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { cameraCells, publishedCameras, type CameraCell } from "../lib/cameras";
 import { isRobotNode } from "../lib/robotPower.js";
@@ -136,12 +137,9 @@ function AdmissionFields({ admission, zh }: { admission?: NodeAdmission; zh: boo
         <CopyValue value={admission?.tunnel_address} zh={zh} />
       </DetailField>
       <DetailField label={t("入网状态", "Admission status")}>
-        <span
-          className={`status ${admission ? admissionStateClass(admission.state) : "status-stopped"}`}
-        >
-          <i />
+        <StatusPill tone={admission ? admissionStateClass(admission.state) : "status-stopped"}>
           {admissionText.state}
-        </span>
+        </StatusPill>
       </DetailField>
       <DetailField label={t("发码人", "Issued by")}>
         <strong>{admissionText.issuer}</strong>

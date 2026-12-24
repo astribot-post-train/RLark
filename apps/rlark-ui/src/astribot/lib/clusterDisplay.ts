@@ -27,7 +27,8 @@ const clusterTypeLabels: Record<string, ZhEn> = {
 };
 
 export function clusterTypeLabel(type: string, zh: boolean) {
-  return type ? (clusterTypeLabels[type]?.[zh ? 0 : 1] ?? type) : "—";
+  const label = clusterTypeLabels[type];
+  return label ? bilingual(zh)(...label) : type || "—";
 }
 
 export function ourClusterTypeLabel(type: ClusterType | undefined, zh: boolean) {

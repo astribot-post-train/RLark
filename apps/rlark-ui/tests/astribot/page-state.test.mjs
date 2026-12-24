@@ -109,6 +109,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     react, "react/jsx-runtime": jsxRuntime,
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
     "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
+    "../components/useAbortableRead": useAbortableReadOf(react),
     "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
   });
   const handed = [];

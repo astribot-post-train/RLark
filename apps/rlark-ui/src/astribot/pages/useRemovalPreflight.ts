@@ -58,7 +58,6 @@ export function useRemovalPreflight(node: CRDNode, zh: boolean) {
       if (!signal.aborted) setTarget(latest);
     },
     [namespace, nodeName, zh],
-    { errorText: (reason) => (reason as Error).message },
   );
   return { target, loading, error, retry: reload };
 }

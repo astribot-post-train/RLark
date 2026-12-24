@@ -5,7 +5,10 @@ import { useEffect, useState } from "react";
 export function useAbortableRead(
   read: (signal: AbortSignal) => Promise<void>,
   deps: unknown[],
-  { errorText, enabled = true }: { errorText: (reason: unknown) => string; enabled?: boolean },
+  {
+    errorText = (reason) => (reason as Error).message,
+    enabled = true,
+  }: { errorText?: (reason: unknown) => string; enabled?: boolean } = {},
 ) {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");

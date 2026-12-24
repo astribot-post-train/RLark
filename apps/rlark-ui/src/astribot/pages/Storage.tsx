@@ -263,7 +263,6 @@ function useStorageClasses(refreshKey: number) {
       if (!signal.aborted) setClasses(Object.values(data).map(normalizeStorageClass));
     },
     [refreshKey],
-    { errorText: (reason) => (reason as Error).message },
   );
   const removal = useAction();
 

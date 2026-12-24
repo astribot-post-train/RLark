@@ -4,6 +4,7 @@ import type { NodeOperation } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { StatusPill } from "../components/StatusPill";
+import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
 import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
 
@@ -94,27 +95,16 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
 // The operations of a cluster, and the one shown: read at once and every 3 s until it ends, for three minutes.
 function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [shown, setShown] = useState<NodeOperation>();
   const [shownError, setShownError] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setOperations(await readNodeOperations(clusterID));
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    void load();
-    // The panel is keyed by its cluster.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const { loading, error, reload } = useAbortableRead(
+    async (signal) => {
+      const latest = await readNodeOperations(clusterID);
+      if (!signal.aborted) setOperations(latest);
+    },
+    [clusterID],
+  );
 
   const shownName = shown?.metadata.name;
   useEffect(() => {
@@ -140,7 +130,7 @@ function useNodeOperations(clusterID: string) {
     setShown(operation);
     setShownError("");
   };
-  return { operations, loading, error, load, shown, shownError, show };
+  return { operations, loading, error, reload, shown, shownError, show };
 }
 
 // The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
@@ -150,7 +140,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
   nodeAt: NodeLookup;
 }) {
   const t = bilingual(zh);
-  const { operations, loading, error, load, shown, shownError, show } = useNodeOperations(clusterID);
+  const { operations, loading, error, reload, shown, shownError, show } = useNodeOperations(clusterID);
   return (
     <>
       <section className="station-operation-history-panel">
@@ -159,7 +149,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
           <button
             type="button"
             className="icon-button"
-            onClick={() => void load()}
+            onClick={reload}
             disabled={loading}
             aria-label={t("刷新操作记录", "Refresh operations")}
             title={t("刷新", "Refresh")}

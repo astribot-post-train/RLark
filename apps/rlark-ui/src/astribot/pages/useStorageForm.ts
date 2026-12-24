@@ -88,7 +88,6 @@ function useOptions<T>(list: () => Promise<T[]>) {
       if (!signal.aborted) setItems(latest);
     },
     [],
-    { errorText: (reason) => (reason as Error).message },
   );
   return { items, error };
 }

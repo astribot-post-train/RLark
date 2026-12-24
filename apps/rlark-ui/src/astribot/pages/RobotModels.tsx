@@ -163,7 +163,6 @@ function useRobotModels(zh: boolean) {
       if (!signal.aborted) setModels(items);
     },
     [],
-    { errorText: (reason) => (reason as Error).message },
   );
   const removal = useAction();
   const [removing, setRemoving] = useState("");
