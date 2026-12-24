@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -102,7 +103,7 @@ func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
 	case stationv1alpha1.NodeOperationJoin:
 		return kindOfJoin(op)
 	case stationv1alpha1.NodeOperationReturn:
-		if op.Annotations[robotOfflineOperation] != "" {
+		if op.Spec.Offline {
 			return kindOfflineReturn
 		}
 		return kindReturn
@@ -114,11 +115,11 @@ func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
 
 func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
 	switch {
-	case op.Spec.NodeUID != "":
+	case strings.HasPrefix(op.Spec.RequestID, stationv1alpha1.RejoinRequestPrefix):
 		return kindRejoin
 	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Annotations[RobotKeptAnnotation] != "":
+	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Spec.Kept:
 		return kindResume
 	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark:
 		return kindTakeover

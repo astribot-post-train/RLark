@@ -15,60 +15,47 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-// joinRequest is what asks for a NodeOperation: an admission's generation or a rejoin request.
-type joinRequest struct {
-	id, operation, by string
-	// nodeUID is the Node instance a rejoin is of.
-	nodeUID string
-	// holder is who the robot is to be held by; empty leaves it with the one it has.
-	holder string
-}
-
 // startJoin starts the join of the admission the Machine has at this generation.
 func (p machinePass) startJoin(ctx context.Context, namespace, requestedBy string) error {
 	generation := strconv.FormatInt(p.machine.Generation, 10)
-	request := joinRequest{
-		id:        p.machine.Name + "-" + generation,
-		operation: "join-" + p.machine.Status.NodeName + "-" + generation,
-		by:        requestedBy,
-	}
+	join := stationv1alpha1.NodeOperationSpec{RequestID: p.machine.Name + "-" + generation, RequestedBy: requestedBy}
 	if p.machine.Spec.Admit != nil {
-		request.holder = p.machine.Spec.Admit.Holder
+		join.Holder = p.machine.Spec.Admit.Holder
 	}
-	return p.startJoinRequest(ctx, namespace, request)
+	return p.startOperation(ctx, namespace, "join-"+p.machine.Status.NodeName+"-"+generation, join)
 }
 
-// startJoinRequest creates the NodeOperation of a request.
-func (p machinePass) startJoinRequest(ctx context.Context, namespace string, request joinRequest) error {
+// startOperation creates the NodeOperation of a join, which says what asked for it, who is to hold the machine (empty
+// leaves it with the one it has) and, for a rejoin, of which Node instance it is. The rest is the Machine's.
+func (p machinePass) startOperation(ctx context.Context, namespace, name string, join stationv1alpha1.NodeOperationSpec) error {
 	status := &p.machine.Status
 	admission, err := readAdmission(ctx, p.Reader, namespace, status.NodeName)
 	if err != nil {
 		return err
 	}
-	action, annotations := joinAction(p.machine, admission, request.holder)
-	annotations[stationv1alpha1.MachineRequestAnnotation] = strconv.FormatInt(p.machine.Generation, 10)
-	if action == stationv1alpha1.NodeOperationJoin && request.holder == stationv1alpha1.RobotHeldVendor {
-		if err := setRobotHolder(ctx, p.Reader, p.Client, client.ObjectKeyFromObject(admission), request.holder); err != nil {
+	join.Action, join.NodeClass = stationv1alpha1.NodeOperationJoin, p.class.Name
+	join.ClusterID, join.NodeName, join.Admission = status.ClusterID, status.NodeName, status.NodeName
+	entry, node := p.class.Spec.Access.Entry, p.class.Spec.Access.Node
+	join.SSH = &stationv1alpha1.NodeSSHConnection{
+		Address: node.Address, Port: node.Port, User: node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
+		Jump: &stationv1alpha1.NodeSSHHop{
+			Address: status.Entry.Address, Port: entry.Port, User: entry.User,
+			HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via,
+		},
+	}
+	p.changeOfHands(&join, admission)
+	if join.Action == stationv1alpha1.NodeOperationJoin && join.Holder == stationv1alpha1.RobotHeldVendor {
+		if err := setRobotHolder(ctx, p.Reader, p.Client, client.ObjectKeyFromObject(admission), join.Holder); err != nil {
 			return err
 		}
 	}
 	operation := &stationv1alpha1.NodeOperation{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace, Name: request.operation,
-			Labels: map[string]string{stationv1alpha1.MachineLabel: p.machine.Name}, Annotations: annotations,
+			Namespace: namespace, Name: name,
+			Labels:      map[string]string{stationv1alpha1.MachineLabel: p.machine.Name},
+			Annotations: map[string]string{stationv1alpha1.MachineRequestAnnotation: strconv.FormatInt(p.machine.Generation, 10)},
 		},
-		Spec: stationv1alpha1.NodeOperationSpec{
-			RequestID:   request.id,
-			Action:      action,
-			ClusterID:   status.ClusterID,
-			NodeName:    status.NodeName,
-			NodeUID:     request.nodeUID,
-			Admission:   status.NodeName,
-			NodeClass:   p.class.Name,
-			RequestedBy: request.by,
-			Holder:      request.holder,
-			SSH:         machineConnection(status, p.class.Spec.Access),
-		},
+		Spec: join,
 	}
 	spent, err := p.createOperation(ctx, operation, AdmissionNodeRemoved(admission))
 	if err != nil {
@@ -84,39 +71,19 @@ func (p machinePass) startJoinRequest(ctx context.Context, namespace string, req
 	return nil
 }
 
-// joinAction is what brings a machine to the one who is to hold it, and what its operation is told beside it. A robot
-// RLark holds, or whose handover is owed, is returned to its vendor; any other machine is joined.
-func joinAction(
-	machine *stationv1alpha1.Machine, admission *stationv1alpha1.NodeAdmission, holder string,
-) (action string, annotations map[string]string) {
-	annotations = map[string]string{}
-	switch holder {
+// changeOfHands makes the join what brings the machine to the one who is to hold it. A robot RLark holds, or
+// whose handover is owed, is returned to its vendor; any other machine is joined.
+func (p machinePass) changeOfHands(join *stationv1alpha1.NodeOperationSpec, admission *stationv1alpha1.NodeAdmission) {
+	switch join.Holder {
 	case stationv1alpha1.RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
-		if kept := admission.Annotations[RobotKeptAnnotation]; kept != "" {
-			annotations[RobotKeptAnnotation] = kept
-		}
+		join.Kept = admission.Annotations[RobotKeptAnnotation] != ""
 	case stationv1alpha1.RobotHeldVendor:
 		owed := admission.Annotations[HandoverOwedAnnotation] != ""
 		if owed || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark {
 			// It is the vendor's once RLark has let go (Hold); without the robot, what is done on it is owed, and
 			// done by a return of its own once it answers.
-			if machine.Spec.Admit.Offline && !owed {
-				annotations[robotOfflineOperation] = "true"
-			}
-			return stationv1alpha1.NodeOperationReturn, annotations
+			join.Action, join.Offline = stationv1alpha1.NodeOperationReturn, p.machine.Spec.Admit.Offline && !owed
 		}
-	}
-	return stationv1alpha1.NodeOperationJoin, annotations
-}
-
-// machineConnection is how an operation logs in to the machine: to its computer, through its entry device.
-func machineConnection(status *stationv1alpha1.MachineStatus, access *stationv1alpha1.NodeClassAccess) *stationv1alpha1.NodeSSHConnection {
-	return &stationv1alpha1.NodeSSHConnection{
-		Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
-		Jump: &stationv1alpha1.NodeSSHHop{
-			Address: status.Entry.Address, Port: access.Entry.Port, User: access.Entry.User,
-			HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via,
-		},
 	}
 }
 

@@ -25,8 +25,7 @@ func (p machinePass) rejoin(ctx context.Context) error {
 	if status.Phase != stationv1alpha1.MachineJoined && !retried {
 		return refuse("machine is not an existing joined node")
 	}
-	// The rejoin is of the Node instance the robot's record names: without its UID
-	// the operation would be a full join (kindOfJoin).
+	// The rejoin is of the Node instance the robot's record names.
 	enrollment, err := orNone(readEnrollment(ctx, p.Reader, p.node.namespace, status.NodeName))
 	if err != nil {
 		return err
@@ -36,11 +35,11 @@ func (p machinePass) rejoin(ctx context.Context) error {
 	}
 	status.Entry.HostKeyFingerprint = entryLoginKey(p.machine, p.node.ownKey)
 	// It names no holder: the robot keeps the one it has.
-	if err := p.startJoinRequest(ctx, p.node.namespace, joinRequest{
-		id:        stationv1alpha1.RejoinRequestPrefix + requestID,
-		operation: stationv1alpha1.RejoinOperationName(status.NodeName, requestID),
-		by:        p.machine.Spec.RejoinRequestedBy,
-		nodeUID:   enrollment.Spec.NodeUID,
+	name := stationv1alpha1.RejoinOperationName(status.NodeName, requestID)
+	if err := p.startOperation(ctx, p.node.namespace, name, stationv1alpha1.NodeOperationSpec{
+		RequestID:   stationv1alpha1.RejoinRequestPrefix + requestID,
+		RequestedBy: p.machine.Spec.RejoinRequestedBy,
+		NodeUID:     enrollment.Spec.NodeUID,
 	}); err != nil {
 		return err
 	}

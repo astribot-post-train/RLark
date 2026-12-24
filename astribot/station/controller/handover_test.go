@@ -74,7 +74,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	managed.SetName("s1u-314")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "return-1", UID: "return-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster-a", NodeClass: "s1u", Admission: "s1u-314", NodeName: "s1u-314",
 		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
-	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
+	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NodeOperation{}).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	member := kubernetesfake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", UID: "node-uid"}})
 	executor := &NodeLifecycleExecutor{Reader: management, Management: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, Now: time.Now, Installer: &Installer{AddonsDirs: []string{addons}}}
 	holder := func() string {
@@ -198,8 +198,8 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		t.Fatalf("resume: %v %v, held by %s", done, err, holder())
 	}
 	recorded := &stationv1alpha1.NodeOperation{}
-	if err := management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "return-1"}, recorded); err != nil || recorded.Annotations[installSpecOperation] != "v1-abc.f00d" {
-		t.Fatalf("what the robot was installed from: %q %v", recorded.Annotations[installSpecOperation], err)
+	if err := management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "return-1"}, recorded); err != nil || recorded.Status.InstallSpec != "v1-abc.f00d" {
+		t.Fatalf("what the robot was installed from: %q %v", recorded.Status.InstallSpec, err)
 	}
 	// The Node it registers is a new one: the installer's annotations are written on it again, without a login.
 	scripts := len(robot.nodeScripts)

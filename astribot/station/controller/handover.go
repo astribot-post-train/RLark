@@ -20,16 +20,11 @@ import (
 const (
 	handoverDirectory = "bootstrap/handover/"
 
-	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components, and
-	// on the takeover of such a robot that they are only started.
+	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components.
 	RobotKeptAnnotation = "station.rlark.io/robot-kept"
 	// HandoverOwedAnnotation is, on the NodeAdmission of a robot returned while it did not answer (MachineAdmit.Offline),
 	// when: its handover on the robot (Park) is owed, and HeldRobotReconciler has it done once the robot answers again.
-	// robotOfflineOperation marks that return's NodeOperation, which runs without the robot.
 	HandoverOwedAnnotation = "station.rlark.io/handover-owed"
-	robotOfflineOperation  = "station.rlark.io/robot-offline"
-	// installSpecOperation is, on a takeover, what the robot's node was installed from, as its resume.sh said.
-	installSpecOperation = "station.rlark.io/node-install-spec"
 )
 
 // ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
@@ -107,11 +102,10 @@ func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, 
 		return false, fmt.Errorf(
 			"%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
 	}
-	installed := metadataChange{Annotations: map[string]any{installSpecOperation: said["install-spec"]}}
-	if err := s.Management.Patch(ctx, s.op, installed.patch()); err != nil {
-		return false, fmt.Errorf("record what the robot was installed from: %w", err)
-	}
-	return true, nil
+	err = patchStatus(ctx, s.Management, "record what the robot was installed from", s.op, func() {
+		s.op.Status.InstallSpec = said["install-spec"]
+	})
+	return err == nil, err
 }
 
 // declare says on the Node a resumed robot registered what it was installed from (resume.sh), as the installer does
@@ -124,7 +118,7 @@ func (s machineStage) declare(ctx context.Context) (done bool, err error) {
 		return false, err
 	}
 	installed := metadataChange{UID: op.Status.NodeUID, Annotations: map[string]any{
-		"rlark.io/node-install-spec":  op.Annotations[installSpecOperation],
+		"rlark.io/node-install-spec":  op.Status.InstallSpec,
 		"rlark.io/node-install-state": "ok",
 	}}
 	if err := installed.patchMemberNode(ctx, member, op.Spec.NodeName); err != nil {
@@ -166,7 +160,7 @@ func (e *NodeLifecycleExecutor) hold(ctx context.Context, op *stationv1alpha1.No
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
 	err := updateRobotAdmission(ctx, e.Reader, e.Management, name, func(admission *stationv1alpha1.NodeAdmission) {
 		holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
-		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", e.Now())
+		oweHandover(admission, op.Spec.Offline, e.Now())
 	})
 	return err == nil, err
 }

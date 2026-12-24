@@ -37,8 +37,8 @@ type NodeOperationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	NodeName string `json:"nodeName"`
-	// NodeUID is the Node instance a removal or a rejoin is of: a Join with it
-	// brings that node back and installs nothing. A removal without it is of
+	// NodeUID is the Node instance a removal or a rejoin (a Join whose request ID
+	// has RejoinRequestPrefix) is of. A removal without it is of
 	// whatever is under the name: the Node its cluster has when the removal
 	// starts (status.nodeUID), or, when its cluster has none, what RLark keeps
 	// of the name (a join that never finished, a node reset by hand).
@@ -53,6 +53,12 @@ type NodeOperationSpec struct {
 	// Holder is who holds the machine once this Join is done (MachineAdmit).
 	// +kubebuilder:validation:Enum=vendor;rlark
 	Holder string `json:"holder,omitempty"`
+	// Kept is, on a Join that takes a robot over for RLark, that it kept its
+	// node's components when it was returned: they are only started.
+	Kept bool `json:"kept,omitempty"`
+	// Offline is, on a Return, that the robot does not answer: it runs without
+	// the robot, and what is to be done on it is owed (MachineAdmit).
+	Offline bool `json:"offline,omitempty"`
 	// NodeClass names the NodeClass whose standing accounts a Join logs in with.
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
@@ -137,7 +143,10 @@ type NodeOperationStatus struct {
 	Stage string `json:"stage,omitempty"`
 	// NodeUID identifies the actual member Node instance established by a join.
 	// +kubebuilder:validation:MaxLength=128
-	NodeUID            string       `json:"nodeUID,omitempty"`
+	NodeUID string `json:"nodeUID,omitempty"`
+	// InstallSpec is what the node of a robot that kept its components was
+	// installed from, as the robot said when they were started.
+	InstallSpec        string       `json:"installSpec,omitempty"`
 	ObservedGeneration int64        `json:"observedGeneration,omitempty"`
 	CompletedAt        *metav1.Time `json:"completedAt,omitempty"`
 	// +listType=map
