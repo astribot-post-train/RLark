@@ -910,6 +910,35 @@ func TestAMachineIsLookedAtOnceItIsKnownWhereAndAgainAfterAFaultOfTheDial(t *tes
 	}
 }
 
+// A joined machine set up anew is looked at again; the same fault of the dial in other words does not change its
+// status, so it is not queued again past the backoff.
+func TestAJoinedMachineSetUpAnewSaysAFaultOfTheDialOnce(t *testing.T) {
+	ctx := context.Background()
+	machine := discoveredMachine(1, false)
+	machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName = stationv1alpha1.MachineJoined, "robots", "s1u-01-x86"
+	seen := metav1.Now()
+	machine.Status.Entry.LastSeen = &seen
+	address := machine.Status.Entry.Address
+	reconciler, c, inspections := machineFixture(t, machine, &stationv1alpha1.NodeAdmission{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-01-x86", Annotations: map[string]string{stationv1alpha1.EntryHostKeyAnnotation: "SHA256:its-own"}}})
+	var said stationv1alpha1.MachineStatus
+	for pass, port := range []int{44897, 51234} {
+		inspections.refused[address] = fmt.Errorf("%w: read tcp 10.0.0.1:%d->10.254.240.5:7022: connection reset by peer", ErrSSHRelayUnreachable, port)
+		if _, err := reconciler.Reconcile(ctx, machineRequest(machine)); err == nil || inspections.calls != pass+1 {
+			t.Fatalf("pass %d: a fault of the dial was not returned: %d logins, %v", pass, inspections.calls, err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(machine), machine); err != nil {
+			t.Fatal(err)
+		}
+		if pass == 0 {
+			said = machine.Status
+		}
+	}
+	if said.Phase != stationv1alpha1.MachineJoined || said.Problem != stationv1alpha1.MachineHubUnreachable || !reflect.DeepEqual(machine.Status, said) {
+		t.Fatalf("the fault was not said, or written again: first %+v, then %+v", said, machine.Status)
+	}
+}
+
 // The hub no longer reaches an admitted machine: the Machine says so, with when a hub last saw it, and the machine
 // is joined once it is reached again.
 func TestAnAdmittedMachineTheHubCannotReachSaysSoAndJoinsOnceReached(t *testing.T) {

@@ -140,17 +140,18 @@ func (r *MachineReconciler) reconcileSeen(
 	case stationv1alpha1.MachineAdmitted:
 		return r.follow(ctx, machine, class, node)
 	case stationv1alpha1.MachineJoined:
-		// Nobody looks at a joined machine anew: a problem its class had goes here once the class is repaired.
-		status.Problem, status.Message = "", ""
-		if held, err := r.held(ctx, machine, class, node); held || err != nil {
-			return reconcile.Result{}, err
-		}
+		held, err := r.held(ctx, machine, class, node)
 		removed := node.admission != nil && AdmissionNodeRemoved(node.admission)
 		setUpAnew := factoryKey && showsLoginKey
+		if held || err != nil || !removed && !setUpAnew {
+			if status.Phase == stationv1alpha1.MachineJoined {
+				// It stays joined and nobody looks at it anew: a problem its class had goes here once the class is repaired.
+				status.Problem, status.Message = "", ""
+			}
+			return reconcile.Result{}, err
+		}
 		if removed {
 			noNode(status) // it can be admitted again
-		} else if !setUpAnew {
-			return reconcile.Result{}, nil
 		}
 		status.InspectedAt = nil
 	}
