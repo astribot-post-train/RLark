@@ -22,23 +22,13 @@ import type { Copy, Lang, Theme } from "../i18n";
 import type { JobDisplayPhase } from "../utils/jobPhase";
 import type { ResourceRow } from "../types";
 import { consoleBrand } from "../astribot/consoleBrand";
-import { withWebBase } from "../astribot/lib/webBase";
+import { FooterBrand } from "../astribot/components/FooterBrand";
 
 export function PlatformFooter({ lang }: { lang: Lang }) {
-  const locale = lang === "zh" ? "zh" : "en";
-  const edition = consoleBrand();
   return (
-    <footer className={edition ? `platform-footer ${edition.footerClass}` : "platform-footer"}>
+    <footer className={consoleBrand(lang).footerClass}>
       <div className="platform-footer-links">
-        <strong className={edition ? "platform-footer-brand" : undefined}>
-          {edition && (
-            <>
-              <img src={withWebBase(`/rlark-logo-${locale}-light.png`)} alt="" className="platform-footer-logo brand-logo-light" />
-              <img src={withWebBase(`/rlark-logo-${locale}-dark.svg`)} alt="" className="platform-footer-logo brand-logo-dark" />
-            </>
-          )}
-          RLark Open Source
-        </strong>
+        <FooterBrand lang={lang} />
         <span aria-hidden="true">·</span>
         <a
           href="https://github.com/RLinf/RLark"
@@ -175,19 +165,17 @@ export function useColumnFilter() {
 }
 
 export function Logo({ lang }: { lang: Lang }) {
-  const locale = lang === "zh" ? "zh" : "en";
-  const edition = consoleBrand();
-  const brand = edition?.name ?? "RLark";
+  const brand = consoleBrand(lang);
   return (
-    <div className={edition ? `brand ${edition.sidebarClass}` : "brand"}>
+    <div className={brand.sidebarClass}>
       <img
-        src={edition?.lightLogo ?? `/rlark-logo-${locale}-light.png`}
-        alt={brand}
+        src={brand.lightLogo}
+        alt={brand.name}
         className="brand-logo brand-logo-light"
       />
       <img
-        src={edition?.darkLogo ?? `/rlark-logo-${locale}-dark.svg`}
-        alt={brand}
+        src={brand.darkLogo}
+        alt={brand.name}
         className="brand-logo brand-logo-dark"
       />
     </div>
