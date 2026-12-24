@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -19,10 +20,9 @@ import (
 const (
 	handoverDirectory = "bootstrap/handover/"
 
-	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components.
+	// RobotKeptAnnotation is, on the NodeAdmission of a robot its vendor holds, that it kept its node's components, and
+	// on the takeover of such a robot that they are only started.
 	RobotKeptAnnotation = "station.rlark.io/robot-kept"
-	// robotKeptOperation is, on a takeover, that the robot's components are only started.
-	robotKeptOperation = "station.rlark.io/robot-kept"
 	// HandoverOwedAnnotation is, on the NodeAdmission of a robot returned while it did not answer (MachineAdmit.Offline),
 	// when: its handover on the robot (Park) is owed, and HeldRobotReconciler has it done once the robot answers again.
 	// robotOfflineOperation marks that return's NodeOperation, which runs without the robot.
@@ -96,7 +96,7 @@ func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, 
 	if err != nil {
 		return false, "", err
 	}
-	said, err := s.runHandover(ctx, robot.node, robot.sudo, "POWER="+power+"\n", "resume.sh")
+	said, err := s.runHandover(ctx, robot.node, robot.sudo, sshlogin.Assign("POWER", power), "resume.sh")
 	if err != nil {
 		return false, "", err
 	}

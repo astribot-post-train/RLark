@@ -195,7 +195,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if done, _, err := stageResume.run(&NodeLifecycleExecutor{Installer: conflicted}, ctx, op); done || !apierrors.IsConflict(err) || holder() != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a conflicting resume: %v %v, held by %s", done, err, holder())
 	}
-	if done, err := run(stageResume); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {
+	if done, err := run(stageResume); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER='"+power()+"'\n# resume.sh") {
 		t.Fatalf("resume: %v %v, held by %s", done, err, holder())
 	}
 	recorded := &stationv1alpha1.NodeOperation{}

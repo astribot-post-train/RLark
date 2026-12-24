@@ -106,7 +106,7 @@ func joinAction(
 	switch holder {
 	case stationv1alpha1.RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
 		if kept := admission.Annotations[RobotKeptAnnotation]; kept != "" {
-			annotations[robotKeptOperation] = kept
+			annotations[RobotKeptAnnotation] = kept
 		}
 	case stationv1alpha1.RobotHeldVendor:
 		owed := admission.Annotations[HandoverOwedAnnotation] != ""

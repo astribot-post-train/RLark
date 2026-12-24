@@ -27,9 +27,9 @@ type NodeSSHConfig struct {
 	// Jump is dialed first and Address through it. Each host shows its key
 	// before anything is sent to it to authenticate with.
 	Jump *NodeSSHConfig
-	// LearnedHostKey, with an empty HostKeyFingerprint and a Jump, receives
-	// the key of a host seen for the first time: one that can only be
-	// reached through a device whose key was verified.
+	// LearnedHostKey receives the key the host showed. With it HostKeyFingerprint
+	// may be empty, for a host seen for the first time: only one behind a Jump,
+	// a device whose key was verified, is dialed so.
 	LearnedHostKey *string
 }
 
@@ -221,8 +221,7 @@ func askRelay(conn net.Conn, address string) (string, error) {
 }
 
 func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*ssh.Client, error) {
-	learns := cfg.HostKeyFingerprint == "" && cfg.Jump != nil && cfg.LearnedHostKey != nil
-	if cfg.HostKeyFingerprint == "" && !learns {
+	if cfg.HostKeyFingerprint == "" && cfg.LearnedHostKey == nil {
 		_ = conn.Close()
 		return nil, errors.New("a verified SSH host key fingerprint is required")
 	}
@@ -242,7 +241,7 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 	case err != nil:
 		return nil, fmt.Errorf("SSH handshake: %w", err)
 	}
-	if learns {
+	if cfg.LearnedHostKey != nil {
 		*cfg.LearnedHostKey = ssh.FingerprintSHA256(pin.Shown)
 	}
 	return client, nil

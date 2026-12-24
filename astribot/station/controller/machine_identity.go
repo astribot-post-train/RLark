@@ -59,7 +59,7 @@ type declaredIdentity struct {
 }
 
 // declaredMachineIdentity reads an admission's own spec.machine, else its class, else its labels: a join code may be
-// given out with a class or labels alone.
+// given out with a class or labels alone (hack/admit-node.sh, rlarkctl admission issue).
 func declaredMachineIdentity(
 	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission,
 ) (declaredIdentity, error) {
