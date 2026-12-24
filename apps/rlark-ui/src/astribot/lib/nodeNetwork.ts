@@ -58,9 +58,7 @@ function clockOffset(ms: number): string {
 }
 
 export function nodeClockContested(clock: NodeClock): boolean {
-  return (
-    clock.state === "Unknown" && (clock.reason ?? "").startsWith("Contested")
-  );
+  return clock.state === "Unknown" && Boolean(clock.reason?.startsWith("Contested"));
 }
 
 export function nodeClockLine(clock: NodeClock, zh: boolean): string {

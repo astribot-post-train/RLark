@@ -132,7 +132,13 @@ const station = (
   },
 });
 
-const site = (cluster_id: string, node_name: string, index: number, labels: Record<string, string>, extra: Partial<SiteNode> = {}): SiteNode => ({
+const site = (
+  cluster_id: string,
+  node_name: string,
+  index: number,
+  labels: Record<string, string>,
+  extra: Partial<SiteNode> = {},
+): SiteNode => ({
   cluster_id,
   node_name,
   online: true,
