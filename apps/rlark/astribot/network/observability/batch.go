@@ -66,7 +66,7 @@ type ProbeWindow struct {
 type Window struct {
 	Sequence             int64           `json:"sequence"`
 	Destination          NodeRef         `json:"destination"`
-	DestinationNamespace string          `json:"destinationNamespace,omitempty"`
+	DestinationNamespace string          `json:"destinationNamespace"`
 	Transport            Transport       `json:"transport"`
 	RouteID              string          `json:"routeId"`
 	Start                time.Time       `json:"start"`
@@ -151,7 +151,7 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 		w.RouteID == "" || len(w.RouteID) > maxRouteIDLength {
 		return fmt.Errorf("invalid sequence or path")
 	}
-	if w.DestinationNamespace != "" && len(validation.IsDNS1123Label(w.DestinationNamespace)) != 0 {
+	if len(validation.IsDNS1123Label(w.DestinationNamespace)) != 0 {
 		return fmt.Errorf("invalid destination namespace")
 	}
 	directInCluster := w.Transport == DirectTCP && source.ClusterID == w.Destination.ClusterID

@@ -278,7 +278,7 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 	receipt := observability.BatchReceipt{}
 	for index, window := range batch.Windows {
 		registration, exists := registrations[window.Destination]
-		if exists && (window.DestinationNamespace == "" || registration.namespace == window.DestinationNamespace) {
+		if exists && registration.namespace == window.DestinationNamespace {
 			accepted.Windows = append(accepted.Windows, window)
 		} else {
 			receipt.RejectedWindows = append(receipt.RejectedWindows, observability.RejectedWindow{
