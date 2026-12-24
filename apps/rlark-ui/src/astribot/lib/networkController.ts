@@ -78,16 +78,18 @@ function isStatusError(error: unknown, status: number): boolean {
   return error instanceof ApiError && error.status === status;
 }
 
+const statusErrors: Record<number, { kind: NetworkErrorKind; fallback: string }> = {
+  409: { kind: "stale_snapshot", fallback: "Snapshot expired" },
+  503: { kind: "unavailable", fallback: "Service temporarily unavailable" },
+};
+
+// The Gateway's own message, or what the status means when it sent none.
 function toObservabilityError(error: unknown): NetworkObservabilityError {
   if (!(error instanceof ApiError))
     return { kind: "error", status: null, message: error instanceof Error ? error.message : String(error) };
-  const [kind, fallback]: [NetworkErrorKind, string] =
-    error.status === 503
-      ? ["unavailable", "Service temporarily unavailable"]
-      : error.status === 409
-        ? ["stale_snapshot", "Snapshot expired"]
-        : ["error", `Request failed (${error.status})`];
-  return { kind, status: error.status, message: error.message || fallback };
+  const { status } = error;
+  const { kind, fallback } = statusErrors[status] ?? { kind: "error", fallback: `Request failed (${status})` };
+  return { kind, status, message: error.message || fallback };
 }
 
 // Keep the selection while the snapshot still has it; otherwise the first path of the page, then of the overview.
