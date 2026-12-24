@@ -11,7 +11,6 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // rejoinRequestPrefix marks the request ID of a Join that brings a joined
@@ -39,7 +38,8 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, nodeUID string, er
 	}
 	enrollment, err := s.joinedRobot(ctx)
 	if err != nil {
-		return false, "", fmt.Errorf("%w: %w", ErrRejoinStateUnavailable, err)
+		// Not wrapped: a management API that does not answer must not read as the member cluster's.
+		return false, "", fmt.Errorf("%w: %v", ErrRejoinStateUnavailable, err)
 	}
 	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
@@ -65,19 +65,18 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, nodeUID string, er
 // joinedRobot is the enrollment of the robot the operation's admission let in,
 // with the tunnel document it was given: all three are of one identity.
 func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.NetworkEnrollment, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: s.op.Namespace, Name: s.op.Spec.Admission}, admission); err != nil {
-		return nil, fmt.Errorf("read existing NodeAdmission: %v", err)
+	admission, err := s.admission(ctx)
+	if err != nil {
+		return nil, err
 	}
 	spec := admission.Spec
-	robot := spec.Machine != nil && spec.Machine.Category == stationv1alpha1.MachineCategoryRobot
-	joined := admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined && spec.PublicKey != "" && spec.Serial != ""
-	if !robot || !joined || spec.ClusterID != s.op.Spec.ClusterID || spec.NodeClass != s.class.Name {
+	joined := admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined && spec.PublicKey != ""
+	if !joined || !admitsRobot(spec, s.op.Spec.ClusterID, s.class.Name) {
 		return nil, errors.New("existing NodeAdmission is not a joined Robot identity")
 	}
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: s.op.Namespace, Name: s.op.Spec.NodeName}, enrollment); err != nil {
-		return nil, fmt.Errorf("read original NetworkEnrollment: %v", err)
+	enrollment, err := readEnrollment(ctx, s.Reader, s.op.Namespace, s.op.Spec.NodeName)
+	if err != nil {
+		return nil, err
 	}
 	// The controller computed the document and station-gateway validates it: its hash is what proves it is unchanged.
 	status, digest := enrollment.Status, sha256.Sum256([]byte(enrollment.Status.Config))

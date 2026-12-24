@@ -12,7 +12,9 @@ import (
 
 // rejoin brings a joined robot back under the node and the tunnel identity it
 // has, through its existing NodeAdmission and the class's accounts.
-func (r *MachineReconciler) rejoin(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode) error {
+func (r *MachineReconciler) rejoin(
+	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
+) error {
 	status, requestID := &machine.Status, machine.Spec.RejoinRequestID
 	retried, err := r.rejoinStopped(ctx, status, node.namespace)
 	if err != nil {
@@ -29,7 +31,7 @@ func (r *MachineReconciler) rejoin(ctx context.Context, machine *stationv1alpha1
 		return refuse("machine is not an existing joined node")
 	case node.admission == nil:
 		return refuse("the existing NodeAdmission is missing")
-	case !admissionOfRobot(node.admission.Spec, status, class.Name):
+	case !admitsRobot(node.admission.Spec, status.ClusterID, class.Name) || node.admission.Spec.Serial != status.Serial:
 		return refuse("the existing NodeAdmission identity does not match this Robot Machine")
 	}
 	// The rejoin is of the Node instance the robot's record names: the install
@@ -68,9 +70,8 @@ func (r *MachineReconciler) rejoinStopped(ctx context.Context, status *stationv1
 	return phase == stationv1alpha1.NodeOperationFailed || phase == stationv1alpha1.NodeOperationBlocked, nil
 }
 
-// admissionOfRobot says whether an admission is of the robot itself: its cluster, its serial, its class.
-func admissionOfRobot(spec stationv1alpha1.NodeAdmissionSpec, status *stationv1alpha1.MachineStatus, class string) bool {
+// admitsRobot says whether an admission is of one known robot (it has its serial), of this cluster and class.
+func admitsRobot(spec stationv1alpha1.NodeAdmissionSpec, clusterID, class string) bool {
 	robot := spec.Machine != nil && spec.Machine.Category == stationv1alpha1.MachineCategoryRobot
-	sameSerial := spec.Serial != "" && spec.Serial == status.Serial
-	return robot && sameSerial && spec.ClusterID == status.ClusterID && spec.NodeClass == class
+	return robot && spec.Serial != "" && spec.ClusterID == clusterID && spec.NodeClass == class
 }
