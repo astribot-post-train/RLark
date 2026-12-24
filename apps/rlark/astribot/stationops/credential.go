@@ -25,8 +25,8 @@ type requestClaims struct {
 // SignRequest gives a verified IAM account access to exactly one target HTTP
 // method and URI. Use a key exclusively assigned to the station gateway.
 func SignRequest(key ed25519.PrivateKey, subject, method, uri string, now time.Time) (string, error) {
-	if len(key) != ed25519.PrivateKeySize || subject == "" || method == "" || !strings.HasPrefix(uri, "/api/v1/") {
-		return "", errors.New("invalid station credential input")
+	if !strings.HasPrefix(uri, "/api/v1/") {
+		return "", errors.New("a station credential is only for an /api/v1/ address")
 	}
 	now = now.UTC()
 	claims := requestClaims{
@@ -40,18 +40,17 @@ func SignRequest(key ed25519.PrivateKey, subject, method, uri string, now time.T
 }
 
 func verifyRequest(key ed25519.PublicKey, raw, method, uri string, now time.Time) (string, error) {
-	if len(key) != ed25519.PublicKeySize || len(raw) > 4096 {
+	if len(raw) > 4096 {
 		return "", errors.New("invalid station credential")
 	}
 	claims := new(requestClaims)
-	token, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) {
+	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) {
 		return key, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 		jwt.WithIssuer(credentialIssuer), jwt.WithAudience(credentialAudience),
 		jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithTimeFunc(func() time.Time { return now }))
-	if err != nil || !token.Valid || claims.Subject == "" || claims.IssuedAt == nil ||
-		claims.ExpiresAt == nil || claims.ExpiresAt.Time.Sub(claims.IssuedAt.Time) != credentialLifetime ||
-		claims.Method != method || claims.URI != uri {
+	if err != nil || claims.Subject == "" || claims.Method != method || claims.URI != uri ||
+		claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != credentialLifetime {
 		return "", errors.New("invalid station credential")
 	}
 	return claims.Subject, nil

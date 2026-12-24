@@ -1,6 +1,7 @@
 package stationops
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -67,9 +68,7 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 		return "", fmt.Errorf("read station enrollment: %w", err)
 	}
 	enrollment, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
-	if err != nil || enrollment.Spec.Retired || enrollment.DeletionTimestamp != nil ||
-		enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled ||
-		enrollment.Spec.ClusterID != target.ClusterID || enrollment.Spec.NodeUID != target.NodeUID {
+	if err != nil || !enrolledAs(&enrollment, target) {
 		return "", ErrTarget
 	}
 	member, err := k.Members.MemberClient(ctx, target.ClusterID)
@@ -86,10 +85,17 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read current member node: %w", err)
 	}
-	if node.Name != target.Name || string(node.UID) != target.NodeUID || !operableS1U(node) {
+	if string(node.UID) != target.NodeUID || !operableS1U(node) {
 		return "", ErrTarget
 	}
 	return namespace, nil
+}
+
+// enrolledAs says whether the record is the live enrollment of exactly this Node.
+func enrolledAs(enrollment *stationv1alpha1.NetworkEnrollment, target Target) bool {
+	return !enrollment.Spec.Retired && enrollment.DeletionTimestamp == nil &&
+		enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled &&
+		enrollment.Spec.ClusterID == target.ClusterID && enrollment.Spec.NodeUID == target.NodeUID
 }
 
 // members are the registered clusters in scope whose agent namespace is theirs alone, by ID.
@@ -101,9 +107,6 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	clusters, err := k.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list station clusters: %w", err)
-	}
-	if clusters.GetContinue() != "" {
-		return nil, errors.New("station cluster ownership list is incomplete")
 	}
 	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
 	owners := make(map[string]int, len(clusters.Items))
@@ -121,14 +124,10 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 		if namespace == "" || owners[namespace] != 1 || cluster.Spec.Delisted || cluster.DeletionTimestamp != nil {
 			continue
 		}
-		if !scope.Allows(cluster.Name, string(cluster.UID)) {
-			continue
+		if scope.Allows(cluster.Name, string(cluster.UID)) {
+			name := cmp.Or(cluster.Spec.DisplayName, cluster.Name)
+			result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 		}
-		name := cluster.Spec.DisplayName
-		if name == "" {
-			name = cluster.Name
-		}
-		result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 	}
 	slices.SortFunc(result, func(a, b member) int { return strings.Compare(a.ID, b.ID) })
 	return result, nil

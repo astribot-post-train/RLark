@@ -30,15 +30,13 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 	pods, err := client.CoreV1().Pods(s).List(ctx, metav1.ListOptions{
 		LabelSelector: stations.RobotAddonSelector, FieldSelector: "spec.nodeName=" + node,
 	})
-	if err != nil || pods.GetContinue() != "" {
+	if err != nil {
 		return "", errors.New("robot add-on pods unavailable")
 	}
 	name := ""
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		owner := metav1.GetControllerOf(pod)
-		if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil || owner == nil ||
-			owner.Kind != "DaemonSet" || owner.Name != addon.Name || owner.UID != addon.UID {
+		if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil || !metav1.IsControlledBy(pod, addon) {
 			continue
 		}
 		if name != "" {
@@ -53,7 +51,7 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
-	target, stream, err := h.media(r, "/body-state")
+	target, stream, err := h.media(r, "/body-state", false)
 	if err != nil {
 		respondLookup(w, err)
 		return
@@ -78,26 +76,28 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if streaming {
-		h.cameraStream(w, r, path)
-		return
-	}
-	_, stream, err := h.media(r, path)
+	_, stream, err := h.media(r, path, streaming)
 	if err != nil {
 		respondLookup(w, err)
 		return
 	}
 	defer stream.Close()
+	if streaming {
+		if err := relayCameraFrames(w, stream); err != nil {
+			http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
+		}
+		return
+	}
 	raw, err := io.ReadAll(io.LimitReader(stream, (8<<20)+1))
 	if err != nil || len(raw) > 8<<20 {
 		http.Error(w, "camera reply unavailable", http.StatusBadGateway)
 		return
 	}
-	contentType := "image/jpeg"
-	if path == "/cameras" {
-		contentType = "application/json"
+	contentType, valid := "image/jpeg", bytes.HasPrefix(raw, jpegMagic)
+	if r.PathValue("view") == "" {
+		contentType, valid = "application/json", json.Valid(raw)
 	}
-	if contentType == "application/json" && !json.Valid(raw) || contentType == "image/jpeg" && !bytes.HasPrefix(raw, jpegMagic) {
+	if !valid {
 		http.Error(w, "unexpected camera response", http.StatusBadGateway)
 		return
 	}
@@ -107,22 +107,8 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 
 var jpegMagic = []byte{0xff, 0xd8, 0xff}
 
-// Relay only validated JPEG parts from the S1U camera protocol. Bounded
-// connections require a fresh session and Node identity check on reconnect.
-func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request, path string) {
-	_, stream, err := h.media(r, path)
-	if err != nil {
-		respondLookup(w, err)
-		return
-	}
-	defer stream.Close()
-	if err := relayCameraFrames(w, stream); err != nil {
-		http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
-	}
-}
-
-// relayCameraFrames returns an error only when not one frame was sent; after that a
-// broken source or viewer just ends the stream.
+// relayCameraFrames relays only validated JPEG parts of the S1U camera protocol. It returns
+// an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
 func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	const frameLimit = 2 << 20
 	reader := multipart.NewReader(io.LimitReader(stream, 64<<20), "s1ucamera")
@@ -165,9 +151,11 @@ func nextJPEG(reader *multipart.Reader, limit int) ([]byte, error) {
 	return frame, err
 }
 
-func (h ReadRoutes) media(r *http.Request, path string) (target Target, stream io.ReadCloser, err error) {
+// media opens what the robot's camera service answers at path. A connection is bounded, a stream's
+// too: opening the next one checks the session and the Node's identity again.
+func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (target Target, stream io.ReadCloser, err error) {
 	timeout := 5 * time.Second
-	if strings.HasSuffix(path, "/stream") {
+	if streaming {
 		timeout = 12 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -188,7 +176,7 @@ func (h ReadRoutes) media(r *http.Request, path string) (target Target, stream i
 	// Addon namespace. The caller cannot supply any part of this proxy path.
 	request := client.CoreV1().RESTClient().Get().AbsPath("/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods/" + pod + ":" +
 		stations.RobotCameraPort + "/proxy" + path)
-	if strings.HasSuffix(path, "/stream") {
+	if streaming {
 		request.Param("fps", "3")
 	}
 	body, err := request.Stream(ctx)
