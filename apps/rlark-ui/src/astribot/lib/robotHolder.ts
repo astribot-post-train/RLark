@@ -87,23 +87,21 @@ export function robotHolderState(
   return { holder: label, desired, phase: "settled", text: bilingual(zh)(...holderTexts.settled[label]) };
 }
 
-export function robotHolderConfirm(
-  names: string[],
-  holder: RobotHolder,
-  zh: boolean,
-): string {
-  const t = bilingual(zh);
-  const list = names.join(t("、", ", "));
-  if (holder === "rlark") {
-    return t(
-      `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
-      `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
-    );
-  }
-  return t(
+// What an administrator confirms before RLark takes robots over or returns them.
+const holderQuestions: Record<RobotHolder, (list: string) => ZhEn> = {
+  rlark: (list) => [
+    `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
+    `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
+  ],
+  vendor: (list) => [
     `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
     `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
-  );
+  ],
+};
+
+export function robotHolderConfirm(names: string[], holder: RobotHolder, zh: boolean): string {
+  const t = bilingual(zh);
+  return t(...holderQuestions[holder](names.join(t("、", ", "))));
 }
 
 // A return that stopped because the robot does not answer can go on without it.
