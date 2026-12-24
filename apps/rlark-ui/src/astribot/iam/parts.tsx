@@ -35,6 +35,13 @@ export const eventLabels: Record<string, IAMMessage> = {
 
 export const eventLabel = (zh: boolean, action: string) => (eventLabels[action] ? iamText(zh, eventLabels[action]) : action);
 
+// An account's status: a dot and its name, or, as the profile page shows it, a pill, which may say more than the name.
+export function AccountStatus({ zh, user, pill, label = userStatus(user) }: {
+  zh: boolean; user: IAMUser; pill?: boolean; label?: IAMMessage;
+}) {
+  return <span className={`${pill ? "iam-profile-status" : "iam-status"} ${userStatus(user)}`}><i />{iamText(zh, label)}</span>;
+}
+
 export function PageHeading({ eyebrow, title, description, children }: {
   eyebrow: string; title: string; description: ReactNode; children?: ReactNode;
 }) {

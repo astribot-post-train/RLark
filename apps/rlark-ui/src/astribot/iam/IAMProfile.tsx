@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, PageHeading, userStatus } from "./parts";
+import { AccountStatus, dateLabel, eventLabel, initials, PageHeading } from "./parts";
 import { TextField } from "../components/TextField";
 
 export type PasswordChange = { current: string; next: string; confirm: string };
@@ -19,7 +19,7 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
           <span className="iam-profile-username">@{user.username}</span>
           <div className="iam-profile-badges">
             <span className={`iam-profile-role ${user.role}`}>{text(zh, user.role)}</span>
-            <span className={`iam-profile-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span>
+            <AccountStatus zh={zh} user={user} pill />
           </div>
         </div>
       </div>
@@ -29,7 +29,7 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
         <div><dt>{text(zh, "activeSessionCount")}</dt><dd className="iam-profile-fact-number">{activeCount}</dd></div>
         <div>
           <dt>{text(zh, "status")}</dt>
-          <dd><span className={`iam-profile-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span></dd>
+          <dd><AccountStatus zh={zh} user={user} pill /></dd>
         </div>
       </dl>
     </section>
@@ -128,9 +128,7 @@ function SessionsCard({
         <div><h2>{text(zh, "securitySessions")}</h2></div>
       </div>
       <div className="iam-security-status-row">
-        <span className={`iam-profile-status ${userStatus(user)}`}>
-          <i />{text(zh, user.disabled ? "disabled" : "protectedAccount")}
-        </span>
+        <AccountStatus zh={zh} user={user} pill label={user.disabled ? "disabled" : "protectedAccount"} />
         <span>{activeCount} {text(zh, "activeSession")}</span>
       </div>
       <div className="iam-session-heading">

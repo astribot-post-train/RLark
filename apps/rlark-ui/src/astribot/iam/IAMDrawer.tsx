@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, useModalKeyboard, userStatus } from "./parts";
+import { AccountStatus, dateLabel, eventLabel, initials, useModalKeyboard, userStatus } from "./parts";
 import { trapFocus } from "../components/dialogKeyboard";
 import { userActions, type OnUserAction } from "./IAMUsers";
 
@@ -63,7 +63,7 @@ function IAMDrawerUser({ zh, user, sessions, currentUserId, onAction }: {
       <div className="iam-drawer-person">
         <span className="iam-avatar is-large">{initials(user.displayName)}</span>
         <div><strong>{user.displayName}</strong><span>@{user.username}</span></div>
-        <span className={`iam-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span>
+        <AccountStatus zh={zh} user={user} />
       </div>
       <IAMAccountFacts zh={zh} user={user} />
       {/* The server lists the caller's own sessions only. */}

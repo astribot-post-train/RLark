@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Check, ChevronDown, Search, ShieldCheck, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats, userStatus } from "./parts";
+import { AccountStatus, dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats, userStatus } from "./parts";
 
 export type UserAction = "edit" | "reset" | "disable" | "enable" | "delete";
 export type OnUserAction = (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
@@ -89,7 +89,7 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
       </td>
       <td data-label={text(zh, "role")}><span className={`iam-pill ${adminClass}`}>{text(zh, user.role)}</span></td>
       <td data-label={text(zh, "status")}>
-        <span className={`iam-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span>
+        <AccountStatus zh={zh} user={user} />
       </td>
       <td data-label={text(zh, "lastLogin")}>{dateLabel(user.lastLoginAt, zh)}</td>
       <td data-label={text(zh, "created")}>{dateLabel(user.createdAt, zh)}</td>
