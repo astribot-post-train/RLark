@@ -77,9 +77,7 @@ export PATH="/opt/rlark/bin:$PATH"
 install_tunnel() {
   if [ -n "${TUNNEL_ADDRESS:-}" ]; then tunnel_of_before "$TUNNEL_ADDRESS"; fi
   tunnel_service
-  "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
-    fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane" \
-      "here. station-gateway --config $(tunnel_document) --status"
+  "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers || fail_unanswered
   [ "$(tunnel_ip)" = "$ADDRESS" ] || fail "the tunnel service is running, but $TUNNEL_INTERFACE does not hold" \
     "$ADDRESS: journalctl -u rlark-station-gateway"
 }

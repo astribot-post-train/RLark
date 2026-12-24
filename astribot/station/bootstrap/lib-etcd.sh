@@ -15,6 +15,13 @@ etcdctl() {
   etcdctl_by "kubectl --kubeconfig /etc/kubernetes/admin.conf" "$etcd_node" --endpoints https://127.0.0.1:2379 "$@"
 }
 
+# keep_etcd NODE DIR: a snapshot of etcd on NODE itself, as DIR/etcd-snapshot.db. etcd writes it where its
+# pod has a directory of the machine.
+keep_etcd() {
+  logged "$2/etcd-snapshot.log" "etcd snapshot" etcdctl "$1" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
+  mv /var/lib/etcd/rlark-snapshot-kept.db "$2/etcd-snapshot.db"
+}
+
 # etcd_restore IMAGE SNAPSHOT NAME CLUSTER PEER_URLS: /var/lib/etcd made from the
 # file SNAPSHOT by the etcdutl of IMAGE, with the runtime at SOCKET. The revision
 # is raised past anything a client has seen: a kubelet that holds a later resource

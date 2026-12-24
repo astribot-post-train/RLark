@@ -53,7 +53,7 @@ func TestTheCertificatesPhase(t *testing.T) {
 				h.write("etc/kubernetes/pki/"+certificate+".crt", certificateFor(t, test.certified))
 				h.write("etc/kubernetes/pki/"+certificate+".key", "old")
 			}
-			h.write("var/lib/etcd/rlark-snapshot-before-certs.db", "")
+			h.write("var/lib/etcd/rlark-snapshot-kept.db", "")
 			h.command("kubectl", `case "$*" in
 *"get configmap kubeadm-config"*) printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: ClusterConfiguration\n' ;;
 *"member list"*) echo "8e9e, started, cp1, https://`+test.registered+`:2380, https://10.0.0.2:2379, false" ;;

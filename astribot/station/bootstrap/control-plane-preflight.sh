@@ -9,6 +9,11 @@ unanswered() {
   grep -q '"endpoint"' "$(tunnel_document)" || return 1
   ! "$B/bin/station-gateway" --config "$(tunnel_document)" --status 2>/dev/null | grep -q '"lastHandshake":"'
 }
+# fail_unanswered: the refusal, before the tunnel service starts and after it.
+fail_unanswered() {
+  fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach" \
+    "a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
+}
 # tunnel_is_up: the interface is there and holds no other address than ADDRESS, as an
 # earlier membership's would.
 tunnel_is_up() {
@@ -58,10 +63,7 @@ preflight_tunnel() {
       "back after a reboot"
   # A tunnel that is up already is asked now; one this installer starts, when it
   # has, also in the place of an earlier membership's.
-  if tunnel_is_up && unanswered; then
-    fail "no peer of the site tunnel that this machine dials has answered it on $TUNNEL_INTERFACE: no node would reach" \
-      "a control plane here. $B/bin/station-gateway --config $(tunnel_document) --status"
-  fi
+  if tunnel_is_up && unanswered; then fail_unanswered; fi
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station
   # API knows by asking their cluster's API, and that is this machine now.
@@ -72,13 +74,8 @@ preflight_tunnel() {
   fi
 }
 
-# preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free (disk).
-preflight_disk() {
-  if initialized; then return 0; fi
-  disk
-  [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] ||
-    fail "/var/lib has less than 10 GiB free: etcd and the images need them"
-}
+# preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free.
+preflight_disk() { if ! initialized; then disk 20 10; fi; }
 
 # reservation_defaults TOTAL CPUS NEED: SYSTEM_RESERVED_* where they are not given, for a
 # machine of TOTAL Mi and CPUS CPUs. One that runs the control plane alone keeps all but the

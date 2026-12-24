@@ -66,8 +66,7 @@ keep_before_reissue() {
   install -d -m 700 "$dir" "$dir/replaced"
   # Without kubeadm's own copies of etcd from earlier upgrades.
   (umask 077 && tar -cpf "$dir/etc-kubernetes.tar" -C / --exclude=etc/kubernetes/tmp etc/kubernetes)
-  logged "$dir/etcd-snapshot.log" "etcd snapshot" etcdctl "$node" snapshot save /var/lib/etcd/rlark-snapshot-before-certs.db
-  mv /var/lib/etcd/rlark-snapshot-before-certs.db "$dir/etcd-snapshot.db"
+  keep_etcd "$node" "$dir"
   cp "$WATCH/ClusterConfiguration.before.yaml" "$dir/"
   # kubeadm would take the node's name and address from the hostname and the
   # default route; they are the ones the node has in the cluster.

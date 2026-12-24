@@ -3,31 +3,40 @@
 # Sourced after lib.sh by install.sh, control-plane.sh and volumes.sh.
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
-# disk [MIN_FREE_PERCENT]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
+# disk [MIN_FREE_PERCENT [MIN_FREE_GIB]]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
 # new volumes are made; where the kubelet and its runtime both have volumes it
-# only has to fit them.
+# only has to fit them. MIN_FREE_GIB (0) are free now, however large the disk is.
 disk() {
-  need=0
+  need=0 made=
   for volume in $(declared_volumes); do
     [ -e "$(volume_image "$volume")" ] || need=$((need + $(volume_bytes "$volume") / 1024))
-    path=$(volume_path "$volume")
-    mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
-      fail "$path holds data and is not the volume ${volume%%=*}: the data of a node is moved into its volumes with" \
-        "node-volumes.sh, the node stopped meanwhile"
+    volume_path_is_free "$volume"
+    made=" once the node's volumes are made ($NODE_VOLUMES)"
   done
+  avail=$(df -P -k /var/lib | awk 'NR == 2 {print $4}')
   free=$(df -P -k /var/lib | awk -v need=$need 'NR == 2 {print int(($4 - need) * 100 / $2)}')
   at=$(df -P /var/lib | awk 'NR == 2 {print $6}')
   floor=${1:-20}
-  volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
   if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
-  if [ -n "${NODE_VOLUMES:-}" ]; then made=" once the node's volumes are made ($NODE_VOLUMES)"; fi
   [ "$free" -ge $floor ] ||
-    fail "the filesystem of /var/lib ($at) has $free % free${made:-}: the installer requires at least $floor % free." \
+    fail "the filesystem of /var/lib ($at) has $free % free$made: the installer requires at least $floor % free." \
       "Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
-  [ $floor = 0 ] || [ "$at" != "$(df -P /home | awk 'NR == 2 {print $6}')" ] ||
+  [ "$avail" -ge $((${2:-0} * 1024 * 1024)) ] ||
+    fail "/var/lib has less than $2 GiB free: etcd and the images need them"
+  if [ $floor != 0 ] && [ "$at" = "$(df -P /home | awk 'NR == 2 {print $6}')" ]; then
     stamp "note: /var/lib shares its filesystem ($at, $free % free) with /home: files written there also reduce the" \
       "disk space available to the node"
+  fi
 }
+# volume_path_is_free VOLUME: its path is empty, or the volume already.
+volume_path_is_free() {
+  path=$(volume_path "$1")
+  mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
+    fail "$path holds data and is not the volume ${1%%=*}: the data of a node is moved into its volumes with" \
+      "node-volumes.sh, the node stopped meanwhile"
+}
+# volume_at PATH: NODE_VOLUMES declares a volume there.
+volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
 
 # volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as fallocate
 # reads it: 80G), each a file /var/lib/rlark/volumes/NAME.img mounted at PATH on

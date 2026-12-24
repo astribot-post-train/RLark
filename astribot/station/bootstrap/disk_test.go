@@ -26,6 +26,7 @@ printf '/dev/test 1000000 0 %s 0%% /\n' "$TEST_FREE_KIB"
 		{"worker with 16 percent free", "160000", "disk 10", ""},
 		{"control plane with 16 percent free", "160000", "disk", "requires at least 20 % free"},
 		{"control plane with exactly 20 percent free", "200000", "disk", ""},
+		{"control plane on a small disk, all of it free", "1000000", "disk 20 10", "less than 10 GiB free"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			command := exec.Command("sh", "-c", ". ./lib.sh; . ./lib-volumes.sh; "+tc.check)
