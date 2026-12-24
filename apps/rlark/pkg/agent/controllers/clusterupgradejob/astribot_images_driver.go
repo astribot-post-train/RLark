@@ -71,10 +71,13 @@ func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) 
 	if errors.Is(err, clusterupgrade.ErrTargetChanged) {
 		return false, nil
 	}
-	if !ready || err != nil || !changedNodeAgents(checkpoint) {
-		return ready, err
+	if err != nil || !ready {
+		return false, err
 	}
-	return d.nodeAgentsCompleted(ctx, checkpoint)
+	if changedNodeAgents(checkpoint) {
+		return d.nodeAgentsCompleted(ctx, checkpoint)
+	}
+	return true, nil
 }
 
 // changedNodeAgents reports whether the attempt also changed the managed node Agents' image.

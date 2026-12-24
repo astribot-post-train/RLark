@@ -28,44 +28,15 @@ import (
 // only: kcp writes it anew at every start, so a component given it would be turned away after kcp's
 // first restart.
 func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kubeconfig string) error {
-	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + constants.ComponentKCP,
-	})
-	if err != nil {
-		return fmt.Errorf("list kcp pods: %w", err)
-	}
-	if len(pods.Items) == 0 {
-		return fmt.Errorf("no kcp pods found")
-	}
-	podName := pods.Items[0].Name
-	kcpConfig, err := kcpAdminConfig(ctx, kubeconfig, podName)
-	if err != nil {
-		return err
-	}
-	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
-	if err != nil {
-		return fmt.Errorf("build kubeconfig: %w", err)
-	}
-	// The components reach kcp where its administrator kubeconfig says; this machine reaches it
-	// through a port forward to the kcp Pod, checking kcp's certificate for that same name.
-	server := kcpConfig.Host
-	local, stop, err := forwardKCP(restConfig, clientset, podName)
+	kcpConfig, server, stop, err := connectKCPAdmin(ctx, clientset, kubeconfig)
 	if err != nil {
 		return err
 	}
 	defer close(stop)
-	u, err := url.Parse(server)
-	if err != nil {
-		return err
-	}
-	kcpConfig.ServerName = u.Hostname()
-	u.Host = "127.0.0.1:" + strconv.Itoa(local)
-	kcpConfig.Host = u.String()
 	kcp, err := kubernetes.NewForConfig(kcpConfig)
 	if err != nil {
 		return err
 	}
-
 	store := identity.Secrets{Client: clientset, Namespace: constants.Namespace}
 	for _, c := range identity.RLark() {
 		cred, err := identity.Issue(ctx, kcp, c, server, kcpConfig.CAData)
@@ -78,6 +49,41 @@ func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kub
 		log.GetLogger().Info("kcp identity issued", "component", c.Name, "token", cred.Secret, "in", store.Where(c))
 	}
 	return nil
+}
+
+// connectKCPAdmin reaches kcp as its administrator through a port forward to its Pod, open until stop is closed. server
+// is where the components reach kcp: where the administrator's kubeconfig says. The certificate is checked for that name.
+func connectKCPAdmin(ctx context.Context, clientset kubernetes.Interface, kubeconfig string) (config *rest.Config, server string, stop chan struct{}, err error) {
+	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=" + constants.ComponentKCP,
+	})
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("list kcp pods: %w", err)
+	}
+	if len(pods.Items) == 0 {
+		return nil, "", nil, fmt.Errorf("no kcp pods found")
+	}
+	podName := pods.Items[0].Name
+	if config, err = kcpAdminConfig(ctx, kubeconfig, podName); err != nil {
+		return nil, "", nil, err
+	}
+	server = config.Host
+	address, err := url.Parse(server)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	member, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("build kubeconfig: %w", err)
+	}
+	local, stop, err := forwardKCP(member, clientset, podName)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	config.ServerName = address.Hostname()
+	address.Host = "127.0.0.1:" + strconv.Itoa(local)
+	config.Host = address.String()
+	return config, server, stop, nil
 }
 
 // kcpAdminConfig is kcp's administrator credential in its root workspace.
