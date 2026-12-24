@@ -73,7 +73,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	managed.SetNamespace(testNamespace)
 	managed.SetName("s1u-314")
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "return-1", UID: "return-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster-a", NodeClass: "s1u", Admission: "s1u-314", NodeName: "s1u-314",
-		SSH: &stationv1alpha1.NodeSSHConnection{HostKeyFingerprint: robot.node.fingerprint(), Jump: &stationv1alpha1.NodeSSHHop{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}
+		SSH: &stationv1alpha1.NodeSSHConnection{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{HostKeyFingerprint: robot.node.fingerprint()}, Jump: &stationv1alpha1.NodeSSHHop{NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: "127.0.0.1", HostKeyFingerprint: robot.entry.fingerprint()}}}}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NodeOperation{}).WithObjects(class, admission, managed, op, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	member := kubernetesfake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-314", UID: "node-uid"}})
 	executor := &NodeLifecycleExecutor{Reader: management, Management: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: nodeMemberClients{"cluster-a": member}, Now: time.Now, Installer: &Installer{AddonsDirs: []string{addons}}}

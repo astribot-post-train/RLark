@@ -37,8 +37,8 @@ type NodeOperationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	NodeName string `json:"nodeName"`
-	// NodeUID is the Node instance a removal or a rejoin (a Join whose request ID
-	// has RejoinRequestPrefix) is of. A removal without it is of
+	// NodeUID is the Node instance a removal or a rejoin is of: a Join that has
+	// one brings that Node's robot back. A removal without it is of
 	// whatever is under the name: the Node its cluster has when the removal
 	// starts (status.nodeUID), or, when its cluster has none, what RLark keeps
 	// of the name (a join that never finished, a node reset by hand).
@@ -78,6 +78,15 @@ const (
 // and check the keys recorded here; the ports, the users and the computer's address behind the entry device they take
 // from the NodeClass as it is when they run.
 type NodeSSHConnection struct {
+	NodeSSHEndpoint `json:",inline"`
+	// Jump is dialed first, and Address through it: the device a machine
+	// stands behind. Nothing is sent to either to authenticate with
+	// before it has shown its key.
+	Jump *NodeSSHHop `json:"jump,omitempty"`
+}
+
+// NodeSSHEndpoint is one machine of a connection.
+type NodeSSHEndpoint struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Address string `json:"address"`
@@ -90,24 +99,10 @@ type NodeSSHConnection struct {
 	// HostKeyFingerprint is the administrator-confirmed SHA256 fingerprint.
 	// +kubebuilder:validation:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
-	// Jump is dialed first, and Address through it: the device a machine
-	// stands behind. Nothing is sent to either to authenticate with
-	// before it has shown its key.
-	Jump *NodeSSHHop `json:"jump,omitempty"`
 }
 
 type NodeSSHHop struct {
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	Address string `json:"address"`
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	User string `json:"user"`
-	// +kubebuilder:validation:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
-	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	NodeSSHEndpoint `json:",inline"`
 	// Via is the relay of the hub of the site Address is in, as
 	// "tunnel-address:port": Address is an address of that site's own
 	// network, which the management plane reaches through its hub.

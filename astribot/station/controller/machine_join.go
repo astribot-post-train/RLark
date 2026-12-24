@@ -37,10 +37,14 @@ func (p machinePass) startOperation(ctx context.Context, namespace, name string,
 	join.ClusterID, join.NodeName, join.Admission = status.ClusterID, status.NodeName, status.NodeName
 	entry, node := p.class.Spec.Access.Entry, p.class.Spec.Access.Node
 	join.SSH = &stationv1alpha1.NodeSSHConnection{
-		Address: node.Address, Port: node.Port, User: node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
+		NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{
+			Address: node.Address, Port: node.Port, User: node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
+		},
 		Jump: &stationv1alpha1.NodeSSHHop{
-			Address: status.Entry.Address, Port: entry.Port, User: entry.User,
-			HostKeyFingerprint: status.Entry.HostKeyFingerprint, Via: status.Entry.Via,
+			NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{
+				Address: status.Entry.Address, Port: entry.Port, User: entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint,
+			},
+			Via: status.Entry.Via,
 		},
 	}
 	p.changeOfHands(&join, admission)

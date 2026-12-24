@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -115,7 +114,7 @@ func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
 
 func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
 	switch {
-	case strings.HasPrefix(op.Spec.RequestID, stationv1alpha1.RejoinRequestPrefix):
+	case op.Spec.NodeUID != "":
 		return kindRejoin
 	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin

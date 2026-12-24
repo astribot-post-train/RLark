@@ -96,8 +96,8 @@ spec:
                 type: string
               nodeUID:
                 description: |-
-                  NodeUID is the Node instance a removal or a rejoin (a Join whose request ID
-                  has RejoinRequestPrefix) is of. A removal without it is of
+                  NodeUID is the Node instance a removal or a rejoin is of: a Join that has
+                  one brings that Node's robot back. A removal without it is of
                   whatever is under the name: the Node its cluster has when the removal
                   starts (status.nodeUID), or, when its cluster has none, what RLark keeps
                   of the name (a join that never finished, a node reset by hand).
@@ -142,6 +142,8 @@ spec:
                         minLength: 1
                         type: string
                       hostKeyFingerprint:
+                        description: HostKeyFingerprint is the administrator-confirmed
+                          SHA256 fingerprint.
                         pattern: ^SHA256:[A-Za-z0-9+/]{43}$
                         type: string
                       port:
