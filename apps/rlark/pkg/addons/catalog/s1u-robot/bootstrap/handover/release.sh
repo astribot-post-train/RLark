@@ -52,14 +52,12 @@ remove_cpusets() {
   done
   [ ! -d $cpusets ] || busy "集群的 CPU 分组还在（$(find $cpusets -type d | wc -l) 个）"
 }
-# The machine's network as idle.sh kept it; the kept files go only once each is back.
+# The machine's network as idle.sh kept it: one connection that cannot be written does not keep the others from theirs,
+# and the kept files go only once all are back. rmdir is for nothing kept, where the pattern matches no file.
 restore_network() {
   keep=/var/lib/rlark/handover/system-connections
   [ -d $keep ] || return 0
-  for connection in $keep/*; do
-    [ ! -e "$connection" ] || cp -p "$connection" /etc/NetworkManager/system-connections/ || return 0
-  done
-  rm -rf $keep
+  if rmdir $keep 2>/dev/null || cp -p $keep/* /etc/NetworkManager/system-connections/; then rm -rf $keep; fi
 }
 # Marked as the vendor's, now and on every boot.
 hold_for_vendor() {
