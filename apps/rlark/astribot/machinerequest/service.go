@@ -11,6 +11,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
@@ -135,4 +136,15 @@ func (s Service) ActiveOperations(ctx context.Context, namespace, nodeName, acti
 		}
 	}
 	return active, nil
+}
+
+// operationOf is a NodeOperation as the dynamic client has it; a phase is given only to one that is answered before it
+// is made.
+func operationOf(namespace, name, phase string, spec stationv1alpha1.NodeOperationSpec) *unstructured.Unstructured {
+	operation, _ := typedobject.Encode(&stationv1alpha1.NodeOperation{
+		TypeMeta:   metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec:       spec, Status: stationv1alpha1.NodeOperationStatus{Phase: phase},
+	})
+	return operation
 }

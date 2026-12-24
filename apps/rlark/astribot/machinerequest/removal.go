@@ -10,7 +10,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
@@ -117,14 +116,10 @@ func (s Service) removalRefusal(ctx context.Context, namespace, name string, req
 func (s Service) createRemoval(
 	ctx context.Context, namespace, name string, request RemovalRequest, actor string,
 ) (operation *unstructured.Unstructured, created bool, refused *refuse.Refusal) {
-	spec, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(&stationv1alpha1.NodeOperationSpec{
+	want := operationOf(namespace, name, "", stationv1alpha1.NodeOperationSpec{
 		RequestID: request.RequestID, Action: request.Action, ClusterID: request.ClusterID,
 		NodeName: request.NodeName, NodeUID: request.NodeUID, RequestedBy: actor,
 	})
-	want := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": stationv1alpha1.GroupVersion.String(), "kind": "NodeOperation",
-		"metadata": map[string]any{"name": name, "namespace": namespace}, "spec": spec,
-	}}
 	operations := s.Operations(namespace)
 	operation, err := operations.Create(ctx, want, metav1.CreateOptions{})
 	if err == nil {
@@ -137,7 +132,7 @@ func (s Service) createRemoval(
 	if err != nil {
 		return nil, false, refuse.Unavailable("node operation lookup failed")
 	}
-	if !apiequality.Semantic.DeepEqual(existing.Object["spec"], any(spec)) {
+	if !apiequality.Semantic.DeepEqual(existing.Object["spec"], want.Object["spec"]) {
 		return nil, false, refuse.Conflict("request ID is already used for a different operation")
 	}
 	return existing, false, nil

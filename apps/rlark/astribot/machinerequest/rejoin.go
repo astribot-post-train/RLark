@@ -148,8 +148,8 @@ func (s Service) rejoinIdentityMatches(ctx context.Context, asked rejoin) *refus
 	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot || classModel == "" {
 		return refuse.New(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
-	if refused := rejoinModelRefusal(admission.Spec.Machine.Model, asked.RobotModel, classModel); refused != nil {
-		return refused
+	if admission.Spec.Machine.Model != classModel || cmp.Or(asked.RobotModel, classModel) != classModel {
+		return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
 	}
 	if _, err := s.RobotModels.Get(ctx, classModel, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		return refuse.New(http.StatusBadRequest, "UNKNOWN_ROBOT_MODEL", "robot_model is not registered")
@@ -162,7 +162,7 @@ func (s Service) rejoinIdentityMatches(ctx context.Context, asked rejoin) *refus
 	if class.Spec.Access == nil {
 		return refuse.New(http.StatusConflict, "NODE_CLASS_CREDENTIALS_UNAVAILABLE", "NodeClass access configuration is incomplete")
 	}
-	joins, err := s.ActiveOperations(ctx, asked.namespace, asked.machine.Status.NodeName, "Join")
+	joins, err := s.ActiveOperations(ctx, asked.namespace, asked.machine.Status.NodeName, stationv1alpha1.NodeOperationJoin)
 	if err != nil {
 		return errOperationLookup
 	}
@@ -197,35 +197,17 @@ func observedAsRobot(status stationv1alpha1.MachineStatus, model string) bool {
 		(observed.Category == "" || observed.Category == "Robot") && status.IdentityVerified != "False"
 }
 
-// rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does.
-// Without a requested model it rejoins as the one it was admitted with.
-func rejoinModelRefusal(admitted, requested, classModel string) *refuse.Refusal {
-	if cmp.Or(requested, admitted) == classModel {
-		return nil
-	}
-	if admitted != classModel {
-		return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH",
-			"robot_model must resolve the existing model conflict by matching the NodeClass")
-	}
-	return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
-}
-
 // rejoinOperation is the rejoin's NodeOperation, or what it will be while station-controller has not made it yet.
 func (s Service) rejoinOperation(ctx context.Context, asked rejoin) (*unstructured.Unstructured, *refuse.Refusal) {
 	status := asked.machine.Status
 	name := stationv1alpha1.RejoinOperationName(status.NodeName, asked.RequestID)
 	operation, err := s.Operations(asked.namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": stationv1alpha1.GroupVersion.String(), "kind": "NodeOperation",
-			"metadata": map[string]any{"name": name, "namespace": asked.namespace},
-			"spec": map[string]any{
-				"requestID": stationv1alpha1.RejoinRequestPrefix + asked.RequestID, "action": "Join",
-				"nodeName": status.NodeName, "clusterID": status.ClusterID,
-				"admission": status.NodeName, "nodeClass": asked.className, "requestedBy": asked.machine.Spec.RejoinRequestedBy,
-			},
-			"status": map[string]any{"phase": "Pending"},
-		}}, nil
+		return operationOf(asked.namespace, name, "Pending", stationv1alpha1.NodeOperationSpec{
+			RequestID: stationv1alpha1.RejoinRequestPrefix + asked.RequestID, Action: stationv1alpha1.NodeOperationJoin,
+			NodeName: status.NodeName, ClusterID: status.ClusterID,
+			Admission: status.NodeName, NodeClass: asked.className, RequestedBy: asked.machine.Spec.RejoinRequestedBy,
+		}), nil
 	}
 	if err != nil {
 		return nil, errOperationLookup
