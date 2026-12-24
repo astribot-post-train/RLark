@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
-	"strconv"
 	"sync"
 	"syscall"
 
@@ -34,18 +33,21 @@ type terminalMessage struct {
 	Message string      `json:"message,omitempty"`
 }
 
-var terminalExit = regexp.MustCompile(`(?i)(?:exec error: command terminated with exit code|terminal exited with code) (\d+)`)
+var terminalExit = regexp.MustCompile(`(?i)terminal exited with code (\d+)`)
 
-// exitError is the shell's own status, which the command ends with.
-func exitError(said string) error {
-	found := terminalExit.FindStringSubmatch(said)
-	if found == nil {
-		return errors.New(said)
+// shellEnd is how the shell ended, by the error its connection ended with: nil, or the shell's own status.
+func shellEnd(err error) error {
+	var closed *websocket.CloseError
+	if !errors.As(err, &closed) {
+		return err
 	}
-	if code, _ := strconv.Atoi(found[1]); code != 0 {
-		return fmt.Errorf("the shell ended with %d", code)
+	if status := terminalExit.FindStringSubmatch(closed.Text); status != nil && status[1] != "0" {
+		return fmt.Errorf("the shell ended with %s", status[1])
 	}
-	return nil
+	if closed.Code == websocket.CloseNormalClosure {
+		return nil
+	}
+	return err
 }
 
 func (c *client) terminal(cmd *cobra.Command, pod string, query url.Values) (*websocket.Conn, error) {
@@ -145,18 +147,11 @@ func readTerminal(output io.Writer, connection *websocket.Conn) error {
 	for {
 		kind, data, err := connection.ReadMessage()
 		if err != nil {
-			var closed *websocket.CloseError
-			if errors.As(err, &closed) && terminalExit.MatchString(closed.Text) {
-				return exitError(closed.Text)
-			}
-			if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				return nil
-			}
-			return err
+			return shellEnd(err)
 		}
 		var message terminalMessage
 		if kind == websocket.TextMessage && json.Unmarshal(data, &message) == nil && message.Type == "error" {
-			return exitError(cmp.Or(message.Message, message.Error))
+			return errors.New(cmp.Or(message.Message, message.Error))
 		}
 		_, _ = output.Write(data)
 	}
