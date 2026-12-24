@@ -45,7 +45,6 @@ func (r *KubernetesClusterRegistry) Reader(ctx context.Context, clusterID string
 	return r.registered(ctx, clusterID)
 }
 
-// MemberClient returns the client of a registered cluster.
 func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
 	reader, err := r.registered(ctx, clusterID)
 	return reader.client, err

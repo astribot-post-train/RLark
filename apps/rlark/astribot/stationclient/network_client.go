@@ -32,7 +32,6 @@ type NetworkClient struct {
 	http                     *http.Client
 }
 
-// ErrNetworkCredentialRejected indicates that Station API rejected the credential.
 var ErrNetworkCredentialRejected = errors.New("Station network service credential rejected")
 
 // NewNetworkClient creates a Station API client that rereads its credential for each request.
@@ -48,7 +47,6 @@ func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, e
 	return &NetworkClient{endpoint: endpoint, credentialFile: credentialFile, http: client}, nil
 }
 
-// Read fetches one node’s network observation.
 func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (stationidentity.NodeNetworkSummary, error) {
 	var result stationidentity.NodeNetworkSummary
 	token, err := ReadGatewayCredential(s.credentialFile)

@@ -2,6 +2,7 @@ package stationidentity
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -14,6 +15,13 @@ import (
 type NodeNetworkRequest struct {
 	ClusterID string `json:"cluster_id"`
 	NodeName  string `json:"node_name"`
+}
+
+func (r NodeNetworkRequest) Validate() error {
+	if r.ClusterID == "" || len(r.ClusterID) > 128 || r.NodeName == "" || len(r.NodeName) > 253 {
+		return errors.New("cluster_id and node_name are required")
+	}
+	return nil
 }
 
 // NodeNetworkSummary is the interface and addresses a node listing needs: no Station records, no peers.

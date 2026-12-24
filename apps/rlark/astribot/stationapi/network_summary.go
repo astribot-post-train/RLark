@@ -2,11 +2,45 @@ package stationapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/client-go/dynamic"
 )
+
+// nodeNetwork answers the Gateway, which shows the credential both sides read from their file.
+func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {
+	credential, err := stationclient.ReadGatewayCredential(a.GatewayCredentialFile)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "network summary credential is unavailable")
+		return
+	}
+	expected := sha256.Sum256([]byte(credential))
+	provided := sha256.Sum256([]byte(token))
+	if subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
+		writeError(w, r, http.StatusUnauthorized, "invalid service credential")
+		return
+	}
+	var request stationidentity.NodeNetworkRequest
+	if !decodeBody(w, r, &request) {
+		return
+	}
+	if err := request.Validate(); err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	summary, err := a.NetworkSummary.Read(r.Context(), request.ClusterID, request.NodeName)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "network summary is unavailable")
+		return
+	}
+	httpjson.Write(w, http.StatusOK, summary)
+}
 
 // NodeNetworkSummaryReader answers what the Gateway shows of a node's network.
 type NodeNetworkSummaryReader struct {
