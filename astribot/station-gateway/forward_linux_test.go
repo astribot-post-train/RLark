@@ -12,16 +12,16 @@ import (
 	"github.com/vishvananda/netlink"
 )
 
-// chain lists one of this program's chains and the entries into it, as iptables -S does.
-func chain(t *testing.T, table, hook, name string) []string {
+// listedOf lists one of this program's chains and the entries into it, as iptables -S does.
+func listedOf(t *testing.T, c tableChain) []string {
 	t.Helper()
-	listed, err := runIptables("iptables", "", "-w", "5", "-t", table, "-S")
+	listed, err := runIptables("iptables", "", "-w", "5", "-t", c.table, "-S")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var lines []string
 	for _, line := range strings.Split(strings.TrimSpace(listed), "\n") {
-		if strings.Contains(line, name) || strings.Contains(line, "rlark-station-forwarder-v1") {
+		if strings.Contains(line, c.name) {
 			lines = append(lines, line)
 		}
 	}
@@ -73,26 +73,22 @@ func TestKernelForwards(t *testing.T) {
 		"-A RLARK-STATION-SNAT -s 10.253.0.2/32 -d 198.51.100.0/24 -o lan-test -j SNAT --to-source 192.0.2.10",
 		"-A RLARK-STATION-SNAT -s 10.253.0.4/32 -d 198.51.100.0/24 -o lan-test -j SNAT --to-source 192.0.2.10",
 	}
-	if got := chain(t, "filter", "FORWARD", forwardChain); !slices.Equal(got, want) {
+	if got := listedOf(t, forwardChain); !slices.Equal(got, want) {
 		t.Fatalf("filter:\n%s", strings.Join(got, "\n"))
 	}
-	if got := chain(t, "nat", "POSTROUTING", snatChain); !slices.Equal(got, wantNAT) {
+	if got := listedOf(t, snatChain); !slices.Equal(got, wantNAT) {
 		t.Fatalf("nat:\n%s", strings.Join(got, "\n"))
 	}
 	// What is as stated is not written again: the rules keep their counters.
-	if _, err := runIptables("iptables", "", "-w", "5", "-Z", forwardChain); err != nil {
+	if _, err := runIptables("iptables", "", "-w", "5", "-Z", forwardChain.name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runIptables("iptables", "", "-w", "5", "-A", "FORWARD", "-s", "10.253.0.4", "-d", "198.51.100.7", "-p", "tcp", "--dport", "445",
-		"-m", "comment", "--comment", "rlark-station-forwarder-v1", "-j", "ACCEPT"); err != nil {
-		t.Fatal(err)
-	}
-	// A source fewer, and the retired forwarder's rule goes with the change.
+	// A source fewer.
 	forwards[0].sources = forwards[0].sources[1:]
 	if err := applyForwards(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
-	if got := chain(t, "filter", "FORWARD", forwardChain); !slices.Equal(got, slices.Delete(slices.Clone(want), 2, 3)) {
+	if got := listedOf(t, forwardChain); !slices.Equal(got, slices.Delete(slices.Clone(want), 2, 3)) {
 		t.Fatalf("filter after a source left:\n%s", strings.Join(got, "\n"))
 	}
 	if err := applyForwards(forwards, "tun-test"); err != nil {
@@ -105,7 +101,7 @@ func TestKernelForwards(t *testing.T) {
 	if err := applyForwards(nil, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
-	if got := slices.Concat(chain(t, "filter", "FORWARD", forwardChain), chain(t, "nat", "POSTROUTING", snatChain)); len(got) > 0 {
+	if got := slices.Concat(listedOf(t, forwardChain), listedOf(t, snatChain)); len(got) > 0 {
 		t.Fatalf("left after forwarding nothing:\n%s", strings.Join(got, "\n"))
 	}
 	if err := applyForwards(nil, "tun-test"); err != nil {

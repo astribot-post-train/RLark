@@ -11,17 +11,14 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
-// The chains this program owns, one in each table, each entered from the top
-// of its hook; nothing else of the tables is touched.
-const (
-	forwardChain = "RLARK-STATION-FORWARD"
-	snatChain    = "RLARK-STATION-SNAT"
-)
+// tableChain is a chain this program owns, entered from the top of its table's
+// hook; nothing else of the tables is touched.
+type tableChain struct{ table, hook, name string }
 
-// retiredForwarder tags the rules station-forwarder left in FORWARD and
-// POSTROUTING: it never removed its rules. A gateway that forwards itself
-// removes them; once every site has had such a gateway this goes.
-const retiredForwarder = "--comment rlark-station-forwarder-v1"
+var (
+	forwardChain = tableChain{"filter", "FORWARD", "RLARK-STATION-FORWARD"}
+	snatChain    = tableChain{"nat", "POSTROUTING", "RLARK-STATION-SNAT"}
+)
 
 // forward is a network beyond this node it carries the traffic of sources to.
 type forward struct {
@@ -76,94 +73,60 @@ func (f forward) rules(way egress, tunnel string) (filter, nat []string) {
 	destination := f.destination.Masked()
 	for _, source := range f.sources {
 		filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
-			forwardChain, source, destination, tunnel, way.link))
+			forwardChain.name, source, destination, tunnel, way.link))
 		nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s",
-			snatChain, source, destination, way.link, way.source))
+			snatChain.name, source, destination, way.link, way.source))
 	}
 	filter = append(filter, fmt.Sprintf("-A %s -s %s -i %s -o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
-		forwardChain, destination, way.link, tunnel))
+		forwardChain.name, destination, way.link, tunnel))
 	return filter, nat
 }
 
-// tableChain is what a table, as `iptables -S` lists it, has of one chain.
-type tableChain struct {
-	hook, name string
-	exists     bool
-	rules      []string
-	entries    int // how often hook enters it
-}
-
-func chainOf(listed []string, hook, name string) tableChain {
-	found := tableChain{hook: hook, name: name}
+// script is what iptables-restore --noflush is given to make the chain the
+// rules, entered once; empty when the table, as `iptables -S` listed it,
+// already has it so. With no rules the chain and its entry go.
+func (c tableChain) script(rules, listed []string) string {
+	exists, entry := slices.Contains(listed, "-N "+c.name), c.hook+" -j "+c.name
+	entries, stated := 0, []string{}
 	for _, line := range listed {
-		switch {
-		case line == "-N "+name:
-			found.exists = true
-		case strings.HasPrefix(line, "-A "+name+" "):
-			found.rules = append(found.rules, line)
-		case line == "-A "+hook+" -j "+name:
-			found.entries++
+		if line == "-A "+entry {
+			entries++
+		} else if strings.HasPrefix(line, "-A "+c.name+" ") {
+			stated = append(stated, line)
 		}
 	}
-	return found
-}
-
-func (c tableChain) states(rules []string) bool {
-	return c.exists && c.entries == 1 && slices.Equal(c.rules, rules)
-}
-
-// dropEntries are the commands that take count of the entries out of the hook.
-func (c tableChain) dropEntries(count int) []string {
-	return slices.Repeat([]string{"-D " + c.hook + " -j " + c.name}, count)
-}
-
-// removal are the commands that take the chain and its entries away.
-func (c tableChain) removal() []string {
-	commands := c.dropEntries(c.entries)
-	if c.exists {
-		commands = append(commands, "-F "+c.name, "-X "+c.name)
-	}
-	return commands
-}
-
-// restatement are the commands that make the chain the rules, entered once.
-func (c tableChain) restatement(rules []string) []string {
-	// Declaring the chain empties it; the rules follow.
-	commands := append([]string{":" + c.name + " - [0:0]"}, rules...)
-	if c.entries == 0 {
-		return append(commands, "-I "+c.hook+" 1 -j "+c.name)
-	}
-	return append(commands, c.dropEntries(c.entries-1)...)
-}
-
-// retiredRemoval are the commands that take the retired forwarder's rules out of hook.
-func retiredRemoval(listed []string, hook string) []string {
-	var commands []string
-	for _, line := range listed {
-		if rule, ok := strings.CutPrefix(line, "-A "+hook+" "); ok && strings.Contains(rule, retiredForwarder) {
-			commands = append(commands, "-D "+hook+" "+rule)
-		}
-	}
-	return commands
-}
-
-// tableScript is what iptables-restore --noflush is given to make one table's
-// chain the stated rules, entered once from the top of hook; empty when the
-// table, as listed, already is. With no rules the chain and its entry go.
-// Rules of the retired forwarder go as the chain comes.
-func tableScript(table, hook, chain string, rules, listed []string) string {
-	has, retired := chainOf(listed, hook, chain), retiredRemoval(listed, hook)
 	var commands []string
 	switch {
 	case len(rules) == 0:
-		commands = has.removal()
-	case !has.states(rules) || len(retired) > 0:
-		commands = append(has.restatement(rules), retired...)
+		commands = slices.Repeat([]string{"-D " + entry}, entries)
+		if exists {
+			commands = append(commands, "-F "+c.name, "-X "+c.name)
+		}
+	case !exists || entries != 1 || !slices.Equal(stated, rules):
+		// Declaring the chain empties it; the rules follow.
+		commands = append([]string{":" + c.name + " - [0:0]"}, rules...)
+		if entries == 0 {
+			commands = append(commands, "-I "+c.hook+" 1 -j "+c.name)
+		} else {
+			commands = append(commands, slices.Repeat([]string{"-D " + entry}, entries-1)...)
+		}
 	}
 	if len(commands) == 0 {
 		return ""
 	}
-	return "*" + table + "\n" + strings.Join(commands, "\n") + "\nCOMMIT\n"
+	return "*" + c.table + "\n" + strings.Join(commands, "\n") + "\nCOMMIT\n"
+}
+
+// keep makes the chain the rules in the kernel.
+func (c tableChain) keep(rules []string) error {
+	listed, err := runIptables("iptables", "", "-w", "5", "-t", c.table, "-S")
+	if err != nil {
+		return err
+	}
+	if script := c.script(rules, strings.Split(strings.TrimSpace(listed), "\n")); script != "" {
+		_, err = runIptables("iptables-restore", script, "-w", "5", "--noflush")
+	}
+	return err
 }
 
 // runIptables runs iptables or iptables-restore and returns what it printed;
@@ -192,25 +155,5 @@ func applyForwards(forwards []forward, tunnel string) error {
 		accept, translate := f.rules(way, tunnel)
 		filter, nat = append(filter, accept...), append(nat, translate...)
 	}
-	var errs []error
-	for _, t := range []struct {
-		table, hook, chain string
-		rules              []string
-	}{
-		{"filter", "FORWARD", forwardChain, filter},
-		{"nat", "POSTROUTING", snatChain, nat},
-	} {
-		listed, err := runIptables("iptables", "", "-w", "5", "-t", t.table, "-S")
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		lines := strings.Split(strings.TrimSpace(listed), "\n")
-		if script := tableScript(t.table, t.hook, t.chain, t.rules, lines); script != "" {
-			if _, err := runIptables("iptables-restore", script, "-w", "5", "--noflush"); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return errors.Join(forwardChain.keep(filter), snatChain.keep(nat))
 }

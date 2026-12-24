@@ -39,21 +39,18 @@ func TestForwardRulesAreWhatIptablesLists(t *testing.T) {
 func TestTableScript(t *testing.T) {
 	rules := []string{"-A RLARK-STATION-FORWARD -s 10.254.240.2/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT"}
 	kept := []string{"-P FORWARD DROP", "-N RLARK-STATION-FORWARD", "-A FORWARD -j cali-FORWARD", "-A FORWARD -j RLARK-STATION-FORWARD", rules[0]}
-	retired := "-A FORWARD -s 10.254.240.4/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -p tcp -m tcp --dport 445 -m comment --comment rlark-station-forwarder-v1 -j ACCEPT"
 	for name, c := range map[string]struct {
 		rules, listed []string
 		want          string
 	}{
-		"as stated":                          {rules, kept, ""},
-		"nothing, none":                      {nil, []string{"-P FORWARD ACCEPT", "-A FORWARD -j cali-FORWARD"}, ""},
-		"first time":                         {rules, []string{"-P FORWARD DROP"}, ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0] + "\n-I FORWARD 1 -j RLARK-STATION-FORWARD"},
-		"a source less":                      {rules, append(slices.Clone(kept), "-A RLARK-STATION-FORWARD -s 10.254.240.9/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT"), ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0]},
-		"entered twice":                      {rules, append(slices.Clone(kept), "-A FORWARD -j RLARK-STATION-FORWARD"), ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0] + "\n-D FORWARD -j RLARK-STATION-FORWARD"},
-		"no longer":                          {nil, kept, "-D FORWARD -j RLARK-STATION-FORWARD\n-F RLARK-STATION-FORWARD\n-X RLARK-STATION-FORWARD"},
-		"the forwarder's":                    {rules, append(slices.Clone(kept), retired), ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0] + "\n-D" + strings.TrimPrefix(retired, "-A")},
-		"the forwarder's, nothing forwarded": {nil, []string{retired}, ""},
+		"as stated":     {rules, kept, ""},
+		"nothing, none": {nil, []string{"-P FORWARD ACCEPT", "-A FORWARD -j cali-FORWARD"}, ""},
+		"first time":    {rules, []string{"-P FORWARD DROP"}, ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0] + "\n-I FORWARD 1 -j RLARK-STATION-FORWARD"},
+		"a source less": {rules, append(slices.Clone(kept), "-A RLARK-STATION-FORWARD -s 10.254.240.9/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT"), ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0]},
+		"entered twice": {rules, append(slices.Clone(kept), "-A FORWARD -j RLARK-STATION-FORWARD"), ":RLARK-STATION-FORWARD - [0:0]\n" + rules[0] + "\n-D FORWARD -j RLARK-STATION-FORWARD"},
+		"no longer":     {nil, kept, "-D FORWARD -j RLARK-STATION-FORWARD\n-F RLARK-STATION-FORWARD\n-X RLARK-STATION-FORWARD"},
 	} {
-		script := tableScript("filter", "FORWARD", forwardChain, c.rules, c.listed)
+		script := forwardChain.script(c.rules, c.listed)
 		if want := "*filter\n" + c.want + "\nCOMMIT\n"; c.want == "" && script != "" || c.want != "" && script != want {
 			t.Errorf("%s: %q", name, script)
 		}
