@@ -1,0 +1,9 @@
+image: {{ .Values.image }}
+imagePullPolicy: IfNotPresent
+# The script is in the Pod's spec, so a new one replaces the Pods.
+command: [/bin/sh, -c]
+securityContext:
+  privileged: true
+resources:
+  requests: {cpu: 5m, memory: 8Mi}
+  limits: {memory: 64Mi}

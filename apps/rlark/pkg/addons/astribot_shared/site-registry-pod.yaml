@@ -1,0 +1,59 @@
+# The Pod of a registry or a cache but for its containers. The manifest's $directory is where the node keeps the content,
+# empty for a registry that keeps it in the object store.
+@shared node-selector.yaml
+@shared on-node-network.yaml
+tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+  @shared node-pressure-tolerations.yaml
+priorityClassName: system-node-critical
+{{- if $directory }}
+{{- if .Values.volumeSize }}
+hostPID: true
+{{- end }}
+initContainers:
+  {{- if .Values.volumeSize }}
+  - name: make-volume
+    @shared make-volume.yaml
+  {{- end }}
+  # Refuses a directory on the disk the node itself runs on: volumeSize is empty, or the mount there is a bind of it.
+  - name: volume
+    image: {{ .Values.image }}
+    imagePullPolicy: IfNotPresent
+    command: [sh, -c]
+    args:
+      - |
+        @shared site-registry-own-volume.sh
+      - volume
+      - {{ $directory | printf "%q" }}
+    volumeMounts:
+      - {name: data, mountPath: /var/lib/registry}
+      - {name: cache-parent, mountPath: /run/parent, readOnly: true}
+{{- end }}
+volumes:
+  - name: config
+    configMap:
+      name: {{ .AddonName }}
+      defaultMode: 0755
+  {{- if $directory }}
+  # A volume of its own: content filling the node's root disk would put the node under disk pressure, have its Pods
+  # evicted and their images collected.
+  - name: data
+    hostPath:
+      path: {{ $directory }}
+      type: DirectoryOrCreate
+  - name: cache-parent
+    hostPath:
+      path: /var/lib
+      type: Directory
+  {{- end }}
+  - name: credentials
+    secret:
+      secretName: {{ .Values.secret }}
+      items:
+        - {key: htpasswd, path: htpasswd}
+        - {key: tls.crt, path: tls.crt}
+        - {key: tls.key, path: tls.key}
+        {{- if eq .Values.role "cache" }}
+        - {key: proxy-username, path: proxy-username}
+        - {key: proxy-password, path: proxy-password}
+        {{- end }}

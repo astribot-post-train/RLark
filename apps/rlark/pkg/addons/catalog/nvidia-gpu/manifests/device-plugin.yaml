@@ -6,9 +6,6 @@ metadata:
   labels:
     app: nvidia-device-plugin
 spec:
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   selector:
     matchLabels:
       app: nvidia-device-plugin
@@ -20,8 +17,7 @@ spec:
       # The sandbox's runtime is chosen when the Pod is made: nvidia, which exists once nvidia-runtime has run.
       runtimeClassName: nvidia
       priorityClassName: system-node-critical
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
       tolerations:
         - operator: Exists
       containers:

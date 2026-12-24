@@ -6,22 +6,20 @@
 # RLark then wants it to be, so that nothing is lowered or raised. While what the robot is cannot be read it changes
 # nothing and prints busy=<why>. The machine's network as the vendor left it is kept for release.sh.
 set -eu
+busy() { echo "busy=$1"; exit 0; }
 began=$(date +%s.%N)
 since() { awk -v b="$began" -v n="$(date +%s.%N)" 'BEGIN { printf "%.1f s", n - b }'; }
-# A return that still starts what ran before the last takeover stops here.
-systemctl stop rlark-teleoperation 2>/dev/null || true
+
 # must_read_codes: read_codes, or the takeover ends here.
 must_read_codes() {
   read_codes 6
   case $codes in
     *data:*) ;;
-    *) echo "busy=读不到机器人的电源状态（厂商的系统监控没有应答），等机器人启动完再试"; exit 0 ;;
+    *) busy "读不到机器人的电源状态（厂商的系统监控没有应答），等机器人启动完再试" ;;
   esac
 }
-must_read_codes
-took="codes $(since)"
 running() { pgrep -f '[v]r_control_main[.]py' >/dev/null; }
-if running; then
+end_teleoperation() {
   install -d -m 700 /var/lib/rlark/handover
   { echo teleoperation; if has "$vr"; then echo vr; fi; } > $kept
   # As the page's own switch does it: the VR driver (on the Orin), then the teleoperation.
@@ -37,19 +35,36 @@ if running; then
     n=$((n + 1))
     sleep 0.1
   done
-  if running; then echo "busy=官方遥操作程序结束不了"; exit 0; fi
+  if running; then busy "官方遥操作程序结束不了"; fi
+}
+# What an ended teleoperation leaves of its CPU shield, by the vendor's own way of ending it.
+remove_cpu_shield() {
+  shield=/sys/fs/cgroup/cpuset/user
+  if [ -d $shield ] && command -v cset >/dev/null; then cset shield --reset >/dev/null 2>&1 || true; fi
+  if [ -d $shield ]; then busy "厂商遥操作独占的 CPU 分组还在（cset shield）"; fi
+}
+# Kept whole or not at all: a kept part would pass for the vendor's network at every later takeover.
+keep_network() {
+  from=/etc/NetworkManager/system-connections keep=/var/lib/rlark/handover/system-connections
+  if [ -d $keep ] || [ ! -d $from ]; then return 0; fi
+  rm -rf $keep.new
+  install -d -m 700 $keep.new
+  find $from -maxdepth 1 -xtype f ! -name '.*' -exec cp -p -t $keep.new {} + || busy "厂商的网络配置没能完整备份"
+  mv $keep.new $keep
+}
+
+# A return that still starts what ran before the last takeover stops here.
+systemctl stop rlark-teleoperation 2>/dev/null || true
+must_read_codes
+took="codes $(since)"
+if running; then
+  end_teleoperation
   took="$took, teleoperation ended $(since) (n=$n), "
   must_read_codes
   took="${took}codes $(since)"
 fi
-# What an ended teleoperation leaves of its CPU shield, by the vendor's own way of ending it.
-if [ -d /sys/fs/cgroup/cpuset/user ] && command -v cset >/dev/null; then cset shield --reset >/dev/null 2>&1 || true; fi
-if [ -d /sys/fs/cgroup/cpuset/user ]; then echo "busy=厂商遥操作独占的 CPU 分组还在（cset shield）"; exit 0; fi
-keep=/var/lib/rlark/handover/system-connections
-if [ ! -d $keep ] && [ -d /etc/NetworkManager/system-connections ]; then
-  install -d -m 700 $keep
-  cp -p /etc/NetworkManager/system-connections/* $keep/ 2>/dev/null || true
-fi
+remove_cpu_shield
+keep_network
 if has "$driver"; then echo "power=ready"; elif has "$motors"; then echo "power=powered"; else echo "power=off"; fi
 echo "took=$took"
 echo "busy="

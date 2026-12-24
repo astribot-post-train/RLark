@@ -26,10 +26,7 @@ spec:
       priorityClassName: system-cluster-critical
       {{- if .Values.nodeSelector }}
       nodeSelector:
-        {{- $parts := splitList "=" .Values.nodeSelector }}
-        {{- if eq (len $parts) 2 }}
-        {{ index $parts 0 }}: {{ index $parts 1 }}
-        {{- end }}
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
       {{- end }}
       tolerations:
         - operator: Exists

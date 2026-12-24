@@ -1820,6 +1820,27 @@ def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_a
     handover(tmp_path, "idle.sh")
     assert handover(tmp_path, "release.sh") == "busy=\n"
     assert wired.read_text() == "factory" and not (tmp_path / "var/rlark/handover/system-connections").exists()
+    # One that cannot be put back stays kept, and those after it are put back all the same.
+    keep, blocked = tmp_path / "var/rlark/handover/system-connections", wired.parent / "cellular"
+    blocked.write_text("factory")
+    # A network that cannot be kept whole stops the takeover, and the next one keeps all of it.
+    (tmp_path / "bin/cp").write_text("#!/bin/sh\nexit 1\n")
+    (tmp_path / "bin/cp").chmod(0o755)
+    assert "busy=厂商的网络配置没能完整备份" in handover(tmp_path, "idle.sh") and not keep.exists()
+    (tmp_path / "bin/cp").unlink()
+    handover(tmp_path, "idle.sh")
+    assert sorted(path.name for path in keep.iterdir()) == ["cellular", "wired"]
+    blocked.unlink()
+    blocked.mkdir()
+    wired.write_text("profile's")
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert wired.read_text() == "factory" and (keep / "cellular").read_text() == "factory"
+    blocked.rmdir()
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert blocked.read_text() == "factory" and not keep.exists()
+    # Kept with no connection in it, it does not stay to stop the next takeover from keeping the network.
+    keep.mkdir()
+    assert handover(tmp_path, "release.sh") == "busy=\n" and not keep.exists()
 
 
 def test_a_robots_return_waits_for_the_power_service_the_addon_runs():

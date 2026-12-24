@@ -18,9 +18,9 @@ urllib.request.urlopen(request, timeout=5).read()
 # "data:" in it where the monitor did not answer.
 read_codes() {
   codes=$(timeout $(($1 + 2)) bash -c '
-source /opt/ros/noetic/setup.bash
-export ROS_MASTER_URI=http://192.168.0.10:11311
-exec timeout "$0" rostopic echo -n1 /astribot_error_code/multi_error_code' "$1" 2>/dev/null || true)
+    source /opt/ros/noetic/setup.bash
+    export ROS_MASTER_URI=http://192.168.0.10:11311
+    exec timeout "$0" rostopic echo -n1 /astribot_error_code/multi_error_code' "$1" 2>/dev/null || true)
 }
 # has <pattern>: whether a status code of that form is among them. Module 12 while the motors are on, 13 while the
 # driver runs, 15 while the VR driver does.

@@ -1,0 +1,9 @@
+# The node volume of volumeSize at the manifest's $directory, made and mounted on the node where it is not yet.
+@shared in-node-namespaces.yaml
+args:
+  - |
+    @shared mount-unit.sh
+    @shared node-volume.sh
+  - make-volume
+  - {{ .Values.volumeSize | printf "%q" }}
+  - {{ $directory | printf "%q" }}

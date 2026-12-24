@@ -17,8 +17,7 @@ spec:
       serviceAccountName: csi-driver-nodepath
       priorityClassName: system-node-critical
       {{- if .Values.nodeSelector }}
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
       {{- end }}
       tolerations:
         - operator: Exists

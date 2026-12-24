@@ -21,19 +21,11 @@ spec:
       labels:
         app: {{ .AddonName }}
     spec:
-      hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
-      automountServiceAccountToken: false
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
+      @shared on-node-network.yaml
       tolerations:
-        - key: node-role.kubernetes.io/control-plane
-          operator: Exists
-          effect: NoSchedule
-      {{- if .Values.imagePullSecret }}
-      imagePullSecrets:
-        - name: {{ .Values.imagePullSecret }}
-      {{- end }}
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       containers:
         - name: smbd
@@ -48,11 +40,7 @@ spec:
             - |
               user=$(cat /etc/storage-relay/username)
               cat > /etc/samba/smb.conf <<CONF
-              [global]
-                server role = standalone server
-                hosts allow = {{ .Values.allowFrom }}
-                smb ports = 445
-                server min protocol = SMB3
+              @shared samba-global.conf
                 map to guest = never
                 load printers = no
                 disable spoolss = yes
@@ -70,9 +58,7 @@ spec:
               password=$(cat /etc/storage-relay/password)
               printf '%s\n%s\n' "$password" "$password" | smbpasswd -s -a "$user"
               exec smbd --foreground --no-process-group --debug-stdout
-          readinessProbe:
-            tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
-            periodSeconds: 5
+          @shared samba-server.yaml
           {{- if .Values.marker }}
           # A bind made before the node mounts the directory (or before a remount) keeps showing the empty directory
           # beneath; only a new container binds the real mount.
@@ -82,9 +68,6 @@ spec:
             timeoutSeconds: 10
             failureThreshold: 2
           {{- end }}
-          resources:
-            requests: {cpu: 100m, memory: 128Mi}
-            limits: {memory: 2Gi}
           volumeMounts:
             - name: share
               mountPath: /share
