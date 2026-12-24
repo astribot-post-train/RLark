@@ -23,6 +23,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
+// maxProbes is how many diagnostic paths one node may be configured to probe.
+const maxProbes = 4
+
 type telemetryDestination struct {
 	Namespace string                  `json:"agentNamespace"`
 	Node      observability.NodeRef   `json:"node"`
@@ -96,49 +99,33 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 		return nil, fmt.Errorf("telemetry source must match the local node")
 	}
 	routes := make(map[observability.Route]observability.NodeRef, len(options.Destinations))
-	destinations := make(map[observability.NodeRef]struct{})
+	nodes := make(map[observability.NodeRef]struct{})
 	probes := make(map[observability.Route]telemetryProbe)
-	probeOnly := make([]observability.Route, 0)
+	var probeOnly []observability.Route
 	for _, target := range options.Destinations {
-		if !target.Node.Valid() || target.Node == options.Source || len(validation.IsDNS1123Label(target.Namespace)) != 0 {
-			return nil, fmt.Errorf("invalid telemetry destination")
-		}
-		route := observability.Route{Namespace: target.Namespace, Node: target.Node.Name, Transport: target.Transport}
-		switch target.Transport {
-		case observability.DirectTCP:
-			if target.Namespace != c.ClientConfig.ServerNamespace || target.Node.ClusterID != options.Source.ClusterID || !c.EnableSameClusterDirect {
-				return nil, fmt.Errorf("direct telemetry requires an enabled local route")
-			}
-			route.ID = "direct"
-		case observability.SSHRelay:
-			if c.RLarkServerSSHAddress == "" ||
-				(target.Namespace == c.ClientConfig.ServerNamespace && c.EnableSameClusterDirect) {
-				return nil, fmt.Errorf("invalid SSH telemetry route")
-			}
-			route.ID = observability.SSHRouteID(c.RLarkServerSSHAddress)
-		default:
-			return nil, fmt.Errorf("unsupported telemetry transport")
+		route, err := c.telemetryRoute(options.Source, target)
+		if err != nil {
+			return nil, err
 		}
 		if _, exists := routes[route]; exists {
 			return nil, fmt.Errorf("duplicate telemetry destination route")
 		}
+		routes[route] = target.Node
+		nodes[target.Node] = struct{}{}
 		if target.ProbeOnly {
 			if target.Probe == nil {
 				return nil, fmt.Errorf("probe-only telemetry requires a diagnostic workload")
 			}
 			probeOnly = append(probeOnly, route)
 		}
-		routes[route] = target.Node
 		if target.Probe != nil {
-			if len(validation.IsDNS1123Subdomain(target.Probe.Domain)) != 0 ||
-				len(validation.IsDNS1123Subdomain(target.Probe.Pod)) != 0 || len(probes) == 4 {
+			if !target.Probe.valid() || len(probes) == maxProbes {
 				return nil, fmt.Errorf("invalid configured diagnostic workload or more than four probe paths")
 			}
 			probes[route] = *target.Probe
 		}
-		destinations[target.Node] = struct{}{}
 	}
-	if len(routes) == 0 || len(routes) > observability.MaxWindowsPerBatch || len(destinations) > observability.MaxDestinationsPerBatch {
+	if len(routes) == 0 || len(routes) > observability.MaxWindowsPerBatch || len(nodes) > observability.MaxDestinationsPerBatch {
 		return nil, fmt.Errorf("invalid telemetry destination count")
 	}
 	client, err := c.networkTelemetryClient(options)
@@ -157,6 +144,34 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 		collector.ConfigureProbeOnly(route)
 	}
 	return &networkTelemetry{collector: collector, probes: probes, client: client, endpoint: endpoint}, nil
+}
+
+// telemetryRoute checks a configured destination and returns the route this node's traffic to it takes.
+func (c Config) telemetryRoute(source observability.NodeRef, target telemetryDestination) (observability.Route, error) {
+	if !target.Node.Valid() || target.Node == source || len(validation.IsDNS1123Label(target.Namespace)) != 0 {
+		return observability.Route{}, fmt.Errorf("invalid telemetry destination")
+	}
+	route := observability.Route{Namespace: target.Namespace, Node: target.Node.Name, Transport: target.Transport}
+	directNamespace := c.EnableSameClusterDirect && target.Namespace == c.ClientConfig.ServerNamespace
+	switch target.Transport {
+	case observability.DirectTCP:
+		if !directNamespace || target.Node.ClusterID != source.ClusterID {
+			return observability.Route{}, fmt.Errorf("direct telemetry requires an enabled local route")
+		}
+		route.ID = "direct"
+	case observability.SSHRelay:
+		if directNamespace || c.RLarkServerSSHAddress == "" {
+			return observability.Route{}, fmt.Errorf("invalid SSH telemetry route")
+		}
+		route.ID = observability.SSHRouteID(c.RLarkServerSSHAddress)
+	default:
+		return observability.Route{}, fmt.Errorf("unsupported telemetry transport")
+	}
+	return route, nil
+}
+
+func (p telemetryProbe) valid() bool {
+	return len(validation.IsDNS1123Subdomain(p.Domain)) == 0 && len(validation.IsDNS1123Subdomain(p.Pod)) == 0
 }
 
 // send posts one batch and returns how long to wait before the next when the server asks for it.
