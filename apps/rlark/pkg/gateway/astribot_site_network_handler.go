@@ -17,17 +17,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/dynamic"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
-
-// siteNetworks holds the one SiteNetwork, "default".
-func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
-}
 
 type siteNetworkView struct {
 	ResourceVersion string                            `json:"resourceVersion"`

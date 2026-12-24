@@ -54,9 +54,14 @@ func listTyped[T any](ctx context.Context, resource dynamic.ResourceInterface, o
 	return listFromUnstructured[T](list.Items)
 }
 
+// siteNetworks holds the one SiteNetwork, "default".
+func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+}
+
 // siteNetwork is the SiteNetwork; a missing one is a NotFound error.
 func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	return g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
 }
 
 // registeredClusters is every Cluster.

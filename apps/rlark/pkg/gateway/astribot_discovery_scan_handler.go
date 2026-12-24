@@ -154,7 +154,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		if err := stationidentity.StoreDiscoveryScan(rawNetwork, site, scan); err != nil {
 			return err
 		}
-		if _, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(rawNetwork.GetNamespace()).Update(ctx, rawNetwork, metav1.UpdateOptions{}); err != nil {
+		if _, err := g.siteNetworks().Update(ctx, rawNetwork, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
 		created = true
