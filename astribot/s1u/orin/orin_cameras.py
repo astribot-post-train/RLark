@@ -32,7 +32,7 @@ def watch_cameras(orin):
 
 
 def camera_pass(orin):
-    """One look at the camera service's requests, each done once whatever comes of it, its result beside it."""
+    """The camera service's requests, each done once whatever comes of it."""
     for action, do in (("reset", reset_cameras), ("diagnose", diagnose_cameras)):
         try:
             request = json.loads(Path(CAMERAS + "/%s-request" % action).read_text())
@@ -53,8 +53,7 @@ def camera_pass(orin):
 
 
 def reset_cameras(orin, names):
-    """Reset the USB devices of ``names`` as the Orin's account; for any camera missing or refusing the reset, give its
-    hub port its power anew and wait for it to return."""
+    """The USB devices of ``names`` reset; one that is missing or refuses gets its hub port's power anew."""
     known, _ = orin.trust.known()
     if known is None:
         return dict(ok=False, detail="the Orin's host key is not trusted yet")

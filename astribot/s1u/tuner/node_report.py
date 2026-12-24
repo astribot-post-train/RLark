@@ -23,8 +23,7 @@ SSH_KEYS = "rlark.io/ssh-keys"
 
 
 def publish(value, report, labels={}, *, expected_node=None, **annotations):
-    """The state on this Pod's Node, through the API server with the Pod's service account, with how long the
-    host's last boot took (boot_report.py: seconds from the power button to each milestone)."""
+    """The state on this Node, with how long the host's last boot took (boot_report.py)."""
     boot = node_host.read_json(f"{node_host.HOST}/boot_report.json")
     metadata = {"labels": dict(labels, **{STATE: value}), "annotations": {
         REPORT: report[:1000], BOOT: json.dumps(boot.get("seconds_from_power_button", {})), **annotations}}
@@ -60,7 +59,6 @@ def maintenance_report(seen, work, step):
 
 
 def rollout_report(seen, step):
-    """Where the robot is with the image it runs."""
     change, before = os.environ["S1U_IMAGE"], kube.noted(seen.annotations, ROLLOUT)
     if seen.value == "ok" and seen.labels.get(node_spec.ORIN) in ("ok", "time_chain_down") and step.where == "none":
         stage, why = "done", ""
@@ -73,8 +71,6 @@ def rollout_report(seen, step):
 
 
 def node_report(seen, work, step, expired_operator, facts):
-    """(labels, annotations) to publish on this Node for conformance, rollout, maintenance, self-check and operator
-    state."""
     rollout = rollout_report(seen, step)
     failing, marks = node_spec.conformance(facts, seen.labels, seen.annotations, seen.value, seen.source)
     checked, self_checked = self_check()

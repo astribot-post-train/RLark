@@ -180,7 +180,6 @@ up() {  # up host|kubelet: says why that restart cannot be made yet and returns 
 apply() {
   source "$PROFILE"
   local governor name
-  # What the host has first this boot, for park.
   before governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null)"
   before ports "$(sysctl -n net.ipv4.ip_local_reserved_ports)"
   for name in latency_ns min_granularity_ns wakeup_granularity_ns; do before $name "$(cat $SCHEDULER/$name)"; done
@@ -282,8 +281,7 @@ restart_kubelet() {
 
 restart_robot() {
   # The whole robot, as the vendor control centre's 重启 does (motors off, the Orin, then this x86): after a restart of
-  # the x86 alone the Orin's nodes (the cameras) are unknown to the new ROS master. Without the vendor's system monitor
-  # (a box whose vendor software is not up), the x86 alone.
+  # the x86 alone the Orin's nodes (the cameras) are unknown to the new ROS master.
   if up host; then exit 1; fi
   echo "restarting the robot for its node profile"
   # The vendor's service answers at once and checks nothing: whether the restart happened is the caller's to see

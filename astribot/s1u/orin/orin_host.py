@@ -68,7 +68,6 @@ def tell_host(read):
 
 
 def facts(read, head, uvckeep):
-    """The state's fields the probe answers."""
     down = read["time_chain"]
     log = "%s; NTP step: %s" % (read["time_chain_log"], read["time_chain_ntp"])
     return dict(
@@ -122,7 +121,6 @@ def place_uplink(login, key, read):
 
 
 def place_ntp_hosts(orin, key, read):
-    """Ours replaced whole, the vendor's lines of /etc/hosts left as they are."""
     if read["ntp_hosts"] == orin.ntp_hosts.replace("\n", "|"):
         return []
     return [orin.login.upload(key, "~/rl/.s1u-ntp-hosts", orin.ntp_hosts.encode()),

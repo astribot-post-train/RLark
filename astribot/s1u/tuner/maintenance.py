@@ -99,8 +99,7 @@ def lowered(kind, sleep=time.sleep):
 
 
 def running(kind):
-    """What a restart of ``kind`` changes: the boot's identifier (host), kubelet's start in clock ticks since boot
-    (kubelet; this Pod is in the host's PID namespace)."""
+    """What a restart of ``kind`` changes: the boot's identifier (host), or when kubelet started."""
     if kind == "host":
         return open("/proc/sys/kernel/random/boot_id").read().strip()
     for path in glob.glob("/proc/[0-9]*/comm"):
@@ -171,8 +170,7 @@ def own_maintenance(seen):
 
 
 def waiting_reason(work, seen):
-    """Why ``work`` may not begin yet, or '': paused (a person's request and the clock are not), estop/fault, or
-    motors on under attended powerOff. A Run using the robot is no reason: the power service takes it under the
+    """Why ``work`` may not begin yet, or "". A Run using the robot is no reason: the power service takes it under the
     lease."""
     power = seen.labels.get(POWER_STATE)
     if not work.asked_for and work.kind != "clock" and paused():
@@ -187,8 +185,7 @@ def waiting_reason(work, seen):
 
 
 def advance(work, seen):
-    """Where the robot is with ``work``: its lease taken, renewed or given up, and the Orin's container told whether it
-    may switch a payload."""
+    """One step of ``work``, its lease taken, renewed or given up, and the Orin's container told of it."""
     step = take_or_renew(work, seen) if work else Step()
     if step.where == "failed" and work.record == REQUESTED:  # a person asks again; it is not begun again by itself
         step = step._replace(retry=None)

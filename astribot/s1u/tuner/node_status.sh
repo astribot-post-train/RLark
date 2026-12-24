@@ -40,9 +40,8 @@ status_cpus() {
 }
 
 status_network() {
-  # The uplink: this host holds its address on the robot's network and no other, everything else leaves through
-  # the Orin, which forwards it under its own address (s1u-orin-uplink.service there, kept by orin.py), whatever
-  # address and uplink the Orin has.
+  # The uplink: this host holds its address on the robot's network and no other, and everything else leaves through the
+  # Orin, which forwards it under its own address (s1u-orin-uplink.service there).
   local device addresses kept
   device=$(robot_interface)
   addresses=$(ip -4 -o addr show dev "$device" | awk '{print $4}' | cut -d/ -f1 | xargs) || true
@@ -58,8 +57,7 @@ status_network() {
 }
 
 status_orin_addresses() {
-  # The Orin's uplink addresses as its container last read them (orin.py): the x86 holding one of them answers
-  # for the Orin or is hidden by it.
+  # As the Orin's container last read them: an x86 holding one of them answers for the Orin or is hidden by it.
   if [[ ! -f $STATE/orin_addresses ]]; then
     echo "note   addresses of the Orin's uplink: not read yet (the Orin's container)"
     return
@@ -67,8 +65,7 @@ status_orin_addresses() {
   local own=${S1U_ROS_IP_ADDRESS%.*}
   rule "addresses of the Orin's uplink that this host holds too" \
     "$(comm -12 <(tr ' ' '\n' < $STATE/orin_addresses | sort) <(hostname -I | tr ' ' '\n' | sort) | xargs)" ""
-  # All the uplink asks of a site: an address for the Orin that is not of the robot's own network (the Orin
-  # could not tell the site from the robot), and a way from there to the Hubs, which the tunnel itself shows.
+  # With one of the robot's own network the Orin could not tell the site from the robot.
   rule "addresses of the Orin's uplink inside the robot's own network $own.0/24" \
     "$(tr ' ' '\n' < $STATE/orin_addresses | grep "^$own\." | xargs)" ""
 }

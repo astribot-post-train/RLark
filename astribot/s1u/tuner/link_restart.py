@@ -37,8 +37,7 @@ def refusal(tried, held, mine):
 
 
 def relink():
-    """Whether a restart the gateway asks for holds the robot: lowers it, restarts it once it is down. Each request is
-    tried once."""
+    """Whether a restart the gateway asks for, tried once, holds the robot: lowered, then restarted."""
     asked = asked_restart()
     if not asked:
         return False

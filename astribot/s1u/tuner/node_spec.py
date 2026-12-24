@@ -2,9 +2,8 @@
 who makes it so, and whether this node conforms. The node tuner evaluates it every minute (node_report.py).
 
 A fingerprint is of configuration that should be equal (on every S1U, on every robot of a site, of a body type), never
-of what is one node's (its name, addresses, serial numbers, host keys) or changes by itself (a clock's offset, whether
-the Orin answers): the latter decide conformance only. An item belongs to exactly one mechanism, which alone holds its
-expected value:
+of what is one node's (its name, addresses, host keys) or changes by itself (a clock's offset): that decides conformance
+only. An item belongs to exactly one mechanism, which alone holds its expected value:
 
     node-profile    the node tuner makes the host follow node_profile.env (node_profile.sh status)
     orin, clock     the tuner Pod's other containers (their state labels)
@@ -13,10 +12,8 @@ expected value:
     installer, registry-trust   RLark's; each says on the Node what it wants and whether it holds
                     (REFERENCES), and this file repeats neither its values nor its checks
 
-The site tunnel is not an item: this report reaches the Node through it, so a node could never say that it does not
-hold. RLark has it on the node's management Node (rlark.io/link).
-
-Standard library only."""
+The site tunnel is not an item: this report reaches the Node through it. RLark has it on the node's management Node
+(rlark.io/link)."""
 import hashlib
 
 CONFORMANCE, REPORT = "rlark.io/node-conformance", "rlark.io/node-conformance-report"

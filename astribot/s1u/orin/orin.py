@@ -1,11 +1,8 @@
 """Each S1U robot's x86 keeps its own Orin, a container of the Addon s1u-robot: every minute it logs into the Orin
 (orin_ssh.py, its host key trusted by orin_trust.py) over the robot's internal network and makes it what the Addon
 declares; the whole description is astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
-
-What the Orin's system must have is orin_host.py's, its account's keys orin_keys.py's, what it switches to under the
-node tuner's lease orin_payloads.py's (the camera files among it: they restart the camera driver), the camera service's
-requests orin_cameras.py's, the VR headsets orin_vr.py's. The programs that run on the Orin itself are
-camera_timestamps.py and those in remote/, which the robot's return to its vendor runs there as well (orin_release.py).
+The programs that run on the Orin itself are camera_timestamps.py and those in remote/, which the robot's return to its
+vendor runs there as well (orin_release.py).
 """
 import json
 import os

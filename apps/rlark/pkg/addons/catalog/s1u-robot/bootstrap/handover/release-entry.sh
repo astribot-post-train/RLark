@@ -9,15 +9,10 @@ camera_timestamps() {
 was taken, the head and wrist cameras on the configuration the Addon declares, the head's stream kept over USB errors.
 
 The vendor's camera library (libastribot_camera_lib.so, no source) stamps a UVC frame with its receive time minus 50 ms
-and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE,
-placed in the code segment's zero padding, instead: the kernel's first-packet time on the wall clock, and for camera id
-9 (the head's Femto Bolt, which holds a frame about 57 ms before sending it) 57 ms earlier. The head runs the
-configuration file the Addon declares (orin.py): HEAD_SDK, color and depth through the Orbbec SDK, whose depth engine
-runs on the host and whose frames the patch does not stamp; or the vendor's color-only UVC head_depth_camera_color.yaml,
-stamped like the other cameras. HEAD_SDK is ours: the vendor's head_depth_camera.yaml is that on some robots and
-color-only UVC on others. The wrists' D405 color streams at 1280x720, without its depth, and the camera does not
-sharpen it (the vendor's color is 640x360 with depth and sharpness 100). The vendor's start scripts load the stream
-keeper (uvckeep.c) into the driver, unless the Addon's headStreamKeeper is off.
+and drops the kernel's buffer time. The patch, made against its decompiled V4l2UvcCamera::captureOnce, calls ROUTINE
+instead: the kernel's first-packet time on the wall clock, and for camera id 9 (the head's Femto Bolt, which holds a
+frame about 57 ms before sending it) 57 ms earlier. HEAD_CONFIG is HEAD_SDK, color and depth through the Orbbec SDK,
+whose frames the patch does not stamp, or HEAD_COLOR, the vendor's color-only UVC.
 
     python3 - apply HEAD_CONFIG [uvckeep]
     python3 - restore
@@ -49,8 +44,8 @@ UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR = "head_depth_camera.yaml", "head_depth_camera_color.yaml"
 HEAD_SDK = "rlark_head_color_depth.yaml"
-# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have
-# it.
+# The vendor's color and depth configuration of the head, ours by name: its head_depth_camera.yaml is color-only UVC on
+# some robots.
 HEAD_SDK_CONFIG = """Location: "Head"
 CameraModel: "orbbec_bolt"
 CameraType: 3
@@ -184,8 +179,7 @@ def patch_library(build):
 
 
 def configure(head):
-    """The head on the configuration file ``head``, the wrists at their size, from the vendor's files each time: the
-    head goes from either configuration to the other."""
+    """The head on the configuration file ``head``, the wrists at their size, from the vendor's files each time."""
     replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
     cameras = original(CONFIG).replace('"%s"' % HEAD_DEPTH, '"%s"' % head)
     replace(CONFIG, WRIST_DEPTH.sub("", cameras).encode())

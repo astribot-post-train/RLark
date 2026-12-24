@@ -22,8 +22,7 @@ def processes():
 
 
 def copy_of(pid):
-    """What a process is: its arguments, start (clock ticks since boot), parent and standard output. OSError once it
-    has ended."""
+    """What a process is (``start`` in clock ticks since boot); OSError once it has ended."""
     stat = open("%s/%d/stat" % (PROC, pid)).read().rsplit(")", 1)[1].split()
     return dict(pid=pid, command=open("%s/%d/cmdline" % (PROC, pid)).read().split("\0")[:-1], start=int(stat[19]),
                 parent=int(stat[1]), stdout=os.readlink("%s/%d/fd/1" % (PROC, pid)))
@@ -110,10 +109,10 @@ def repair(ending):
 
 
 def hardware_clock(commands):
-    """The device of the hardware clock the vendor's phc2sys makes the system clock follow, or None while it does
-    not run: its -s interface's PTP clock."""
+    """The device of the hardware clock the vendor's phc2sys follows (-s), None while it does not run."""
     for command in commands:
-        if command and os.path.basename(command[0]) == "phc2sys" and "-s" in command:
-            devices = glob.glob("/sys/class/net/%s/device/ptp/ptp*" % command[command.index("-s") + 1])
+        followed = option(command, "-s") if command and os.path.basename(command[0]) == "phc2sys" else []
+        if followed:
+            devices = glob.glob("/sys/class/net/%s/device/ptp/ptp*" % followed[0])
             return "/dev/" + os.path.basename(devices[0]) if devices else None
     return None

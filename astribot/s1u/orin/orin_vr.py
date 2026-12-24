@@ -36,8 +36,7 @@ def adb_public_key(private_key):
 
 
 def adb_fingerprint(public_key):
-    """The fingerprint a headset's USB debugging prompt shows for the adb public key ``public_key`` (its first
-    field)."""
+    """The fingerprint a headset's USB debugging prompt shows for the adb ``public_key``."""
     digest = hashlib.md5(base64.b64decode(public_key.split()[0])).hexdigest().upper()
     return ":".join(digest[at:at + 2] for at in range(0, len(digest), 2))
 

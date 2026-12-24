@@ -6,17 +6,7 @@ systemd measured them), and keeps the result where the node tuner publishes it o
 rlark.io/boot-report) and an operator reads it: /run/rlark/s1u/boot_report.json, with every boot's
 copy under /var/lib/rlark/s1u/boots/.
 
-    ssh            sshd listens
-    network        the uplink is up (network-online.target)
-    registry       the site's registry answers (images are pulled from it)
-    ros_master     the vendor's roscore answers
-    tunnel         RLark's management plane answers a ping through the tunnel
-    kubelet        kubelet runs
-    node_ready     the API server has the node Ready (kubelet reached it and its network is up)
-    driver         the vendor's driver runs (S1U_VENDOR_DRIVER)
-
 What the robot's device layer reaches (its control endpoint, a Station attached) is the device layer's to time.
-
 Standard library only (the host's python3). It ends once every milestone is reached, or after LIMIT_SECONDS."""
 import json
 import os
