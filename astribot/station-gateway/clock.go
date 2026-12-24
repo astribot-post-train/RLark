@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -40,8 +39,6 @@ const (
 	nearRoundTrip    = 20 * time.Millisecond
 	preciseRoundTrip = 10 * time.Millisecond // a longer exchange queued on a busy link: its offset is off by up to half of it
 	vendorMark       = inUseDirectory + "/vendor"
-	timesyncdDropIn  = "/run/systemd/timesyncd.conf.d/rlark.conf"
-	chronySourceFile = "/etc/chrony/sources.d/rlark.sources"
 )
 
 // timeServer is the address of the time service in the node's configuration; invalid where it
@@ -87,51 +84,6 @@ func (s *clockServo) rate(offset time.Duration) float64 {
 	return max(-clockLimitPPM, min(clockLimitPPM, -(proportional*offset.Seconds()+integral*s.Sum)*1e6))
 }
 
-// hardwareClockOf returns the PTP device (/dev/ptp*) for the -s interface of any phc2sys
-// command line (NUL-separated arguments) in commands.
-func hardwareClockOf(commands []string, glob func(string) ([]string, error)) string {
-	for _, command := range commands {
-		arguments := strings.Split(command, "\x00")
-		if filepath.Base(arguments[0]) != "phc2sys" {
-			continue
-		}
-		for i, link := range arguments[1:] {
-			if arguments[i] != "-s" { // the argument before link
-				continue
-			}
-			if found, _ := glob("/sys/class/net/" + link + "/device/ptp/ptp*"); len(found) > 0 {
-				return "/dev/" + filepath.Base(found[0])
-			}
-		}
-	}
-	return ""
-}
-
-// clockWriters is how many phc2sys among these command lines set the system
-// clock. The sudo that started one carries its arguments too; only argv[0]
-// tells them apart.
-func clockWriters(commands []string) int {
-	writers := 0
-	for _, command := range commands {
-		name, rest, _ := strings.Cut(command, "\x00")
-		if filepath.Base(name) == "phc2sys" && strings.Contains("\x00"+rest, "\x00-c\x00CLOCK_REALTIME\x00") {
-			writers++
-		}
-	}
-	return writers
-}
-
-func commandLines() []string {
-	var commands []string
-	paths, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-	for _, path := range paths {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			commands = append(commands, string(data))
-		}
-	}
-	return commands
-}
-
 func setRate(device string, ppm float64) error {
 	file, err := os.OpenFile(device, os.O_RDWR, 0)
 	if err != nil {
@@ -141,41 +93,6 @@ func setRate(device string, ppm float64) error {
 	// A file descriptor's dynamic clock: ((~fd) << 3) | 3.
 	_, err = unix.ClockAdjtime(int32(^int(file.Fd())<<3|3), &unix.Timex{Modes: unix.ADJ_FREQUENCY, Freq: int64(ppm * 65536)})
 	return err
-}
-
-// follow gives the machine's time daemon the server, in a file of its own,
-// has it read it and says how that went. A machine that runs neither daemon is
-// left as it is. The daemon asks often: left to itself timesyncd takes its
-// interval up to half an hour as soon as it is near, where its loop swings
-// tens of milliseconds either way.
-func follow(server netip.Addr) string {
-	active := func(unit string) bool { return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil }
-	var path, content string
-	var reload *exec.Cmd
-	switch {
-	case active("chrony") || active("chronyd"):
-		path, reload = chronySourceFile, exec.Command("chronyc", "reload", "sources")
-		content = fmt.Sprintf("server %s iburst prefer trust minpoll 4 maxpoll 5\n", server)
-	case active("systemd-timesyncd"):
-		path, reload = timesyncdDropIn, exec.Command("systemctl", "restart", "systemd-timesyncd")
-		content = fmt.Sprintf("[Time]\nNTP=%s\nPollIntervalMinSec=16\nPollIntervalMaxSec=32\n", server)
-	default:
-		return "no time daemon runs here"
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return "give the time daemon its server: " + err.Error()
-	}
-	written, err := storeFile(path, []byte(content), 0644)
-	if err != nil {
-		return "give the time daemon its server: " + err.Error()
-	}
-	if written {
-		if output, err := reload.CombinedOutput(); err != nil {
-			_ = os.Remove(path) // written but not read: the next pass tries again
-			return fmt.Sprintf("give the time daemon its server: %s: %v: %s", reload, err, strings.TrimSpace(string(output)))
-		}
-	}
-	return "the time daemon follows " + server.String()
 }
 
 // clockRegime is what steers this machine's clock, as the comment at the top of the file lists them.
@@ -321,7 +238,17 @@ func (k *clockKeeper) guideDaemon(server netip.Addr) {
 		k.near = 0
 		return
 	}
-	if k.near++; k.near >= clockMisses {
-		k.say(follow(server))
+	if k.near++; k.near < clockMisses {
+		return
 	}
+	daemon, ok := runningTimeDaemon(server)
+	if !ok {
+		k.say("no time daemon runs here")
+		return
+	}
+	if err := daemon.follow(); err != nil {
+		k.say("give the time daemon its server: " + err.Error())
+		return
+	}
+	k.say("the time daemon follows " + server.String())
 }
