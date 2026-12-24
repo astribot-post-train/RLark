@@ -32,18 +32,22 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 			return writeCredential(cmd, member)
 		},
 	}
-	environmentFlag(cmd, &member.environment)
-	cmd.Flags().StringVar(&member.cluster, "cluster", "", "The member cluster, as the management plane names it")
-	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
-	cmd.Flags().StringVar(&member.tree, "tree", "",
-		"git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
-	requireFlags(cmd, "cluster", "kubeconfig", "tree")
+	member.flags(cmd, "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written",
+		"The member cluster's administrator kubeconfig")
 	return cmd
 }
 
 // memberInstall is what the release writes into a member cluster from, as flags name it: the environment file, the
 // release's tree and the member with its administrator's kubeconfig.
 type memberInstall struct{ environment, tree, cluster, kubeconfig string }
+
+func (m *memberInstall) flags(cmd *cobra.Command, treeUsage, kubeconfigUsage string) {
+	environmentFlag(cmd, &m.environment)
+	cmd.Flags().StringVar(&m.tree, "tree", "", treeUsage)
+	cmd.Flags().StringVar(&m.cluster, "cluster", "", "The member cluster, as the management plane names it")
+	cmd.Flags().StringVar(&m.kubeconfig, "kubeconfig", "", kubeconfigUsage)
+	requireFlags(cmd, "tree", "cluster", "kubeconfig")
+}
 
 // openInstall is a memberInstall read: the tree, the management plane's clients and the member's administrator.
 type openInstall struct {

@@ -57,11 +57,7 @@ func stationOperatorMember() *cobra.Command {
 			return err
 		},
 	}
-	environmentFlag(cmd, &member.environment)
-	cmd.Flags().StringVar(&member.tree, "tree", "", "git archive of the release candidate")
-	cmd.Flags().StringVar(&member.cluster, "cluster", "", "Registered member cluster ID")
-	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "Member administrator kubeconfig with impersonation permission")
-	requireFlags(cmd, "tree", "cluster", "kubeconfig")
+	member.flags(cmd, "git archive of the release candidate", "Member administrator kubeconfig with impersonation permission")
 	return cmd
 }
 
