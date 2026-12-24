@@ -27,8 +27,8 @@ type NodeOperationSpec struct {
 	// +kubebuilder:validation:MaxLength=128
 	RequestID string `json:"requestID"`
 	// Return gives a robot RLark holds back to its vendor: its node leaves the
-	// cluster, what RLark placed on it is taken back, it restarts, and its
-	// tunnel stays.
+	// cluster, its components stay on it, stopped, and its tunnel stays. The
+	// robot is not restarted.
 	// +kubebuilder:validation:Enum=Join;Remove;Return
 	Action string `json:"action"`
 	// +kubebuilder:validation:MinLength=1
