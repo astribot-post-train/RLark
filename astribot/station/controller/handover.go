@@ -77,19 +77,14 @@ func (s machineStage) runHandover(
 // RLark's from here on. One that is a management Node already is wanted as it
 // is: nothing is lowered or raised. A machine joined for RLark straight away is
 // no Node yet and is wanted ready, as any robot that just joined.
-func (s machineStage) idle(ctx context.Context) (done bool, nodeUID string, err error) {
-	robot, err := s.dialRobot(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	defer robot.close()
-	_, err = s.take(ctx, robot.node, robot.sudo)
+func (s machineStage) idle(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+	_, err = s.take(ctx, robot)
 	return err == nil, "", err
 }
 
 // take lets the vendor's software go and makes the robot RLark's.
-func (s machineStage) take(ctx context.Context, node *ssh.Client, sudo []byte) (power string, err error) {
-	said, err := s.runHandover(ctx, node, sudo, "", "vendor.sh", "idle.sh")
+func (s machineStage) take(ctx context.Context, robot robotLogin) (power string, err error) {
+	said, err := s.runHandover(ctx, robot.node, robot.sudo, "", "vendor.sh", "idle.sh")
 	if err != nil {
 		return "", err
 	}
@@ -104,13 +99,8 @@ func (s machineStage) take(ctx context.Context, node *ssh.Client, sudo []byte) (
 
 // resume takes over a robot that kept its components. One that has them no
 // longer is joined in full the next time it is asked for.
-func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, err error) {
-	robot, err := s.dialRobot(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	defer robot.close()
-	power, err := s.take(ctx, robot.node, robot.sudo)
+func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
+	power, err := s.take(ctx, robot)
 	if err != nil {
 		return false, "", err
 	}
@@ -152,23 +142,13 @@ func (s machineStage) declare(ctx context.Context) (done bool, nodeUID string, e
 }
 
 // settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
-func (s machineStage) settle(ctx context.Context) (done bool, nodeUID string, err error) {
-	robot, err := s.dialRobot(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	defer robot.close()
+func (s machineStage) settle(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
 	said, err := s.runHandover(ctx, robot.node, robot.sudo, "", "settle.sh")
 	return err == nil && said["wait"] == "", s.op.Status.NodeUID, err
 }
 
 // park gives both of the robot's computers back to its vendor.
-func (s machineStage) park(ctx context.Context) (done bool, nodeUID string, err error) {
-	robot, err := s.dialRobot(ctx)
-	if err != nil {
-		return false, "", err
-	}
-	defer robot.close()
+func (s machineStage) park(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
 	entry, err := DialNodeSSH(ctx, robot.entry)
 	if err != nil {
 		return false, "", err
@@ -190,11 +170,11 @@ func (s machineStage) park(ctx context.Context) (done bool, nodeUID string, err 
 
 // hold makes the returned robot its vendor's, whose reports are HeldRobotReconciler's from here on. A return without
 // the robot leaves its handover owed; one with it pays what was owed.
-func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
-	err := updateRobotAdmission(ctx, d.Reader, d.Writer, name, func(admission *stationv1alpha1.NodeAdmission) {
+	err := updateRobotAdmission(ctx, e.Reader, e.Management, name, func(admission *stationv1alpha1.NodeAdmission) {
 		holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
-		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", d.Now())
+		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", e.Now())
 	})
-	return err == nil, "", err
+	return err == nil, err
 }

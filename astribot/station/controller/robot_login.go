@@ -31,6 +31,18 @@ func (l robotLogin) close() {
 	l.accounts.clear()
 }
 
+// onRobot is a change of hands' stage, which is logged in to the robot throughout.
+func onRobot(run func(machineStage, context.Context, robotLogin) (done bool, nodeUID string, err error)) machineStageRun {
+	return func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
+		robot, err := s.dialRobot(ctx)
+		if err != nil {
+			return false, "", err
+		}
+		defer robot.close()
+		return run(s, ctx, robot)
+	}
+}
+
 // dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot
 // whose entry device no longer answers on the site's network (it took another address there) is reached through its
 // tunnel, which it keeps in either hands, and the entry device through the computer, whose default route it is.

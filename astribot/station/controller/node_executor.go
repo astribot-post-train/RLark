@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -77,8 +78,11 @@ type NodeWireGuardPeerCleaner interface {
 type NodeLifecycleExecutor struct {
 	Members     NodeMemberClientSource
 	ResetDriver InClusterNodeReset
-	// Management holds the management plane's Node of a node removed.
+	// Management holds the management plane's Node of a node removed, and the NodeAdmission of a robot returned.
 	Management client.Client
+	// Reader reads the management plane itself, not a cache of it.
+	Reader client.Reader
+	Now    func() time.Time
 	// Power powers a robot off before it is removed.
 	Power interface {
 		PowerOff(context.Context, *stationv1alpha1.NodeOperation) (bool, error)
@@ -129,6 +133,8 @@ func (e *NodeLifecycleExecutor) Execute(
 		return e.verifyRLark(ctx, op)
 	case stageSchedulable:
 		return e.schedulable(ctx, op)
+	case stageHold:
+		done, err = e.hold(ctx, op)
 	default:
 		return e.Installer.Execute(ctx, op, stage)
 	}

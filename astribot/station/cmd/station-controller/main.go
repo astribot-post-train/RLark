@@ -196,6 +196,8 @@ func nodeLifecycleExecutor(
 		ResetDriver:     controller.InClusterNodeReset{Members: members},
 		Power:           controller.RobotPowerOff{Members: members, Management: writer, Now: time.Now},
 		Management:      writer,
+		Reader:          reader,
+		Now:             time.Now,
 		PeerCleaner:     controller.StationTunnelRelease{Reader: reader, Writer: writer, Members: members, Network: o.siteNetwork},
 		JoinedReadiness: controller.StationJoinedReadiness{Reader: reader, Nodes: readiness},
 		Installer: &controller.InstallerJoinDriver{
