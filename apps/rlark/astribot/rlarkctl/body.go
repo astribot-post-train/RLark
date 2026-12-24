@@ -16,12 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// parameter is one entry of an operation's query, fields or secrets.
-type parameter struct {
-	path, kind, value  string
-	required, fromFile bool
-}
-
 var wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 
 func (p parameter) flag() string {
@@ -33,25 +27,13 @@ func (p parameter) flag() string {
 	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 }
 
-func parameters(spec string) []parameter {
-	var list []parameter
-	for _, entry := range strings.Fields(spec) {
-		var p parameter
-		entry, p.value, _ = strings.Cut(entry, "=")
-		entry, p.required = strings.CutSuffix(entry, "!")
-		p.path, p.kind, _ = strings.Cut(entry, ":")
-		list = append(list, p)
-	}
-	return list
-}
-
-// commandFlags are the flags of an operation's command: its query, body fields and secrets by flag, and the rest.
+// commandFlags are the flags of an operation's command: values are those of its query, body fields and secrets by flag.
 type commandFlags struct {
-	queryFlags, fieldFlags, secretFlags []parameter
-	values                              map[string]*string
-	data, file, out                     string
-	all, follow                         bool
-	timeout                             time.Duration
+	secretFlags     []parameter
+	values          map[string]*string
+	data, file, out string
+	all, follow     bool
+	timeout         time.Duration
 }
 
 // given is a flag's value; "" of a flag the operation does not have.
@@ -63,28 +45,25 @@ func (f *commandFlags) given(flag string) string {
 }
 
 func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
-	f := &commandFlags{queryFlags: parameters(op.query), fieldFlags: parameters(op.fields), secretFlags: parameters(op.secrets), values: map[string]*string{}}
-	flags := cmd.Flags()
+	f := &commandFlags{values: map[string]*string{}}
 	define := func(p parameter, usage string) {
-		value := p.value
-		if strings.HasPrefix(value, "@") {
-			usage, value = usage+" (default: the Node's)", ""
+		if p.ofNode != nil {
+			usage += " (default: the Node's)"
 		}
-		f.values[p.flag()] = flags.String(p.flag(), value, usage)
+		f.values[p.flag()] = cmd.Flags().String(p.flag(), p.value, usage)
 	}
-	for _, p := range f.queryFlags {
+	for _, p := range op.query {
 		define(p, "Query parameter "+p.path)
 		if p.required {
 			_ = cmd.MarkFlagRequired(p.flag())
 		}
 	}
-	for _, p := range f.fieldFlags {
+	for _, p := range op.fields {
 		define(p, fieldUsage(p))
 	}
-	for i, p := range f.secretFlags {
-		p.path, p.required = strings.CutSuffix(p.path, "?")
-		p.required, p.fromFile = !p.required, true
-		f.secretFlags[i] = p
+	for _, p := range op.secrets {
+		p.fromFile = true
+		f.secretFlags = append(f.secretFlags, p)
 		usage := "A file with " + p.path
 		if p.required {
 			usage += " (else it is asked for at the terminal)"
@@ -98,12 +77,12 @@ func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
 func fieldUsage(p parameter) string {
 	usage := "Body field " + p.path
 	switch p.kind {
-	case "list":
+	case listField:
 		usage += " (a,b,…)"
-	case "map":
+	case mapField:
 		usage += " (key=value,…)"
-	case "number", "bool":
-		usage += " (" + p.kind + ")"
+	case numberField, boolField:
+		usage += " (" + string(p.kind) + ")"
 	}
 	if p.required {
 		usage += ", required here or in the body"
@@ -115,7 +94,7 @@ func fieldUsage(p parameter) string {
 // cluster, and the waiting.
 func (f *commandFlags) defineShared(cmd *cobra.Command, op operation) {
 	flags := cmd.Flags()
-	if op.fields != "" || op.takesBody {
+	if op.fields != nil || op.takesBody {
 		flags.StringVarP(&f.data, "data", "d", "", "The body, JSON or YAML; the flags' fields are put into it")
 		flags.StringVarP(&f.file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
 		cmd.MarkFlagsMutuallyExclusive("data", "file")
@@ -152,7 +131,7 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 		}
 		body = merge(body, filled)
 	}
-	for _, p := range f.fieldFlags {
+	for _, p := range op.fields {
 		given := f.given(p.flag())
 		if cmd.Flags().Changed(p.flag()) || given != "" && lookup(body, p.path) == nil {
 			value, err := fieldValue(p.kind, given)
@@ -215,7 +194,7 @@ func (c *client) everyCluster(ctx context.Context, body map[string]any, path str
 	if !all {
 		return body, nil
 	}
-	rows, err := c.rows(ctx, "/api/v1/clusters")
+	rows, err := c.rows(ctx, clusters)
 	if err == nil && len(rows) == 0 {
 		err = errors.New("there are no clusters")
 	}
@@ -284,16 +263,16 @@ func put(body map[string]any, path string, value any) map[string]any {
 	return merge(body, value.(map[string]any))
 }
 
-func fieldValue(kind, value string) (any, error) {
+func fieldValue(kind fieldKind, value string) (any, error) {
 	switch kind {
-	case "number":
+	case numberField:
 		if _, err := strconv.ParseFloat(value, 64); err != nil {
 			return nil, err
 		}
 		return json.Number(value), nil
-	case "bool":
+	case boolField:
 		return strconv.ParseBool(value)
-	case "list":
+	case listField:
 		list := []any{}
 		for _, part := range strings.Split(value, ",") {
 			if part != "" {
@@ -301,7 +280,7 @@ func fieldValue(kind, value string) (any, error) {
 			}
 		}
 		return list, nil
-	case "map":
+	case mapField:
 		set := map[string]any{}
 		if strings.HasPrefix(value, "{") {
 			return set, json.Unmarshal([]byte(value), &set)

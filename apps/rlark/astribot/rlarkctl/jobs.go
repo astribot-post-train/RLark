@@ -41,12 +41,8 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "clean-start <name...>", Short: "Stop Jobs, wait until no worker is left, and start them (a failed Job's start)",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			ctx := cmd.Context()
-			targets, err := o.pick(ctx, c, list, nil, args)
+			targets, err := o.agree(cmd, c, list, nil, args, "Stop and start", "\nTheir workers end.")
 			if err != nil {
-				return err
-			}
-			if err := o.confirm(cmd, "Stop and start:"+shown(targets)+"\nTheir workers end."); err != nil {
 				return err
 			}
 			return inTurn(targets, func(target picked) error { return c.cleanStart(cmd, target.name, timeout) })

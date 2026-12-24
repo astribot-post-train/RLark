@@ -73,17 +73,16 @@ type removal struct {
 func (c *client) removalOf(ctx context.Context, target picked, clusterID, namespace string, pods []any) (removal, string, error) {
 	r := removal{picked: target, cluster: clusterID}
 	if clusterID == "" {
-		place, err := c.place(ctx, target.name, target.namespace, "")
+		at, err := c.place(ctx, target.name, target.namespace, "")
 		if err != nil {
 			return r, "", err
 		}
-		r.cluster, namespace = place["@cluster"], place["@namespace"]
+		r.cluster, namespace = at.cluster, at.namespace
 	}
-	answer, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
+	records, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
 	if err != nil {
 		return r, "", err
 	}
-	records, _ := items(answer)
 	records = slices.DeleteFunc(where(records, map[string]string{"metadata.name": r.name, "metadata.namespace": namespace}), func(record any) bool {
 		return text(record, "spec.retired") == "true" || text(record, "status.node.state") == "Conflict"
 	})

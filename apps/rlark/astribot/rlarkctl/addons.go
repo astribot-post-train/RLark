@@ -15,14 +15,14 @@ func (o *options) addonConfigure() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "configure <cluster> <name>", Short: "Change an installed add-on's version or some of its values", Args: cobra.ExactArgs(2),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			address := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
+			address := clusters + "/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
 			installed, err := c.call(cmd.Context(), http.MethodGet, address, nil)
 			if err != nil {
 				return err
 			}
 			set := map[string]any{}
 			if values != "" {
-				changed, err := fieldValue("map", values)
+				changed, err := fieldValue(mapField, values)
 				if err != nil {
 					return err
 				}

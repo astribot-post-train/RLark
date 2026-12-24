@@ -18,10 +18,6 @@ type picked struct{ name, namespace, shown string }
 
 func (p picked) String() string { return p.name }
 
-func (o *options) selectFlag(cmd *cobra.Command) {
-	cmd.Flags().StringArrayVar(&o.selects, "select", nil, "Only those of the group's list where <path>=<value>, <path>!=<value> or <path>~<part> (repeatable, all hold)")
-}
-
 // pick takes the arguments, or with --select the rows of list it selects.
 func (o *options) pick(ctx context.Context, c *client, list operation, query url.Values, args []string) ([]picked, error) {
 	var targets []picked
@@ -37,15 +33,20 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if len(args) > 0 {
 		return nil, errors.New("names or --select, not both")
 	}
-	rows, listed, err := o.rows(ctx, c, list, query)
+	selectors, err := parseSelectors(o.selects)
 	if err != nil {
 		return nil, err
 	}
+	listed, err := c.listed(ctx, list, query)
+	if err != nil {
+		return nil, err
+	}
+	rows := selected(listed, selectors)
 	if len(rows) == 0 {
 		return nil, errors.New("--select selects nothing")
 	}
 	columns := strings.Fields(list.columns)
-	if err := knownPaths(o.selects, columns, listed); err != nil {
+	if err := knownPaths(selectors, columns, listed); err != nil {
 		return nil, err
 	}
 	_, name, _ := strings.Cut(columns[0], "=")
@@ -56,31 +57,22 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	return targets, nil
 }
 
-// knownPaths refuses a mistyped path, which is in no row: != would act on all of them. A column of the list may be empty
-// in all.
-func knownPaths(selects, columns []string, listed []any) error {
-	for _, s := range selects {
-		path := s[:strings.IndexAny(s, "=!~")]
-		isColumn := slices.ContainsFunc(columns, func(column string) bool { return strings.HasSuffix(column, "="+path) })
-		if !isColumn && !slices.ContainsFunc(listed, func(row any) bool { return lookup(row, path) != nil }) {
-			return fmt.Errorf("--select %q: nothing listed has %s", s, path)
-		}
+// listed are the rows of an operation's list, and of those with only the ones that have a value there.
+func (c *client) listed(ctx context.Context, list operation, query url.Values) ([]any, error) {
+	rows, err := c.list(ctx, list.path, query)
+	if list.only != "" {
+		rows = slices.DeleteFunc(rows, func(row any) bool { return text(row, list.only) == "" })
 	}
-	return nil
+	return rows, err
 }
 
-// rows are those --select selects, and all of the list.
-func (o *options) rows(ctx context.Context, c *client, list operation, query url.Values) (kept, listed []any, err error) {
-	answer, err := c.list(ctx, list.path, query)
+// agree picks what a command acts on and asks about it: the question, each target and what follows from it.
+func (o *options) agree(cmd *cobra.Command, c *client, list operation, query url.Values, args []string, question, consequence string) ([]picked, error) {
+	targets, err := o.pick(cmd.Context(), c, list, query, args)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	listed, _ = items(answer)
-	if list.only != "" {
-		listed = slices.DeleteFunc(slices.Clone(listed), func(row any) bool { return text(row, list.only) == "" })
-	}
-	kept, err = selected(listed, o.selects)
-	return kept, listed, err
+	return targets, o.confirm(cmd, question+":"+shown(targets)+consequence)
 }
 
 // shown are the targets as they are asked about, a line each.
@@ -94,7 +86,7 @@ func shown(targets []picked) string {
 
 // clusterNamespace is the management namespace of a cluster's Nodes.
 func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, error) {
-	rows, err := c.rows(ctx, "/api/v1/clusters")
+	rows, err := c.rows(ctx, clusters)
 	if err != nil {
 		return "", err
 	}
@@ -105,32 +97,34 @@ func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, 
 	return text(rows[0], "agentNamespace"), nil
 }
 
-// place is the Node a command names: the query's @namespace, @cluster and @uid. The namespace or the cluster, if one is
-// given, says which Node of several of the name.
-func (c *client) place(ctx context.Context, name, namespace, cluster string) (map[string]string, error) {
+// place is where a Node is: its management namespace, its cluster and the UID of its machine's Node there.
+type place struct{ namespace, cluster, uid string }
+
+// place finds the Node a command names. The namespace or the cluster, if one is given, says which Node of several of
+// the name.
+func (c *client) place(ctx context.Context, name, namespace, cluster string) (place, error) {
 	rows, err := c.rows(ctx, nodes)
 	if err != nil {
-		return nil, err
+		return place{}, err
 	}
 	if namespace == "" && cluster != "" {
 		if namespace, err = c.clusterNamespace(ctx, cluster); err != nil {
-			return nil, err
+			return place{}, err
 		}
 	}
 	node, err := nodeNamed(rows, name, namespace)
 	if err != nil {
-		return nil, err
+		return place{}, err
 	}
-	namespace = text(node, "metadata.namespace")
-	clusters, err := c.rows(ctx, "/api/v1/clusters")
+	at := place{namespace: text(node, "metadata.namespace"), uid: text(node, "status.kubernetesNodeUID")}
+	known, err := c.rows(ctx, clusters)
 	if err != nil {
-		return nil, err
+		return place{}, err
 	}
-	place := map[string]string{"@namespace": namespace, "@uid": text(node, "status.kubernetesNodeUID")}
-	for _, row := range where(clusters, map[string]string{"agentNamespace": namespace}) {
-		place["@cluster"] = text(row, "id")
+	for _, row := range where(known, map[string]string{"agentNamespace": at.namespace}) {
+		at.cluster = text(row, "id")
 	}
-	return place, nil
+	return at, nil
 }
 
 // nodeNamed is the Node of a name in a list of them, in the namespace given or whichever it is in.

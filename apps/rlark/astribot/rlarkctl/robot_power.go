@@ -82,11 +82,10 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 		return nil
 	}
 	ended := pollEvery(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
-		answer, err := c.list(cmd.Context(), nodes, nil)
+		rows, err := c.list(cmd.Context(), nodes, nil)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		rows, _ := items(answer)
 		robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool {
 			node := robotNode(rows, robot.Ref)
 			robot.state = text(node, powerStateLabel)
@@ -137,22 +136,19 @@ on an S1U; the robot's power service does both). Nothing moves the robot otherwi
 		Args: cobra.MatchAll(cobra.MinimumNArgs(1), beginsWithPowerAction),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			action := args[0]
-			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args[1:])
+			targets, err := o.agree(cmd, c, list, url.Values{"namespace": {namespace}}, args[1:], powerActions[action], "")
 			if err != nil {
-				return err
-			}
-			if err := o.confirm(cmd, powerActions[action]+":"+shown(targets)); err != nil {
 				return err
 			}
 			var robots []*poweredRobot
 			var failed []error
 			for _, target := range targets {
-				place, err := c.place(cmd.Context(), target.name, cmp.Or(namespace, target.namespace), "")
+				at, err := c.place(cmd.Context(), target.name, cmp.Or(namespace, target.namespace), "")
 				if err != nil {
 					failed = append(failed, err)
 					continue
 				}
-				robots = append(robots, &poweredRobot{Ref: robotbatch.Ref{Namespace: place["@namespace"], Name: target.name}})
+				robots = append(robots, &poweredRobot{Ref: robotbatch.Ref{Namespace: at.namespace, Name: target.name}})
 			}
 			failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
 			return errors.Join(failed...)

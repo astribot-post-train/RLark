@@ -1,0 +1,62 @@
+package rlarkctl
+
+import "net/http"
+
+var storageOperations = []operation{
+	{use: "registry list", method: http.MethodGet, path: "/api/v1/image-registries", short: "List registries",
+		columns: "ID=id NAME=name REGISTRY=registry USERNAME=username CLUSTERS=clusterSelection"},
+	{use: "registry get <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}", short: "Read a registry"},
+	{use: "registry create", method: http.MethodPost, path: "/api/v1/image-registries", short: "Add a registry",
+		fields: []parameter{
+			{path: "name", required: true}, {path: "registry", required: true}, {path: "username"}, {path: "clusterSelection.mode", value: "None"},
+			{path: "clusterSelection.clusters", kind: listField},
+		},
+		secrets: required("password"), note: "The clusters selected get its pull credential."},
+	{use: "registry update <id>", method: http.MethodPut, path: "/api/v1/image-registries/{id}",
+		short: "Change a registry; its password stays without --password-file",
+		fields: []parameter{
+			{path: "name", required: true}, {path: "registry", required: true}, {path: "username"}, {path: "clusterSelection.mode", required: true},
+			{path: "clusterSelection.clusters", kind: listField},
+		},
+		secrets: optional("password"), note: "Clusters that are not selected lose its pull credential."},
+	{use: "registry delete <id...>", method: http.MethodDelete, path: "/api/v1/image-registries/{id}", short: "Delete a registry",
+		note: "The clusters lose its pull credential."},
+	{use: "registry password <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}/password",
+		short: "Read a registry's password to --out; the read is audited", sealed: true},
+	{use: "registry repositories <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}/repositories",
+		short: "List a registry's repositories", query: optional("last"), columns: "*"},
+	{use: "registry tags <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}/tags", short: "List a repository's tags",
+		query: []parameter{{path: "repository", required: true}, {path: "last"}}, columns: "*"},
+	{use: "registry tag-details <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}/tag-details",
+		short:   "List a repository's tags with digest, time, size and platforms",
+		query:   []parameter{{path: "repository", required: true}, {path: "last"}},
+		columns: "TAG=tag DIGEST=digest CREATED=created SIZE=size PLATFORMS=platforms ERROR=error"},
+	{use: "registry manifest <id>", method: http.MethodGet, path: "/api/v1/image-registries/{id}/manifest", short: "The digest a tag is",
+		query: required("repository", "tag")},
+
+	{use: "image list", method: http.MethodGet, path: "/api/v1/images", short: "List the images Jobs use", columns: "*"},
+
+	{use: "storage list", method: http.MethodGet, path: "/api/v1/storage/storageclass", short: "List storage classes", query: optional("clusters"),
+		columns: "NAME=name TYPE=type PROVIDER=provider BUCKET=bucket PREFIX=prefix CLUSTERS=clusters DESCRIPTION=description"},
+	{use: "storage providers", method: http.MethodGet, path: "/api/v1/storage/storageclass/provider", short: "The providers there are",
+		columns: "NAME=name VALUE=value"},
+	{use: "storage create", method: http.MethodPost, path: "/api/v1/storage/storageclass", short: "Create a storage class (--file)",
+		fields: []parameter{
+			{path: "name", required: true}, {path: "type", required: true}, {path: "description"}, {path: "clusters", kind: listField},
+		},
+		secrets: optional("access_key_secret", "password"), unasked: "it is new: a name that exists is refused"},
+	{use: "storage update <name>", method: http.MethodPut, path: "/api/v1/storage/storageclass/{name}",
+		short:   "Replace a storage class (--file); empty secrets keep what is stored",
+		fields:  []parameter{{path: "type", required: true}, {path: "description"}, {path: "clusters", kind: listField}},
+		secrets: optional("access_key_secret", "password"),
+		note:    "The stored class becomes what is given: it leaves clusters that are not named, and another name in the body renames it, under which Jobs then have to mount it."},
+	{use: "storage delete <name...>", method: http.MethodDelete, path: "/api/v1/storage/storageclass/{name}", short: "Delete a storage class",
+		note: "Jobs can no longer mount it; its files stay."},
+	{use: "storage ls <class>", method: http.MethodGet, path: "/api/v1/storage/storageclass/{class}/list",
+		short: "List a storage's files under --prefix", query: optional("prefix", "delimiter", "marker", "maxKeys"),
+		columns: "KEY=key SIZE=size MODIFIED=last_modified"},
+	{use: "storage url <class> <key>", method: http.MethodGet, path: "/api/v1/storage/storageclass/{class}/object/{key...}",
+		short: "A signed address of a file, to --out", query: []parameter{{path: "expire", value: "3600"}}, sealed: true},
+	{use: "storage rm <class> <key...>", method: http.MethodDelete, path: "/api/v1/storage/storageclass/{class}/object/{key...}",
+		short: "Delete a file", note: "The file is deleted; it cannot be brought back."},
+}

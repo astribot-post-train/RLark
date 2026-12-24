@@ -51,15 +51,15 @@ type checkedRobot struct{ path, uid, version string }
 
 // rebootable reads the robot's Node: it has to be the machine of the Station record, with no restart under way.
 func (c *client) rebootable(ctx context.Context, name, namespace string) (checkedRobot, error) {
-	place, err := c.place(ctx, name, namespace, "")
+	at, err := c.place(ctx, name, namespace, "")
 	if err != nil {
 		return checkedRobot{}, err
 	}
-	record, err := c.call(ctx, http.MethodGet, withQuery("/api/v1/station/stations/"+url.PathEscape(name), url.Values{"cluster_id": {place["@cluster"]}}), nil)
+	record, err := c.call(ctx, http.MethodGet, withQuery("/api/v1/station/stations/"+url.PathEscape(name), url.Values{"cluster_id": {at.cluster}}), nil)
 	if err != nil {
 		return checkedRobot{}, err
 	}
-	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {place["@namespace"]}})
+	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {at.namespace}})
 	node, err := c.call(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return checkedRobot{}, err

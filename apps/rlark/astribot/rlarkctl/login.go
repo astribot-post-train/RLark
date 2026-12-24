@@ -90,7 +90,7 @@ func signInWithToken(cmd *cobra.Command, t *target) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	if _, err := c.call(cmd.Context(), "GET", "/api/v1/clusters", nil); err != nil {
+	if _, err := c.call(cmd.Context(), "GET", clusters, nil); err != nil {
 		return config{}, err
 	}
 	return config{URL: c.base.String(), Token: c.token}, nil

@@ -32,11 +32,8 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 	cmd := &cobra.Command{
 		Use: verb + " <name...>", Short: short + " and wait until they have changed hands", Long: short + " and wait until they have changed hands.\n" + what,
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {h.namespace}}, args)
+			targets, err := o.agree(cmd, c, list, url.Values{"namespace": {h.namespace}}, args, short, "\n"+what)
 			if err != nil {
-				return err
-			}
-			if err := o.confirm(cmd, short+":"+shown(targets)+"\n"+what); err != nil {
 				return err
 			}
 			machines := &machineCache{c: c}
@@ -56,12 +53,12 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 // hold asks for the robot's holder and waits until its Node and its machine have changed hands.
 func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, target picked) error {
 	ctx := cmd.Context()
-	place, err := c.place(ctx, target.name, cmp.Or(h.namespace, target.namespace), "")
+	at, err := c.place(ctx, target.name, cmp.Or(h.namespace, target.namespace), "")
 	if err != nil {
 		return err
 	}
 	// A problem of the operation that stopped stays until the station-controller starts the new one.
-	before, err := machines.machine(ctx, target.name, place["@cluster"])
+	before, err := machines.machine(ctx, target.name, at.cluster)
 	if err != nil {
 		return err
 	}
@@ -73,7 +70,7 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 	if h.offline {
 		body["offline"] = true
 	}
-	address := withQuery(nodes+"/"+url.PathEscape(target.name)+"/robot-holder", url.Values{"namespace": {place["@namespace"]}})
+	address := withQuery(nodes+"/"+url.PathEscape(target.name)+"/robot-holder", url.Values{"namespace": {at.namespace}})
 	if _, err := c.call(ctx, http.MethodPut, address, body); err != nil {
 		return err
 	}
@@ -81,17 +78,17 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 	if h.noWait {
 		return nil
 	}
-	return h.await(cmd, c, machines, target.name, place, stopped)
+	return h.await(cmd, c, machines, target.name, at, stopped)
 }
 
-// await waits until the machine and the Node at place have the holder; stopped is an earlier operation, whose problem
+// await waits until the machine and the Node have the holder; stopped is an earlier operation, whose problem
 // is not of this one.
-func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, place map[string]string, stopped string) error {
+func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string) error {
 	ctx := cmd.Context()
-	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {place["@namespace"]}})
+	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {at.namespace}})
 	last := ""
 	return pollEvery(ctx, h.timeout, handoverPoll, func() (bool, error) {
-		machine, err := machines.machine(ctx, name, place["@cluster"])
+		machine, err := machines.machine(ctx, name, at.cluster)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
@@ -138,7 +135,7 @@ func (m *machineCache) machine(ctx context.Context, node, cluster string) (any, 
 		if err != nil {
 			return nil, err
 		}
-		m.rows, _ = items(answer)
+		m.rows = items(answer)
 		m.readAt = time.Now()
 	}
 	rows := where(m.rows, map[string]string{"node_name": node, "cluster_id": cluster})

@@ -1,0 +1,71 @@
+package rlarkctl
+
+import "net/http"
+
+var accountOperations = []operation{
+	{use: "sshkey list", method: http.MethodGet, path: "/api/v1/ssh-user-keys", short: "List SSH public keys", query: optional("user"),
+		columns: "USER=user INDEX=index KEY=public_key ADDED=added_at NOTES=notes"},
+	{use: "sshkey add <user>", method: http.MethodPost, path: "/api/v1/ssh-user-keys", short: "Add a public key", body: `{"user":"{user}"}`,
+		fields: []parameter{{path: "public_key", required: true}, {path: "notes"}}, unasked: "it is new: the user's other keys stay"},
+
+	{use: "secret list", method: http.MethodGet, path: "/api/v1/secrets", short: "List Job secrets; never their values",
+		columns: "NAME=name DESCRIPTION=description CLUSTERS=clusters KEYS=keys BY=createdBy CREATED=createdAt"},
+	{use: "secret create", method: http.MethodPost, path: "/api/v1/secrets", short: "Create a Job secret (--file: name, description, clusters, data)",
+		takesBody: true, unasked: "it is new: a name that exists is refused"},
+	{use: "secret update <name>", method: http.MethodPut, path: "/api/v1/secrets/{name}",
+		short: "Replace a Job secret's clusters, and its values if given (--file: clusters, data)", takesBody: true,
+		note: "The clusters named are all the clusters it stays in.", private: []string{"data"}},
+	{use: "secret delete <name...>", method: http.MethodDelete, path: "/api/v1/secrets/{name}", short: "Delete a Job secret",
+		note: "It goes from the management plane and its clusters."},
+
+	{use: "serviceaccount list", method: http.MethodGet, path: "/api/v1/service-accounts", short: "List service accounts; never their tokens",
+		columns: "NAME=name DESCRIPTION=description ROLE=role TENANTS=tenantIds CLUSTERS=deliverClusters BY=createdBy CREATED=createdAt"},
+	{use: "serviceaccount create", method: http.MethodPost, path: "/api/v1/service-accounts",
+		short: "Create a service account; its token is given once, to --out",
+		fields: []parameter{
+			{path: "name", required: true}, {path: "description"}, {path: "role", value: "user"}, {path: "tenant_ids", kind: listField},
+			{path: "deliver", kind: mapField},
+		},
+		sealed: true, note: "Refused when a Job secret has the name it is to be delivered under."},
+	{use: "serviceaccount rotate <name>", method: http.MethodPost, path: "/api/v1/service-accounts/{name}/token",
+		short: "Replace a service account's token, to --out", sealed: true, note: "The earlier token stops working at once."},
+	{use: "serviceaccount delete <name...>", method: http.MethodDelete, path: "/api/v1/service-accounts/{name}", short: "Delete a service account",
+		note: "Its token stops working and its delivered secret goes."},
+
+	{use: "user me", method: http.MethodGet, path: "/api/iam/me", short: "Who the session is"},
+	{use: "user list", method: http.MethodGet, path: "/api/iam/users", short: "List console users",
+		columns: "ID=id USERNAME=username DISPLAY=displayName ROLE=role DISABLED=disabled LASTLOGIN=lastLoginAt"},
+	{use: "user create", method: http.MethodPost, path: "/api/iam/users", short: "Create a console user",
+		fields: []parameter{
+			{path: "username", required: true}, {path: "displayName", required: true}, {path: "role", required: true},
+			{path: "disabled", kind: boolField},
+		},
+		secrets: required("password"), unasked: "it is new: a name that exists is refused"},
+	{use: "user update <id...>", method: http.MethodPut, path: "/api/iam/users/{id}", short: "Change a user's display name and role",
+		fields: []parameter{{path: "displayName", required: true}, {path: "role", required: true}, {path: "disabled", kind: boolField}},
+		note:   "Its role is what it may do from then on; a disabled user's sessions end."},
+	{use: "user delete <id...>", method: http.MethodDelete, path: "/api/iam/users/{id}", short: "Delete a user"},
+	{use: "user reset-password <id...>", method: http.MethodPost, path: "/api/iam/users/{id}/reset-password", short: "Set a user's password",
+		secrets: required("newPassword"), note: "The user's sessions end."},
+	{use: "user password", method: http.MethodPost, path: "/api/iam/password", short: "Change one's own password; sign in again after it",
+		secrets: required("currentPassword", "newPassword")},
+	{use: "user sessions", method: http.MethodGet, path: "/api/iam/sessions", short: "One's own sessions",
+		columns: "ID=id CREATED=createdAt SEEN=lastSeenAt EXPIRES=expiresAt IP=ip CURRENT=current REVOKED=revokedAt"},
+	{use: "user revoke-others", method: http.MethodPost, path: "/api/iam/sessions/revoke-others", short: "End one's other sessions",
+		note: "Every other session of yours ends."},
+	{use: "user audit", method: http.MethodGet, path: "/api/iam/audit", short: "The audit log", query: optional("actor", "action", "result", "limit"),
+		columns: "TIME=time ACTOR=actor ACTION=action TARGET=target RESULT=result IP=ip"},
+
+	{use: "tenant list", method: http.MethodGet, path: "/api/v1/tenants", short: "List tenants", columns: "*"},
+	{use: "tenant get <id>", method: http.MethodGet, path: "/api/v1/tenants/{id}", short: "Read a tenant"},
+	{use: "tenant me", method: http.MethodGet, path: "/api/v1/users/me", short: "Who the Gateway takes the caller for"},
+	{use: "tenant users", method: http.MethodGet, path: "/api/v1/users", short: "The Gateway's users"},
+	{use: "tenant user <id>", method: http.MethodGet, path: "/api/v1/users/{id}", short: "Read a Gateway user"},
+
+	{use: "systemconfig get", method: http.MethodGet, path: "/api/v1/system-config", short: "Read the system settings"},
+	{use: "systemconfig set", method: http.MethodPut, path: "/api/v1/system-config",
+		short: "Save settings: the SSH jump host by flags, the log store by --file", fields: optional("ssh.jumpHost", "ssh.jumpPort"),
+		note: "Each section given (ssh, log) replaces the stored one whole.", private: []string{"log"}},
+	{use: "systemconfig api-reference", method: http.MethodGet, path: "/api/v1/api-reference",
+		short: "The API as the console's reference page shows it"},
+}

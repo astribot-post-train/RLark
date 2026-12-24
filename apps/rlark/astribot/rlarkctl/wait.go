@@ -102,12 +102,11 @@ func writtenSince(_ context.Context, _ *client, answer, object any) (bool, error
 // ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
 // running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
 func ofRestart(ctx context.Context, c *client, _, job any) (bool, error) {
-	answer, err := c.list(ctx, crds+"tasks", url.Values{"labelSelector": {"rlinf.io/job=" + text(job, "metadata.name")}})
+	tasks, err := c.list(ctx, crds+"tasks", url.Values{"labelSelector": {"rlinf.io/job=" + text(job, "metadata.name")}})
 	if err != nil {
 		return false, err
 	}
 	const restarted = "metadata.annotations[rlark.io/restarted-at]"
-	tasks, _ := items(answer)
 	tasks = where(tasks, map[string]string{restarted: text(job, restarted)})
 	roles, _ := lookup(job, "status.tasks").([]any)
 	for _, role := range roles {

@@ -101,8 +101,9 @@ func (o *options) targetsOf(ctx context.Context, c *client, oc operationCommand,
 		return []picked{{}}, args, nil
 	}
 	listed := url.Values{}
-	for _, p := range parameters(oc.list.query) {
-		if value := oc.given(p.flag()); value != "" && strings.Contains(oc.query, p.path) {
+	for _, p := range oc.list.query {
+		shared := slices.ContainsFunc(oc.query, func(own parameter) bool { return own.path == p.path })
+		if value := oc.given(p.flag()); value != "" && shared {
 			listed.Set(p.path, value)
 		}
 	}
@@ -139,17 +140,21 @@ func (in invocation) question(targets []picked) string {
 	what := in.short
 	for _, target := range targets {
 		what += "\n  " + strings.TrimSpace(command+" "+target.shown)
-		for _, p := range in.queryFlags {
+		for _, p := range in.query {
 			if value := in.given(p.flag()); value != "" {
 				what += " --" + p.flag() + " " + value
 			}
 		}
 	}
 	if in.body != nil {
+		hidden := slices.Clone(in.private)
+		for _, secret := range in.secretFlags {
+			hidden = append(hidden, secret.path)
+		}
 		body := in.body
-		for _, hidden := range append(in.secretFlags, parameters(in.private)...) {
-			if lookup(body, hidden.path) != nil {
-				body = put(body, hidden.path, "(not shown)")
+		for _, path := range hidden {
+			if lookup(body, path) != nil {
+				body = put(body, path, "(not shown)")
 			}
 		}
 		data, _ := json.Marshal(body)
@@ -196,17 +201,21 @@ func (o *options) request(in invocation, target picked) error {
 // queryOf is the query by the flags, where one that is not given may default to what the named Node is; namespace is
 // that of the row --select found.
 func (in invocation) queryOf(arguments map[string]string, namespace string) (url.Values, error) {
-	ofNode := func(p parameter) bool { return strings.HasPrefix(p.value, "@") && in.given(p.flag()) == "" }
-	var place map[string]string
-	if slices.ContainsFunc(in.queryFlags, ofNode) {
+	fromNode := func(p parameter) bool { return p.ofNode != nil && in.given(p.flag()) == "" }
+	var at place
+	if slices.ContainsFunc(in.query, fromNode) {
 		var err error
-		if place, err = in.c.place(in.cmd.Context(), arguments["name"], cmp.Or(in.given("namespace"), namespace), in.given("cluster-id")); err != nil {
+		if at, err = in.c.place(in.cmd.Context(), arguments["name"], cmp.Or(in.given("namespace"), namespace), in.given("cluster-id")); err != nil {
 			return nil, err
 		}
 	}
 	query := url.Values{}
-	for _, p := range in.queryFlags {
-		if value := cmp.Or(in.given(p.flag()), place[p.value]); value != "" {
+	for _, p := range in.query {
+		value := in.given(p.flag())
+		if fromNode(p) {
+			value = p.ofNode(at)
+		}
+		if value != "" {
 			query.Set(p.path, value)
 		}
 	}
@@ -248,10 +257,15 @@ func (in invocation) writeSealed(address string, body any) error {
 
 func (o *options) printList(cmd *cobra.Command, c *client, op operation, address string, query url.Values) error {
 	op.path = address
-	rows, _, err := o.rows(cmd.Context(), c, op, query)
+	selectors, err := parseSelectors(o.selects)
 	if err != nil {
 		return err
 	}
+	listed, err := c.listed(cmd.Context(), op, query)
+	if err != nil {
+		return err
+	}
+	rows := selected(listed, selectors)
 	if o.output != "table" {
 		if rows == nil {
 			rows = []any{}

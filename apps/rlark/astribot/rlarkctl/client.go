@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,11 +37,10 @@ func (c *client) rows(ctx context.Context, path string) ([]any, error) {
 	if rows, ok := c.read[path]; ok {
 		return rows, nil
 	}
-	answer, err := c.list(ctx, path, nil)
+	rows, err := c.list(ctx, path, nil)
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := items(answer)
 	c.read[path] = rows
 	return rows, nil
 }
@@ -140,8 +140,8 @@ func poseBody(body io.Reader) (io.Reader, error) {
 		Robots    []robotbatch.Ref `json:"robots"`
 		RequestID string           `json:"request_id,omitempty"`
 	}
-	if json.Unmarshal(data, &pose) != nil ||
-		pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {
+	unmoving := []string{"stop", "roll_call_status", "roll_call_stop"}
+	if json.Unmarshal(data, &pose) != nil || !slices.Contains(unmoving, pose.Action) {
 		return nil, errMotion
 	}
 	// Forward only the parsed read or stop, since duplicate fields might otherwise select another action.
@@ -199,46 +199,49 @@ func withQuery(address string, values url.Values) string {
 	return address + "?" + encoded
 }
 
-// list reads every page of a list: by the continue token, the registry's next, a storage listing's marker, the measured
-// paths' cursor, or the offset where the answer counts a total (what the database keeps). A caller who asks for a page gets that page.
-func (c *client) list(ctx context.Context, address string, query url.Values) (any, error) {
-	query = maps.Clone(query)
-	if query == nil {
-		query = url.Values{}
+// pageTokens are the fields in which a list's answer says that there is more, and the query's parameter that asks for
+// it. The answer tells and not the endpoint: the Gateway answers one list from its database or from Kubernetes.
+var pageTokens = []struct{ field, parameter string }{
+	{"continue", "continue"},
+	{"metadata.continue", "continue"},
+	{"next", "last"},          // a registry's repositories and tags
+	{"next_marker", "marker"}, // a storage's files
+	{"nextCursor", "cursor"},  // the measured paths
+}
+
+// nextPage is the query's parameter, and its value, that gets the page after the rows read so far; "" when it was the
+// last. What the database keeps has no token: its answer counts a total, and the offset is what was read.
+func nextPage(answer any, read int) (parameter, value string) {
+	if text(answer, "is_truncated") == "false" {
+		return "", ""
 	}
-	onePage := query.Has("limit") || query.Has("offset") || query.Has("cursor") || query.Has("maxKeys")
-	var first any
+	for _, page := range pageTokens {
+		if token := text(answer, page.field); token != "" {
+			return page.parameter, token
+		}
+	}
+	if lookup(answer, "kind") == nil && len(items(answer)) > 0 && number(answer, "total") > read {
+		return "offset", strconv.Itoa(read)
+	}
+	return "", ""
+}
+
+// list reads the rows of every page of a list. A caller who asks for a page gets that page.
+func (c *client) list(ctx context.Context, address string, query url.Values) ([]any, error) {
+	asked := url.Values{}
+	maps.Copy(asked, query)
+	onePage := slices.ContainsFunc([]string{"limit", "offset", "cursor", "maxKeys"}, asked.Has)
 	var rows []any
 	for {
-		answer, err := c.call(ctx, http.MethodGet, withQuery(address, query), nil)
+		answer, err := c.call(ctx, http.MethodGet, withQuery(address, asked), nil)
 		if err != nil {
 			return nil, err
 		}
-		if first == nil {
-			first = answer
+		rows = append(rows, items(answer)...)
+		parameter, value := nextPage(answer, len(rows))
+		if onePage || parameter == "" {
+			return rows, nil
 		}
-		page, isList := items(answer)
-		object, isObject := answer.(map[string]any)
-		if onePage || !isList || !isObject {
-			return first, nil
-		}
-		rows = append(rows, page...)
-		switch {
-		case text(answer, "continue") != "":
-			query.Set("continue", text(answer, "continue"))
-		case text(answer, "metadata.continue") != "":
-			query.Set("continue", text(answer, "metadata.continue"))
-		case text(answer, "next") != "":
-			query.Set("last", text(answer, "next"))
-		case text(answer, "is_truncated") == "true":
-			query.Set("marker", text(answer, "next_marker"))
-		case text(answer, "nextCursor") != "":
-			query.Set("cursor", text(answer, "nextCursor"))
-		case object["kind"] == nil && len(page) > 0 && number(answer, "total") > len(rows):
-			query.Set("offset", strconv.Itoa(len(rows)))
-		default:
-			setItems(first, rows)
-			return first, nil
-		}
+		asked.Set(parameter, value)
 	}
 }

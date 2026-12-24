@@ -463,16 +463,16 @@ func commandLine(op operation, file string) []string {
 			args[len(args)-1] = "k=1:NoSchedule"
 		}
 	}
-	for _, p := range append(parameters(op.query), parameters(op.fields)...) {
+	for _, p := range slices.Concat(op.query, op.fields) {
 		if p.required {
 			value := "x"
-			if p.kind == "bool" {
+			if p.kind == boolField {
 				value = "true"
 			}
 			args = append(args, "--"+p.flag(), value)
 		}
 	}
-	for _, p := range parameters(strings.ReplaceAll(op.secrets, "?", "")) {
+	for _, p := range op.secrets {
 		p.fromFile = true
 		args = append(args, "--"+p.flag(), file)
 	}
@@ -775,7 +775,8 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 // The Gateway refuses selectors of the Nodes it puts together from all clusters.
 func TestNodeListsHaveNoSelectorFlags(t *testing.T) {
 	for _, op := range operations() {
-		if op.path == nodes && op.method == "GET" && strings.Contains(op.query, "Selector") {
+		selects := func(p parameter) bool { return strings.Contains(p.path, "Selector") }
+		if op.path == nodes && op.method == "GET" && slices.ContainsFunc(op.query, selects) {
 			t.Error(op.use, op.query)
 		}
 	}
@@ -1210,9 +1211,9 @@ const (
 // nodesOf answers as the Gateway: a namespace asked for is the list's.
 func nodesOf(w http.ResponseWriter, r *http.Request) {
 	answer := decode([]byte(twoNodes))
-	rows, _ := items(answer)
+	rows := items(answer)
 	if namespace := r.URL.Query().Get("namespace"); namespace != "" {
-		rows, _ = selected(rows, []string{"metadata.namespace=" + namespace})
+		rows = where(rows, map[string]string{"metadata.namespace": namespace})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
 }
