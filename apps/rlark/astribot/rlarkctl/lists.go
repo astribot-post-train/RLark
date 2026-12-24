@@ -68,7 +68,8 @@ func nextPage(answer any, page, read int) (parameter, value string) {
 		}
 	}
 	ofDatabase := lookup(answer, "kind") == nil
-	if ofDatabase && page > 0 && number(answer, "total") > read {
+	total, _ := strconv.Atoi(text(answer, "total"))
+	if ofDatabase && page > 0 && total > read {
 		return "offset", strconv.Itoa(read)
 	}
 	return "", ""

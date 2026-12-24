@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -47,9 +46,4 @@ func text(value any, path string) string {
 	default:
 		return fmt.Sprint(at)
 	}
-}
-
-func number(value any, path string) int {
-	n, _ := strconv.Atoi(text(value, path))
-	return n
 }

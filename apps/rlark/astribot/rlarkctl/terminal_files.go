@@ -142,9 +142,6 @@ func receiveFile(ctx context.Context, connection *websocket.Conn, from, out stri
 	if err != nil {
 		return err
 	}
-	if started.Type != "file-download-start" {
-		return fmt.Errorf("the worker answered %s", started.Type)
-	}
 	file, err := newFile(out)
 	if err != nil {
 		return err

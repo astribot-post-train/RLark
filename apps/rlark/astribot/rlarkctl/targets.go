@@ -49,8 +49,9 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if err := knownPaths(selectors, columns, listed); err != nil {
 		return nil, err
 	}
+	nameColumn, labelColumn := columns[0], columns[1]
 	for _, row := range rows {
-		name, label := text(row, columns[0].path), text(row, columns[1].path)
+		name, label := text(row, nameColumn.path), text(row, labelColumn.path)
 		targets = append(targets, picked{
 			name: name, namespace: text(row, "metadata.namespace"), shown: strings.TrimSpace(name + " " + label),
 		})
