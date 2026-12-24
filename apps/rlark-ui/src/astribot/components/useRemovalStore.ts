@@ -71,7 +71,8 @@ function useRemovalNotifications(zh: boolean) {
       const transitioned = !!existing?.operation && removalIsActive(existing.operation);
       const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
       const justCreated = Number.isFinite(createdAt) && Date.now() - createdAt < 60_000;
-      if (outcome === "active" || (!transitioned && !justCreated) || finished.current.has(operationKey)) return;
+      const isNews = (transitioned || justCreated) && !finished.current.has(operationKey);
+      if (outcome === "active" || !isNews) return;
       finished.current.add(operationKey);
       const succeeded = outcome === "succeeded";
       const message = succeeded ? bilingual(zh)(`${nodeName} 已删除`, `${nodeName} was removed`) : removalFailureMessage(operation);

@@ -44,11 +44,12 @@ type Report = NonNullable<ReturnType<typeof robotPowerNote>["roll_call"]>;
 // The roll call to show, from the robot's own report, this page's last receipt and the request it follows (track). A
 // completed receipt wins over older reports of that operation; a newer active operation remains visible.
 function currentRollCall(report?: Report, result?: RobotRollCallResult, track?: string) {
-  const ownIsOver = !track || (!rollCallActive(result?.phase) && report?.request_id !== track);
-  if (rollCallActive(report?.phase) && ownIsOver) return { ...report, running: true };
+  const followsOwn = track !== undefined && (rollCallActive(result?.phase) || report?.request_id === track);
+  if (rollCallActive(report?.phase) && !followsOwn) return { ...report, running: true };
   const { phase, reason, request_id } = result ?? report ?? {};
-  const unanswered = Boolean(track && !result?.phase);
-  return { phase, reason, request_id: track ?? request_id, running: rollCallActive(phase) || unanswered };
+  // The robot may have taken a request it has not answered yet.
+  if (track && !result?.phase) return { phase, reason, request_id: track, running: true };
+  return { phase, reason, request_id: track ?? request_id, running: rollCallActive(phase) };
 }
 
 // The roll call of one robot: where it stands, from this page's receipts and the robot's own report, and the press
@@ -98,7 +99,8 @@ function useRollCall(robot: RollCallRobot, startBlock: string) {
     click.current = false;
   };
 
-  const unconfirmed = running && (unreachable || (closing && phase !== "stopping"));
+  const closeUnseen = closing && phase !== "stopping";
+  const unconfirmed = running && (unreachable || closeUnseen);
   const status = rollCallStatus({ phase, reason, busy, unconfirmed, closing, zh });
   return { running, busy, status, alert: unreachable || phase === "failed", change };
 }
