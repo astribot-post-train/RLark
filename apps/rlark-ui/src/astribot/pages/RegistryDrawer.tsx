@@ -10,6 +10,7 @@ import type { RepositoryPreview } from "../lib/registryRows";
 import {
   formatBytes,
   groupRegistryVersions,
+  newestVersion,
   splitRepository,
   type RegistryVersion,
 } from "../lib/registryVersions";
@@ -144,7 +145,7 @@ function RepositoryFacts({
   now,
   zh,
 }: {
-  page: RegistryTagDetailPage | null;
+  page?: RegistryTagDetailPage;
   versions: RegistryVersion[];
   latest?: RegistryVersion;
   now: number;
@@ -250,7 +251,7 @@ export function RegistryDrawer({
   onClose: () => void;
 }) {
   const t = bilingual(zh);
-  const { cursor, setCursor, page, error, loading, reload } = useRepositoryTags({
+  const { cursor, setCursor, page, onlyPage, error, loading, reload } = useRepositoryTags({
     registryID: item.id,
     repository,
     initial,
@@ -260,9 +261,7 @@ export function RegistryDrawer({
   useEscape(onClose, false);
 
   const versions = page ? groupRegistryVersions(page.items) : [];
-  // The registry pages tags by name: no single page of several tells which version is the newest.
-  const latest =
-    cursor || page?.next ? undefined : versions.find((version) => !version.unavailable);
+  const latest = newestVersion(versions, onlyPage);
   const base = `${item.registry}/${repository}`;
 
   return (

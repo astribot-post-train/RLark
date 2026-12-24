@@ -430,6 +430,38 @@ test("a robot model catalog that cannot be read is not called empty", async () =
   assert.doesNotMatch(JSON.stringify(page()), /catalog is empty/);
 });
 
+test("the last page of a repository's tags never passes for its only one on the way back to the first", async () => {
+  const { react, render } = hookRuntime();
+  const pages = { "": { items: [], next: "m" }, m: { items: [], next: "" } };
+  let fail = false;
+  const { useRepositoryTags } = loadPage("useRepositoryTags.ts", {
+    react,
+    "../registryApi": {
+      registryBrowseApi: { tagDetails: async (_registry, _repository, cursor) => fail ? refused("down") : pages[cursor] },
+      registryError: (reason) => reason.message,
+    },
+  });
+  const args = { registryID: "r", repository: "busybox", zh: false, onFirstPage() {} };
+  const tags = () => render(() => useRepositoryTags(args));
+  tags();
+  await settle();
+  tags().setCursor("m");
+  tags();
+  await settle();
+  assert.deepEqual([tags().page.next, tags().onlyPage], ["", false]);
+  fail = true;
+  tags().setCursor("");
+  assert.equal(tags().onlyPage, false, "while the first page is read");
+  await settle();
+  assert.deepEqual([tags().error, tags().onlyPage], ["down", false]);
+  pages[""].next = "";
+  fail = false;
+  tags().reload();
+  tags();
+  await settle();
+  assert.equal(tags().onlyPage, true);
+});
+
 test("a node removal has no target while its preflight runs or after it failed", async () => {
   const { react, render } = hookRuntime();
   let clusters = () => refused("502");
