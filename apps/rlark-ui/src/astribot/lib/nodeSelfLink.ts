@@ -3,6 +3,12 @@ import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 import { nodeLinkHealth, type SiteNodeLinks } from "./nodeNetwork.js";
 
+interface SelfAction {
+  at: number;
+  step: string;
+  result: string;
+}
+
 // The node's own record of its tunnel (site-nodes link, the Node annotation rlark.io/link: its station-gateway's
 // link.json as last reported once Station API answered). Times are Unix seconds of the node's clock.
 export interface NodeSelfLink {
@@ -13,13 +19,13 @@ export interface NodeSelfLink {
   restarts: number;
   restart?: { id: number; at: number; why: string };
   // The last 10; step is down, recovered, uplink, wireguard, restart, unowned or rlark.
-  actions: Array<{ at: number; step: string; result: string }>;
+  actions: SelfAction[];
 }
 
 // The record Station API writes; a node that has done nothing yet has null for its actions.
 export function nodeSelfLink(raw?: string): NodeSelfLink | undefined {
   const link = parseAnnotation<
-    (Omit<NodeSelfLink, "actions"> & { actions: NodeSelfLink["actions"] | null }) | undefined
+    (Omit<NodeSelfLink, "actions"> & { actions: SelfAction[] | null }) | undefined
   >(raw, undefined);
   return link && { ...link, actions: link.actions ?? [] };
 }
@@ -60,27 +66,36 @@ export function nodeSelfTone(site: SiteNodeLinks): "down" | "connected" {
 export function nodeSelfLine(site: SiteNodeLinks, zh: boolean): string {
   const link = site.self;
   if (!link) return "";
-  const t = bilingual(zh);
   const person = nodeNeedsPerson(site) ? nodeSelfStep("unowned", zh) : "";
   const newest = [...link.actions].reverse();
   if (!newest.length) return person;
   const mark = outageMark(newest, person, zh);
+  return link.state === "down" ? downLine(link, newest[0], zh) + mark : recoveryLine(link, newest, mark, zh);
+}
+
+function downLine(link: NodeSelfLink, last: SelfAction, zh: boolean): string {
   const since = nodeSelfTime(link.since);
-  if (link.state === "down") {
-    const last = nodeSelfStep(newest[0].step, zh);
-    return t(`断网自 ${since} · 最近：${last}`, `Down since ${since} · last: ${last}`) + mark;
-  }
+  const step = nodeSelfStep(last.step, zh);
+  return bilingual(zh)(`断网自 ${since} · 最近：${step}`, `Down since ${since} · last: ${step}`);
+}
+
+// A node up with no recovery in its record has no outage for mark to speak of.
+function recoveryLine(link: NodeSelfLink, newest: SelfAction[], mark: string, zh: boolean): string {
+  const t = bilingual(zh);
   const recovered = newest.find((action) => action.step === "recovered");
-  if (!recovered) return t(`通 自 ${since}`, `Up since ${since}`);
+  if (!recovered) {
+    const since = nodeSelfTime(link.since);
+    return t(`通 自 ${since}`, `Up since ${since}`);
+  }
+  const at = nodeSelfTime(recovered.at);
   const down = newest.find((action) => action.step === "down" && action.at <= recovered.at);
   const minutes = down && Math.max(1, Math.round((recovered.at - down.at) / 60));
   const after = minutes ? t(`（断 ${minutes} 分钟）`, ` after ${minutes} min`) : "";
-  const at = nodeSelfTime(recovered.at);
   return t(`${at} 恢复`, `Recovered ${at}`) + after + mark;
 }
 
 // What the line ends with: a person must restart it now, or nothing on the node restarted it in its last outage.
-function outageMark(newest: NodeSelfLink["actions"], person: string, zh: boolean): string {
+function outageMark(newest: SelfAction[], person: string, zh: boolean): string {
   if (person) return ` · ${person}`;
   const lastDown = newest.findIndex((action) => action.step === "down");
   const sinceDown = lastDown < 0 ? newest : newest.slice(0, lastDown);

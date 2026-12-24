@@ -34,13 +34,13 @@ export function toggleOverlayLayer(
   };
 }
 
+const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + (probe.disconnectCount ?? 0);
+
 export function calculateNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
 ): number | null {
   if (!probe || probe.settledCount <= 0) return null;
-  return (
-    (probe.timeoutCount + (probe.disconnectCount ?? 0)) / probe.settledCount
-  );
+  return noReplies(probe) / probe.settledCount;
 }
 
 export function isAnomalousPath(path: NetworkPathSummary): boolean {
@@ -149,7 +149,7 @@ export function formatNoReplyRate(
   if (ratio == null || !probe) return "—";
   const percent = formatPercent(ratio);
   return includeCount
-    ? `${percent} (${probe.timeoutCount + (probe.disconnectCount ?? 0)}/${probe.settledCount})`
+    ? `${percent} (${noReplies(probe)}/${probe.settledCount})`
     : percent;
 }
 

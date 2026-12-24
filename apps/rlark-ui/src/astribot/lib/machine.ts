@@ -133,6 +133,9 @@ export function machineStateLabel(
   return bilingual(zh)(...(problem ? (machineProblems[problem] ?? [problem, problem]) : machinePhases[phase]));
 }
 
+export const joiningCluster = (machine: Machine, clusterID: string) =>
+  machine.joining && machine.admit_cluster_id === clusterID;
+
 // The machines the "add node" list of a cluster shows: every one that is not a node yet and is not being joined to
 // this cluster (those are in its join progress), the ones that can be ticked first, and among them the newest
 // sighting first.
@@ -143,8 +146,7 @@ export function unjoinedMachines(
   return machines
     .filter(
       (machine) =>
-        machine.phase !== "Joined" &&
-        !(machine.joining && machine.admit_cluster_id === clusterID),
+        machine.phase !== "Joined" && !joiningCluster(machine, clusterID),
     )
     .sort(
       (a, b) =>
@@ -166,9 +168,7 @@ export function scanJoinMachines(
         machine.discovery_scan_id === scanID &&
         !machineUnseen(machine, now),
     ),
-    ...machines.filter(
-      (machine) => machine.joining && machine.admit_cluster_id === clusterID,
-    ),
+    ...machines.filter((machine) => joiningCluster(machine, clusterID)),
   ];
 }
 

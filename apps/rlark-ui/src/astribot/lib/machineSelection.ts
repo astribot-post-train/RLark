@@ -1,5 +1,5 @@
 import { bilingual } from "../i18n.js";
-import { machineUnseen, type Machine } from "./machine.js";
+import { joiningCluster, machineUnseen, type Machine } from "./machine.js";
 import { joinStageLabel, type NodeJoin } from "./nodeJoin.js";
 
 export type MachineSource = "all" | "scanned" | "manual";
@@ -27,9 +27,6 @@ export function machineKindLabel(kind: Machine["machine_type"], zh: boolean) {
     Unknown: t("类型待确认", "Unclassified"),
   }[kind];
 }
-
-export const joiningCluster = (machine: Machine, clusterID: string) =>
-  machine.joining && machine.admit_cluster_id === clusterID;
 
 export const canJoinCluster = (machine: Machine, clusterID: string) =>
   machine.admissible && !joiningCluster(machine, clusterID);

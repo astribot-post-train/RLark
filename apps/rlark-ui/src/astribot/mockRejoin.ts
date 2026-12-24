@@ -67,41 +67,49 @@ export const mockRejoinMachine = {
   joining: false,
 };
 
+// Takes a rejoin once per request id, and only one at a time, as the Gateway does.
+async function startRejoin(machine: string, request: Request) {
+  if (machine !== mockRejoinMachine.name)
+    return json({ code: "MACHINE_NOT_FOUND", error: "machine not found" }, 404);
+  const body = (await request.json()) as { cluster_id?: string; request_id?: string };
+  const clusterID = body.cluster_id ?? "";
+  const requestID = body.request_id ?? "";
+  if (!requestID || clusterID !== mockStationClusterNames.robot)
+    return json({ code: "MACHINE_NOT_JOINED", error: "machine is not joined to the requested cluster" }, 409);
+  const ops = [...mockRejoinOps.values()];
+  const same = ops.find((op) => op.requestID === requestID);
+  if (same) return json({ data: mockRejoinView(same) }, 202);
+  const active = ops.some((op) => mockRejoinView(op).status.phase !== "Succeeded");
+  if (active) return json({ code: "REJOIN_IN_PROGRESS", error: "another rejoin request is active" }, 409);
+  const op = {
+    name: `join-rejoin-${requestID.slice(0, 24)}`,
+    clusterID,
+    nodeName: mockRejoinMachine.node_name,
+    requestID,
+    startedAt: Date.now(),
+  };
+  mockRejoinOps.set(op.name, op);
+  sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...mockRejoinOps.values()]));
+  return json({ data: mockRejoinView(op) }, 202);
+}
+
+function listRejoins(cluster: string | null) {
+  const ops = [...mockRejoinOps.values()].filter((op) => !cluster || op.clusterID === cluster);
+  return json({ items: ops.map(mockRejoinView) });
+}
+
+function readRejoin(name: string, cluster: string | null) {
+  const op = mockRejoinOps.get(name);
+  if (!op || (cluster && cluster !== op.clusterID)) return json({ error: "node operation not found" }, 404);
+  return json(mockRejoinView(op));
+}
+
 export const rejoinRoute: Route = async (method, path, request) => {
   const rejoin = path.match(/^\/api\/v1\/station\/machines\/([^/]+)\/rejoin$/);
-  if (method === "POST" && rejoin) {
-    if (decodeURIComponent(rejoin[1]) !== "machine-s1u-02")
-      return json({ code: "MACHINE_NOT_FOUND", error: "machine not found" }, 404);
-    const body = (await request.json()) as { cluster_id?: string; request_id?: string };
-    const clusterID = body.cluster_id ?? "";
-    const requestID = body.request_id ?? "";
-    if (!requestID || clusterID !== mockStationClusterNames.robot)
-      return json({ code: "MACHINE_NOT_JOINED", error: "machine is not joined to the requested cluster" }, 409);
-    const ops = [...mockRejoinOps.values()];
-    const same = ops.find((op) => op.requestID === requestID);
-    if (same) return json({ data: mockRejoinView(same) }, 202);
-    const active = ops.some((op) => mockRejoinView(op).status.phase !== "Succeeded");
-    if (active) return json({ code: "REJOIN_IN_PROGRESS", error: "another rejoin request is active" }, 409);
-    const op = {
-      name: `join-rejoin-${requestID.slice(0, 24)}`,
-      clusterID,
-      nodeName: "s1u-02-x86",
-      requestID,
-      startedAt: Date.now(),
-    };
-    mockRejoinOps.set(op.name, op);
-    sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...mockRejoinOps.values()]));
-    return json({ data: mockRejoinView(op) }, 202);
-  }
+  if (method === "POST" && rejoin) return startRejoin(decodeURIComponent(rejoin[1]), request);
+  if (method !== "GET") return;
   const cluster = new URL(request.url).searchParams.get("cluster_id");
-  if (method === "GET" && path === "/api/v1/station/node-operations")
-    return json({
-      items: [...mockRejoinOps.values()].filter((op) => !cluster || op.clusterID === cluster).map(mockRejoinView),
-    });
+  if (path === "/api/v1/station/node-operations") return listRejoins(cluster);
   const operation = path.match(/^\/api\/v1\/station\/node-operations\/([^/]+)$/);
-  if (method === "GET" && operation) {
-    const op = mockRejoinOps.get(decodeURIComponent(operation[1]));
-    if (!op || (cluster && cluster !== op.clusterID)) return json({ error: "node operation not found" }, 404);
-    return json(mockRejoinView(op));
-  }
+  if (operation) return readRejoin(decodeURIComponent(operation[1]), cluster);
 };

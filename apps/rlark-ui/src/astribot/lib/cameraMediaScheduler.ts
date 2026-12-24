@@ -51,7 +51,7 @@ export class CameraMediaScheduler {
   }
 
   setMaxLiveStreams(limit: number) {
-    this.maxLiveStreams = Math.max(0, Math.floor(limit));
+    this.maxLiveStreams = limit;
     this.assign();
   }
 
