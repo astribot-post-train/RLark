@@ -68,6 +68,38 @@ function TrendPlot({
   );
 }
 
+// Lies over the plot: the sample under the pointer, or the one the keyboard moved to, is picked.
+function TimeScrubber({
+  label,
+  valueText,
+  last,
+  index,
+  onPick,
+}: {
+  label: string;
+  valueText: string;
+  last: number;
+  index: number;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <input
+      type="range"
+      aria-label={label}
+      aria-valuetext={valueText}
+      min={0}
+      max={last}
+      value={index}
+      onChange={(event) => onPick(Number(event.target.value))}
+      onPointerMove={(event) => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const share = (event.clientX - bounds.left) / bounds.width;
+        onPick(Math.max(0, Math.round(last * share)));
+      }}
+    />
+  );
+}
+
 export function StationHardwareTrend({
   series,
   metric,
@@ -117,19 +149,12 @@ export function StationHardwareTrend({
           color={color}
           label={t("历史趋势", "Historical trend")}
         />
-        <input
-          type="range"
-          aria-label={t("查看时间点", "Inspect time")}
-          aria-valuetext={`${time(index)} ${reading}`}
-          min={0}
-          max={last}
-          value={index}
-          onChange={(event) => setPoint(Number(event.target.value))}
-          onPointerMove={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const share = (event.clientX - bounds.left) / bounds.width;
-            setPoint(Math.max(0, Math.round(last * share)));
-          }}
+        <TimeScrubber
+          label={t("查看时间点", "Inspect time")}
+          valueText={`${time(index)} ${reading}`}
+          last={last}
+          index={index}
+          onPick={setPoint}
         />
         <div className="host-ticks">
           {[0, 1, 2, 3, 4].map((i) => (
