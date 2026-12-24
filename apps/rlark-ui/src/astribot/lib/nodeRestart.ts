@@ -98,34 +98,27 @@ export function readNodeRestart(
   };
 }
 
+// Those of a Node's records that are about the request.
+const recordsOf = ({ record, maintenance }: NodeRestartObservation, requestID: string) => ({
+  record: record?.profile === requestID ? record : undefined,
+  maintenance: maintenance?.of === `request ${requestID}` ? maintenance : undefined,
+});
+
 // Where a request stands, from the Node's records; "" when the records say nothing of it (not picked up yet, or stale).
-export function restartPhaseOf(
-  observation: NodeRestartObservation,
-  requestID: string | undefined,
-): NodeRestartPhase | "" {
-  if (!requestID) return "";
-  const { record, maintenance } = observation;
-  const recorded = record?.profile === requestID;
-  const state = maintenance?.of === `request ${requestID}` ? maintenance.state : undefined;
-  if (recorded && record.done) return "done";
-  if (recorded && record.failed) return "failed";
-  if (recorded || state === "lowering" || state === "acting") return "acting";
-  if (state === "waiting") return "waiting";
-  return "";
+export function restartPhaseOf(observation: NodeRestartObservation, requestID: string): NodeRestartPhase | "" {
+  const { record, maintenance } = recordsOf(observation, requestID);
+  if (record?.done) return "done";
+  if (record?.failed) return "failed";
+  if (record || maintenance?.state === "lowering" || maintenance?.state === "acting") return "acting";
+  return maintenance?.state === "waiting" ? "waiting" : "";
 }
 
 // Why the tuner is holding or failed a request: its record's reason, its maintenance explanation, or the attempt's
 // last words.
-export function restartWhy(
-  observation: NodeRestartObservation,
-  requestID: string | undefined,
-): string {
-  if (!requestID) return "";
-  const { record, maintenance } = observation;
-  const recorded = record?.profile === requestID && !record.done;
-  if (recorded && record.failed) return record.failed;
-  if (maintenance?.of === `request ${requestID}`) return maintenance.why ?? "";
-  return recorded ? (record.said ?? "") : "";
+export function restartWhy(observation: NodeRestartObservation, requestID: string): string {
+  const { record, maintenance } = recordsOf(observation, requestID);
+  const unfinished = record?.done ? undefined : record;
+  return unfinished?.failed || (maintenance ? maintenance.why : unfinished?.said) || "";
 }
 
 // The request still to be seen through on this Node, or none. A label whose request is recorded done or failed is
