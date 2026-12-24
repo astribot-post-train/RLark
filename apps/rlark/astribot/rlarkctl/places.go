@@ -49,7 +49,7 @@ func (c *client) clusterNamespace(ctx context.Context, id string) (string, error
 		return "", err
 	}
 	at := slices.IndexFunc(known, func(one cluster) bool { return one.ID == id })
-	if at < 0 || known[at].Namespace == "" {
+	if at < 0 {
 		return "", fmt.Errorf("there is no cluster %s with Nodes", id)
 	}
 	return known[at].Namespace, nil
@@ -98,7 +98,8 @@ func nodeNamed(listed []rlark.Node, name, namespace string) (rlark.Node, error) 
 		}
 	}
 	if len(found) != 1 {
-		return rlark.Node{}, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has", len(found), name, namespaces)
+		return rlark.Node{}, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has",
+			len(found), name, namespaces)
 	}
 	return found[0], nil
 }

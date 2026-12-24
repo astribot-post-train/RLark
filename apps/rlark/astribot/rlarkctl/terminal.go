@@ -1,7 +1,6 @@
 package rlarkctl
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ type terminalMessage struct {
 	Message string      `json:"message,omitempty"`
 }
 
-var terminalExit = regexp.MustCompile(`(?i)terminal exited with code (\d+)`)
+var terminalExit = regexp.MustCompile(`terminal exited with code (\d+)`)
 
 // shellEnd is how the shell ended, by the error its connection ended with: nil, or the shell's own status.
 func shellEnd(err error) error {
@@ -157,7 +156,7 @@ func readTerminal(output io.Writer, connection *websocket.Conn) error {
 		}
 		var message terminalMessage
 		if kind == websocket.TextMessage && json.Unmarshal(data, &message) == nil && message.Type == "error" {
-			return errors.New(cmp.Or(message.Message, message.Error))
+			return errors.New(message.Message)
 		}
 		_, _ = output.Write(data)
 	}

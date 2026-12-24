@@ -59,14 +59,12 @@ var pageTokens = []struct{ field, parameter string }{
 }
 
 // nextPage is the query's parameter, and its value, that gets the page after an answer of page rows, the last of the
-// read ones so far; "" when it was the last page. What the database keeps has no token: its answer counts a total, and the offset is what was read.
+// read ones so far; "" when it was the last page. What the database keeps has no token: its answer counts a total, and
+// the offset is what was read.
 func nextPage(answer any, page, read int) (parameter, value string) {
-	if text(answer, "is_truncated") == "false" {
-		return "", ""
-	}
-	for _, page := range pageTokens {
-		if token := text(answer, page.field); token != "" {
-			return page.parameter, token
+	for _, next := range pageTokens {
+		if token := text(answer, next.field); token != "" {
+			return next.parameter, token
 		}
 	}
 	ofDatabase := lookup(answer, "kind") == nil

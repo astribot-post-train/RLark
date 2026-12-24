@@ -110,7 +110,6 @@ type logPage struct {
 		Logs string `json:"logs"`
 	} `json:"pods"`
 	Entries    []logEntry `json:"entries"`
-	HasMore    bool       `json:"hasMore"`
 	NextCursor string     `json:"nextCursor"`
 }
 
@@ -160,7 +159,7 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 				last = at
 			}
 		}
-		if !page.HasMore || page.NextCursor == "" {
+		if page.NextCursor == "" {
 			break
 		}
 		parameters.Set("cursor", page.NextCursor)
