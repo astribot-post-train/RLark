@@ -49,12 +49,12 @@ test("a wrong current password shows in the form alone; an ended session goes to
     const page = mountHook("iam/useIamSession.ts", {
       "../../api": { ApiError },
       "./i18n": { iamText },
-      "./client": { iamClient: { me: () => new Promise(() => {}) } },
+      "./api": { iamApi: { me: () => new Promise(() => {}) } },
       "./portal": { iamPortalEnabled: () => true, addressPath: () => "/admin/iam", returnToPortal: () => { left = true; } },
     }, (module) => module.useIamSession(false, {}), { window: {} });
     const { useIamMutations } = loadModule("iam/useIamMutations.ts", {
       "./i18n": { iamText },
-      "./client": { iamClient: { changePassword: async () => { throw error; } } },
+      "./api": { iamApi: { changePassword: async () => { throw error; } } },
     });
     const { changePassword } = useIamMutations({ zh: false, session: { ...page.current, currentUser: {} } });
     const message = await changePassword({ current: "old-password", next: "new-password", confirm: "new-password" });
@@ -70,7 +70,7 @@ test("a wrong current password shows in the form alone; an ended session goes to
 test("behind the portal a changed password signs out of the console", () => {
   const left = [];
   const page = mountHook("iam/useIamSession.ts", {
-    "./client": { iamClient: { me: () => new Promise(() => {}) } },
+    "./api": { iamApi: { me: () => new Promise(() => {}) } },
     "./portal": { iamPortalEnabled: () => true, signOutOfConsole: async (path) => { left.push(path); } },
   }, (module) => module.useIamSession(false, {}));
   page.current.passwordChanged("ann");

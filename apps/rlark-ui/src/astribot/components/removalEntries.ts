@@ -6,7 +6,13 @@ export type RemovalOutcome = ReturnType<typeof removalOutcome>;
 
 export const entryKey = (entry: RemovalEntry) => clusterNodeKey(entry.clusterID, entry.nodeName);
 
-// A removal without an operation is still being asked for.
+// No answer to its request has come yet.
+export const isBeingAsked = ({ operation, operationName }: RemovalEntry) => !operation && !operationName;
+
+// Kept over a reload by its operation's name; the server's list has not shown the operation since.
+export const awaitsOperation = ({ operation, operationName }: RemovalEntry) => !operation && Boolean(operationName);
+
+// A removal whose operation is not known here counts as running.
 export const entryOutcome = ({ operation }: RemovalEntry): RemovalOutcome => (operation ? removalOutcome(operation) : "active");
 
 const STORAGE_KEY = "rlark-node-removals-v1";

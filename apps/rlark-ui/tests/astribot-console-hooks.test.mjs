@@ -6,6 +6,7 @@ import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as stationDisplay from "../dist/test/astribot/lib/stationDisplay.js";
 import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
+import * as nodeRestartText from "../dist/test/astribot/lib/nodeRestartText.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
@@ -59,6 +60,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
       "./requestID.js": requestID,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
+    "../lib/pollSerially": pollingOn(browser),
     "../lib/stationKeys": stationKeys,
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
@@ -66,13 +68,19 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../lib/robotRejoinTracks": robotRejoinTracks,
     "../lib/rejoinObservations": rejoinObservations,
   }, (module) => module.useRobotRejoin({
-    items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
-    isRobotItem: () => true, siteNodeOf: () => undefined, admissionOf: () => undefined, labelsOf: () => undefined,
+    items: props.items, clusters, siteDataState: "ready", now: Date.now(), zh: false,
+    isRobotItem: () => true, stationOf: () => ({ siteDataState: "ready" }),
   }), { window: browser.window });
   const show = async (phase) => { props.items = station(phase); mounted.render(); await settled(); };
   const task = () => mounted.current.rejoinTasks["site/s1u-01"];
   return { ...browser, reads, show, task, submit: () => mounted.current.submitRobotRejoin(props.items[0], "site/s1u-01") };
 }
+
+// Fires each waiting timer once.
+const runTimers = async (timers) => {
+  for (const [id, step] of [...timers]) { timers.delete(id); step(); }
+  await settled();
+};
 
 test("a finished rejoin goes once the robot is back, and does not explain its next time offline", async () => {
   const operations = [rejoin("one", "Running", 1)];
@@ -80,8 +88,7 @@ test("a finished rejoin goes once the robot is back, and does not explain its ne
   await settled();
   assert.equal(task().operation.status.phase, "Running");
   operations[0] = rejoin("one", "Succeeded", 1);
-  for (const tick of [...timers.values()]) tick();
-  await settled();
+  await runTimers(timers);
   assert.equal(task().operation.status.phase, "Succeeded");
   await show("Bound");
   assert.equal(task(), undefined);
@@ -104,10 +111,7 @@ test("a rejoin that never appeared is given up and no longer read", async () => 
   await settled();
   submit();
   await settled();
-  for (let round = 0; round < 12; round++) {
-    for (const tick of [...timers.values()]) tick();
-    await settled();
-  }
+  for (let round = 0; round < 12; round++) await runTimers(timers);
   assert.match(task().error, /was not readable/);
   assert.equal(timers.size, 0);
   assert.equal(reads.length, 10);
@@ -329,6 +333,7 @@ function mountRestart(node, answer = () => {}) {
     "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); answer(); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
+    "../lib/nodeRestartText": nodeRestartText,
     "../lib/requestID": requestID,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
@@ -412,8 +417,9 @@ test("a camera opened again shows its latency from the last clock sample, and ke
     "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
     "../lib/cameraRequests": { camerasPath: () => "/cameras" },
     "../lib/cameraLatency": cameraLatency,
+    "../lib/pollSerially": pollingOn({ window: { ...browser.window, setTimeout } }, document),
   }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
-    AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },
+    AbortSignal, performance: { now: () => clock.now },
   });
   await settled();
   assert.equal(asked, 3);
@@ -456,11 +462,11 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   let me = async () => { throw new ApiError(502, "unreachable"); };
   const told = [];
   const stored = new Map();
-  const iamClient = {
+  const iamApi = {
     me: () => me(),
     login: async () => ({ ok: true, token: "t", role: "admin", user: ann }),
     logout: async () => { throw new ApiError(401, "not signed in"); },
-    sessions: async (userId) => [{ id: "s1", userId, current: true }],
+    sessions: async () => [{ id: "s1", current: true }],
     userDirectory: async () => ({ users: [{ id: "u1", username: "ann" }, { id: "u2", username: "bob" }], stationOperatorEnabled: true }),
     audit: async () => [{ id: "1" }],
   };
@@ -468,8 +474,7 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   const browser = { addEventListener() {}, removeEventListener() {} };
   const shared = {
     "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
-    "./api": { standardRoles: ["admin"] },
-    "./client": { iamClient },
+    "./api": { iamApi, standardRoles: ["admin"] },
     "./i18n": { iamText: (_, key) => key },
     "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
   };

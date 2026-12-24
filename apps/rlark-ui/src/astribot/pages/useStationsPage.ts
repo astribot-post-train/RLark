@@ -66,7 +66,7 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
   const { filters, viewState, selection, overlays: overlayState } = useStationsViewState();
   const reads = useStationsReads({ clusterID: filters.clusterID, overlayState, publicInventory, zh });
   const { data, admissions, holderMachines } = reads;
-  const { items, clusters, nodesByKey, siteNodeOf, siteDataState, siteDataStateOf, load } = data;
+  const { items, clusters, nodesByKey, siteDataState, load } = data;
 
   const fleet = useStationFleet({
     data,
@@ -86,13 +86,9 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     cardRobots: fleet.cardRobots,
   });
   const toggles = useRobotFleetToggles({ heldRobots, chosenEntries, nodesByKey, zh, load });
-  const rejoin = {
-    items, siteNodeOf, siteDataState, siteDataStateOf, isRobotItem, now: data.now,
-    admissionOf: (item: StationItem) => stationOf(item).admission,
-  };
-  const { updateNodes } = data;
   const actions = useStationActions({
-    rejoin, clusters, nodesByKey, updateNodes, labelsOf, publicInventory, zh, load, onJoin,
+    rejoin: { items, siteDataState, isRobotItem, now: data.now, stationOf },
+    clusters, nodesByKey, updateNodes: data.updateNodes, labelsOf, publicInventory, zh, load, onJoin,
   });
 
   const detailItem = fleet.fleetByKey.get(overlayState.openKey);

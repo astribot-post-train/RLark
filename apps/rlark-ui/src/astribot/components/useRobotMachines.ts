@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { machinesApi } from "../joiningApi";
 import { machineLANAddresses } from "../lib/machineLAN";
 import type { Machine } from "../lib/machine";
+import { pollSerially } from "../lib/pollSerially";
 
 // The current map when next has the same keys and values, so React keeps it and draws nothing again.
 function sameEntries<T>(current: Record<string, T>, next: Record<string, T>): Record<string, T> {
@@ -29,24 +30,15 @@ export function useRobotMachines(enabled: boolean, includeLAN = false) {
   const [lan, setLAN] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!enabled) return;
-    const abort = new AbortController();
-    let reading = false;
-    const read = async () => {
-      if (reading) return;
-      reading = true;
+    return pollSerially(async (signal) => {
       // A failed read keeps what the last one said.
-      const list = await machinesApi.list("", abort.signal).catch(() => undefined);
-      reading = false;
-      if (!list || abort.signal.aborted) return;
-      if (includeLAN) setLAN((current) => sameEntries(current, machineLANAddresses(list.items)));
-      setMachines((current) => robotMachines(current, list.items));
-    };
-    void read();
-    const timer = window.setInterval(() => void read(), 5000);
-    return () => {
-      abort.abort();
-      window.clearInterval(timer);
-    };
+      const list = await machinesApi.list("", signal).catch(() => undefined);
+      if (list && !signal.aborted) {
+        if (includeLAN) setLAN((current) => sameEntries(current, machineLANAddresses(list.items)));
+        setMachines((current) => robotMachines(current, list.items));
+      }
+      return 5000;
+    });
   }, [enabled, includeLAN]);
   return { machines, lan };
 }

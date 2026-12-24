@@ -10,7 +10,9 @@ import "./RemovalProgress.css";
 
 // Owns node-removal operations for the authenticated administrator shell.
 export function RemovalProgressProvider({ children, zh, compact = false }: { children: ReactNode; zh: boolean; compact?: boolean }) {
-  const { entries, completionRevision, notifications, dropNotification, registerClusters, registerNodes, submit, retry, dismiss } = useRemovalStore(zh);
+  const {
+    entries, completionRevision, notifications, dropNotification, registerClusters, registerNodes, submit, retry, dismiss,
+  } = useRemovalStore(zh);
   const [drawerKey, setDrawerKey] = useState<string>();
   const [collapsed, setCollapsed] = useState(compact);
   // Away from the node list the task card starts collapsed so it does not cover a form or drawer footer.
@@ -46,7 +48,10 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
     <RemovalProgressContext.Provider value={value}>
       {children}
       {primary && (
-        <RemovalTaskCard entry={primary} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} onOpen={() => setDrawerKey(entryKey(primary))} zh={zh} />
+        <RemovalTaskCard
+          entry={primary} collapsed={collapsed} zh={zh}
+          onToggle={() => setCollapsed(!collapsed)} onOpen={() => setDrawerKey(entryKey(primary))}
+        />
       )}
       {toast && (
         <RemovalToast

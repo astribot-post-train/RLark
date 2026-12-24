@@ -1,5 +1,6 @@
 import { ApiError } from "../../api.js";
-import { setIamClient, type DemoAccount } from "./client.js";
+import { iamApi, type AuditEvent, type IAMLoginResponse, type IAMUser } from "./api.js";
+import type { DemoAccount } from "./demoAccounts.js";
 import {
   initialAuditEvents,
   initialSessions,
@@ -7,7 +8,6 @@ import {
   type MockIAMSession,
   type MockIAMUser,
 } from "./mockData.js";
-import type { AuditEvent, iamApi, IAMLoginResponse, IAMUser } from "./api.js";
 
 const mockIP = "192.0.2.20";
 
@@ -125,9 +125,9 @@ const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
     store.currentUserId = null;
     store.currentSessionId = null;
   },
-  async sessions(userId) {
+  async sessions() {
     return store.sessions
-      .filter((session) => session.userId === userId)
+      .filter((session) => session.userId === store.currentUserId)
       .map((session) => ({
         ...session,
         lastSeenAt: session.createdAt,
@@ -150,8 +150,9 @@ const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
   },
 };
 
+// The mock console answers the IAM requests itself.
 export function installMockIam() {
-  setIamClient({ ...ownSession, ...accounts });
+  Object.assign(iamApi, { ...ownSession, ...accounts });
 }
 
 export const iamDemoAccounts: DemoAccount[] = [

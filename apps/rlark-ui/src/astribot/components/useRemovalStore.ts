@@ -9,7 +9,9 @@ import { listNodeOperations, operationCreatedAt } from "../lib/nodeOperation";
 import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
 import { clusterNodeKey } from "../lib/stationKeys";
-import { addDismissed, entryKey, entryOutcome, persistRemovals, readDismissed, readStoredRemovals } from "./removalEntries";
+import {
+  addDismissed, awaitsOperation, entryKey, entryOutcome, isBeingAsked, persistRemovals, readDismissed, readStoredRemovals,
+} from "./removalEntries";
 import type { RemovalEntry, RemovalNotification } from "./removalProgressContext";
 
 const withoutKey = (entries: RemovalEntry[], key: string) => entries.filter((entry) => entryKey(entry) !== key);
@@ -147,19 +149,18 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
       const removals = operations.filter((operation) => operation.spec.action === "Remove");
       for (const name of new Set(removals.map((removal) => removal.spec.nodeName))) {
         // While a removal is being asked for, the list still has the one before it.
-        const asking = entriesRef.current.some(
-          (entry) => entry.clusterID === clusterID && entry.nodeName === name && !entry.operation && !entry.operationName,
-        );
+        const entry = entryAt(clusterNodeKey(clusterID, name));
+        if (entry && isBeingAsked(entry)) continue;
         const latest = latestRemovalOperation(removals, name)!;
-        if (!asking && !dismissed.has(latest.metadata.name)) mergeOperation(clusterID, latest);
+        if (!dismissed.has(latest.metadata.name)) mergeOperation(clusterID, latest);
       }
       // A stored operation the list no longer has was deleted: forget it.
       const listed = new Set(removals.map((removal) => removal.metadata.name));
       const isGone = (entry: RemovalEntry) =>
-        entry.clusterID === clusterID && !entry.operation && Boolean(entry.operationName) && !listed.has(entry.operationName!);
+        entry.clusterID === clusterID && awaitsOperation(entry) && !listed.has(entry.operationName!);
       if (entriesRef.current.some(isGone)) save(entriesRef.current.filter((entry) => !isGone(entry)));
     },
-    [mergeOperation, save],
+    [entryAt, mergeOperation, save],
   );
 
   return { entries, entriesRef, entryAt, save, mergeOperation, mergeList, registerNodes, nodeRevision };
@@ -199,10 +200,8 @@ export function useRemovalStore(zh: boolean) {
 
   const retry = useCallback(async (clusterID: string, nodeName: string) => {
     const key = clusterNodeKey(clusterID, nodeName);
-    const entry = entryAt(key);
-    if (!entry) return;
     try {
-      await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
+      await submit(clusterID, nodeName, entryAt(key)!.nodeUID);
     } catch (reason) {
       const notSubmitted = bilingual(zh)(`${nodeName} 的删除没有提交：`, `The removal of ${nodeName} was not submitted: `);
       notify({ key, outcome: "failed", message: notSubmitted + (reason as Error).message });

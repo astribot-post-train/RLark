@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
 import { iamText as text } from "./i18n";
-import { loadDemoAccounts, type DemoAccount } from "./client";
+import { loadDemoAccounts, type DemoAccount } from "./demoAccounts";
 import { useLoginForm, type LoginForm, type PageSignIn } from "./useLoginForm";
 import astribotDark from "./assets/astribot-logo-dark.png";
 import astribotLight from "./assets/astribot-logo-light.png";

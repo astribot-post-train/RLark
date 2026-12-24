@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { StationItem } from "../../api";
 import { listAllStations } from "../../lib/listAllStations";
+import { pollSerially } from "../../lib/pollSerially";
 import { buildStationOverview } from "../../lib/stationOverview";
 import {
   stationTelemetryFreshnessMs,
@@ -87,28 +88,21 @@ export function useStationTelemetry(paused: boolean, cluster: string, node: stri
 
   useEffect(() => {
     if (paused) return;
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    return pollSerially(async (signal) => {
       try {
-        const items = await listAllStations({}, abort.signal);
-        if (abort.signal.aborted) return;
+        const items = await listAllStations({}, signal);
+        if (signal.aborted) return;
         const now = Date.now();
         setSnapshot((previous) => nextSnapshot(previous, items, { cluster, node }, now));
         setFailed(false);
       } catch {
-        if (abort.signal.aborted) return;
+        if (signal.aborted) return;
         const now = Date.now();
         setSnapshot((previous) => previous && agedSnapshot(previous, now));
         setFailed(true);
       }
-      timer = setTimeout(() => void read(), pollMs);
-    }
-    void read();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-    };
+      return pollMs;
+    });
   }, [paused, cluster, node]);
 
   const paths = useMemo(() => snapshot?.paths ?? [], [snapshot]);

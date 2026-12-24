@@ -6,6 +6,13 @@ import type { AdmittedMachine, MachineList, NodeClassAccess } from "./lib/machin
 import type { NodeJoin } from "./lib/nodeJoin.js";
 import type { IssuedNodeAdmission, NodeAdmission } from "./lib/siteNodeDisplay.js";
 
+const joinPath = (name: string) => `/api/v1/station/node-joins/${encodeURIComponent(name)}`;
+const admissionPath = (name: string) => `/api/v1/station/node-admissions/${encodeURIComponent(name)}`;
+
+// The account a retry or a clearing logs in with; without a sudo password of its own the login's is used.
+const sshAccount = (user: string, password: string, sudoPassword: string) =>
+  ({ password, user: user.trim(), ...(sudoPassword ? { sudo_password: sudoPassword } : {}) });
+
 export interface RobotModelItem {
   name: string;
   displayName?: string;
@@ -51,16 +58,14 @@ export const nodeJoinsApi = {
     return response.data;
   },
   async retry(name: string, password: string, user: string, sudoPassword = "") {
-    const response = await requestJson<{ data: NodeJoin }>(`/api/v1/station/node-joins/${encodeURIComponent(name)}/retry`, {
-      method: "POST",
-      body: { password, user: user.trim(), ...(sudoPassword ? { sudo_password: sudoPassword } : {}) },
+    const response = await requestJson<{ data: NodeJoin }>(`${joinPath(name)}/retry`, {
+      method: "POST", body: sshAccount(user, password, sudoPassword),
     });
     return response.data;
   },
   async clear(name: string, password: string, user: string, machineGone: boolean, sudoPassword = "") {
-    const response = await requestJson<{ steps: string[] }>(`/api/v1/station/node-joins/${encodeURIComponent(name)}/clear`, {
-      method: "POST",
-      body: { password, user: user.trim(), machine_gone: machineGone, ...(sudoPassword ? { sudo_password: sudoPassword } : {}) },
+    const response = await requestJson<{ steps: string[] }>(`${joinPath(name)}/clear`, {
+      method: "POST", body: { ...sshAccount(user, password, sudoPassword), machine_gone: machineGone },
     });
     return response.steps;
   },
@@ -94,16 +99,10 @@ export const nodeAdmissionsApi = {
     });
   },
   reissue(name: string, clusterID: string) {
-    return requestJson<IssuedNodeAdmission>(
-      withQuery(`/api/v1/station/node-admissions/${encodeURIComponent(name)}/reissue`, { cluster_id: clusterID }),
-      { method: "POST", body: {} },
-    );
+    return requestJson<IssuedNodeAdmission>(withQuery(`${admissionPath(name)}/reissue`, { cluster_id: clusterID }), { method: "POST", body: {} });
   },
   revoke(name: string, clusterID: string) {
-    return requestJson<{ admission: NodeAdmission }>(
-      withQuery(`/api/v1/station/node-admissions/${encodeURIComponent(name)}/revoke`, { cluster_id: clusterID }),
-      { method: "POST" },
-    );
+    return requestJson<{ admission: NodeAdmission }>(withQuery(`${admissionPath(name)}/revoke`, { cluster_id: clusterID }), { method: "POST" });
   },
 };
 

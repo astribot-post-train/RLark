@@ -51,17 +51,22 @@ function TrendGrid({ maxValue, unit }: { maxValue: number; unit: string }) {
   });
 }
 
+// The outer labels stay inside the chart.
+function tickAnchor(index: number, last: number) {
+  if (index === 0) return "start";
+  return index === last ? "end" : "middle";
+}
+
 // The window starts under the axis: the first, the middle and the last one.
 function TrendTicks({ points }: { points: TrendPoint[] }) {
   const last = points.length - 1;
   const ticks = new Set(points.length < 3 ? [0, last] : [0, Math.round(last / 2), last]);
   return [...ticks].map((index) => {
     const x = xOf(index, points.length);
-    const anchor = index === 0 ? "start" : index === last ? "end" : "middle";
     return (
       <g key={points[index].windowStart}>
         <line x1={x} x2={x} y1={Y1} y2={Y1 + 4} className="netobs-trend-tick" />
-        <text x={x} y={HEIGHT - 8} textAnchor={anchor} className="netobs-trend-label">
+        <text x={x} y={HEIGHT - 8} textAnchor={tickAnchor(index, last)} className="netobs-trend-label">
           {formatUtcClock(points[index].windowStart)}
         </text>
       </g>

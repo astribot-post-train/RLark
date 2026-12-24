@@ -1,5 +1,6 @@
 import { readCameraAge, type CameraMediaClient } from "./cameraRequests.js";
 import { cameraFrames } from "./cameraStream.js";
+import { pollWhileVisible } from "./pollSerially.js";
 
 const STILL_TIMEOUT_MS = 4000;
 // The stream this one takes over from needs this long to end at the Gateway.
@@ -85,44 +86,22 @@ export function playCameraStream(
     retryMs?: () => number;
   },
 ): () => void {
-  let connection: AbortController | undefined;
-  let retry = 0;
   let refusal = "";
-
-  const connect = async () => {
-    if (document.hidden || connection) return;
-    const controller = new AbortController();
-    connection = controller;
+  const connect = async (signal: AbortSignal) => {
     refusal = "";
-    const reason = await playFrames(path, controller.signal, onFrame);
-    controller.abort();
-    if (connection !== controller) return;
+    const reason = await playFrames(path, signal, onFrame);
+    if (signal.aborted) return;
     refusal = reason;
-    connection = undefined;
     onDisconnected(refusal);
-    if (!document.hidden) retry = window.setTimeout(() => void connect(), retryMs());
+    return retryMs();
   };
-  const disconnect = () => {
-    window.clearTimeout(retry);
-    connection?.abort();
-    connection = undefined;
-    onStopped(refusal);
-  };
-  const visibility = () => {
-    if (!document.hidden) {
-      void connect();
-      return;
-    }
-    disconnect();
-    onHidden();
-  };
-
-  document.addEventListener("visibilitychange", visibility);
-  retry = window.setTimeout(() => void connect(), HANDOVER_MS);
-  return () => {
-    document.removeEventListener("visibilitychange", visibility);
-    disconnect();
-  };
+  return pollWhileVisible(connect, {
+    firstDelayMs: HANDOVER_MS,
+    onStop: () => {
+      onStopped(refusal);
+      if (document.hidden) onHidden();
+    },
+  });
 }
 
 // The still that stands in for the stream, fetched one at a time.

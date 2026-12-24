@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
+import { pollSerially } from "../lib/pollSerially";
 import { keyOf } from "../lib/stationKeys";
 
 const FLUSH_MS = 50;
@@ -17,7 +18,6 @@ export function useNodeEvents(
   useEffect(() => {
     // The public station list does not proxy the management Node stream.
     if (!enabled) return;
-    const abort = new AbortController();
     const pending = new Map<string, CRDNode | null>();
     let timer = 0;
     const flush = () => {
@@ -31,24 +31,19 @@ export function useNodeEvents(
       pending.clear();
       change.current(changed, gone);
     };
-    const follow = async () => {
-      while (!abort.signal.aborted) {
-        try {
-          await stationsApi.followNodes(({ type, node }) => {
-            pending.set(keyOf(node), type === "DELETED" ? null : node);
-            timer ||= window.setTimeout(flush, FLUSH_MS);
-          }, abort.signal);
-        } catch {
-          // The page's own refresh goes on; the stream is begun anew below.
-        }
-        await new Promise((resolve) =>
-          window.setTimeout(resolve, RECONNECT_MS),
-        );
+    const stop = pollSerially(async (signal) => {
+      try {
+        await stationsApi.followNodes(({ type, node }) => {
+          pending.set(keyOf(node), type === "DELETED" ? null : node);
+          timer ||= window.setTimeout(flush, FLUSH_MS);
+        }, signal);
+      } catch {
+        // The page's own refresh goes on; the stream is begun anew.
       }
-    };
-    void follow();
+      return RECONNECT_MS;
+    });
     return () => {
-      abort.abort();
+      stop();
       window.clearTimeout(timer);
     };
   }, [enabled]);

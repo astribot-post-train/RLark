@@ -101,7 +101,8 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
   const submit = rejoinHook.slice(rejoinHook.indexOf("const submitRobotRejoin"));
   assert.doesNotMatch(submit, /window\.confirm/);
   assert.match(submit, /signal/);
-  assert.match(rejoinHook, /clearInterval\(timer\)/);
+  assert.match(rejoinHook, /return pollSerially\(async \(signal\) => \{/);
+  assert.match(rejoinHook, /return REJOIN_POLL_MS;/);
   assert.match(rejoinHook, /controller\.abort\(\)/);
 });
 

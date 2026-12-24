@@ -86,9 +86,10 @@ export function useStationActions({
   zh,
   load,
   onJoin,
-}: Pick<RejoinInput, "clusters" | "labelsOf" | "zh"> & {
+}: Pick<RejoinInput, "clusters" | "zh"> & {
   // What only the rejoin asks of the stations.
-  rejoin: Omit<RejoinInput, "clusters" | "labelsOf" | "zh">;
+  rejoin: Omit<RejoinInput, "clusters" | "zh">;
+  labelsOf: (item: StationItem) => Record<string, string> | undefined;
   nodesByKey: Record<string, CRDNode>;
   updateNodes: UpdateNodes;
   publicInventory: boolean;
@@ -98,7 +99,7 @@ export function useStationActions({
   const records = useStationRecordActions({ clusters, nodesByKey, zh, load, onJoin });
   const power = usePagePower({ zh, load, publicInventory, updateNodes });
   const restart = usePageRestart(zh, load);
-  const rejoin = useRobotRejoin({ ...rejoinInput, clusters, labelsOf, zh });
+  const rejoin = useRobotRejoin({ ...rejoinInput, clusters, zh });
   const [recheckKey, setRecheckKey] = useState("");
 
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {

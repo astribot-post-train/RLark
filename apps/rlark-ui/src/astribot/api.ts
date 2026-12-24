@@ -15,6 +15,13 @@ import { webBase } from "./lib/webBase.js";
 const nodePath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}`;
 const stationPath = (name: string) => `/api/v1/station/stations/${encodeURIComponent(name)}`;
 
+// A removal of what a name stands for: a Node, or only what RLark keeps of it.
+const postRemoval = (clusterID: string, nodeName: string, requestID: string, target: { node_uid?: string; record_only?: true }) =>
+  requestJson<NodeOperation>("/api/v1/station/node-operations", {
+    method: "POST",
+    body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, ...target },
+  });
+
 export interface Condition {
   type: string;
   status: string;
@@ -130,7 +137,8 @@ export interface NodeOperation {
 export const stationsApi = {
   list(query: StationListQuery = {}, signal?: AbortSignal) {
     const { powerState, alertOnly, ...rest } = query;
-    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", { ...rest, power_state: powerState, alert_only: alertOnly }), { signal });
+    const filters = { ...rest, power_state: powerState, alert_only: alertOnly };
+    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", filters), { signal });
   },
   summary(clusterId?: string, signal?: AbortSignal) {
     return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
@@ -139,10 +147,12 @@ export const stationsApi = {
     return requestJson<StationBodyState>(withQuery(`${stationPath(name)}/body-state`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
   },
   runningImages(name: string, clusterID: string, nodeUID: string, signal?: AbortSignal) {
-    return requestJson<{ items: StationRunningImage[] }>(withQuery(`${stationPath(name)}/running-images`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
+    const target = { cluster_id: clusterID, node_uid: nodeUID };
+    return requestJson<{ items: StationRunningImage[] }>(withQuery(`${stationPath(name)}/running-images`, target), { signal });
   },
   listNodeOperations(clusterID: string, signal?: AbortSignal, pageToken?: string) {
-    return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", { cluster_id: clusterID, limit: 100, continue: pageToken || undefined }), { signal });
+    const page = { cluster_id: clusterID, limit: 100, continue: pageToken };
+    return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", page), { signal });
   },
   getNodeOperation(name: string, clusterID: string, signal?: AbortSignal) {
     return requestJson<NodeOperation>(withQuery(`/api/v1/station/node-operations/${encodeURIComponent(name)}`, { cluster_id: clusterID }), { signal });
@@ -150,17 +160,11 @@ export const stationsApi = {
   // Removes whatever is under the name: the Node its cluster has (nodeUID names the instance RLark verified, when
   // it has one), or, when its cluster has none, what RLark keeps of the name.
   removeNode(clusterID: string, nodeName: string, requestID: string, nodeUID?: string) {
-    return requestJson<NodeOperation>("/api/v1/station/node-operations", {
-      method: "POST",
-      body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, ...(nodeUID ? { node_uid: nodeUID } : {}) },
-    });
+    return postRemoval(clusterID, nodeName, requestID, nodeUID ? { node_uid: nodeUID } : {});
   },
   // Clears what RLark keeps of a name that has no Node; refused when its cluster has one.
   clearNodeRecord(clusterID: string, nodeName: string, requestID: string) {
-    return requestJson<NodeOperation>("/api/v1/station/node-operations", {
-      method: "POST",
-      body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, record_only: true },
-    });
+    return postRemoval(clusterID, nodeName, requestID, { record_only: true });
   },
   // Deletes the record of a removed node, of a node in Conflict, or of a name no node reports under and RLark has
   // no Node of.
@@ -236,7 +240,12 @@ export const stationsApi = {
   robotPose(robots: RobotRef[], action: "home" | "stop", signal?: AbortSignal) {
     return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", { method: "POST", signal, body: { action, robots } });
   },
-  robotRollCall(robot: RobotRef & { node_uid: string }, action: "roll_call" | "roll_call_stop" | "roll_call_status", requestID: string, signal?: AbortSignal) {
+  robotRollCall(
+    robot: RobotRef & { node_uid: string },
+    action: "roll_call" | "roll_call_stop" | "roll_call_status",
+    requestID: string,
+    signal?: AbortSignal,
+  ) {
     return requestJson<RobotRollCallResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", {
       method: "POST", signal, body: { action, request_id: requestID, robots: [robot] },
     });

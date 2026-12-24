@@ -1,7 +1,7 @@
 import { CheckCircle2, Circle, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { bilingual } from "../i18n";
-import { removalFailureMessage, removalStageLabel, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { removalFailureMessage, removalStageLabel, removalStages, removalStuckState, removalStuckText } from "../lib/nodeRemoval";
 import { formatDuration } from "../lib/format";
 import { entryOutcome, type RemovalOutcome } from "./removalEntries";
 import type { RemovalEntry } from "./removalProgressContext";
@@ -15,10 +15,14 @@ export function RemovalStageStepper({
   className?: string;
   zh: boolean;
 }) {
+  const stageClass = (index: number) => {
+    if (index < done) return "is-done";
+    return active && index === done ? "is-current" : "";
+  };
   return (
     <ol className={className}>
       {removalStages.map((stage, index) => (
-        <li className={index < done ? "is-done" : index === done && active ? "is-current" : ""} key={stage}>
+        <li className={stageClass(index)} key={stage}>
           {index < done ? <CheckCircle2 size={iconSize} /> : <Circle size={iconSize} />}
           <span>{removalStageLabel(stage, zh)}</span>
         </li>
@@ -88,10 +92,8 @@ function RemovalOperationDetails({ operation, outcome, zh }: {
         <div className="removal-stuck-callout" role="status">
           <strong>{t(`长时间无进展 · 已 ${noProgress}`, `No progress for ${noProgress}`)}</strong>
           <span>
-            {t(
-              `最后完成阶段：${completedLabel}。成员集群或机器可能不可达；操作仍在服务端等待。`,
-              `Last completed stage: ${completedLabel}. The member cluster or machine may be unreachable. The operation is still waiting on the server.`,
-            )}
+            {t(`最后完成阶段：${completedLabel}。`, `Last completed stage: ${completedLabel}. `)}
+            {t(...removalStuckText)}
           </span>
         </div>
       )}

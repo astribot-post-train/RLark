@@ -197,7 +197,11 @@ function NodeRowActions({ node, clusterID, removal, controlPlane, admin, onRemov
 }) {
   if (!admin) return <ChevronRight size={15} className="node-row-chevron" />;
   if (vendorHolds(node.metadata.labels)) {
-    return <span className="node-scheduling-actions"><span className="node-scheduling-state">{bilingual(zh)("归厂商使用", "Vendor's")}</span></span>;
+    return (
+      <span className="node-scheduling-actions">
+        <span className="node-scheduling-state">{bilingual(zh)("归厂商使用", "Vendor's")}</span>
+      </span>
+    );
   }
   return <NodeAdminActions node={node} zh={zh} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} admin={admin} />;
 }

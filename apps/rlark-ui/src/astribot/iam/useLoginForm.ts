@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../api";
-import { standardRoles, type IAMUser } from "./api";
-import { iamClient } from "./client";
+import { iamApi, standardRoles, type IAMUser } from "./api";
 import { iamText as text } from "./i18n";
 import { persistNativeSession } from "./portal";
 
@@ -13,7 +12,7 @@ export interface PageSignIn {
 }
 
 async function authenticate(name: string, password: string, zh: boolean): Promise<IAMUser> {
-  const result = await iamClient.login(name, password);
+  const result = await iamApi.login(name, password);
   // A robot operator works on the page of their own, not in this console.
   if (!standardRoles.includes(result.role)) throw new Error(text(zh, "invalidLoginResponse"));
   persistNativeSession(result.token, result.role, result.user.username);

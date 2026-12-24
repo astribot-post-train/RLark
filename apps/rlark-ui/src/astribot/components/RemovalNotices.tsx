@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, CircleX, LoaderCircle, X } from "lucide-react";
 import { bilingual } from "../i18n";
-import { removalStageProgress, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { removalStageProgress, removalStages, removalStuckState, removalStuckText } from "../lib/nodeRemoval";
 import { formatDuration } from "../lib/format";
 import { entryOutcome } from "./removalEntries";
 import { RemovalStageStepper } from "./RemovalOperationDrawer";
@@ -69,10 +69,7 @@ export function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
           <RemovalStageStepper done={done} iconSize={13} zh={zh} />
           {stuck && (
             <div className="removal-stuck-callout" role="status">
-              {t(
-                "成员集群或机器可能不可达；操作仍在服务端等待。",
-                "The member cluster or machine may be unreachable. The operation is still waiting on the server.",
-              )}
+              {t(...removalStuckText)}
             </div>
           )}
           <footer>

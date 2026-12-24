@@ -5,6 +5,7 @@ import { stationsApi, type StationItem } from "../api";
 import { bilingual } from "../i18n";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { pollSerially } from "../lib/pollSerially";
 import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { findRejoins, submitRejoin } from "../lib/robotRejoinRequest";
@@ -101,24 +102,12 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
     .join("|");
   useEffect(() => {
     if (!underWay) return;
-    const controller = new AbortController();
-    let running = false;
-    const tick = async () => {
-      if (running) return;
-      running = true;
+    return pollSerially(async (signal) => {
       await Promise.all(
-        Object.entries(latest.current).map(
-          ([key, task]) => task.track && rejoinBusy(task) && read(key, task.track, controller.signal),
-        ),
+        Object.entries(latest.current).map(([key, task]) => task.track && rejoinBusy(task) && read(key, task.track, signal)),
       );
-      running = false;
-    };
-    const timer = window.setInterval(() => void tick(), REJOIN_POLL_MS);
-    void tick();
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
+      return REJOIN_POLL_MS;
+    });
     // Only a change of the tasks under way starts the polling anew.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [underWay]);
@@ -131,17 +120,7 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
 // Takes up the robots' rejoins each time the station snapshot settles.
 function useRejoinDiscovery(
   { latest, commit }: RejoinTasks,
-  {
-    items,
-    clusters,
-    siteDataState,
-    isRobotItem,
-  }: {
-    items: StationItem[];
-    clusters: ClusterSummary[];
-    siteDataState: SiteDataState;
-    isRobotItem: (item: StationItem) => boolean;
-  },
+  { items, clusters, siteDataState, isRobotItem }: Pick<RobotRejoinInputs, "items" | "clusters" | "siteDataState" | "isRobotItem">,
 ) {
   const adopt = async (robots: Map<string, RejoinRobot>, signal: AbortSignal) => {
     const found = await findRejoins(robots, readRejoinTracks(window.sessionStorage), signal);
@@ -178,22 +157,44 @@ function useRejoinDiscovery(
   }, [siteDataState, items, clusters]);
 }
 
+// What the page read of a station that its rejoin is judged by.
+interface RejoinStation {
+  siteNode?: SiteNode;
+  siteDataState: SiteDataState;
+  admission?: NodeAdmission;
+  labels?: Record<string, string>;
+}
+
 interface RobotRejoinInputs {
   items: StationItem[];
   clusters: ClusterSummary[];
   siteDataState: SiteDataState;
-  siteDataStateOf: (item: StationItem) => SiteDataState;
   now: number;
   zh: boolean;
   isRobotItem: (item: StationItem) => boolean;
-  siteNodeOf: (item: StationItem) => SiteNode | undefined;
-  admissionOf: (item: StationItem) => NodeAdmission | undefined;
-  labelsOf: (item: StationItem) => Record<string, string> | undefined;
+  stationOf: (item: StationItem) => RejoinStation;
 }
 
-export function useRobotRejoin({
-  items, clusters, siteDataState, siteDataStateOf, now, zh, isRobotItem, siteNodeOf, admissionOf, labelsOf,
-}: RobotRejoinInputs) {
+// The robot a rejoin may be submitted for; without one, why is explained.
+function rejoinTarget(
+  item: StationItem,
+  { siteNode, siteDataState, admission }: RejoinStation,
+  { clusters, zh }: Pick<RobotRejoinInputs, "clusters" | "zh">,
+  explain: (message: string) => void,
+): RejoinRobot | undefined {
+  const assessment = assessRobotRejoin({
+    zh, stationPhase: stationPhase(item), identityVerified: siteNode?.identity_verified, siteDataState, admission,
+  });
+  if (assessment.kind !== "joined-offline") {
+    explain(assessment.message);
+    return;
+  }
+  const cluster = clusterForStation(clusters, item.metadata.namespace);
+  if (cluster) return { clusterID: cluster.id, nodeName: item.metadata.name };
+  explain(bilingual(zh)("没有唯一的集群记录，没有提交重接。", "There is no single cluster record, so no rejoin was submitted."));
+}
+
+export function useRobotRejoin({ items, clusters, siteDataState, now, zh, isRobotItem, stationOf }: RobotRejoinInputs) {
   const [rejoinNotice, setRejoinNotice] = useState<Record<string, string>>({});
   const store = useRejoinTasks(zh);
   const resetMisses = useRejoinPolling(store);
@@ -202,35 +203,15 @@ export function useRobotRejoin({
   // A joined robot submits one rejoin for its Machine. No confirmation and no SSH password.
   const submitRobotRejoin = async (item: StationItem, key: string) => {
     if (rejoinBusy(store.latest.current[key])) return;
-    const assessment = assessRobotRejoin({
-      zh,
-      stationPhase: stationPhase(item),
-      identityVerified: siteNodeOf(item)?.identity_verified,
-      siteDataState: siteDataStateOf(item),
-      admission: admissionOf(item),
-    });
-    const explain = (message: string) =>
-      setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${message}` }));
-    if (assessment.kind !== "joined-offline") {
-      explain(assessment.message);
-      return;
-    }
-    const cluster = clusterForStation(clusters, item.metadata.namespace);
-    if (!cluster) {
-      explain(
-        store.say(
-          "没有唯一的集群记录，没有提交重接。",
-          "There is no single cluster record, so no rejoin was submitted.",
-        ),
-      );
-      return;
-    }
+    const station = stationOf(item);
+    const robot = rejoinTarget(item, station, { clusters, zh }, (message) =>
+      setRejoinNotice((current) => ({ ...current, [key]: `${stationRecoveryHint(item, now, zh)} ${message}` })));
+    if (!robot) return;
     const signal = store.page.current!.signal;
     setRejoinNotice((current) => Object.fromEntries(Object.entries(current).filter(([other]) => other !== key)));
     resetMisses(key);
     store.commit(key, { submitting: true });
-    const robot = { clusterID: cluster.id, nodeName: item.metadata.name };
-    const task = await submitRejoin(robot, labelsOf(item)?.["rlark.io/robot-model"], store.say, signal);
+    const task = await submitRejoin(robot, station.labels?.["rlark.io/robot-model"], store.say, signal);
     if (signal.aborted) return;
     if (task.track) writeRejoinTrack(window.sessionStorage, task.track);
     store.commit(key, task);

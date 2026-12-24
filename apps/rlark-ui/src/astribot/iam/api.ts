@@ -28,7 +28,7 @@ export interface AuditEvent {
   detail: string;
 }
 
-export interface IAMSessionDto {
+export interface IAMSessionView {
   id: string;
   createdAt: string;
   lastSeenAt: string;
@@ -38,8 +38,6 @@ export interface IAMSessionDto {
   current: boolean;
   revokedAt: string | null;
 }
-
-export type IAMSessionView = IAMSessionDto & { userId: string };
 
 export interface IAMAuditEventDto {
   id: number;
@@ -71,7 +69,7 @@ export interface IAMUsersResponse {
 }
 
 export interface IAMSessionsResponse {
-  sessions: IAMSessionDto[];
+  sessions: IAMSessionView[];
 }
 
 export interface IAMAuditResponse {
@@ -125,9 +123,9 @@ export const iamApi = {
   logout() {
     return request<void>("/api/iam/logout", { method: "POST" });
   },
-  async sessions(userId: string): Promise<IAMSessionView[]> {
-    const response = await request<IAMSessionsResponse>("/api/iam/sessions");
-    return response.sessions.map((dto) => ({ ...dto, userId }));
+  // The signed-in person's own.
+  async sessions() {
+    return (await request<IAMSessionsResponse>("/api/iam/sessions")).sessions;
   },
   revokeOtherSessions() {
     return request<void>("/api/iam/sessions/revoke-others", { method: "POST" });
