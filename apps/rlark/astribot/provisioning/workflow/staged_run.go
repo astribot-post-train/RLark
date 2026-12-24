@@ -88,46 +88,54 @@ func (r *stagedRun) run(ctx context.Context, from string) {
 		}
 	}()
 	stages := r.record.stages()
-	for _, stage := range stages[slices.Index(stages, from):] {
-		if !untilAnswered(logger, "write the start of stage "+stage, func() error {
-			return r.record.writeStatus(ctx, false, func(b stageBook) {
-				*b.phase = rlarkv1alpha1.ClusterProvisionRunning
-				setStage(b.stages, b.stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
-			})
-		}) || !untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
+	for i := slices.Index(stages, from); i < len(stages); i++ {
+		if !r.step(ctx, logger, stages[i], i == len(stages)-1) {
 			return
 		}
-		r.record.audit(ctx, stage, string(rlarkv1alpha1.ClusterProvisionStageRunning))
-		r.progressSent = time.Time{}
-		readback, err := r.record.runStage(ctx, stage)
-		var reason skipped
-		state := rlarkv1alpha1.ClusterProvisionStageDone
-		switch {
-		case errors.As(err, &reason):
-			state, readback, err = rlarkv1alpha1.ClusterProvisionStageSkipped, string(reason), nil
-		case err != nil:
-			state = rlarkv1alpha1.ClusterProvisionStageFailed
-		}
-		if !untilAnswered(logger, "write the end of stage "+stage, func() error {
-			return r.record.writeStatus(ctx, true, func(b stageBook) {
-				message := ""
-				if err != nil {
-					*b.phase, message = rlarkv1alpha1.ClusterProvisionFailed, err.Error()
-				} else if stage == stages[len(stages)-1] {
-					*b.phase = rlarkv1alpha1.ClusterProvisionSucceeded
-				}
-				setStage(b.stages, b.stage, stage, state, readback, message)
-			})
-		}) {
-			return
-		}
-		r.record.audit(ctx, stage, string(state))
-		if err != nil {
-			logger.Info("staged run stopped", "stage", stage, "reason", err.Error())
-			return
-		}
-		logger.Info("stage done", "stage", stage, "readback", readback)
 	}
+}
+
+// step does one stage and records its start and its end; false stops the run: the stage failed, or the object is
+// gone or being cleared.
+func (r *stagedRun) step(ctx context.Context, logger logr.Logger, stage string, last bool) bool {
+	if !untilAnswered(logger, "write the start of stage "+stage, func() error {
+		return r.record.writeStatus(ctx, false, func(b stageBook) {
+			*b.phase = rlarkv1alpha1.ClusterProvisionRunning
+			setStage(b.stages, b.stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+		})
+	}) || !untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
+		return false
+	}
+	r.record.audit(ctx, stage, string(rlarkv1alpha1.ClusterProvisionStageRunning))
+	r.progressSent = time.Time{}
+	readback, err := r.record.runStage(ctx, stage)
+	var reason skipped
+	state, message := rlarkv1alpha1.ClusterProvisionStageDone, ""
+	switch {
+	case errors.As(err, &reason):
+		state, readback, err = rlarkv1alpha1.ClusterProvisionStageSkipped, string(reason), nil
+	case err != nil:
+		state, message = rlarkv1alpha1.ClusterProvisionStageFailed, err.Error()
+	}
+	if !untilAnswered(logger, "write the end of stage "+stage, func() error {
+		return r.record.writeStatus(ctx, true, func(b stageBook) {
+			if err != nil {
+				*b.phase = rlarkv1alpha1.ClusterProvisionFailed
+			} else if last {
+				*b.phase = rlarkv1alpha1.ClusterProvisionSucceeded
+			}
+			setStage(b.stages, b.stage, stage, state, readback, message)
+		})
+	}) {
+		return false
+	}
+	r.record.audit(ctx, stage, string(state))
+	if err != nil {
+		logger.Info("staged run stopped", "stage", stage, "reason", message)
+		return false
+	}
+	logger.Info("stage done", "stage", stage, "readback", readback)
+	return true
 }
 
 // untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there

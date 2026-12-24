@@ -21,8 +21,9 @@ import (
 
 const provisionClusterReceipt = "rlark.io/provisioned-cluster-uid"
 
+// clusterBoundToProvision is whether the Cluster is the one, of uid, that the making reserved.
 func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
-	return uid != "" && cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
+	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
 }
 
 // Reserve the name before agent registration can create a Cluster independently.
@@ -64,6 +65,7 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 	return cluster.UID, err
 }
 
+// checkProvisionCluster refuses to go on with a Cluster that is not the one the making reserved.
 func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, uid types.UID) error {
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if err != nil {

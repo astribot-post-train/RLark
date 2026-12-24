@@ -21,9 +21,6 @@ const (
 // WriteCredential claims a new Secret on create. Retries can finish the UID
 // receipt on an already claimed Secret, but cannot adopt one from another writer.
 func WriteCredential(ctx context.Context, secrets typedcore.SecretInterface, desired *corev1.Secret, owner types.UID) error {
-	if owner == "" {
-		return fmt.Errorf("cluster provision UID is required")
-	}
 	return retry.OnError(retry.DefaultRetry, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 	}, func() error {
@@ -37,8 +34,8 @@ func WriteCredential(ctx context.Context, secrets typedcore.SecretInterface, des
 			return err
 		}
 		receipt := current.Annotations[credentialUID]
-		if current.UID == "" || current.DeletionTimestamp != nil ||
-			current.Annotations[ProvisionUID] != string(owner) || receipt != "" && receipt != string(current.UID) {
+		owned := current.Annotations[ProvisionUID] == string(owner) && (receipt == "" || receipt == string(current.UID))
+		if !owned || current.DeletionTimestamp != nil {
 			return apierrors.NewConflict(corev1.Resource("secrets"), desired.Name, fmt.Errorf("credential does not belong to this cluster provision"))
 		}
 		current.Data = desired.Data
@@ -48,8 +45,9 @@ func WriteCredential(ctx context.Context, secrets typedcore.SecretInterface, des
 	})
 }
 
+// CredentialMatches is whether the Secret is the very one a making of UID owner wrote.
 func CredentialMatches(secret *corev1.Secret, owner types.UID) bool {
-	return owner != "" && secret.UID != "" && secret.Annotations[ProvisionUID] == string(owner) &&
+	return secret.Annotations[ProvisionUID] == string(owner) &&
 		secret.Annotations[credentialUID] == string(secret.UID)
 }
 

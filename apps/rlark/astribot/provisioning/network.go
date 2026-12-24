@@ -59,14 +59,31 @@ func Declared(network *stationv1alpha1.SiteNetwork, cluster, node string) string
 	return ""
 }
 
-// RemoveNode takes out of the network's nodes the entry of a cluster's node declared with key at address, and
-// reports whether there was one.
-func RemoveNode(network *stationv1alpha1.SiteNetwork, cluster, node, key, address string) bool {
-	before := len(network.Spec.Nodes)
+// RemoveNode takes out of the network's nodes the entry of a cluster's node declared with key at address.
+func RemoveNode(network *stationv1alpha1.SiteNetwork, cluster, node, key, address string) {
 	network.Spec.Nodes = slices.DeleteFunc(network.Spec.Nodes, func(n stationv1alpha1.SiteNetworkNode) bool {
 		return n.ClusterID == cluster && n.NodeName == node && n.PublicKey == key && n.Address == address
 	})
-	return len(network.Spec.Nodes) < before
+}
+
+// RemoveClusterFromSite takes the cluster out of the site, and the site away when no cluster is left in it.
+func RemoveClusterFromSite(network *stationv1alpha1.SiteNetwork, site, cluster string) {
+	i := slices.IndexFunc(network.Spec.Sites, func(s stationv1alpha1.SiteNetworkSite) bool {
+		return s.Name == site && slices.Contains(s.Clusters, cluster)
+	})
+	if i < 0 {
+		return
+	}
+	left := slices.DeleteFunc(network.Spec.Sites[i].Clusters, func(c string) bool { return c == cluster })
+	network.Spec.Sites[i].Clusters = left
+	if len(left) > 0 {
+		return
+	}
+	network.Spec.Sites = slices.Delete(network.Spec.Sites, i, i+1)
+	// A reach to a site that is gone makes the whole SiteNetwork invalid.
+	for j := range network.Spec.Sites {
+		network.Spec.Sites[j].Reaches = slices.DeleteFunc(network.Spec.Sites[j].Reaches, func(to string) bool { return to == site })
+	}
 }
 
 // AllocateAddress is the lowest free tunnel address of the pool that neither the SiteNetwork nor others (the node

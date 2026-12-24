@@ -52,6 +52,7 @@ type provisionRelease struct {
 	Files    map[string]string
 }
 
+// currentRelease reads the record, and refuses one that lacks what a new cluster is made with.
 func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) {
 	record, err := g.rawClient.CoreV1().ConfigMaps(release.RecordNamespace).Get(ctx, release.RecordName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -138,7 +139,9 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	}); err != nil {
 		return "the agent reports in; node agents " + nodeAgents, err
 	}
-	readback := fmt.Sprintf("Cluster %s Online (agent %s…); node agents %s", p.Name, provisioning.ShortDigest(strings.TrimPrefix(rel.Images["cluster-agent"][strings.LastIndex(rel.Images["cluster-agent"], "@")+1:], "sha256:")), nodeAgents)
+	image := rel.Images["cluster-agent"]
+	digest := strings.TrimPrefix(image[strings.LastIndex(image, "@")+1:], "sha256:")
+	readback := fmt.Sprintf("Cluster %s Online (agent %s…); node agents %s", p.Name, provisioning.ShortDigest(digest), nodeAgents)
 
 	// The release reaches the cluster with an account of its own, which the release's tree states, at the address
 	// the site's names give the control plane's name (release.ReachedAs).

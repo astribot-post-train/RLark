@@ -50,13 +50,7 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 	values := map[string]string{}
 	maps.Copy(values, brought.Values)
 	maps.Copy(values, addon.sited)
-	// The catalog moves on between releases: a fix of an Addon is in it before a release states it.
-	version := brought.Version
-	for _, offered := range addons.Catalog.List() {
-		if offered.Name == addon.name && addons.VersionLess(version, offered.Version) {
-			version = offered.Version
-		}
-	}
+	version := newestAddonVersion(addon.name, brought.Version)
 	meta, _, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
 	if err != nil {
 		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
@@ -64,53 +58,80 @@ func (g *Service) installProvisionAddon(ctx context.Context, cluster string, rel
 	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
 		return "", fmt.Errorf("the release %s states no %s of Addon %s", release.Name, strings.Join(missing, ", "), addon.name)
 	}
+	installed, err := g.applyAddon(ctx, cluster, rlarkv1alpha1.AddonSpec{AddonName: addon.name, Version: meta.Version, Values: values})
+	if err != nil {
+		return "", fmt.Errorf("install %s: %w", addon.name, err)
+	}
+	if err := g.awaitAddonReady(ctx, cluster, addon.name); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s Ready", addon.name, installed), nil
+}
+
+// newestAddonVersion is the newer of the release's version and the catalog's. The catalog moves on between releases: a
+// fix of an Addon is in it before a release states it.
+func newestAddonVersion(name, released string) string {
+	newest := released
+	for _, offered := range addons.Catalog.List() {
+		if offered.Name == name && addons.VersionLess(newest, offered.Version) {
+			newest = offered.Version
+		}
+	}
+	return newest
+}
+
+// applyAddon installs the Addon as spec says, or brings an installed one to it. It answers the version installed: spec's,
+// or a newer one that was there.
+func (g *Service) applyAddon(ctx context.Context, cluster string, spec rlarkv1alpha1.AddonSpec) (string, error) {
 	client := g.kubeClient.RlinfV1alpha1().Addons(cluster)
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := client.Get(ctx, addon.name, metav1.GetOptions{})
+	installed := spec.Version
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			_, err = client.Create(ctx, &rlarkv1alpha1.Addon{
-				ObjectMeta: metav1.ObjectMeta{Name: addon.name, Namespace: cluster},
-				Spec:       rlarkv1alpha1.AddonSpec{AddonName: addon.name, Version: meta.Version, Values: values},
-			}, metav1.CreateOptions{})
+			_, err = client.Create(ctx, &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}, metav1.CreateOptions{})
 			return err
 		}
 		if err != nil {
 			return err
 		}
-		if addons.VersionLess(meta.Version, current.Spec.Version) {
-			meta.Version = current.Spec.Version
+		if installed = spec.Version; addons.VersionLess(installed, current.Spec.Version) {
+			installed = current.Spec.Version
 		}
-		if current.Spec.Version == meta.Version && maps.Equal(current.Spec.Values, values) {
+		if current.Spec.Version == installed && maps.Equal(current.Spec.Values, spec.Values) {
 			return nil
 		}
-		current.Spec.Version, current.Spec.Values = meta.Version, values
+		current.Spec.Version, current.Spec.Values = installed, spec.Values
 		_, err = client.Update(ctx, current, metav1.UpdateOptions{})
 		return err
 	})
-	if err != nil {
-		return "", fmt.Errorf("install %s: %w", addon.name, err)
-	}
-	// An Addon that still moves on (its status says something new, as site-registry's first prewarm does, image by
-	// image, over a slow site link) is waited for; one whose status stays the same for 10 min stops the stage.
+	return installed, err
+}
+
+// addonStillFor is how long an Addon's status may stay the same before its stage stops.
+const addonStillFor = 10 * time.Minute
+
+// awaitAddonReady waits until the Addon is Ready. One that still moves on (its status says something new, as
+// site-registry's first prewarm does, image by image, over a slow site link) is waited for.
+func (g *Service) awaitAddonReady(ctx context.Context, cluster, name string) error {
 	phase, message := "", ""
 	var readErr error
-	for deadline := time.Now().Add(10 * time.Minute); time.Now().Before(deadline); time.Sleep(joinWaitStep) {
+	for deadline := time.Now().Add(addonStillFor); time.Now().Before(deadline); time.Sleep(joinWaitStep) {
 		var current *rlarkv1alpha1.Addon
-		if current, readErr = client.Get(ctx, addon.name, metav1.GetOptions{}); readErr != nil {
+		if current, readErr = g.kubeClient.RlinfV1alpha1().Addons(cluster).Get(ctx, name, metav1.GetOptions{}); readErr != nil {
 			continue
 		}
 		if string(current.Status.Phase) != phase || current.Status.Message != message {
-			deadline = time.Now().Add(10 * time.Minute)
+			deadline = time.Now().Add(addonStillFor)
 		}
 		phase, message = string(current.Status.Phase), current.Status.Message
 		if current.Status.ObservedGeneration >= current.Generation && current.Status.Phase == rlarkv1alpha1.AddonPhaseReady {
-			return fmt.Sprintf("%s %s Ready", addon.name, meta.Version), nil
+			return nil
 		}
 	}
 	if readErr != nil {
-		return "", fmt.Errorf("addon %s was last seen %s (%s) and has not been read since: %w", addon.name, phase, message, readErr)
+		return fmt.Errorf("addon %s was last seen %s (%s) and has not been read since: %w", name, phase, message, readErr)
 	}
-	return "", fmt.Errorf("addon %s has stayed %s for 10 min: %s", addon.name, phase, message)
+	return fmt.Errorf("addon %s has stayed %s for 10 min: %s", name, phase, message)
 }
 
 func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
@@ -122,50 +143,50 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		return "", err
 	}
 	facts := p.Status.Facts
+	if len(facts.GPUs) > 0 {
+		if err := r.g.markGPUNode(ctx, p.Name, facts.NodeName, facts.GPUs); err != nil {
+			return "", err
+		}
+	}
+	var steps []func() (string, error)
+	for _, addon := range provisionAddons(release, facts) {
+		steps = append(steps, func() (string, error) { return r.g.installProvisionAddon(ctx, p.Name, release, addon) })
+	}
+	if len(facts.GPUs) > 0 {
+		steps = append(steps, func() (string, error) {
+			got, err := r.g.nodeGPUs(ctx, p.Name, facts.NodeName, facts.GPUs)
+			return fmt.Sprintf("%s nvidia.com/gpu %d", facts.NodeName, got), err
+		})
+	}
+	if facts.CacheVolume {
+		steps = append(steps, func() (string, error) { return r.siteCache(ctx, p, release) })
+	}
+	steps = append(steps, func() (string, error) { return r.siteStorage(ctx, p) })
 	var readback []string
-	registry := []provisionAddon{
+	for _, step := range steps {
+		done, err := step()
+		if done != "" {
+			readback = append(readback, done)
+		}
+		if err != nil {
+			return strings.Join(readback, "; "), err
+		}
+	}
+	return strings.Join(readback, "; "), nil
+}
+
+// provisionAddons are the Addons every new cluster gets, and nvidia-gpu on a machine with GPUs.
+func provisionAddons(release provisionRelease, facts rlarkv1alpha1.ClusterProvisionFacts) []provisionAddon {
+	list := []provisionAddon{
 		// registry-trust's own images are the release's; the machine trusts the registry from its installer already.
 		{name: "registry-trust", sited: map[string]string{"hosts": release.Registry, "caCert": facts.RegistryCA,
 			"image": release.Images["registry-trust"], "kubectlImage": release.Images["registry-trust-kubectl"]}},
 		{name: "csi-driver-rclone"},
 	}
 	if len(facts.GPUs) > 0 {
-		if err := r.g.markGPUNode(ctx, p.Name, facts.NodeName, facts.GPUs); err != nil {
-			return "", err
-		}
-		registry = append(registry, provisionAddon{name: "nvidia-gpu", sited: map[string]string{"nodeSelector": acceleratorLabel + "=nvidia"}})
+		list = append(list, provisionAddon{name: "nvidia-gpu", sited: map[string]string{"nodeSelector": acceleratorLabel + "=nvidia"}})
 	}
-	for _, addon := range registry {
-		done, err := r.g.installProvisionAddon(ctx, p.Name, release, addon)
-		if err != nil {
-			return strings.Join(readback, "; "), err
-		}
-		readback = append(readback, done)
-	}
-	if len(facts.GPUs) > 0 {
-		got, err := r.g.nodeGPUs(ctx, p.Name, facts.NodeName, facts.GPUs)
-		readback = append(readback, fmt.Sprintf("%s nvidia.com/gpu %d", facts.NodeName, got))
-		if err != nil {
-			return strings.Join(readback, "; "), err
-		}
-	}
-	if facts.CacheVolume {
-		done, err := r.siteCache(ctx, p, release)
-		if err != nil {
-			return strings.Join(readback, "; "), err
-		}
-		readback = append(readback, done)
-	}
-	// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
-	if p.Spec.Machine == nil {
-		return strings.Join(append(readback, "no storage was given to the cluster: its machine joined by a code"), "; "), nil
-	}
-	storages, err := r.g.addClusterToSiteStorage(ctx, p.Name)
-	if err != nil {
-		return strings.Join(readback, "; "), err
-	}
-	readback = append(readback, storages)
-	return strings.Join(readback, "; "), nil
+	return list
 }
 
 // markGPUNode gives the node the label the nvidia-gpu Addon selects and the GPU model the console shows.
@@ -230,27 +251,41 @@ func (r *provisionRun) siteCache(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 		return "", err
 	}
 	host, _, _ := net.SplitHostPort(release.Registry)
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := r.g.siteNetwork(ctx)
+	if err := r.g.pointSiteName(ctx, p.Spec.Site, host, facts.PrivateAddress); err != nil {
+		return "", fmt.Errorf("point %s of site %s to its cache: %w", host, p.Spec.Site, err)
+	}
+	return fmt.Sprintf("%s; %s of site %s → %s", done, host, p.Spec.Site, facts.PrivateAddress), nil
+}
+
+// pointSiteName gives a name of the site's own another address.
+func (g *Service) pointSiteName(ctx context.Context, site, name, address string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		network, err := g.siteNetwork(ctx)
 		if err != nil {
 			return err
 		}
-		for i := range network.Spec.Sites {
-			if site := &network.Spec.Sites[i]; site.Name == p.Spec.Site {
-				for j := range site.Names {
-					if site.Names[j].Name == host {
-						site.Names[j].Address = facts.PrivateAddress
-					}
+		for _, declared := range network.Spec.Sites {
+			if declared.Name != site {
+				continue
+			}
+			for i := range declared.Names {
+				if declared.Names[i].Name == name {
+					declared.Names[i].Address = address
 				}
 			}
 		}
-		_, err = r.g.updateSiteNetwork(ctx, network)
+		_, err = g.updateSiteNetwork(ctx, network)
 		return err
 	})
-	if err != nil {
-		return done, fmt.Errorf("point %s of site %s to its cache: %w", host, p.Spec.Site, err)
+}
+
+// siteStorage gives the new cluster the site's storage. A storage goes to a cluster with its credential: to a machine
+// RLark does not log in to, an administrator gives it.
+func (r *provisionRun) siteStorage(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+	if p.Spec.Machine == nil {
+		return "no storage was given to the cluster: its machine joined by a code", nil
 	}
-	return fmt.Sprintf("%s; %s of site %s → %s", done, host, p.Spec.Site, facts.PrivateAddress), nil
+	return r.g.addClusterToSiteStorage(ctx, p.Name)
 }
 
 // addClusterToSiteStorage gives the new cluster every S3 storage every other cluster has. A storage a cloud's
@@ -326,20 +361,10 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	}
 	facts := p.Status.Facts
 	name := checkJobName(p.Name)
+	if err := r.g.deleteEarlierCheck(ctx, name); err != nil {
+		return "", err
+	}
 	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
-	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return "", err
-	}
-	// Its finalizer holds an earlier check's Job until its Pods are gone.
-	if err := await(5*time.Minute, func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }, func() (bool, error) {
-		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return true, nil
-		}
-		return false, err
-	}); err != nil {
-		return "", err
-	}
 	job, want := checkJob(name, image, facts)
 	tenant.SetIdentity(job, tenant.DefaultID, p.Spec.RequestedBy)
 	if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
@@ -347,19 +372,7 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	}
 	defer func() { _ = jobs.Delete(context.WithoutCancel(ctx), name, metav1.DeleteOptions{}) }()
 	output := ""
-	err = await(10*time.Minute, func() string {
-		if output == "" {
-			job, err := jobs.Get(ctx, name, metav1.GetOptions{})
-			if err != nil {
-				return fmt.Sprintf("the check Job printed no %q in 10 min, and is not read: %s", want, err)
-			}
-			output = "the Job is " + string(job.Status.Phase)
-			for _, task := range job.Status.Tasks {
-				output += "; " + task.Name + " " + string(task.Phase) + " " + task.Message
-			}
-		}
-		return fmt.Sprintf("the check Job printed no %q in 10 min: %s", want, strings.TrimSpace(output))
-	}, func() (bool, error) {
+	err = await(10*time.Minute, func() string { return r.g.unprintedCheck(ctx, name, want, output) }, func() (bool, error) {
 		var err error
 		if output, err = r.g.jobOutput(ctx, name); strings.Contains(output, want) {
 			return true, nil
@@ -370,6 +383,37 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		return "", err
 	}
 	return fmt.Sprintf("Job %s on %s printed %q; deleted", name, facts.NodeName, provisioning.LastLine(output, want)), nil
+}
+
+// deleteEarlierCheck deletes the Job of an earlier check and waits until it is gone: its finalizer holds it until its
+// Pods are.
+func (g *Service) deleteEarlierCheck(ctx context.Context, name string) error {
+	jobs := g.kubeClient.RlinfV1alpha1().Jobs()
+	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return await(5*time.Minute, func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }, func() (bool, error) {
+		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	})
+}
+
+// unprintedCheck says why the check Job did not print want: what it printed, or where it and its Tasks stand.
+func (g *Service) unprintedCheck(ctx context.Context, name, want, output string) string {
+	if output == "" {
+		job, err := g.kubeClient.RlinfV1alpha1().Jobs().Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Sprintf("the check Job printed no %q in 10 min, and is not read: %s", want, err)
+		}
+		output = "the Job is " + string(job.Status.Phase)
+		for _, task := range job.Status.Tasks {
+			output += "; " + task.Name + " " + string(task.Phase) + " " + task.Message
+		}
+	}
+	return fmt.Sprintf("the check Job printed no %q in 10 min: %s", want, strings.TrimSpace(output))
 }
 
 func checkJobName(cluster string) string { return "check-" + provisionAgentID(cluster) }
