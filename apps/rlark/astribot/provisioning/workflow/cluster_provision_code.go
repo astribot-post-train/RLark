@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -42,7 +41,7 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	facts := p.Status.Facts
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "a code is given out for a machine that joins by one, while its cluster waits for it (stage "+stageControlPlane+"): this is "+p.Status.Stage)
+		g.respondProvisionError(c, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage "+stageControlPlane+"): this is "+p.Status.Stage))
 		return
 	}
 	// The admission stands where the cluster's agent will be.
@@ -134,8 +133,7 @@ func (g *Service) withdrawCode(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name)
 	admission, err := admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
 	if err == nil && admission.GetAnnotations()[ownership.ProvisionUID] == string(p.UID) {
-		uid := admission.GetUID()
-		err = admissions.Delete(ctx, p.Spec.NodeName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+		err = admissions.Delete(ctx, p.Spec.NodeName, *metav1.NewPreconditionDeleteOptions(string(admission.GetUID())))
 	}
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("withdraw the code of %s: %w", p.Spec.NodeName, err)

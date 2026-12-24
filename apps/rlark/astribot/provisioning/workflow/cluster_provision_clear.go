@@ -60,7 +60,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 		return
 	}
 	if p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.provisions.start(p.Name) {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the making of "+p.Name+" is running")
+		g.respondProvisionError(c, conflict("the making of "+p.Name+" is running"))
 		return
 	}
 	defer g.provisions.end(p.Name)
@@ -86,9 +86,9 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
 	switch {
 	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
-		return &refusal{http.StatusConflict, g.http.CodeResourceConflict, "the live Cluster UID is not bound to this provision"}
+		return conflict("the live Cluster UID is not bound to this provision")
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-		return &refusal{http.StatusConflict, g.http.CodeResourceConflict, "cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared"}
+		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
 		return &refusal{http.StatusBadRequest, g.http.CodeInvalidRequest, "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
 	}
@@ -120,14 +120,12 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	}
 	steps = append(steps, step)
 	if cluster != nil {
-		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &cluster.UID}}
-		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
+		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, *metav1.NewPreconditionDeleteOptions(string(cluster.UID))); err != nil && !apierrors.IsNotFound(err) {
 			return steps, fmt.Errorf("delete the Cluster the making listed: %w", err)
 		}
 		steps = append(steps, "deleted the cluster "+p.Name+" this making created")
 	}
-	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}}
-	if err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
+	if err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Delete(ctx, p.Name, deleteAsRead(p)); err != nil && !apierrors.IsNotFound(err) {
 		return steps, fmt.Errorf("delete the record of the making: %w", err)
 	}
 	return append(steps, "deleted the record of this making"), nil
@@ -151,8 +149,7 @@ func (g *Service) clearProvisionCredentials(ctx context.Context, p *rlarkv1alpha
 			steps = append(steps, fmt.Sprintf("kept credential %s/%s: it has no matching UID ownership record", namespace, name))
 			continue
 		}
-		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &secret.UID, ResourceVersion: &secret.ResourceVersion}}
-		if err := client.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+		if err := client.Delete(ctx, name, deleteAsRead(secret)); err != nil && !apierrors.IsNotFound(err) {
 			return steps, fmt.Errorf("delete the credential %s/%s: %w", namespace, name, err)
 		}
 		steps = append(steps, fmt.Sprintf("deleted the credential %s/%s this making created", namespace, name))

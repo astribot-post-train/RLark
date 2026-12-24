@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -209,24 +208,29 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
 		return
 	}
-	if p.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the making of "+p.Name+" is "+string(p.Status.Phase)+": only a stopped one is retried")
+	if err := retryRefusal("the making of "+p.Name, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
+		g.respondProvisionError(c, err)
 		return
 	}
-	if !slices.Contains(provisionStages, p.Status.Stage) {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the recorded cluster provisioning stage is invalid")
-		return
-	}
-	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
-		p.Spec.Machine.User = user
-		if p, err = g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
-			g.http.RespondKubeError(c, "change the machine's account: "+err.Error(), err)
-			return
-		}
-	}
-	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the making of "+p.Name+" is running")
+	if p, err = g.resumeProvision(ctx, p, req); err != nil {
+		g.respondProvisionError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
+}
+
+// resumeProvision goes on with a stopped making from its stage, logging in as the request's user from now on when it
+// gives one.
+func (g *Service) resumeProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest) (*rlarkv1alpha1.ClusterProvision, error) {
+	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
+		p.Spec.Machine.User = user
+		var err error
+		if p, err = g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+			return nil, fmt.Errorf("change the machine's account: %w", err)
+		}
+	}
+	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {
+		return nil, conflict("the making of " + p.Name + " is running")
+	}
+	return p, nil
 }

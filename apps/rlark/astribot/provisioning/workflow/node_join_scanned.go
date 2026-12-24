@@ -84,11 +84,11 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 	server := request.MachineType == "" || request.MachineType == nodeJoinServer
 	switch {
 	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
-		return nil, joinConflict("scanned Machine is already a joined node")
+		return nil, conflict("scanned Machine is already a joined node")
 	case !server || !complete || asked != entry:
-		return nil, joinConflict("scanned candidate identity changed; refresh discovery and review the host key")
+		return nil, conflict("scanned candidate identity changed; refresh discovery and review the host key")
 	case entry.admitted:
-		return nil, joinConflict("scanned Machine already has an admission")
+		return nil, conflict("scanned Machine already has an admission")
 	}
 	request.Address, request.Port, request.HostKey, request.HostKeyAlgorithm = entry.address, entry.port, entry.hostKey, entry.algorithm
 	return candidate, nil
@@ -97,13 +97,13 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 // claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
 // reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
 func (g *Service) claimScannedMachine(ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin) error {
-	changed := joinConflict("scanned Machine changed before its admission was recorded; refresh and retry")
+	changed := conflict("scanned Machine changed before its admission was recorded; refresh and retry")
 	latest, err := g.readMachine(ctx, candidate.Name)
 	if err != nil {
 		return changed
 	}
 	if latest.UID != candidate.UID || scannedEntryOf(latest) != scannedEntryOf(candidate) {
-		return joinConflict("scanned candidate identity changed; refresh discovery and review before joining")
+		return conflict("scanned candidate identity changed; refresh discovery and review before joining")
 	}
 	claim := uuid.NewString()
 	patch, _ := json.Marshal(map[string]any{

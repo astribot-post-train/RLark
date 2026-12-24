@@ -143,7 +143,7 @@ func (g *Service) recordNodeJoin(ctx context.Context, actor string, request crea
 	written, err := client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
 	if err != nil {
 		_ = g.clearNodeJoinMachineAdmission(ctx, join)
-		_ = client.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &j.UID, ResourceVersion: &j.ResourceVersion}})
+		_ = client.Delete(ctx, name, deleteAsRead(j))
 		return nil, fmt.Errorf("write the node join's status: %w", err)
 	}
 	return written, nil
@@ -204,13 +204,13 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 		sameMachine := other.Spec.Machine.Address == request.Address && other.Spec.Machine.Port == request.Port
 		switch {
 		case other.Name == name && other.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-			if err := client.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID, ResourceVersion: &other.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
+			if err := client.Delete(ctx, name, deleteAsRead(&other)); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:
-			return joinConflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over", request.NodeName, other.Status.Phase, other.Status.Stage))
+			return conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over", request.NodeName, other.Status.Phase, other.Status.Stage))
 		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && sameMachine:
-			return joinConflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
+			return conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
 		}
 	}
 	return nil
@@ -271,8 +271,7 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 	for _, j := range list.Items {
 		// A join that succeeded is listed for joinKeptFor after its last stage.
 		if j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded && joinExpired(j.Status.Stages) {
-			options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &j.UID, ResourceVersion: &j.ResourceVersion}}
-			if err := client.Delete(ctx, j.Name, options); err != nil && !apierrors.IsNotFound(err) {
+			if err := client.Delete(ctx, j.Name, deleteAsRead(&j)); err != nil && !apierrors.IsNotFound(err) {
 				return nil, err
 			}
 			continue
@@ -313,18 +312,16 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
-	password := []byte(request.Password)
-	sudoPassword := []byte(request.SudoPassword)
-	transferred := false
+	password, sudoPassword := []byte(request.Password), []byte(request.SudoPassword)
+	started := false
 	defer func() {
-		if !transferred {
+		if !started {
 			clear(password)
 			clear(sudoPassword)
 		}
 	}()
 	ctx := c.Request.Context()
-	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	j, err := client.Get(ctx, c.Param("name"), metav1.GetOptions{})
+	j, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, c.Param("name"), metav1.GetOptions{})
 	if err != nil {
 		g.http.RespondKubeError(c, "get node join: "+err.Error(), err)
 		return
@@ -333,31 +330,35 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the SSH join is being cleared; retry cleanup")
 		return
 	}
-	if j.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed {
-		c.JSON(http.StatusConflict, gin.H{"error": "the join of " + j.Spec.NodeName + " is " + string(j.Status.Phase) + ": only a stopped one is retried"})
-		return
-	}
-	if !slices.Contains(joinStages, j.Status.Stage) {
-		c.JSON(http.StatusConflict, gin.H{"error": "the recorded node join stage is invalid"})
+	if err := retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
+		g.respondJoinError(c, err)
 		return
 	}
 	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
 	if err != nil {
 		return
 	}
-	if user := strings.TrimSpace(request.User); user != "" && user != j.Spec.Machine.User {
+	if j, err = g.resumeNodeJoin(ctx, j, namespace, request.User, password, sudoPassword); err != nil {
+		g.respondJoinError(c, err)
+		return
+	}
+	started = true
+	c.JSON(http.StatusAccepted, gin.H{"data": j})
+}
+
+// resumeNodeJoin goes on with a stopped join from its stage, logging in as user from now on when one is given.
+func (g *Service) resumeNodeJoin(ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, user string, password, sudoPassword []byte) (*rlarkv1alpha1.NodeJoin, error) {
+	if user = strings.TrimSpace(user); user != "" && user != j.Spec.Machine.User {
 		j.Spec.Machine.User = user
-		if j, err = client.Update(ctx, j, metav1.UpdateOptions{}); err != nil {
-			g.http.RespondKubeError(c, "change the machine's account: "+err.Error(), err)
-			return
+		var err error
+		if j, err = g.kubeClient.RlinfV1alpha1().NodeJoins().Update(ctx, j, metav1.UpdateOptions{}); err != nil {
+			return nil, fmt.Errorf("change the machine's account: %w", err)
 		}
 	}
 	if !g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, nil).start(ctx, j.Status.Stage) {
-		c.JSON(http.StatusConflict, gin.H{"error": "the join of " + j.Spec.NodeName + " is running"})
-		return
+		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
 	}
-	transferred = true
-	c.JSON(http.StatusAccepted, gin.H{"data": j})
+	return j, nil
 }
 
 // HandleClearNodeJoin clears owned tunnel state before installation, or
@@ -383,7 +384,7 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		return
 	}
 	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
-		c.JSON(http.StatusConflict, gin.H{"error": "the join of " + j.Spec.NodeName + " is running"})
+		g.respondJoinError(c, conflict("the join of "+j.Spec.NodeName+" is running"))
 		return
 	}
 	defer g.nodeJoins.end(j.Name)
@@ -391,7 +392,7 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		j.Spec.Machine.User = user
 	}
 	if lacksNodeUID(j) && !request.MachineGone && len(password) == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "the SSH join has no verified original Node UID; provide the SSH password or select machine_gone to abandon the attempt"})
+		g.respondJoinError(c, conflict("the SSH join has no verified original Node UID; provide the SSH password or select machine_gone to abandon the attempt"))
 		return
 	}
 	run := &joinClear{g: g, j: j, namespace: namespace, actor: g.http.Actor(c), password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone}

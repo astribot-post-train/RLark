@@ -62,8 +62,7 @@ func (r *joinClear) run(ctx context.Context) error {
 			r.did("cleared the scanned Machine admission")
 		}
 	}
-	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &r.j.UID, ResourceVersion: &r.j.ResourceVersion}}
-	if err := r.g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, r.j.Name, options); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, r.j.Name, deleteAsRead(r.j)); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
 	r.did("deleted the record of this SSH join")
