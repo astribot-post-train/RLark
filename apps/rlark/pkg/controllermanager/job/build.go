@@ -27,7 +27,7 @@ import (
 func nodeMatchesSelector(node *rlarkv1alpha1.Node, selector map[string]string) bool {
 	labels := node.Status.ObservedNodeLabels
 	if labels == nil {
-		labels = node.Labels // Compatibility before Agents reported observed labels.
+		labels = map[string]string{}
 	}
 	for key, rawValue := range selector {
 		nodeValue, ok := declaredCategory(node, key)
