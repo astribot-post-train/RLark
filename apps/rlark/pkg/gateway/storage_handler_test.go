@@ -17,7 +17,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
@@ -477,33 +476,6 @@ func TestGetStorageClientDoesNotRequireConfiguredCluster(t *testing.T) {
 	client, err := gateway.getStorageClient(context.Background(), "object-storage")
 	require.NoError(t, err)
 	assert.NotNil(t, client)
-}
-
-func TestStorageClassFromSecretCanonicalizesLegacyRecords(t *testing.T) {
-	// 旧版 UI 提交的是展示名, 并且允许把 path_style 置为 true, 这里验证读取
-	// 路径会把两者修正为与新写入记录一致的形式.
-	stored := storedStorageClass{
-		Version: storageconfig.DeclarationVersion, Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
-		Provider: "Aliyun OSS", Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing",
-		Bucket: "bucket", PathStyle: true,
-	}
-	storedJSON, err := json.Marshal(stored)
-	require.NoError(t, err)
-	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      storageconfig.ReplicationName("sc-0123456789abcdef"),
-			Namespace: "management",
-			Labels:    map[string]string{storageconfig.ReplicationLabel: "true"},
-		},
-		Type: distribution.ReplicationSecretType,
-		Data: map[string][]byte{"storageclass": storedJSON},
-	}
-
-	id, decoded, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
-	assert.Equal(t, "sc-0123456789abcdef", id)
-	assert.Equal(t, "Alibaba", decoded.Provider)
-	assert.False(t, decoded.PathStyle)
 }
 
 func nestedData(t *testing.T, object *unstructured.Unstructured) map[string]string {

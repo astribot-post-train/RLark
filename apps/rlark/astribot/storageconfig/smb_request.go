@@ -25,8 +25,7 @@ func validateSMBReachable(ctx context.Context, host, port string) error {
 	return conn.Close()
 }
 
-// NormalizeType maps an omitted type to s3: requests may omit it, and records
-// stored before storages had types carry none.
+// NormalizeType maps the type a request may omit to s3.
 func NormalizeType(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {

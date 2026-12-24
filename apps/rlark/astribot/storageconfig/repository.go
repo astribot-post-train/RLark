@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
-	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	v1 "k8s.io/api/core/v1"
@@ -47,15 +46,6 @@ func ClassFromSecret(secret *v1.Secret) (string, StoredClass, error) {
 	}
 	if stored.Version != DeclarationVersion {
 		return "", StoredClass{}, fmt.Errorf("unsupported storage class version %q", stored.Version)
-	}
-	if stored.Type = NormalizeType(stored.Type); stored.Type != storageref.TypeS3 {
-		return id, stored, nil
-	}
-	// A record stored before writes were canonicalised may carry a provider's
-	// display name and a path_style the provider does not support.
-	if provider, ok := storage.LookupProvider(stored.Provider); ok {
-		stored.Provider = provider.Value
-		stored.PathStyle = storage.EffectivePathStyle(provider.Value, stored.PathStyle)
 	}
 	return id, stored, nil
 }

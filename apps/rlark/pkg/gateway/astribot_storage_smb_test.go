@@ -274,24 +274,3 @@ func TestSMBStorageClassFileBrowsingIsUnsupported(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, response.Code)
 	assert.Contains(t, response.Body.String(), "does not support file browsing")
 }
-
-func TestStorageClassFromSecretDefaultsLegacyRecordsToS3(t *testing.T) {
-	legacy := storedStorageClass{
-		Version: storageconfig.DeclarationVersion, Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
-		Provider: "Minio", Endpoint: "https://minio.example.com", Bucket: "bucket",
-	}
-	storedJSON, err := json.Marshal(legacy)
-	require.NoError(t, err)
-	assert.NotContains(t, string(storedJSON), `"type"`)
-	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: storageconfig.ReplicationName("sc-0123456789abcdef"), Namespace: "management",
-			Labels: map[string]string{storageconfig.ReplicationLabel: "true"},
-		},
-		Type: distribution.ReplicationSecretType,
-		Data: map[string][]byte{"storageclass": storedJSON},
-	}
-	_, decoded, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
-	assert.Equal(t, storageref.TypeS3, decoded.Type)
-}

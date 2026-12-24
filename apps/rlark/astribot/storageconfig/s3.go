@@ -31,7 +31,7 @@ func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]str
 	}
 	backend := make(map[string]string)
 	switch profile {
-	case "", storageref.ProfileDefault:
+	case storageref.ProfileDefault:
 	case "read":
 		options["read-only"] = "true"
 	case "archive":

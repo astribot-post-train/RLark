@@ -17,10 +17,11 @@ func TestStorageClassPrefixAndVFSCacheMode(t *testing.T) {
 		AccessKeyId: "access", AccessKeySecret: "secret",
 	}
 
-	legacy, err := storageconfig.NormalizeClass(base)
+	defaults, err := storageconfig.NormalizeClass(base)
 	require.NoError(t, err)
-	assert.Empty(t, legacy.Prefix)
-	assert.Equal(t, "writes", storageconfig.EffectiveVFSCacheMode(legacy.VFSCacheMode))
+	assert.Empty(t, defaults.Prefix)
+	assert.Equal(t, "writes", defaults.VFSCacheMode)
+	assert.Equal(t, "default", defaults.MountProfile)
 
 	base.Prefix = "ks3-regular"
 	base.VFSCacheMode = "off"

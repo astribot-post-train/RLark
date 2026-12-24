@@ -53,7 +53,7 @@ type storageProfileClass struct {
 
 // storageOwnProfile is the profile of a volume that names none.
 func storageOwnProfile(stored StoredClass) string {
-	if stored.Type == storageref.TypeS3 && stored.MountProfile != "" {
+	if stored.Type == storageref.TypeS3 {
 		return stored.MountProfile
 	}
 	return storageref.ProfileDefault
@@ -61,46 +61,38 @@ func storageOwnProfile(stored StoredClass) string {
 
 // storageProfileClasses lists a storage's StorageClasses. The storage's own
 // profile keeps the class sc-<id> it always had; every other profile is
-// sc-<id>-<profile>; the own profile comes first. Profiles that an old
-// record's mount options cannot combine with are skipped.
+// sc-<id>-<profile>; the own profile comes first.
 func storageProfileClasses(id string, stored StoredClass) ([]storageProfileClass, error) {
 	own := storageOwnProfile(stored)
-	profiles := []string{own}
+	classes := []storageProfileClass{{Profile: own, Name: id, Secret: id + "-secret"}}
 	for _, profile := range storageref.Profiles(stored.Type) {
 		if profile != own {
-			profiles = append(profiles, profile)
+			name := id + "-" + profile
+			classes = append(classes, storageProfileClass{Profile: profile, Name: name, Secret: name + "-secret"})
 		}
 	}
-	var classes []storageProfileClass
-	for _, profile := range profiles {
-		class := storageProfileClass{Profile: profile, Name: id + "-" + profile, Secret: id + "-" + profile + "-secret"}
-		if profile == own {
-			class.Name, class.Secret = id, id+"-secret"
-		}
+	for i := range classes {
+		class := &classes[i]
 		switch stored.Type {
 		case storageref.TypeHostPath:
 			// The node plugin binds the directory read-only for the read profile.
 		case storageref.TypeSMB:
 			// An SMB storage has no mount options of its own; a relayed host-path storage has the relay's.
 			class.MountOptions = append(slices.Clone(smbMountOptions), stored.MountOptions...)
-			if profile == storageref.ProfileRead {
+			if class.Profile == storageref.ProfileRead {
 				class.MountOptions = append(class.MountOptions, "read-only=true")
 			}
-		default:
+		case storageref.TypeS3:
+			// The stored cache mode is the one the storage's own profile resolved to.
 			cacheMode := ""
-			if profile == own {
+			if class.Profile == own {
 				cacheMode = stored.VFSCacheMode
 			}
-			options, backend, _, err := ResolveS3MountOptions(profile, cacheMode, stored.MountOptions)
-			if err != nil && profile == own {
+			var err error
+			if class.MountOptions, class.Backend, _, err = ResolveS3MountOptions(class.Profile, cacheMode, stored.MountOptions); err != nil {
 				return nil, err
 			}
-			if err != nil {
-				continue
-			}
-			class.MountOptions, class.Backend = options, backend
 		}
-		classes = append(classes, class)
 	}
 	return classes, nil
 }

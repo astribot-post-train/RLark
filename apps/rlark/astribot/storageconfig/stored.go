@@ -26,8 +26,8 @@ type StoredClass struct {
 	Bucket      string   `json:"bucket"`
 	Region      string   `json:"region"`
 	PathStyle   bool     `json:"path_style"`
-	// The fields below are optional, so the record stays on version v1.
-	// Type is "s3", "smb" or "hostpath"; a record without it is "s3".
+	// Which of the fields below are set depends on Type: "s3", "smb" or
+	// "hostpath".
 	Type          string `json:"type,omitempty"`
 	MountEndpoint string `json:"mount_endpoint,omitempty"`
 	// ClusterMountEndpoints gives a cluster its own mount endpoint, for

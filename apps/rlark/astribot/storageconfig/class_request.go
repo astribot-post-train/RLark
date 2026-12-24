@@ -59,15 +59,6 @@ type ClassRequest struct {
 	FSType string `json:"fs_type"`
 }
 
-// EffectiveVFSCacheMode is the cache mode of a record stored before
-// vfs_cache_mode was recorded: rclone's writes.
-func EffectiveVFSCacheMode(mode string) string {
-	if mode == "" {
-		return "writes"
-	}
-	return mode
-}
-
 func CredentialErrorMessage(err error, port string) string {
 	if strings.Contains(err.Error(), "connect smb server") {
 		return "smb server is not reachable on port " + port
@@ -250,7 +241,7 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 			req.MountOptions = &options
 		}
 		if req.VFSCacheMode == "" && (req.MountProfile == "" || req.MountProfile == existing.MountProfile) {
-			req.VFSCacheMode = EffectiveVFSCacheMode(existing.VFSCacheMode)
+			req.VFSCacheMode = existing.VFSCacheMode
 		}
 		if req.MountProfile == "" {
 			req.MountProfile = existing.MountProfile
