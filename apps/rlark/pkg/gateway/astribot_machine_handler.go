@@ -277,10 +277,6 @@ func (g *Gateway) respondRejoinPending(c *gin.Context, machine *stationv1alpha1.
 // machineNamespace is where the Machines are: with the SiteNetwork.
 const machineNamespace = identity.StationNamespace
 
-// machineRequestAnnotation is, on the NodeOperation that joins a Machine, the
-// Machine's generation it was started for (station-controller).
-const machineRequestAnnotation = "station.rlark.io/machine-generation"
-
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
@@ -293,7 +289,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 		op := &joins[i]
 		machineName := op.Labels[stationv1alpha1.MachineLabel]
 		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
-			Operation: op.Name, Generation: op.Annotations[machineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
+			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
 			Action: op.Spec.Action, Holder: op.Spec.Holder,
 		})
 	}
@@ -463,11 +459,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	classes := map[string]stations.MachineClass{}
 	for i := range typedClasses {
 		nc := &typedClasses[i]
-		kind := string(nc.Spec.Kind)
-		// NodeClasses made before spec.kind infer Robot from their labels.
-		if kind == "" && (nc.Spec.Labels["rlark.io/robot-model"] != "" || nc.Spec.Labels["rlark.io/node-category"] == "robot") {
-			kind = string(stationv1alpha1.MachineCategoryRobot)
-		}
+		kind, _ := nc.Identity()
 		var fingerprints []string
 		if nc.Spec.Discovery != nil {
 			fingerprints = nc.Spec.Discovery.HostKeyFingerprints
@@ -476,7 +468,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		if nc.Spec.Naming != nil {
 			naming, _ = runtime.DefaultUnstructuredConverter.ToUnstructured(nc.Spec.Naming)
 		}
-		class := stations.MachineClass{Kind: kind, Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, Naming: naming, HasDiscovery: nc.Spec.Discovery != nil, HostKeyFingerprints: fingerprints}
+		class := stations.MachineClass{Kind: string(kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, Naming: naming, HasDiscovery: nc.Spec.Discovery != nil, HostKeyFingerprints: fingerprints}
 		if access, hasAccess, accessErr := g.nodeClassAccessOf(ctx, nc); accessErr != nil {
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass access status request failed")
 			return

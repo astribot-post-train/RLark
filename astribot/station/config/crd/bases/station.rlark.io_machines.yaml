@@ -36,10 +36,10 @@ spec:
         description: |-
           Machine is a machine RLark knows of, a node or not: the list an
           administrator picks from to add nodes. A machine comes into it by being
-          seen on its site's network (source Discovery) or by registering itself
-          (source Registration). Its identity is its serial, which its class says
-          where to read; the address it was seen at is an observation. Its name is its site and the hardware address of the
-          device it was first seen through.
+          seen on its site's network (source Discovery). Its identity is its serial,
+          which its class says where to read; the address it was seen at is an
+          observation. Its name is its site and the hardware address of the device it
+          was first seen through.
         properties:
           apiVersion:
             description: |-
@@ -169,7 +169,6 @@ spec:
               source:
                 enum:
                 - Discovery
-                - Registration
                 type: string
             required:
             - site
@@ -288,6 +287,7 @@ spec:
                     maxLength: 63
                     type: string
                   reportedAt:
+                    description: ReportedAt is Station API receipt time.
                     format: date-time
                     type: string
                   source:
@@ -295,6 +295,8 @@ spec:
                     - node-labels
                     - node-info
                     type: string
+                required:
+                - reportedAt
                 type: object
               operation:
                 description: Operation is the NodeOperation that joins the machine.

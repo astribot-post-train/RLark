@@ -34,6 +34,13 @@ func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *test
 		t.Fatal("resolved an unclaimed namespace")
 	}
 
+	if namespace, err := resolver.Namespace(context.Background(), "cluster-a"); err != nil || namespace != "agent-a" {
+		t.Fatalf("cluster-a has namespace %q, %v", namespace, err)
+	}
+	if _, err := resolver.Namespace(context.Background(), "cluster-b"); !errors.Is(err, ErrInvalidRegistration) {
+		t.Fatalf("an unregistered cluster: %v", err)
+	}
+
 	duplicate := cluster.DeepCopy()
 	duplicate.Name = "cluster-b"
 	if _, err := (ManagementClusterResolver{Reader: newManagementReader(cluster, duplicate)}).ClusterOfNamespace(context.Background(), "agent-a"); err == nil {

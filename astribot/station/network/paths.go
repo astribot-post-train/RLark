@@ -1,11 +1,8 @@
 package network
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
-
-	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // uplinkRoutes: behind its uplink a node reaches only what is routed through
@@ -37,15 +34,9 @@ func uplinkRoutes(self *node, dialed []netip.Addr) []UplinkRoute {
 // carried is what self routes to other: other's tunnel address, what lies
 // beyond other for self's site, all of the pool where other is self's relay,
 // and the relayed leaves self cannot dial where other relays.
-func carried(self, other *node, nodes []*node, pool netip.Prefix, problems map[string][]string) []netip.Prefix {
+func carried(self, other *node, nodes []*node, pool netip.Prefix) []netip.Prefix {
 	prefixes := []netip.Prefix{netip.PrefixFrom(other.address, 32)}
 	if other.Site != self.Site {
-		for _, advertisement := range other.Advertise {
-			problem := fmt.Sprintf("advertised prefix %q is not a non-default IPv4 prefix", advertisement.CIDR)
-			if _, ok := advertised(advertisement); !ok && !slices.Contains(problems[other.ID], problem) {
-				problems[other.ID] = append(problems[other.ID], problem)
-			}
-		}
 		prefixes = append(prefixes, beyond(other, self.Site)...)
 	}
 	if self.relay == other {
@@ -75,13 +66,12 @@ func dial(from, to *node) (netip.AddrPort, bool) {
 	// A leaf of a site whose leaves stay local reaches the outside through its hub.
 	usesPublic := from.Role != RoleLeaf || !from.site.LeavesLocalOnly
 	var public netip.AddrPort
-	for _, endpoint := range to.Endpoints {
-		parsed := netip.MustParseAddrPort(endpoint.Address)
-		if endpoint.Scope == ScopeSite && local {
-			return parsed, true
+	for _, endpoint := range to.endpoints {
+		if endpoint.scope == ScopeSite && local {
+			return endpoint.address, true
 		}
-		if endpoint.Scope == ScopePublic && usesPublic && !public.IsValid() {
-			public = parsed
+		if endpoint.scope == ScopePublic && usesPublic && !public.IsValid() {
+			public = endpoint.address
 		}
 	}
 	return public, public.IsValid()
@@ -94,47 +84,43 @@ func beyond(far *node, site string) []netip.Prefix {
 	if far.routable != far.address {
 		prefixes = append(prefixes, netip.PrefixFrom(far.routable, 32))
 	}
-	for _, advertisement := range far.Advertise {
-		if prefix, ok := advertised(advertisement); ok && (len(advertisement.Sites) == 0 || slices.Contains(advertisement.Sites, site)) {
-			prefixes = append(prefixes, prefix)
+	for _, advertisement := range far.advertised {
+		if advertisement.isFor(site) {
+			prefixes = append(prefixes, advertisement.prefix)
 		}
 	}
 	return prefixes
-}
-
-// advertised is the prefix an advertisement names, if it is a non-default IPv4 prefix.
-func advertised(advertisement v1alpha1.SiteNetworkAdvertisement) (netip.Prefix, bool) {
-	prefix, err := netip.ParsePrefix(advertisement.CIDR)
-	return prefix.Masked(), err == nil && prefix.Addr().Is4() && prefix.Bits() != 0
 }
 
 // forwards lists, for every prefix self advertises with Forward, the tunnel
 // addresses of the members of the sites it is advertised to: those its
 // station-gateway lets through to the prefix.
 func forwards(self *node, nodes []*node) []Forward {
+	var destinations []netip.Prefix
+	for _, advertisement := range self.advertised {
+		if advertisement.forward && !slices.Contains(destinations, advertisement.prefix) {
+			destinations = append(destinations, advertisement.prefix)
+		}
+	}
 	var out []Forward
-	for _, advertisement := range self.Advertise {
-		prefix, ok := advertised(advertisement)
-		if !advertisement.Forward || !ok {
-			continue
+	for _, destination := range destinations {
+		// A prefix may be advertised more than once, each time to other sites.
+		receives := func(site string) bool {
+			return slices.ContainsFunc(self.advertised, func(a advertisement) bool {
+				return a.forward && a.prefix == destination && a.isFor(site)
+			})
 		}
-		destination := prefix.String()
-		at := slices.IndexFunc(out, func(f Forward) bool { return f.Destination == destination })
-		if at < 0 {
-			out = append(out, Forward{Destination: destination})
-			at = len(out) - 1
-		}
+		var sources []string
 		for _, receiver := range nodes {
-			address := receiver.address.String()
-			if receiver.Site != self.Site && (len(advertisement.Sites) == 0 || slices.Contains(advertisement.Sites, receiver.Site)) && !slices.Contains(out[at].Sources, address) {
-				out[at].Sources = append(out[at].Sources, address)
+			if receiver.Site != self.Site && receives(receiver.Site) {
+				sources = append(sources, receiver.address.String())
 			}
 		}
+		if len(sources) > 0 {
+			out = append(out, Forward{Destination: destination.String(), Sources: sources})
+		}
 	}
-	for i := range out {
-		slices.SortFunc(out[i].Sources, func(a, b string) int { return netip.MustParseAddr(a).Compare(netip.MustParseAddr(b)) })
-	}
-	return slices.DeleteFunc(out, func(f Forward) bool { return len(f.Sources) == 0 })
+	return out
 }
 
 // dialable reports whether two members share a tunnel: one side can dial

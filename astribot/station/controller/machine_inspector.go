@@ -2,12 +2,20 @@ package controller
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
+)
+
+var (
+	//go:embed scripts/read-serial.sh
+	readSerialScript string
+	//go:embed scripts/read-body-serial.sh
+	readBodySerialScript string
 )
 
 // bodySerialPattern is an SN that ends in the three digits that number a machine.
@@ -35,16 +43,16 @@ type MachineInspector interface {
 type SSHMachineInspector struct{ Access NodeClassAccess }
 
 func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at MachineAddress) (MachineInspection, error) {
-	class, accounts, err := i.Access.class(ctx, name)
+	machine, err := i.Access.machine(ctx, name, at)
 	if err != nil {
 		return MachineInspection{}, err
 	}
-	defer accounts.clear()
-	entry, _, err := dialEntry(ctx, class, accounts, at)
+	defer machine.accounts.clear()
+	entry, _, err := machine.dialEntry(ctx)
 	if err != nil {
 		return MachineInspection{}, err
 	}
-	serial, err := RunNodeSSHStream(ctx, entry, "tr -d '\\000' < "+sshlogin.Quote(class.Spec.Access.Entry.SerialFile), nil)
+	serial, err := runNodeScript(ctx, entry, sshlogin.Assign("FILE", machine.class.Spec.Access.Entry.SerialFile)+readSerialScript)
 	_ = entry.Close()
 	if err != nil {
 		return MachineInspection{}, fmt.Errorf("read the machine's serial on its entry device: %w", err)
@@ -53,7 +61,7 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 	if seen.Serial == "" {
 		return seen, errors.New("the entry device's serial file is empty")
 	}
-	node, sudo, hostKey, err := dialNode(ctx, class, accounts, at)
+	node, sudo, hostKey, err := machine.dialNode(ctx)
 	if err != nil {
 		return seen, err
 	}
@@ -63,8 +71,8 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 		return seen, fmt.Errorf("read whether the machine is a node: %w", err)
 	}
 	seen.NodeHostKey, seen.NodeName = hostKey, parseInstallObservation(output).Node
-	if naming := class.Spec.Naming; naming != nil && naming.BodySerial != nil {
-		line, err := RunNodeSSHStream(ctx, node, "sed -n "+sshlogin.Quote("s/^"+naming.BodySerial.Key+": *//p")+" "+sshlogin.Quote(naming.BodySerial.File)+" || true", nil)
+	if naming := machine.class.Spec.Naming; naming != nil && naming.BodySerial != nil {
+		line, err := runNodeScript(ctx, node, sshlogin.Assign("KEY", naming.BodySerial.Key, "FILE", naming.BodySerial.File)+readBodySerialScript)
 		if err != nil {
 			return seen, fmt.Errorf("read the SN of the machine's body: %w", err)
 		}

@@ -18,41 +18,61 @@ var receiveInstallerScript string
 // bundle is the installer to send and its digest; without its container
 // images, nine tenths of it, for a machine that runs no containers. A release
 // names BundleFile by the installer's digest, so a digest is computed once.
-func (d *InstallerJoinDriver) bundle(withoutImages bool) (string, string, error) {
+func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, digest string, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.digests == nil {
-		d.digests = map[bool]string{}
-	}
-	file := d.BundleFile
+	file = d.BundleFile
 	if withoutImages {
 		file = filepath.Join(os.TempDir(), "installer-without-images.tar")
 	}
-	if digest := d.digests[withoutImages]; digest != "" {
+	if digest = d.digests[withoutImages]; digest != "" {
 		return file, digest, nil
 	}
-	bundle, err := os.Open(d.BundleFile)
+	if withoutImages {
+		digest, err = writeWithoutImages(file, d.BundleFile)
+	} else {
+		digest, err = installerDigest(d.BundleFile)
+	}
 	if err != nil {
-		return "", "", fmt.Errorf("the installer: %w", err)
+		return "", "", err
+	}
+	if d.digests == nil {
+		d.digests = map[bool]string{}
+	}
+	d.digests[withoutImages] = digest
+	return file, digest, nil
+}
+
+func installerDigest(installer string) (string, error) {
+	bundle, err := os.Open(installer)
+	if err != nil {
+		return "", fmt.Errorf("the installer: %w", err)
 	}
 	defer bundle.Close()
 	sum := sha256.New()
-	if !withoutImages {
-		if _, err := io.Copy(sum, bundle); err != nil {
-			return "", "", err
-		}
-	} else {
-		small, err := os.Create(file)
-		if err != nil {
-			return "", "", err
-		}
-		defer small.Close()
-		if err := withoutImagesOf(io.MultiWriter(small, sum), bundle); err != nil {
-			return "", "", fmt.Errorf("take the images out of the installer: %w", err)
-		}
+	if _, err := io.Copy(sum, bundle); err != nil {
+		return "", err
 	}
-	d.digests[withoutImages] = hex.EncodeToString(sum.Sum(nil))
-	return file, d.digests[withoutImages], nil
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// writeWithoutImages writes the installer without its container images to file and answers that file's digest.
+func writeWithoutImages(file, installer string) (string, error) {
+	bundle, err := os.Open(installer)
+	if err != nil {
+		return "", fmt.Errorf("the installer: %w", err)
+	}
+	defer bundle.Close()
+	small, err := os.Create(file)
+	if err != nil {
+		return "", err
+	}
+	defer small.Close()
+	sum := sha256.New()
+	if err := withoutImagesOf(io.MultiWriter(small, sum), bundle); err != nil {
+		return "", fmt.Errorf("take the images out of the installer: %w", err)
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // withoutImagesOf copies the installer without the container images in it.

@@ -60,7 +60,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 		return &unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
 			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{stationv1alpha1.MachineLabel: "lab-03"},
-				"annotations": map[string]interface{}{machineRequestAnnotation: generation}},
+				"annotations": map[string]interface{}{stationv1alpha1.MachineRequestAnnotation: generation}},
 			"status": map[string]interface{}{"phase": phase, "stage": stage},
 		}}
 	}
@@ -161,7 +161,7 @@ func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
 	}
 	join := func(machine, name, generation, phase string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
-			"metadata": map[string]any{"name": name, "namespace": "agent-a", "labels": map[string]any{stationv1alpha1.MachineLabel: machine}, "annotations": map[string]any{machineRequestAnnotation: generation}},
+			"metadata": map[string]any{"name": name, "namespace": "agent-a", "labels": map[string]any{stationv1alpha1.MachineLabel: machine}, "annotations": map[string]any{stationv1alpha1.MachineRequestAnnotation: generation}},
 			"status":   map[string]any{"phase": phase}}}
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{

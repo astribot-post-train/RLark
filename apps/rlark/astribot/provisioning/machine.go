@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // Machine is a logged-in session on the first machine.
@@ -45,7 +46,7 @@ var requirements = map[string]string{
 // curl, the wireguard module, an address of its own network, floor bytes free in /var/lib. It reads too the sha256 of the
 // installer the machine holds and its tunnel key, when it has them.
 func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alpha1.ClusterProvisionFacts, string, error) {
-	out, err := machine.Run(ctx, Assign("bootstrap", BootstrapDir)+precheckScript, nil, nil)
+	out, err := machine.Run(ctx, sshlogin.Assign("bootstrap", BootstrapDir)+precheckScript, nil, nil)
 	if err != nil {
 		return rlarkv1alpha1.ClusterProvisionFacts{}, "", err
 	}

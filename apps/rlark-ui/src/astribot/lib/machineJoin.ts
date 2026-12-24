@@ -18,7 +18,7 @@ interface JoinStep {
 
 // The steps of a ticked machine's join: station-controller logs in to read it and gives it its node name (the
 // Machine is Admitted), then the NodeOperation that joins it goes through its stages
-// (installerStages, astribot/station/controller/node_install.go).
+// (installerStages, astribot/station/controller/node_stages.go).
 export const machineJoinSteps: JoinStep[] = [
   { name: "Admit", zh: "登录读取、分配节点名", en: "Read and named" },
   { name: "Preflight", zh: "登录 x86 预检", en: "Pre-check" },

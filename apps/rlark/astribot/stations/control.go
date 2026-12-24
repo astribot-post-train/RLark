@@ -14,6 +14,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // NodeStore is the Gateway's store of management Nodes.
@@ -53,7 +54,7 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 const RobotIDLabel = "rlark.io/robot-id"
 
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
-const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"
+const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor, stationv1alpha1.RobotHeldRLark
 
 // HeldByVendor says whether a Node is of a robot its vendor holds: no agent runs on it, and station-controller
 // beats for it while its tunnel answers.

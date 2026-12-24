@@ -39,34 +39,22 @@ type Topology struct {
 	ListenPort       int
 	KeepaliveSeconds int
 	Sites            []Site
+	// Discovery is, by site, what the hubs of the sites that discover look for.
+	Discovery map[string]SiteDiscovery
 	// Names are resolved by the members of every site; a site's own follow.
 	Names []v1alpha1.SiteNetworkName
 }
 
-type Site struct {
-	Name string
-	// Mesh links the hubs of this site to each other over the tunnel. Leave it
-	// false when they reach each other on their NodeAddress.
-	Mesh bool
-	// Reaches lists the sites whose Site-scoped endpoints this site can dial.
-	Reaches []string
-	// Relay is the ID of the hub that relays for the leaves of this site.
-	// Without it a leaf takes a relay of its own site, or else the first
-	// relay it can dial.
-	Relay string
-	Names []v1alpha1.SiteNetworkName
-	// DNS are the site's name servers, for the pods of its members.
-	DNS []string
-	// LeafUplink is the uplink of the site's leaves that have none of their own.
-	LeafUplink *v1alpha1.SiteNetworkUplink
-	// LeavesLocalOnly restricts leaves of this site to Site-scoped endpoints;
-	// they reach remote sites through the site's relay instead of dialling Public endpoints.
-	LeavesLocalOnly bool
-	// Discovery has the hubs of the site look for machines that are not nodes
-	// yet; DiscoveryFrom is the ID of the node the management plane's
-	// station-controller dials from, whose tunnel address becomes RelayFrom.
-	Discovery     *Discovery
-	DiscoveryFrom string
+// Site is a site as the SiteNetwork declares it. Compute takes what its hubs
+// look for from Topology.Discovery, not from the declaration.
+type Site = v1alpha1.SiteNetworkSite
+
+// SiteDiscovery has the hubs of a site look for machines that are not nodes yet.
+type SiteDiscovery struct {
+	Discovery
+	// From is the ID of the node the management plane's station-controller
+	// dials from, whose tunnel address becomes RelayFrom.
+	From string
 }
 
 // DiscoveryRelayPort is the TCP port, on a hub's tunnel address, at which the
@@ -117,41 +105,20 @@ type Result struct {
 	Unreachable []string
 }
 
-type node struct {
-	Member
-	site    Site
-	address netip.Addr
-	// routable is the address other members use for this node.
-	routable netip.Addr
-	// relay is the hub that carries this leaf's traffic to the nodes it has
-	// no tunnel to.
-	relay *node
-}
-
 // Compute returns the configuration of every member. An invalid topology is an
-// error; an invalid member is skipped and reported in Problems.
+// error; an invalid member is skipped and reported in Problems. What the
+// SiteNetwork's schema enforces (ranges, enums, unique site names) is not checked again.
 func Compute(topology Topology, members []Member) (Result, error) {
-	pool, err := netip.ParsePrefix(topology.Pool)
-	if err != nil || !pool.Addr().Is4() {
-		return Result{}, errors.New("pool must be an IPv4 prefix")
+	pool, err := parsePool(topology.Pool)
+	if err != nil {
+		return Result{}, err
 	}
-	pool = pool.Masked()
-	if topology.MTU < 576 || topology.MTU > 9000 || topology.ListenPort < 1 || topology.ListenPort > 65535 || topology.Interface == "" || topology.KeepaliveSeconds < 1 || topology.KeepaliveSeconds > 3600 {
-		return Result{}, errors.New("interface, MTU, listen port and keepalive are required")
+	if topology.Interface == "" {
+		return Result{}, errors.New("interface is required")
 	}
-	sites := make(map[string]Site, len(topology.Sites))
-	for _, site := range topology.Sites {
-		if _, exists := sites[site.Name]; exists || site.Name == "" {
-			return Result{}, errors.New("site names must be unique and non-empty")
-		}
-		sites[site.Name] = site
-	}
-	for _, site := range topology.Sites {
-		for _, reached := range site.Reaches {
-			if _, ok := sites[reached]; !ok {
-				return Result{}, fmt.Errorf("site %q reaches unknown site %q", site.Name, reached)
-			}
-		}
+	sites, err := sitesByName(topology.Sites)
+	if err != nil {
+		return Result{}, err
 	}
 
 	result := Result{Configs: map[string]NodeConfig{}, Relays: map[string]string{}, Problems: map[string][]string{}}
@@ -173,84 +140,27 @@ func Compute(topology Topology, members []Member) (Result, error) {
 	return result, nil
 }
 
-// validMembers are the members that can take part, lowest tunnel address
-// first; each one that cannot is reported in problems.
-func validMembers(pool netip.Prefix, sites map[string]Site, members []Member, problems map[string][]string) ([]*node, error) {
-	nodes := make([]*node, 0, len(members))
-	usedAddress, usedKey, usedID := map[netip.Addr]string{}, map[string]string{}, map[string]bool{}
-	for _, member := range members {
-		if member.ID == "" || usedID[member.ID] {
-			return nil, errors.New("member IDs must be unique and non-empty")
-		}
-		usedID[member.ID] = true
-		site, declared := sites[member.Site]
-		if !declared {
-			problems[member.ID] = []string{fmt.Sprintf("site %q is not declared", member.Site)}
-			continue
-		}
-		address, routable, err := memberAddresses(pool, member, usedAddress, usedKey)
-		if err != nil {
-			problems[member.ID] = []string{err.Error()}
-			continue
-		}
-		if found := roleProblems(member); len(found) > 0 {
-			problems[member.ID] = found
-			continue
-		}
-		usedAddress[address], usedKey[member.PublicKey] = member.ID, member.ID
-		nodes = append(nodes, &node{Member: member, site: site, address: address, routable: routable})
+func parsePool(text string) (netip.Prefix, error) {
+	pool, err := netip.ParsePrefix(text)
+	if err != nil || !pool.Addr().Is4() {
+		return netip.Prefix{}, errors.New("pool must be an IPv4 prefix")
 	}
-	slices.SortFunc(nodes, func(a, b *node) int { return a.address.Compare(b.address) })
-	return nodes, nil
+	return pool.Masked(), nil
 }
 
-// memberAddresses are a member's tunnel address and the address other members
-// use for it, unless one is not usable or its address or key is another's.
-func memberAddresses(pool netip.Prefix, member Member, usedAddress map[netip.Addr]string, usedKey map[string]string) (address, routable netip.Addr, err error) {
-	address, err = netip.ParseAddr(member.Address)
-	if err != nil || !pool.Contains(address) {
-		return address, routable, fmt.Errorf("address %q is not in pool %s", member.Address, pool)
+func sitesByName(declared []Site) (map[string]Site, error) {
+	sites := make(map[string]Site, len(declared))
+	for _, site := range declared {
+		sites[site.Name] = site
 	}
-	if other, taken := usedAddress[address]; taken {
-		return address, routable, fmt.Errorf("address %s is already used by %s", address, other)
-	}
-	if member.PublicKey == "" {
-		return address, routable, errors.New("no public key")
-	}
-	if other, taken := usedKey[member.PublicKey]; taken {
-		return address, routable, fmt.Errorf("public key is already used by %s", other)
-	}
-	if member.NodeAddress == "" {
-		return address, address, nil
-	}
-	routable, err = netip.ParseAddr(member.NodeAddress)
-	if err != nil || !routable.Is4() || pool.Contains(routable) {
-		return address, routable, fmt.Errorf("node address %q must be an IPv4 address outside the pool", member.NodeAddress)
-	}
-	return address, routable, nil
-}
-
-// roleProblems are what a member declares that its role does not allow.
-func roleProblems(member Member) []string {
-	if member.Role != RoleHub && member.Role != RoleLeaf {
-		return []string{"role must be Hub or Leaf"}
-	}
-	var problems []string
-	for _, endpoint := range member.Endpoints {
-		if _, err := netip.ParseAddrPort(endpoint.Address); err != nil || (endpoint.Scope != ScopePublic && endpoint.Scope != ScopeSite) {
-			problems = append(problems, fmt.Sprintf("endpoint %q must be ip:port with scope Public or Site", endpoint.Address))
+	for _, site := range declared {
+		for _, reached := range site.Reaches {
+			if _, ok := sites[reached]; !ok {
+				return nil, fmt.Errorf("site %q reaches unknown site %q", site.Name, reached)
+			}
 		}
 	}
-	if member.Role == RoleLeaf && (member.Relay || slices.ContainsFunc(member.Endpoints, func(e v1alpha1.SiteNetworkEndpoint) bool { return e.Scope == ScopePublic })) {
-		problems = append(problems, "a leaf has no Public endpoint and does not relay")
-	}
-	if member.Role == RoleLeaf && member.ListenPort != 0 && len(member.Endpoints) == 0 {
-		problems = append(problems, "a leaf without an endpoint has no listenPort: no one dials it, and it dials from a port of its own choosing")
-	}
-	if member.Role == RoleHub && len(member.Endpoints) == 0 {
-		problems = append(problems, "a hub needs at least one endpoint")
-	}
-	return problems
+	return sites, nil
 }
 
 // assignRelays gives every leaf its relay. Two peers cannot own the same
@@ -266,7 +176,8 @@ func assignRelays(nodes []*node, result Result) {
 		} else if leaf.site.Relay != "" {
 			// A relay the site names and the leaf cannot use is said, not
 			// replaced: which hub carries a site's leaves is the declaration's.
-			result.Problems[leaf.ID] = append(result.Problems[leaf.ID], "the site's relay "+leaf.site.Relay+" is not a relaying hub this leaf can dial")
+			result.Problems[leaf.ID] = append(result.Problems[leaf.ID],
+				"the site's relay "+leaf.site.Relay+" is not a relaying hub this leaf can dial")
 		}
 	}
 }
@@ -307,10 +218,13 @@ func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix,
 		port = 0
 	}
 	config := NodeConfig{
-		Interface: cmp.Or(self.Interface, topology.Interface), Address: self.address.String() + "/32",
-		ListenPort: port, MTU: topology.MTU,
-		DNS:       self.site.DNS,
-		Discovery: discoveryOf(self, nodes, problems), Forwards: forwards(self, nodes),
+		Interface:  cmp.Or(self.Interface, topology.Interface),
+		Address:    self.address.String() + "/32",
+		ListenPort: port,
+		MTU:        topology.MTU,
+		DNS:        self.site.DNS,
+		Discovery:  discoveryOf(self, nodes, topology, problems),
+		Forwards:   forwards(self, nodes),
 	}
 	for _, name := range slices.Concat(topology.Names, self.site.Names) {
 		config.Names = append(config.Names, HostName(name))
@@ -323,23 +237,26 @@ func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix,
 
 // discoveryOf is what a hub of a site with discovery looks for. Without the
 // node it relays for, it would relay for anyone or no one: it does not look either.
-func discoveryOf(self *node, nodes []*node, problems map[string][]string) *Discovery {
-	if self.Role != RoleHub || self.site.Discovery == nil {
+func discoveryOf(self *node, nodes []*node, topology Topology, problems map[string][]string) *Discovery {
+	looked, discovers := topology.Discovery[self.Site]
+	if self.Role != RoleHub || !discovers {
 		return nil
 	}
-	from := slices.IndexFunc(nodes, func(member *node) bool { return member.ID == self.site.DiscoveryFrom })
+	from := slices.IndexFunc(nodes, func(member *node) bool { return member.ID == looked.From })
 	if from < 0 {
-		problems[self.ID] = append(problems[self.ID], "the site's discovery is from "+self.site.DiscoveryFrom+", which is not a member of the network")
+		problems[self.ID] = append(problems[self.ID], "the site's discovery is from "+looked.From+", which is not a member of the network")
 		return nil
 	}
-	discovery := *self.site.Discovery
+	discovery := looked.Discovery
 	discovery.RelayFrom = nodes[from].address.String()
 	return &discovery
 }
 
 // peersOf are the members self shares a tunnel with, each with the prefixes it
 // carries, all of those prefixes, and the addresses self dials.
-func peersOf(self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix, problems map[string][]string) (peers []Peer, routes []string, dialed []netip.Addr) {
+func peersOf(
+	self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix, problems map[string][]string,
+) (peers []Peer, routes []string, dialed []netip.Addr) {
 	peers, routes = []Peer{}, []string{}
 	var offered [][]netip.Prefix // of each peer
 	for _, other := range nodes {
@@ -351,7 +268,7 @@ func peersOf(self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix,
 			peer.Endpoint, peer.KeepaliveSeconds = endpoint.String(), keepaliveSeconds
 			dialed = append(dialed, endpoint.Addr())
 		}
-		peers, offered = append(peers, peer), append(offered, carried(self, other, nodes, pool, problems))
+		peers, offered = append(peers, peer), append(offered, carried(self, other, nodes, pool))
 	}
 	// Which prefixes a peer gets depends on the endpoints of all of them.
 	owned := map[netip.Prefix]bool{}
@@ -375,13 +292,13 @@ func peersOf(self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix,
 
 // Allocate returns the lowest free host address of the pool.
 func Allocate(pool string, taken []string) (string, error) {
-	prefix, err := netip.ParsePrefix(pool)
-	if err != nil || !prefix.Addr().Is4() || prefix.Bits() > 30 {
-		return "", fmt.Errorf("pool must be an IPv4 prefix of at most /30")
+	prefix, err := parsePool(pool)
+	if err != nil {
+		return "", err
 	}
-	prefix = prefix.Masked()
 	used := make(map[netip.Addr]bool, len(taken))
 	for _, value := range taken {
+		// Nothing before this has parsed an address the SiteNetwork or an admission pins.
 		address, err := netip.ParseAddr(value)
 		if err != nil {
 			return "", fmt.Errorf("allocated address %q is invalid", value)

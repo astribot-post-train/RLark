@@ -21,23 +21,14 @@ var (
 	loginKeyFunctions string
 )
 
-// Assign sets shell variables, on one line, for a script that follows: names and values in turn.
-func Assign(pairs ...string) string {
-	var out []string
-	for i := 0; i < len(pairs); i += 2 {
-		out = append(out, pairs[i]+"="+sshlogin.Quote(pairs[i+1]))
-	}
-	return strings.Join(out, " ") + "\n"
-}
-
 // unpackInstaller takes the installer of sha256 expect from stdin, then makes the machine's tunnel key.
 func unpackInstaller(registry, expect string) string {
-	return Assign("bootstrap", BootstrapDir, "expect", expect) + unpackInstallerScript + makeTunnelKey(registry)
+	return sshlogin.Assign("bootstrap", BootstrapDir, "expect", expect) + unpackInstallerScript + makeTunnelKey(registry)
 }
 
 // makeTunnelKey makes the tunnel key of a machine that holds the installer, and prints the CA of registry.
 func makeTunnelKey(registry string) string {
-	return Assign("bootstrap", BootstrapDir, "registry", registry) + tunnelKeyScript
+	return sshlogin.Assign("bootstrap", BootstrapDir, "registry", registry) + tunnelKeyScript
 }
 
 // ControlPlaneScript makes the machine the cluster's control plane, from the node's tunnel document (stdin).
@@ -48,7 +39,7 @@ func ControlPlaneScript(facts rlarkv1alpha1.ClusterProvisionFacts) string {
 	if facts.CacheVolume {
 		settings = append(settings, "NODE_VOLUMES", CacheVolume)
 	}
-	return Assign("bootstrap", BootstrapDir) + "export " + Assign(settings...) + controlPlaneScript
+	return sshlogin.Assign("bootstrap", BootstrapDir) + "export " + sshlogin.Assign(settings...) + controlPlaneScript
 }
 
 // OutputValues reads the key=value lines a script printed.

@@ -27,6 +27,11 @@ const containerNodeLabel = "rlark.io/container-node"
 //go:embed scripts/node-reset.sh
 var nodeResetScript string
 
+// kubeadmResetScript ends nodeResetScript and staleNodeResetScript: the reset itself.
+//
+//go:embed scripts/kubeadm-reset.sh
+var kubeadmResetScript string
+
 // InClusterNodeReset resets a removed node from inside its cluster, with no
 // login to its machine: a pod Kubernetes places on that very Node starts
 // kubeadm reset on the host. A node whose kubelet no longer reports is not
@@ -75,47 +80,57 @@ func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeO
 	if started || node.Labels[containerNodeLabel] == "true" {
 		return false, nil // the node still reports: wait for that to end
 	}
-	want, err := nodeResetPod(ctx, member, op)
+	agent, err := nodeAgent(ctx, member, op.Spec.ClusterID)
 	if err != nil {
 		return false, err
 	}
-	if _, err := pods.Create(ctx, want, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if _, err := pods.Create(ctx, nodeResetPod(op, agent), metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return false, fmt.Errorf("start the reset on the node: %w", err)
 	}
 	return false, nil
 }
 
-// nodeResetPod is a pod on the node, in the host's namespaces, with the
-// image and pull accounts of the RLark node agent: the image every node has.
-func nodeResetPod(ctx context.Context, member kubernetes.Interface, op *stationv1alpha1.NodeOperation) (*corev1.Pod, error) {
+// nodeAgent is the pod of the RLark node agent, whose image every node of the cluster has.
+func nodeAgent(ctx context.Context, member kubernetes.Interface, clusterID string) (*corev1.PodSpec, error) {
 	sets, err := member.AppsV1().DaemonSets(nodeResetNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("find the RLark node agent: %w", err)
 	}
-	var agent *corev1.PodSpec
-	for i := range sets.Items {
-		spec := &sets.Items[i].Spec.Template.Spec
+	for _, set := range slices.Backward(sets.Items) {
+		spec := &set.Spec.Template.Spec
 		if len(spec.Containers) > 0 && slices.Contains(spec.Containers[0].Args, "--mode=node") {
-			agent = spec
+			return spec, nil
 		}
 	}
-	if agent == nil {
-		return nil, fmt.Errorf("%w: cluster %s runs no RLark node agent in %s", ErrNodeStageUnavailable, op.Spec.ClusterID, nodeResetNamespace)
-	}
+	return nil, fmt.Errorf("%w: cluster %s runs no RLark node agent in %s", ErrNodeStageUnavailable, clusterID, nodeResetNamespace)
+}
+
+// nodeResetPod is a pod on the node, in the host's namespaces, with the
+// image and pull accounts of the RLark node agent.
+func nodeResetPod(op *stationv1alpha1.NodeOperation, agent *corev1.PodSpec) *corev1.Pod {
 	privileged, never := true, false
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: nodeResetPodName(op), Namespace: nodeResetNamespace,
-			Labels: map[string]string{"app.kubernetes.io/name": "rlark-node-reset", "station.rlark.io/operation-uid": string(op.UID)}},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      nodeResetPodName(op),
+			Namespace: nodeResetNamespace,
+			Labels:    map[string]string{"app.kubernetes.io/name": "rlark-node-reset", "station.rlark.io/operation-uid": string(op.UID)},
+		},
 		Spec: corev1.PodSpec{
-			NodeName: op.Spec.NodeName, RestartPolicy: corev1.RestartPolicyNever, HostPID: true, HostNetwork: true,
-			AutomountServiceAccountToken: &never, ImagePullSecrets: agent.ImagePullSecrets,
-			Tolerations: []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+			NodeName:                     op.Spec.NodeName,
+			RestartPolicy:                corev1.RestartPolicyNever,
+			HostPID:                      true,
+			HostNetwork:                  true,
+			AutomountServiceAccountToken: &never,
+			ImagePullSecrets:             agent.ImagePullSecrets,
+			Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
 			Containers: []corev1.Container{{
-				Name: "reset", Image: agent.Containers[0].Image,
+				Name:  "reset",
+				Image: agent.Containers[0].Image,
 				Command: []string{"nsenter", "--target", "1", "--mount", "--uts", "--ipc", "--net", "--pid", "--",
-					"systemd-run", "--unit", "rlark-node-reset-" + string(op.UID)[:8], "--collect", "--quiet", "/bin/sh", "-c", nodeResetScript},
+					"systemd-run", "--unit", "rlark-node-reset-" + string(op.UID)[:8], "--collect", "--quiet",
+					"/bin/sh", "-c", nodeResetScript + kubeadmResetScript},
 				SecurityContext: &corev1.SecurityContext{Privileged: &privileged},
 			}},
 		},
-	}, nil
+	}
 }

@@ -2,7 +2,6 @@ package stations
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,17 +15,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// RobotPowerStateLabel is what a robot's power service says the robot is; a Node with it runs the service.
-const RobotPowerStateLabel = "rlark.io/power-state"
-
+// The names a robot's power goes by, as station-controller reads and writes them too.
 const (
-	// RobotPowerLabel is, on a robot's management Node, the power an
-	// administrator wants it to have: off, powered or ready, and when that
-	// was set (milliseconds). The agents carry it to the cluster's Node, where the robot's
-	// model Addon converges on it.
-	RobotPowerLabel = "rlark.io/robot-power"
-	// RobotPowerSetAnnotation says beside it who set it last, and when.
-	RobotPowerSetAnnotation = "rlark.io/robot-power-set"
+	RobotPowerStateLabel    = stationv1alpha1.RobotPowerStateLabel
+	RobotPowerLabel         = stationv1alpha1.RobotPowerLabel
+	RobotPowerSetAnnotation = stationv1alpha1.RobotPowerSetAnnotation
 )
 
 const powerTimeout = 10 * time.Second
@@ -88,9 +81,10 @@ func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows f
 		if set, _ := strconv.ParseInt(at, 10, 64); set > received.UnixMilli() {
 			return robotOutcome{http.StatusConflict, "superseded"}, was
 		}
+		press := stationv1alpha1.NewRobotPowerRequest(desired, actor, received)
 		_, err := r.PatchNode(ctx, robot.Namespace, robot.Name, patchAt(node.ResourceVersion, map[string]any{
-			"labels":      map[string]string{RobotPowerLabel: fmt.Sprintf("%s.%d", desired, received.UnixMilli())},
-			"annotations": map[string]string{RobotPowerSetAnnotation: desiredRecord(desired, actor, received)},
+			"labels":      map[string]string{RobotPowerLabel: press.Label},
+			"annotations": map[string]string{RobotPowerSetAnnotation: press.Record},
 		}))
 		if err == nil {
 			return robotOutcome{Status: http.StatusOK}, was

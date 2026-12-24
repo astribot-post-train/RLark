@@ -60,18 +60,29 @@ type options struct {
 
 func parseOptions() options {
 	var o options
-	flag.StringVar(&o.managementKubeconfig, "management-kubeconfig", os.Getenv("KUBECONFIG"), "management API kubeconfig; omit to use in-cluster credentials")
-	flag.StringVar(&o.memberCredentials, "member-credentials-namespace", "station-system", "namespace containing per-member kubeconfig Secrets")
-	flag.StringVar(&o.operationCredentials, "node-operation-member-credentials-namespace", "station-operation-member-credentials", "namespace containing least-privilege per-member kubeconfigs for node operations")
-	flag.StringVar(&o.releaseCredentials, "release-member-credentials-namespace", "rlark-release-member-credentials", "namespace of the release's per-member kubeconfigs (rlarkctl release), whose addresses follow the SiteNetwork's names as Station's do")
+	flag.StringVar(&o.managementKubeconfig, "management-kubeconfig", os.Getenv("KUBECONFIG"),
+		"management API kubeconfig; omit to use in-cluster credentials")
+	flag.StringVar(&o.memberCredentials, "member-credentials-namespace", "station-system",
+		"namespace containing per-member kubeconfig Secrets")
+	flag.StringVar(&o.operationCredentials, "node-operation-member-credentials-namespace", "station-operation-member-credentials",
+		"namespace containing least-privilege per-member kubeconfigs for node operations")
+	flag.StringVar(&o.releaseCredentials, "release-member-credentials-namespace", "rlark-release-member-credentials",
+		"namespace of the release's per-member kubeconfigs (rlarkctl release), whose addresses follow the SiteNetwork's names as Station's do")
 	flag.StringVar(&o.metricsAddress, "metrics-bind-address", ":8080", "Prometheus metrics bind address")
 	flag.StringVar(&o.probeAddress, "health-probe-bind-address", ":8081", "health and readiness probe bind address")
-	flag.StringVar(&o.siteNetwork.Namespace, "site-network-namespace", "station-system", "namespace of the SiteNetwork that answers NetworkEnrollments")
+	flag.StringVar(&o.siteNetwork.Namespace, "site-network-namespace", "station-system",
+		"namespace of the SiteNetwork that answers NetworkEnrollments")
 	flag.StringVar(&o.siteNetwork.Name, "site-network-name", "default", "name of the SiteNetwork that answers NetworkEnrollments")
-	flag.StringVar(&o.installerBundle, "installer-bundle", "", "the node installer as a tar (bootstrap/build.sh): machines of a NodeClass are found on their sites' networks and joined from the list of Machines with it")
-	flag.StringVar(&o.addonsDirectory, "addons-dir", "/var/lib/rlark/addons", "directory of what the site's addons publish; a NodeClass's uplink.setup names a file of a built-in addon (this image carries them) or one in it")
-	flag.StringVar(&o.secretsNamespace, "rlark-secrets-namespace", "default", "namespace of the management plane where RLark keeps its secrets; a NodeClass names the passwords of its machines there")
-	flag.StringVar(&o.stationAPIBootstrapURL, "station-api-bootstrap-url", "", "the URL a machine reaches Station API at before it has a tunnel")
+	flag.StringVar(&o.installerBundle, "installer-bundle", "",
+		"the node installer as a tar (bootstrap/build.sh): "+
+			"machines of a NodeClass are found on their sites' networks and joined from the list of Machines with it")
+	flag.StringVar(&o.addonsDirectory, "addons-dir", "/var/lib/rlark/addons",
+		"directory of what the site's addons publish; "+
+			"a NodeClass's uplink.setup names a file of a built-in addon (this image carries them) or one in it")
+	flag.StringVar(&o.secretsNamespace, "rlark-secrets-namespace", "default",
+		"namespace of the management plane where RLark keeps its secrets; a NodeClass names the passwords of its machines there")
+	flag.StringVar(&o.stationAPIBootstrapURL, "station-api-bootstrap-url", "",
+		"the URL a machine reaches Station API at before it has a tunnel")
 	flag.StringVar(&o.stationAPICAFile, "station-api-ca-file", "", "the CA certificate a machine verifies Station API with")
 	flag.Parse()
 	return o
@@ -127,8 +138,12 @@ func addControllers(manager ctrl.Manager, o options) {
 	readiness := controller.ManagementNodeReadiness{Reader: reader}
 	access := controller.NodeClassAccess{Reader: reader, Namespace: o.secretsNamespace}
 
-	nodes := controller.NewNodeReconciler(writer, reader, readiness, controller.DefaultOfflineAfter, time.Now)
-	must(nodes.SetupWithManager(manager), "register node reconciler")
+	must((&controller.NodeReconciler{
+		Client:    writer,
+		Reader:    reader,
+		Readiness: readiness,
+		Now:       time.Now,
+	}).SetupWithManager(manager), "register node reconciler")
 	// The Kubernetes version of each member and of its nodes' kubelets, on its RLark Nodes (the console's 集群管理).
 	must(manager.Add(&controller.KubernetesVersionReporter{
 		Reader:  reader,
@@ -144,10 +159,12 @@ func addControllers(manager ctrl.Manager, o options) {
 		Namespace: o.siteNetwork.Namespace,
 		Now:       time.Now,
 	}).SetupWithManager(manager), "register Machine reconciler")
-	operations := controller.NewNodeOperationReconciler(writer, reader, registration, nodeLifecycleExecutor(reader, writer, readiness, access, o))
-	// Every robot of a site changes hands at once (a whole site is asked together): each operation is its own machine.
-	operations.Concurrency = 128
-	must(operations.SetupWithManager(manager), "register node operation reconciler")
+	must((&controller.NodeOperationReconciler{
+		Client:   writer,
+		Reader:   reader,
+		Clusters: registration,
+		Executor: nodeLifecycleExecutor(reader, writer, readiness, access, o),
+	}).SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{
 		Client:   writer,
@@ -171,13 +188,17 @@ func addControllers(manager ctrl.Manager, o options) {
 }
 
 // nodeLifecycleExecutor carries out what a NodeOperation asks: joins, removals and changes of hands.
-func nodeLifecycleExecutor(reader client.Reader, writer client.Client, readiness controller.ManagementNodeReadiness, access controller.NodeClassAccess, o options) *controller.NodeLifecycleExecutor {
+func nodeLifecycleExecutor(
+	reader client.Reader, writer client.Client, readiness controller.ManagementNodeReadiness, access controller.NodeClassAccess, o options,
+) *controller.NodeLifecycleExecutor {
 	members := controller.NewKubeconfigNodeReader(controller.SecretKubeconfigSource{Reader: reader, Namespace: o.operationCredentials})
 	return &controller.NodeLifecycleExecutor{
 		Members:         members,
 		ResetDriver:     controller.InClusterNodeReset{Members: members},
 		Power:           controller.RobotPowerOff{Members: members, Management: writer, Now: time.Now},
 		Management:      writer,
+		Reader:          reader,
+		Now:             time.Now,
 		PeerCleaner:     controller.StationTunnelRelease{Reader: reader, Writer: writer, Members: members, Network: o.siteNetwork},
 		JoinedReadiness: controller.StationJoinedReadiness{Reader: reader, Nodes: readiness},
 		Installer: &controller.InstallerJoinDriver{

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"slices"
 	"sync"
@@ -14,6 +13,8 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -26,7 +27,8 @@ const (
 )
 
 // clockContestedReason starts with the code the console knows it by (Contested); Fleet shows it as it is.
-const clockContestedReason = "Contested: more than one phc2sys sets the node's system clock, so its measured offset cannot be trusted; restart the whole robot to recover"
+const clockContestedReason = "Contested: more than one phc2sys sets the node's system clock, " +
+	"so its measured offset cannot be trusted; restart the whole robot to recover"
 
 // ClockReporter measures the clock of every enrolled node against this machine's, which keeps public time, and writes
 // it to the node's record against the SiteNetwork's expectation. Every node's station-gateway serves its clock at its
@@ -43,18 +45,13 @@ type ClockReporter struct {
 }
 
 func (r *ClockReporter) Start(ctx context.Context) error {
-	ticker := time.NewTicker(clockPeriod)
-	defer ticker.Stop()
-	for {
+	log := ctrl.Log.WithName("clocks")
+	wait.NonSlidingUntilWithContext(ctx, func(ctx context.Context) {
 		if err := r.report(ctx); err != nil {
-			log.Printf("report the nodes' clocks: %v", err)
+			log.Error(err, "report the nodes' clocks")
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
+	}, clockPeriod)
+	return nil
 }
 
 func (r *ClockReporter) report(ctx context.Context) error {
@@ -67,7 +64,8 @@ func (r *ClockReporter) report(ctx context.Context) error {
 		return fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
 	inTunnel := slices.DeleteFunc(enrollments.Items, func(enrollment stationv1alpha1.NetworkEnrollment) bool {
-		return enrollment.Spec.Retired || enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || enrollment.Status.TunnelAddress == ""
+		enrolled := !enrollment.Spec.Retired && enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled
+		return !enrolled || enrollment.Status.TunnelAddress == ""
 	})
 	measurements := r.measure(ctx, inTunnel)
 	var errs []error
@@ -103,7 +101,9 @@ func (r *ClockReporter) measure(ctx context.Context, enrollments []stationv1alph
 }
 
 // record writes what a measurement makes of a node's clock; a failure counts once it has come clockMisses times in a row.
-func (r *ClockReporter) record(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, measured clockMeasurement, expected stationv1alpha1.SiteNetworkClock) error {
+func (r *ClockReporter) record(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, measured clockMeasurement, expected stationv1alpha1.SiteNetworkClock,
+) error {
 	name := client.ObjectKeyFromObject(enrollment)
 	if r.misses == nil {
 		r.misses = map[types.NamespacedName]int{}
@@ -126,7 +126,9 @@ func (r *ClockReporter) record(ctx context.Context, enrollment *stationv1alpha1.
 }
 
 // clockOf is what a measurement makes of a node's clock, nil when there is nothing new to write.
-func clockOf(before *stationv1alpha1.NodeClock, measured clockMeasurement, expected stationv1alpha1.SiteNetworkClock, now metav1.Time) *stationv1alpha1.NodeClock {
+func clockOf(
+	before *stationv1alpha1.NodeClock, measured clockMeasurement, expected stationv1alpha1.SiteNetworkClock, now metav1.Time,
+) *stationv1alpha1.NodeClock {
 	clock := answeredClock(measured.Sample, expected, now)
 	if measured.failure != nil {
 		clock = unknownClock(before, measured.failure)
@@ -155,8 +157,13 @@ func answeredClock(sample sntp.Sample, expected stationv1alpha1.SiteNetworkClock
 	if sample.RoundTrip <= clockLocalTrip {
 		most = expected.LocalMaxOffsetMilliseconds
 	}
-	clock := &stationv1alpha1.NodeClock{State: stationv1alpha1.NodeClockAligned, OffsetMicroseconds: sample.Offset.Microseconds(),
-		RoundTripMicroseconds: sample.RoundTrip.Microseconds(), MaxOffsetMilliseconds: most, MeasuredAt: &now}
+	clock := &stationv1alpha1.NodeClock{
+		State:                 stationv1alpha1.NodeClockAligned,
+		OffsetMicroseconds:    sample.Offset.Microseconds(),
+		RoundTripMicroseconds: sample.RoundTrip.Microseconds(),
+		MaxOffsetMilliseconds: most,
+		MeasuredAt:            &now,
+	}
 	// An SNTP offset is known only to within half its round trip: a node whose own upload queues its link for a second
 	// reads hundreds of ms off on a clock that is fine, so it is Off only when past the limit by more than that.
 	if sample.Offset.Abs()-sample.RoundTrip/2 > time.Duration(most)*time.Millisecond {

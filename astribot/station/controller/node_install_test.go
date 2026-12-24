@@ -23,6 +23,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,7 +82,7 @@ func newInstallRobot(t *testing.T) *installRobot {
 			return "Rpk1Y6lpJXIGOdNcgLMYs0J6mBG+67d85HVJs+upaR4=\n", 0
 		case strings.Contains(command, "cat > $B/installer.tar.new"):
 			robot.received = []byte(text)
-		case strings.Contains(text, "sha256sum $B/installer.tar"):
+		case strings.HasPrefix(text, "WITH_INSTALLER="):
 			if robot.received == nil {
 				return robot.observation + "installer=\n", 0
 			}
@@ -169,7 +170,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		return robot.observation, 0
 	}
 	executor := &NodeLifecycleExecutor{Members: installMembers{member}, Installer: driver}
-	reconciler := NewNodeOperationReconciler(asStationController(t, statusClient), statusClient, testRegistrations{testNamespace: "cluster-a"}, executor)
+	reconciler := &NodeOperationReconciler{Client: asStationController(t, statusClient), Reader: statusClient, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(failedOperation)}); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local identity should stop the asynchronous operation: %v", err)
 	}
@@ -251,7 +252,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 		t.Fatalf("Install starts the installer: %v %v %d scripts", done, err, len(robot.nodeScripts))
 	}
 	start := robot.nodeScripts[1]
-	code := regexp.MustCompile(`RLARK_CODE='([a-z0-9]{24})'\n`).FindStringSubmatch(start)
+	code := regexp.MustCompile(`RLARK_CODE='([a-z0-9]{24})' `).FindStringSubmatch(start)
 	stored := &stationv1alpha1.NodeAdmission{}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(admission), stored); err != nil || code == nil {
 		t.Fatalf("the code in the start script: %v %v", code, err)
@@ -265,7 +266,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 			t.Fatalf("a command line carries a secret: %s", command)
 		}
 	}
-	if !strings.Contains(start, "tar -xf $B/installer.tar -C $B\n") || !strings.Contains(start, "RLARK_SERVER='https://10.11.14.128:18443'\n") || !strings.Contains(start, "OPERATION='op-uid'\n") || !strings.Contains(start, "printf '%s' \"$OPERATION\" > $B/operation\n") || !strings.Contains(start, "-----BEGIN CERTIFICATE-----\nCA\n") {
+	if !strings.Contains(start, "tar -xf $B/installer.tar -C $B\n") || !strings.Contains(start, "RLARK_SERVER='https://10.11.14.128:18443' ") || !strings.Contains(start, "OPERATION='op-uid' ") || !strings.Contains(start, "printf '%s' \"$OPERATION\" > $B/operation\n") || !strings.Contains(start, "-----BEGIN CERTIFICATE-----\nCA\n") {
 		t.Fatalf("the start script: %s", start)
 	}
 
@@ -336,16 +337,16 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	}
 	_ = c.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, stored)
 	node, _ := member.CoreV1().Nodes().Get(ctx, "s1u-03-x86", metav1.GetOptions{})
-	if stored.Annotations[EntryHostKeyAnnotation] != next || node.Annotations[EntryHostKeyAnnotation] != next || !strings.Contains(robot.entryScripts[len(robot.entryScripts)-1], "systemctl restart ssh") {
-		t.Fatalf("the new key on the admission %q and the node %q", stored.Annotations[EntryHostKeyAnnotation], node.Annotations[EntryHostKeyAnnotation])
+	if stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next || node.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next || !strings.Contains(robot.entryScripts[len(robot.entryScripts)-1], "systemctl restart ssh") {
+		t.Fatalf("the new key on the admission %q and the node %q", stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation], node.Annotations[stationv1alpha1.EntryHostKeyAnnotation])
 	}
 	// The device now shows a key; only the one that was written down ends the stage.
 	robot.entry.setKey(newTestSSHKey(t))
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	if _, _, err := stage("RotateEntryHostKey"); !errors.As(err, &mismatch) {
 		t.Fatalf("an entry device with a key nobody wrote down: %v", err)
 	}
-	stored.Annotations[EntryHostKeyAnnotation] = robot.entry.fingerprint()
+	stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation] = robot.entry.fingerprint()
 	_ = c.Update(ctx, stored)
 	if done, uid, err := stage("RotateEntryHostKey"); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("an entry device that shows its written-down key: %v %v", done, err)
@@ -361,7 +362,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 		t.Fatalf("a machine whose node was removed is sent the installer: %v %v %q", done, err, robot.received)
 	}
 	scripts := len(robot.nodeScripts)
-	if done, _, err := stage("Install"); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript {
+	if done, _, err := stage("Install"); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript+kubeadmResetScript {
 		t.Fatalf("a machine whose node was removed is reset first: %v %v %q", done, err, robot.nodeScripts[scripts:])
 	}
 }
@@ -384,7 +385,7 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
 	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
-	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, executor)
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)
 	}

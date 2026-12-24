@@ -67,11 +67,11 @@ type Machine struct {
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
 	// and the request is spent.
-	Join             *MachineJoin                     `json:"join,omitempty"`
-	NodeJoin         *MachineNodeJoin                 `json:"node_join,omitempty"`
-	ObservedIdentity *stationv1alpha1.MachineIdentity `json:"observed_identity,omitempty"`
-	IdentityVerified string                           `json:"identity_verified,omitempty"`
-	IdentityReason   string                           `json:"identity_reason,omitempty"`
+	Join             *MachineJoin                             `json:"join,omitempty"`
+	NodeJoin         *MachineNodeJoin                         `json:"node_join,omitempty"`
+	ObservedIdentity *stationv1alpha1.NodeIdentityObservation `json:"observed_identity,omitempty"`
+	IdentityVerified string                                   `json:"identity_verified,omitempty"`
+	IdentityReason   string                                   `json:"identity_reason,omitempty"`
 }
 
 type MachineJoin struct {
@@ -161,7 +161,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}
 	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
-	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
+	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{})
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
 
@@ -194,7 +194,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 
 // machineTypeAndModel is what the administrator admitted the Machine as, or else what its node reports, or else what
 // its join record says; its class names what is left open. A class without a kind is one of robots.
-func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1alpha1.MachineIdentity,
+func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1alpha1.NodeIdentityObservation,
 	className string, class MachineClass, join *MachineJoin) (machineType, model string) {
 	classKind := "Unknown"
 	if className != "" {

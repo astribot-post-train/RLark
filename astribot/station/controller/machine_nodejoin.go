@@ -21,12 +21,14 @@ func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *statio
 		return fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
 	}
 	ofMachine := slices.DeleteFunc(joins.Items, func(join rlarkv1alpha1.NodeJoin) bool {
-		otherCluster := admit != nil && admit.ClusterID != "" && join.Spec.ClusterID != admit.ClusterID
-		return otherCluster || status.NodeName != "" && join.Spec.NodeName != status.NodeName
+		otherCluster := admit != nil && join.Spec.ClusterID != admit.ClusterID
+		otherNode := status.NodeName != "" && join.Spec.NodeName != status.NodeName
+		return otherCluster || otherNode
 	})
 	switch {
 	case len(ofMachine) > 1:
-		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, "more than one NodeJoin claims this Machine; resolve the conflicting joins"
+		status.Problem = stationv1alpha1.MachineJoinBlocked
+		status.Message = "more than one NodeJoin claims this Machine; resolve the conflicting joins"
 		status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: "Conflict", Reason: "MultipleNodeJoins"}
 	case len(ofMachine) == 1:
 		projectProgress(status, &ofMachine[0])
@@ -69,7 +71,8 @@ func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stati
 		return reconcile.Result{RequeueAfter: time.Hour}, nil
 	}
 	// A concurrent admission or a fresh sighting must win over collection.
-	if err := r.Client.Delete(ctx, machine, client.Preconditions{UID: &machine.UID, ResourceVersion: &machine.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+	unchanged := client.Preconditions{UID: &machine.UID, ResourceVersion: &machine.ResourceVersion}
+	if err := r.Client.Delete(ctx, machine, unchanged); err != nil && !apierrors.IsNotFound(err) {
 		return reconcile.Result{}, fmt.Errorf("collect expired Machine %s: %w", machine.Name, err)
 	}
 	return reconcile.Result{}, nil

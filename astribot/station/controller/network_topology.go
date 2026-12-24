@@ -22,14 +22,21 @@ func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.S
 		return network.Topology{}, networkSites{}, err
 	}
 	sites := networkSites{siteOfCluster: map[string]string{}, siteDeclared: map[string]bool{}}
-	topology := network.Topology{Pool: spec.Pool, MTU: int(spec.MTU), Interface: spec.Interface, ListenPort: int(spec.ListenPort), KeepaliveSeconds: int(spec.KeepaliveSeconds), Names: spec.Names}
+	topology := network.Topology{
+		Pool:             spec.Pool,
+		MTU:              int(spec.MTU),
+		Interface:        spec.Interface,
+		ListenPort:       int(spec.ListenPort),
+		KeepaliveSeconds: int(spec.KeepaliveSeconds),
+		Sites:            spec.Sites,
+		Discovery:        map[string]network.SiteDiscovery{},
+		Names:            spec.Names,
+	}
 	for _, site := range spec.Sites {
-		computed := network.Site{Name: site.Name, Mesh: site.Mesh, Reaches: site.Reaches, Relay: site.Relay, Names: site.Names, DNS: site.DNS, LeafUplink: site.LeafUplink, LeavesLocalOnly: site.LeavesLocalOnly}
-		if site.Discovery != nil && site.Discovery.Enabled && (len(looked.HostKeys) > 0 || site.Discovery.IncludeUnclassified) {
-			computed.DiscoveryFrom = site.Discovery.From.ClusterID + "/" + site.Discovery.From.NodeName
-			computed.Discovery = siteDiscovery(looked, *site.Discovery, machineKeys[site.Name])
+		declared := site.Discovery
+		if declared != nil && declared.Enabled && (len(looked.HostKeys) > 0 || declared.IncludeUnclassified) {
+			topology.Discovery[site.Name] = siteDiscovery(looked, *declared, machineKeys[site.Name])
 		}
-		topology.Sites = append(topology.Sites, computed)
 		sites.siteDeclared[site.Name] = true
 		for _, cluster := range site.Clusters {
 			sites.siteOfCluster[cluster] = site.Name
@@ -77,7 +84,7 @@ func (r *NetworkReconciler) machineHostKeys(ctx context.Context) (map[string][]s
 }
 
 // siteDiscovery is what the hubs of one site look for, and where.
-func siteDiscovery(looked network.Discovery, declared stationv1alpha1.SiteNetworkDiscovery, machineKeys []string) *network.Discovery {
+func siteDiscovery(looked network.Discovery, declared stationv1alpha1.SiteNetworkDiscovery, machineKeys []string) network.SiteDiscovery {
 	looked.HostKeys = slices.Concat(looked.HostKeys, machineKeys)
 	slices.Sort(looked.HostKeys)
 	looked.HostKeys = slices.Compact(looked.HostKeys)
@@ -87,5 +94,5 @@ func siteDiscovery(looked network.Discovery, declared stationv1alpha1.SiteNetwor
 	for i, port := range declared.SSHPorts {
 		looked.SSHPorts[i] = int(port)
 	}
-	return &looked
+	return network.SiteDiscovery{Discovery: looked, From: memberID(declared.From.ClusterID, declared.From.NodeName)}
 }

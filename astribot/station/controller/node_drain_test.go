@@ -6,34 +6,53 @@ import (
 	"strings"
 	"testing"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
-func TestDrainWorkerIdentityAndControlPlane(t *testing.T) {
+func TestADrainIsOfTheExactNodeAndOfNoControlPlane(t *testing.T) {
+	ready := corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}
+	controlPlane := map[string]string{"node-role.kubernetes.io/control-plane": ""}
 	for _, tc := range []struct {
 		name string
 		node *corev1.Node
 		want error
 	}{
-		{"replaced", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "new"}}, ErrNodeIdentityChanged},
-		{"control plane", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "old", Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""}}}, ErrNodeDrainBlocked},
+		{"replaced", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "new"}, Status: ready}, ErrNodeIdentityChanged},
+		{"replaced, not reporting", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "new"}}, ErrNodeIdentityChanged},
+		{"control plane", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "old", Labels: controlPlane}, Status: ready}, ErrNodeDrainBlocked},
+		{"control plane, not reporting", &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "old", Labels: controlPlane}}, ErrNodeDrainBlocked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := fake.NewSimpleClientset(tc.node)
-			if _, err := DrainWorker(context.Background(), client, "n", types.UID("old")); !errors.Is(err, tc.want) {
+			member := fake.NewSimpleClientset(tc.node)
+			executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
+			op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "old"}}
+			if _, _, err := executor.Execute(context.Background(), op, stageDrain); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
-			if len(client.Actions()) != 1 {
-				t.Fatalf("unexpected writes: %#v", client.Actions())
+			if len(member.Actions()) != 1 {
+				t.Fatalf("unexpected writes: %#v", member.Actions())
 			}
 		})
 	}
+}
+
+// drainOnce is one pass of a drain (DrainWorker or ForceDrainWorker) of the node n as it is now.
+func drainOnce(
+	t *testing.T, client kubernetes.Interface, drain func(context.Context, kubernetes.Interface, *corev1.Node) (bool, error),
+) (bool, error) {
+	t.Helper()
+	node, err := client.CoreV1().Nodes().Get(context.Background(), "n", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return drain(context.Background(), client, node)
 }
 
 func TestDrainWorkerRespectsEvictionAndRecovers(t *testing.T) {
@@ -51,7 +70,7 @@ func TestDrainWorkerRespectsEvictionAndRecovers(t *testing.T) {
 		}
 		return true, nil, nil
 	})
-	if _, err := DrainWorker(context.Background(), client, "n", "node-uid"); !errors.Is(err, ErrNodeDrainBlocked) || !strings.Contains(err.Error(), "default/worker") {
+	if _, err := drainOnce(t, client, DrainWorker); !errors.Is(err, ErrNodeDrainBlocked) || !strings.Contains(err.Error(), "default/worker") {
 		t.Fatalf("PDB error: %v", err)
 	}
 	got, _ := client.CoreV1().Nodes().Get(context.Background(), "n", metav1.GetOptions{})
@@ -59,13 +78,13 @@ func TestDrainWorkerRespectsEvictionAndRecovers(t *testing.T) {
 		t.Fatal("node was not cordoned")
 	}
 	blocked = false
-	if done, err := DrainWorker(context.Background(), client, "n", "node-uid"); err != nil || done {
+	if done, err := drainOnce(t, client, DrainWorker); err != nil || done {
 		t.Fatalf("eviction pass: done=%v err=%v", done, err)
 	}
 	if err := client.CoreV1().Pods("default").Delete(context.Background(), "worker", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := DrainWorker(context.Background(), client, "n", "node-uid"); err != nil || !done {
+	if done, err := drainOnce(t, client, DrainWorker); err != nil || !done {
 		t.Fatalf("completed pass: done=%v err=%v", done, err)
 	}
 }
@@ -75,7 +94,7 @@ func TestDrainWorkerEvictsAPodWithLocalData(t *testing.T) {
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "uid"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "data", Namespace: "default", UID: "pod", OwnerReferences: []metav1.OwnerReference{{UID: "owner", Controller: &controller}}}, Spec: corev1.PodSpec{NodeName: "n", Volumes: []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}}}
 	client := fake.NewSimpleClientset(node, pod)
-	if _, err := DrainWorker(context.Background(), client, "n", "uid"); err != nil {
+	if _, err := drainOnce(t, client, DrainWorker); err != nil {
 		t.Fatalf("got %v", err)
 	}
 	evicted := false
@@ -89,7 +108,7 @@ func TestDrainWorkerEvictsAPodWithLocalData(t *testing.T) {
 
 func TestDrainWorkerRejectsUnmanagedPod(t *testing.T) {
 	client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "uid"}}, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "standalone", Namespace: "default"}, Spec: corev1.PodSpec{NodeName: "n"}})
-	if _, err := DrainWorker(context.Background(), client, "n", "uid"); !errors.Is(err, ErrNodeDrainBlocked) {
+	if _, err := drainOnce(t, client, DrainWorker); !errors.Is(err, ErrNodeDrainBlocked) {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -61,7 +61,7 @@ func DialMachineKey(ctx context.Context, login Login, key ssh.Signer) (Machine, 
 // AuthorizeLoginKey lets RLark's login key log in to the machine as root (sshd lets root in with a key by default).
 func AuthorizeLoginKey(ctx context.Context, machine Machine, key ssh.Signer) error {
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) + " rlark-login"
-	_, err := machine.Run(ctx, Assign("line", line)+loginKeyFunctions+"authorize_login_key\n", nil, nil)
+	_, err := machine.Run(ctx, sshlogin.Assign("line", line)+loginKeyFunctions+"authorize_login_key\n", nil, nil)
 	return err
 }
 

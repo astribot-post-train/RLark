@@ -61,8 +61,9 @@ spec:
                   localMaxOffsetMilliseconds:
                     default: 5
                     description: |-
-                      LocalMaxOffsetMilliseconds is the most the clock of a node on the management plane's own network may be off: one
-                      a measurement reaches and returns from in 10 ms.
+                      LocalMaxOffsetMilliseconds is the most the clock of a node on the
+                      management plane's own network may be off: one a measurement reaches and
+                      returns from in 10 ms.
                     format: int32
                     maximum: 1000
                     minimum: 1
@@ -94,8 +95,7 @@ spec:
                 type: integer
               mode:
                 default: Tunnel
-                description: SiteNetworkMode says how the nodes of the network reach
-                  each other.
+                description: Mode says how the nodes of the network reach each other.
                 enum:
                 - Tunnel
                 type: string

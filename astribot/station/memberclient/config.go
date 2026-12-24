@@ -9,11 +9,12 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// RESTConfig validates inline member credentials and bounds each API request.
-func RESTConfig(kubeconfig []byte, timeout time.Duration, invalidMessage string) (*rest.Config, error) {
+// RESTConfig validates inline member credentials and bounds each API request. What a kubeconfig that does not parse
+// says is left out: the error may quote the credential.
+func RESTConfig(kubeconfig []byte, timeout time.Duration) (*rest.Config, error) {
 	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
 	if err != nil {
-		return nil, errors.New(invalidMessage)
+		return nil, errors.New("invalid member kubeconfig")
 	}
 	serverURL, err := url.Parse(config.Host)
 	if err != nil || serverURL.Scheme != "https" || serverURL.Host == "" {

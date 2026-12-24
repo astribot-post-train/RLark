@@ -52,7 +52,8 @@ func (s StationTunnelRelease) Check(ctx context.Context, op *stationv1alpha1.Nod
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == op.Spec.ClusterID && node.NodeName == op.Spec.NodeName && node.PublicKey != "" {
-			return fmt.Errorf("%w: SiteNetwork %s declares %s/%s with its key; take it out there first", ErrNodeDeclaredInSiteNetwork, s.Network.Name, node.ClusterID, node.NodeName)
+			return fmt.Errorf("%w: SiteNetwork %s declares %s/%s with its key; take it out there first",
+				ErrNodeDeclaredInSiteNetwork, s.Network.Name, node.ClusterID, node.NodeName)
 		}
 	}
 	return nil
@@ -64,7 +65,16 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	if err := s.Check(ctx, op); err != nil {
 		return false, err
 	}
-	answered, err := s.retireEnrollment(ctx, op)
+	enrollment, err := readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
+		if err := s.checkSSHJoinNode(ctx, op, enrollment); err != nil {
+			return false, err
+		}
+	}
+	answered, err := s.retireEnrollment(ctx, op, enrollment)
 	if err != nil {
 		return false, err
 	}
@@ -79,27 +89,26 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	return !answered, nil
 }
 
-// retireEnrollment retires the node's enrollment and says whether the network
-// still answers it with a place in the tunnel. An enrollment of another Node
-// of the name is left as it is.
-func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) (answered bool, err error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	err = s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, enrollment)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("read NetworkEnrollment %s: %w", op.Spec.NodeName, err)
+// checkSSHJoinNode refuses to clear up after an SSH join whose Node is not, in the enrollment (nil when there is none)
+// and in the cluster, the very one the join made. Nothing has been written yet; stopNetworkPod looks again after.
+func (s StationTunnelRelease) checkSSHJoinNode(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
+) error {
+	if op.Spec.NodeUID == "" || enrollment != nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+		return ErrNodeIdentityChanged
 	}
-	enrolled := err == nil
-	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
-		if op.Spec.NodeUID == "" || enrolled && enrollment.Spec.NodeUID != op.Spec.NodeUID {
-			return false, ErrNodeIdentityChanged
-		}
-		// Before anything is written: stopNetworkPod looks again after.
-		if _, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup"); err != nil {
-			return false, err
-		}
-	}
-	// A name with no Node in its cluster: the record of it is of no live node.
-	if !enrolled || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+	_, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup")
+	return err
+}
+
+// retireEnrollment retires the node's enrollment, nil when it has none, and
+// says whether the network still answers it with a place in the tunnel. An
+// enrollment of another Node of the name is left as it is; one of a name with
+// no Node in its cluster is of no live node.
+func (s StationTunnelRelease) retireEnrollment(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
+) (answered bool, err error) {
+	if enrollment == nil || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 		return false, nil
 	}
 	if !enrollment.Spec.Retired {
@@ -115,32 +124,25 @@ func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv
 // releaseAdmission has the node's admission forget the machine's key, or
 // deletes one that is of no node and no Machine.
 func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, admission); apierrors.IsNotFound(err) {
+	admission, err := readAdmission(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
+	if apierrors.IsNotFound(err) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
-	}
-	if op.Spec.NodeUID == "" {
-		claimed, err := s.claimedByMachine(ctx, op)
-		if err != nil {
-			return err
-		}
-		if !claimed {
-			// A name with no Node and no Machine: its admission, of a join that never made a node or of a node long
-			// gone (an expired code the console still lists), goes with the key and address it holds. A Machine's
-			// stays: the Machine reads from it that its node was removed.
-			if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
-				return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
-			}
-			return nil
-		}
+		return err
 	}
 	joinUID := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation]
-	ofAnotherJoin := joinUID != "" && admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != joinUID
+	if ofAnotherJoin := joinUID != "" && admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != joinUID; ofAnotherJoin {
+		return nil
+	}
+	if op.Spec.NodeUID == "" {
+		if claimed, err := s.claimedByMachine(ctx, op); err != nil {
+			return err
+		} else if !claimed {
+			return s.deleteAdmission(ctx, admission)
+		}
+	}
 	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
-	forgot := admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed
-	if ofAnotherJoin || forgot {
+	if admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed {
 		return nil
 	}
 	forgotten := admission.DeepCopy()
@@ -152,6 +154,17 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 	return nil
 }
 
+// deleteAdmission clears the admission of a name with no Node and no Machine:
+// of a join that never made a node, or of a node long gone (an expired code
+// the console still lists). It goes with the key and address it holds. A
+// Machine's stays: the Machine reads from it that its node was removed.
+func (s StationTunnelRelease) deleteAdmission(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
+	if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
+	}
+	return nil
+}
+
 // claimedByMachine says whether a Machine is the operation's node.
 func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
 	machines := &stationv1alpha1.MachineList{}
@@ -159,7 +172,7 @@ func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv
 		return false, fmt.Errorf("list Machines: %w", err)
 	}
 	return slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
-		return machine.Status.ClusterID == op.Spec.ClusterID && machine.Status.NodeName == op.Spec.NodeName
+		return machineIsNode(&machine, op.Spec.ClusterID, op.Spec.NodeName)
 	}), nil
 }
 
@@ -182,16 +195,17 @@ func (s StationTunnelRelease) stopNetworkPod(ctx context.Context, op *stationv1a
 			return false, fmt.Errorf("take the node out of the network DaemonSet: %w", err)
 		}
 	}
-	pods, err := member.CoreV1().Pods(stationSystemNamespace).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + op.Spec.NodeName, LabelSelector: "app=station-agent-network"})
+	pods, err := member.CoreV1().Pods(stationSystemNamespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "spec.nodeName=" + op.Spec.NodeName,
+		LabelSelector: "app=station-agent-network",
+	})
 	if err != nil {
 		return false, fmt.Errorf("list the node's network DaemonSet pods: %w", err)
 	}
 	// No kubelet stops the pod on a node that no longer reports.
 	if !nodeReady(node) {
-		now := int64(0)
-		for i := range pods.Items {
-			pod := &pods.Items[i]
-			if err := member.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: &now, Preconditions: &metav1.Preconditions{UID: &pod.UID}}); err != nil && !apierrors.IsNotFound(err) {
+		for _, pod := range pods.Items {
+			if err := deleteNow(ctx, member, pod); err != nil {
 				return false, fmt.Errorf("delete network DaemonSet pod %s: %w", pod.Name, err)
 			}
 		}

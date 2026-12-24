@@ -19,8 +19,6 @@ type login struct {
 	auth    []ssh.AuthMethod
 }
 
-var errHostKeyChanged = errors.New("the host key changed")
-
 // hostKeyTypes are the types of host key a machine may hold.
 var hostKeyTypes = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSA}
 
@@ -71,24 +69,18 @@ func (l login) handshake(ctx context.Context, asked []string) (*ssh.Client, ssh.
 	if unconnected != nil {
 		return nil, nil, unconnected
 	}
-	var shown ssh.PublicKey
+	pin := &sshlogin.HostKeyPin{Known: l.HostKey}
 	config := &ssh.ClientConfig{
 		User:              l.User,
 		Auth:              l.auth,
 		HostKeyAlgorithms: signatureAlgorithms(asked),
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			shown = key
-			if l.isAnotherKey(key) {
-				return errHostKeyChanged
-			}
-			return nil
-		},
+		HostKeyCallback:   pin.Check,
 	}
 	client, err := sshlogin.Handshake(ctx, conn, l.target(), handshakeTimeout, config)
 	if err != nil {
-		return nil, shown, l.failure(err, shown, asked)
+		return nil, pin.Shown, l.failure(err, asked)
 	}
-	return client, shown, nil
+	return client, pin.Shown, nil
 }
 
 // signatureAlgorithms are what SSH negotiates for the host key types: an RSA
@@ -101,14 +93,15 @@ func signatureAlgorithms(keyTypes []string) []string {
 }
 
 // failure is why the handshake that ended with err did not log in.
-func (l login) failure(err error, shown ssh.PublicKey, asked []string) *Error {
+func (l login) failure(err error, asked []string) *Error {
+	var changed *sshlogin.HostKeyMismatchError
 	var noCommon *ssh.AlgorithmNegotiationError
 	switch {
-	case errors.Is(err, errHostKeyChanged):
-		return &Error{HostKeyChanged, fmt.Errorf("%s shows the host key %s, not %s", l.target(), ssh.FingerprintSHA256(shown), l.HostKey)}
+	case errors.As(err, &changed):
+		return &Error{HostKeyChanged, fmt.Errorf("%s shows the host key %s, not %s", l.target(), changed.Received, l.HostKey)}
 	case asked != nil && errors.As(err, &noCommon) && noCommon.What == "host key":
 		return &Error{HostKeyChanged, fmt.Errorf("%s has no host key of the type %s", l.target(), strings.Join(asked, ", "))}
-	case strings.Contains(err.Error(), "unable to authenticate"):
+	case sshlogin.Rejected(err):
 		return &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password or key", l.target(), l.User)}
 	case isNetworkFailure(err):
 		return &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", l.target(), err)}

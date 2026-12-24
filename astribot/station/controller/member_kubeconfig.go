@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -33,28 +32,17 @@ func (s SecretKubeconfigSource) Kubeconfig(ctx context.Context, clusterID string
 	if err := s.Reader.Get(ctx, key, secret); err != nil {
 		return nil, fmt.Errorf("read member kubeconfig Secret: %w", err)
 	}
-	if secret.Annotations[memberclient.ClusterIDAnnotation] != clusterID {
-		return nil, errors.New("member kubeconfig Secret ownership does not match the registered cluster")
-	}
-	data := secret.Data[memberclient.KubeconfigKey]
-	if len(data) == 0 {
-		return nil, errors.New("member kubeconfig Secret has no kubeconfig data")
-	}
-	return append([]byte(nil), data...), nil
-}
-
-type MemberKubeconfigSource interface {
-	Kubeconfig(context.Context, string) ([]byte, error)
+	return memberclient.Kubeconfig(secret, clusterID)
 }
 
 // KubeconfigNodeReader makes and keeps the clients of the member clusters' APIs, TLS-verified by client-go, from the
 // kubeconfigs its source reads from the management Secrets.
 type KubeconfigNodeReader struct {
-	source  MemberKubeconfigSource
+	source  SecretKubeconfigSource
 	clients memberclient.Cache
 }
 
-func NewKubeconfigNodeReader(source MemberKubeconfigSource) *KubeconfigNodeReader {
+func NewKubeconfigNodeReader(source SecretKubeconfigSource) *KubeconfigNodeReader {
 	return &KubeconfigNodeReader{source: source}
 }
 
@@ -68,7 +56,7 @@ func (r *KubeconfigNodeReader) Client(ctx context.Context, clusterID string) (ku
 }
 
 func newMemberClient(kubeconfig []byte) (kubernetes.Interface, error) {
-	config, err := memberclient.RESTConfig(kubeconfig, memberAPITimeout, "invalid kubeconfig")
+	config, err := memberclient.RESTConfig(kubeconfig, memberAPITimeout)
 	if err != nil {
 		return nil, fmt.Errorf("member kubeconfig is not supported: %w", err)
 	}

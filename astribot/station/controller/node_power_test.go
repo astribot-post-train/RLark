@@ -30,7 +30,7 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	wanted := &rlarkv1alpha1.Node{}
 	wanted.SetNamespace(testNamespace)
 	wanted.SetName(node.Name)
-	wanted.SetLabels(map[string]string{robotPowerLabel: "ready.1794729000000"})
+	wanted.SetLabels(map[string]string{stationv1alpha1.RobotPowerLabel: "ready.1794729000000"})
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op, wanted).Build()
 	member := kubefake.NewSimpleClientset(node)
 	at := time.Unix(1794830000, 0)
@@ -38,8 +38,8 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {
-	// What uses the machine is no reason to keep it (user 12-10: RLark waits for no Run).
-	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid", Labels: map[string]string{robotPowerStateLabel: state},
+	// What uses the machine is no reason to keep it: RLark waits for no Run.
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid", Labels: map[string]string{stationv1alpha1.RobotPowerStateLabel: state},
 		Annotations: map[string]string{"rlark.io/in-use": inUse}},
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
 }
@@ -55,21 +55,24 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	}
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000000" || !strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
+	if record := wanted.Annotations[stationv1alpha1.RobotPowerSetAnnotation]; record != `{"at":"2026-11-16T11:53:20Z","by":"removal remove-s1u-03 (alice)","desired":"off"}` {
+		t.Fatalf("the record of the press: %s", record)
+	}
+	if wanted.GetLabels()[stationv1alpha1.RobotPowerLabel] != "off.1794830000000" || !strings.Contains(wanted.GetAnnotations()[stationv1alpha1.RobotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
 		t.Fatalf("wanted power: %v %v", wanted.GetLabels(), wanted.GetAnnotations())
 	}
 	// While the robot lowers itself nothing more is written; once it reads off the stage is done.
 	if done, err := power.PowerOff(ctx, op); done || err != nil {
 		t.Fatalf("while it lowers: %v %v", done, err)
 	}
-	node.Labels[robotPowerStateLabel] = "off"
+	node.Labels[stationv1alpha1.RobotPowerStateLabel] = "off"
 	_, _ = member.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
 	if done, err := power.PowerOff(ctx, op); !done || err != nil {
 		t.Fatalf("off: %v %v", done, err)
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if stored.Annotations[PowerOffAnnotation] != "powered off" {
+	if stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
 	}
 }
@@ -88,13 +91,13 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	if err := management.Status().Update(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	r := NewNodeOperationReconciler(management, management, testRegistrations{testNamespace: "cluster-a"}, &NodeLifecycleExecutor{Power: power})
+	r := &NodeOperationReconciler{Client: management, Reader: management, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: &NodeLifecycleExecutor{Power: power}}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if stored.Status.Stage != stagePowerOff || stored.Annotations[PowerOffAnnotation] != "powered off" {
+	if stored.Status.Stage != stagePowerOff || stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
 		t.Fatalf("stage %s, note %v", stored.Status.Stage, stored.Annotations)
 	}
 }
@@ -105,13 +108,13 @@ func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
 	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	wanted.SetLabels(map[string]string{robotPowerLabel: "off.1794729000000"})
+	wanted.SetLabels(map[string]string{stationv1alpha1.RobotPowerLabel: "off.1794729000000"})
 	_ = management.Update(ctx, wanted)
 	if done, err := power.PowerOff(ctx, op); done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
-	if wanted.GetLabels()[robotPowerLabel] != "off.1794830000000" {
+	if wanted.GetLabels()[stationv1alpha1.RobotPowerLabel] != "off.1794830000000" {
 		t.Fatalf("wanted power: %v", wanted.GetLabels())
 	}
 }
@@ -124,7 +127,7 @@ func TestAnUnreachableRobotIsRemovedWithANote(t *testing.T) {
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if !strings.Contains(stored.Annotations[PowerOffAnnotation], "no longer reports") {
+	if !strings.Contains(stored.Annotations[stationv1alpha1.PowerOffAnnotation], "no longer reports") {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
 	}
 }

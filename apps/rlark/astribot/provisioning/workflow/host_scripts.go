@@ -6,6 +6,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -31,7 +32,7 @@ const (
 
 // provisionHostScript calls a function of provision-host.sh for the making of UID owner.
 func provisionHostScript(owner types.UID, function string) string {
-	return "set -eu\n" + provisioning.Assign("bootstrap", provisioning.BootstrapDir, "marker", provisionHostMarker, "owner", string(owner)) +
+	return "set -eu\n" + sshlogin.Assign("bootstrap", provisioning.BootstrapDir, "marker", provisionHostMarker, "owner", string(owner)) +
 		hostClaimFunctions + provisionHostFunctions + function + "\n"
 }
 
@@ -57,14 +58,14 @@ func joinHostOf(j *rlarkv1alpha1.NodeJoin) joinHost {
 
 // script calls a function of join-host.sh with the shell variables it takes, names and values in turn.
 func (h joinHost) script(function string, variables ...string) string {
-	return "set -eu\n" + provisioning.Assign("bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker,
+	return "set -eu\n" + sshlogin.Assign("bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker,
 		"owner", string(h.owner), "join_identity", h.identity) +
-		provisioning.Assign(variables...) + hostClaimFunctions + joinHostFunctions + function + "\n"
+		sshlogin.Assign(variables...) + hostClaimFunctions + joinHostFunctions + function + "\n"
 }
 
 // joinUnitScript calls a function of join-unit.sh for the join; start_unit alone takes a command, the code's line.
 func joinUnitScript(j *rlarkv1alpha1.NodeJoin, function, command string) string {
-	return provisioning.Assign("unit", sshJoinUnit, "log", sshJoinLog, "owner", string(j.UID), "command", command,
+	return sshlogin.Assign("unit", sshJoinUnit, "log", sshJoinLog, "owner", string(j.UID), "command", command,
 		"attempt_prefix", joinAttemptLogPrefix, "node_uid_prefix", joinNodeUIDLogPrefix, "exit_prefix", sshJoinExit) +
 		joinUnitFunctions + function + "\n"
 }
@@ -72,5 +73,5 @@ func joinUnitScript(j *rlarkv1alpha1.NodeJoin, function, command string) string 
 // stationReachScript calls functions of station-reach.sh for Station API's address (host:port).
 func stationReachScript(address, functions string) string {
 	host, port, _ := net.SplitHostPort(address)
-	return provisioning.Assign("station_host", host, "station_port", port) + stationReachFunctions + functions + "\n"
+	return sshlogin.Assign("station_host", host, "station_port", port) + stationReachFunctions + functions + "\n"
 }

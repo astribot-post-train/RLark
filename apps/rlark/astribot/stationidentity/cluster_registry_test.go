@@ -139,12 +139,12 @@ func TestMemberRESTConfigRequiresVerifiedHTTPSAndInlineCredentials(t *testing.T)
 		"clusters: [{name: c, cluster: {server: https://member.example}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {exec: {command: plugin}}}]\n",
 		"clusters: [{name: c, cluster: {server: https://member.example}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {client-certificate: /host/cert, client-key: /host/key}}]\n",
 	} {
-		if _, err := memberclient.RESTConfig([]byte(kubeconfig), time.Second, "invalid"); err == nil {
+		if _, err := memberclient.RESTConfig([]byte(kubeconfig), time.Second); err == nil {
 			t.Fatal("accepted unsupported member kubeconfig")
 		}
 	}
 	valid := "clusters: [{name: c, cluster: {server: https://member.example, certificate-authority-data: Y2E=}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {token: token}}]\n"
-	config, err := memberclient.RESTConfig([]byte(valid), time.Second, "invalid")
+	config, err := memberclient.RESTConfig([]byte(valid), time.Second)
 	if err != nil || config.Host != "https://member.example" {
 		t.Fatalf("config=%v err=%v", config, err)
 	}

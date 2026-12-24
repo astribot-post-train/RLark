@@ -261,7 +261,7 @@ func loopbackReconcilers(mode string, delay time.Duration) (client.Client, *cont
 		WithObjects(machine, class, model, admission).Build()
 	namespaces := loopbackClusterNamespaces{}
 	machineReconciler := &controller.MachineReconciler{Client: client, Reader: client, Inspector: loopbackMachineInspector{}, Clusters: namespaces, Namespace: machineNamespace}
-	operationReconciler := controller.NewNodeOperationReconciler(client, client, namespaces, loopbackRejoinExecutor{mode: mode, delay: delay})
+	operationReconciler := &controller.NodeOperationReconciler{Client: client, Reader: client, Clusters: namespaces, Executor: loopbackRejoinExecutor{mode: mode, delay: delay}}
 	return client, machineReconciler, operationReconciler, nil
 }
 

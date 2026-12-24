@@ -13,7 +13,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -22,13 +21,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-const (
-	// nodeClassLabelsAnnotation lists, on a management Node, the label keys
-	// its class gave it, so that a key the class drops is taken off again.
-	nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
-	// stationLabel is the robot Station a node stands at: its number in three digits, or a name.
-	stationLabel = "rlark.io/station"
-)
+// nodeClassLabelsAnnotation lists, on a management Node, the label keys its class
+// gave it, so that a key the class drops is taken off again.
+const nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
 
 // NodeClassReconciler keeps every node of a class at what the class declares
 // now, not at what it declared when the node came in: the admission, which a
@@ -65,7 +60,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	if err := r.Reader.List(ctx, &admissions); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the NodeAdmissions of NodeClass %s: %w", class.Name, err)
 	}
-	if kind, _ := effectiveNodeClassIdentity(&class); kind == string(stationv1alpha1.MachineCategoryRobot) {
+	if kind, _ := class.Identity(); kind == stationv1alpha1.MachineCategoryRobot {
 		if err := r.giveStations(ctx, &class, admissions.Items); err != nil {
 			return reconcile.Result{}, err
 		}
@@ -79,7 +74,8 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		if !reflect.DeepEqual(admission.Spec.Labels, wanted) || !reflect.DeepEqual(admission.Spec.Taints, class.Spec.Taints) {
 			admission.Spec.Labels, admission.Spec.Taints = wanted, class.Spec.Taints
 			if err := r.Client.Update(ctx, admission); err != nil {
-				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w", admission.Namespace, admission.Name, class.Name, err)
+				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w",
+					admission.Namespace, admission.Name, class.Name, err)
 			}
 		}
 		if err := r.labelNode(ctx, &class, admission); err != nil {
@@ -90,67 +86,52 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	return reconcile.Result{RequeueAfter: 5 * time.Minute}, nil
 }
 
-// ownLabels are the keys of the labels the machine has values of its own for:
-// its number, a body that is not the usual one.
-func ownLabels(admission *stationv1alpha1.NodeAdmission) []string {
-	return strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
-}
-
-// classLabels are the class's labels with the machine's own over them.
-func classLabels(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) map[string]string {
-	own := ownLabels(admission)
-	labels := map[string]string{}
-	for key, value := range admission.Spec.Labels {
-		if slices.Contains(own, key) {
-			labels[key] = value
-		}
-	}
-	for key, value := range class.Spec.Labels {
-		if !slices.Contains(own, key) {
-			labels[key] = value
-		}
-	}
-	return labels
-}
-
 // labelNode brings the admission's labels, and the name the class shows a node
 // under, to its management Node, once the machine has joined.
-func (r *NodeClassReconciler) labelNode(ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) error {
+func (r *NodeClassReconciler) labelNode(
+	ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission,
+) error {
 	node := managementNode(admission.Spec.ClusterID, admission.Name)
 	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
 	}
-	wanted, given := admission.Spec.Labels, node.Annotations[nodeClassLabelsAnnotation]
-	declared := strings.Join(slices.Sorted(maps.Keys(wanted)), ",")
-	labels := map[string]any{}
-	for _, key := range strings.Split(given, ",") {
-		if _, still := wanted[key]; !still && node.Labels[key] != "" {
-			labels[key] = nil
-		}
-	}
-	for key, value := range wanted {
-		if node.Labels[key] != value {
-			labels[key] = value
-		}
-	}
-	change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+	given := node.Annotations[nodeClassLabelsAnnotation]
+	declared := strings.Join(slices.Sorted(maps.Keys(admission.Spec.Labels)), ",")
+	labels := labelChanges(node.Labels, admission.Spec.Labels, strings.Split(given, ","))
 	shown := ""
 	if node.Spec.DisplayName == "" {
 		shown = displayName(class, admission.Name)
 	}
-	if shown != "" {
-		change["spec"] = map[string]any{"displayName": shown}
-	}
 	if len(labels) == 0 && given == declared && shown == "" {
 		return nil
+	}
+	change := map[string]any{"metadata": metadataChange{Labels: labels, Annotations: map[string]any{nodeClassLabelsAnnotation: declared}}}
+	if shown != "" {
+		change["spec"] = map[string]any{"displayName": shown}
 	}
 	patch, _ := json.Marshal(change)
 	if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
 	}
 	return nil
+}
+
+// labelChanges are a merge patch that brings labels to those wanted: nil takes off one that was given and is wanted no more.
+func labelChanges(labels, wanted map[string]string, given []string) map[string]any {
+	changes := map[string]any{}
+	for _, key := range given {
+		if _, still := wanted[key]; !still && labels[key] != "" {
+			changes[key] = nil
+		}
+	}
+	for key, value := range wanted {
+		if labels[key] != value {
+			changes[key] = value
+		}
+	}
+	return changes
 }
 
 // displayName is what the class shows a node of the name as, empty when it says nothing of it.
@@ -190,26 +171,23 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 // first free one. A Station changed since (the Gateway's PUT
 // nodes/{name}/station) stays. One reconcile at a time: two robots never take
 // the same.
-func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission) error {
+func (r *NodeClassReconciler) giveStations(
+	ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission,
+) error {
 	taken := map[string]bool{}
 	for _, admission := range admissions {
-		if station := admission.Spec.Labels[stationLabel]; station != "" {
+		if station := admission.Spec.Labels[stationv1alpha1.StationLabel]; station != "" {
 			taken[admission.Namespace+"/"+station] = true
 		}
 	}
 	for i := range admissions {
 		admission := &admissions[i]
-		if admission.Spec.NodeClass != class.Name || admission.Spec.Labels[stationLabel] != "" {
+		if admission.Spec.NodeClass != class.Name || admission.Spec.Labels[stationv1alpha1.StationLabel] != "" {
 			continue
 		}
 		station := freeStation(class, admission, taken)
 		taken[admission.Namespace+"/"+station] = true
-		if admission.Spec.Labels == nil {
-			admission.Spec.Labels = map[string]string{}
-		}
-		admission.Spec.Labels[stationLabel] = station
-		own := slices.Sorted(slices.Values(append(ownLabels(admission), stationLabel)))
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(own, ","))
+		setOwnLabel(admission, stationv1alpha1.StationLabel, station)
 		if err := r.Client.Update(ctx, admission); err != nil {
 			return fmt.Errorf("give NodeAdmission %s/%s the Station %s: %w", admission.Namespace, admission.Name, station, err)
 		}

@@ -20,10 +20,8 @@ import (
 )
 
 const (
-	// StationLabel is the robot Station a node stands at. The station-controller gives a robot its node's
-	// number when it admits the machine, and its NodeAdmission keeps it among the machine's own labels.
-	StationLabel          = "rlark.io/station"
-	AdmissionOwnLabels    = "station.rlark.io/machine-labels"
+	StationLabel          = stationv1alpha1.StationLabel
+	AdmissionOwnLabels    = stationv1alpha1.MachineOwnLabelsAnnotation
 	stationLabelRefused   = "a robot's Station (label " + StationLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station"
 	stationNameDescriptor = "station must be three digits, as 336, or S followed by two or three digits, as S01"
 )

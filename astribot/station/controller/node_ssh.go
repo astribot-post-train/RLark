@@ -3,7 +3,6 @@ package controller
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
+	"golang.org/x/crypto/ssh"
 )
 
 // NodeSSHConfig is supplied from a short-lived operation credential, not status.
@@ -53,14 +51,6 @@ var (
 	ErrSSHRelayUnreachable = errors.New("the site's hub does not answer")
 )
 
-// SSHHostKeyMismatchError is a host that showed another key than the one it
-// is known by. Nothing was sent to it.
-type SSHHostKeyMismatchError struct{ Received string }
-
-func (e *SSHHostKeyMismatchError) Error() string {
-	return "SSH host key fingerprint mismatch: received " + e.Received
-}
-
 // RunNodeSudoScript runs a script of trusted code, never of an API request,
 // as root: the sudo password and the script go over stdin. Passwordless sudo
 // (a nil password) must be selected explicitly so sudo cannot consume the
@@ -85,7 +75,13 @@ func RunNodeSudoStream(ctx context.Context, client *ssh.Client, command string, 
 	}
 	first := append(append([]byte(nil), password...), '\n')
 	defer clear(first)
-	return RunNodeSSHStream(ctx, client, "sudo -k -S -p '' /bin/sh -c "+sshlogin.Quote(command), io.MultiReader(bytes.NewReader(first), input))
+	afterPassword := io.MultiReader(bytes.NewReader(first), input)
+	return RunNodeSSHStream(ctx, client, "sudo -k -S -p '' /bin/sh -c "+sshlogin.Quote(command), afterPassword)
+}
+
+// runNodeScript runs a script of trusted code as the account that logged in.
+func runNodeScript(ctx context.Context, client *ssh.Client, script string) ([]byte, error) {
+	return RunNodeSSHStream(ctx, client, "exec /bin/sh -s", strings.NewReader(script))
 }
 
 // RunNodeSSHStream runs a command of trusted code without exposing remote
@@ -150,13 +146,18 @@ func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	return nodeSSHHandshake(ctx, conn, cfg)
 }
 
+// refusedLogin says whether a host answered and it came to no login: it refused the account, or showed another key.
+func refusedLogin(err error) bool {
+	var mismatch *sshlogin.HostKeyMismatchError
+	return errors.Is(err, ErrSSHCredentialRejected) || errors.As(err, &mismatch)
+}
+
 // dialBehindJump logs in to the jump host and through it to the host.
 // Closing the client closes the jump host's too.
 func dialBehindJump(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	jump, err := DialNodeSSH(ctx, *cfg.Jump)
 	if err != nil {
-		var mismatch *SSHHostKeyMismatchError
-		if errors.Is(err, ErrSSHCredentialRejected) || errors.As(err, &mismatch) || errors.Is(err, ErrSSHRelayUnreachable) || ctx.Err() != nil {
+		if refusedLogin(err) || errors.Is(err, ErrSSHRelayUnreachable) || ctx.Err() != nil {
 			return nil, fmt.Errorf("jump host: %w", err)
 		}
 		return nil, fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
@@ -221,34 +222,28 @@ func askRelay(conn net.Conn, address string) (string, error) {
 
 func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*ssh.Client, error) {
 	learns := cfg.HostKeyFingerprint == "" && cfg.Jump != nil && cfg.LearnedHostKey != nil
-	if cfg.Address == "" || cfg.User == "" || cfg.HostKeyFingerprint == "" && !learns {
+	if cfg.HostKeyFingerprint == "" && !learns {
 		_ = conn.Close()
-		return nil, errors.New("SSH address, user and verified host fingerprint are required")
+		return nil, errors.New("a verified SSH host key fingerprint is required")
 	}
-	var mismatch *SSHHostKeyMismatchError
-	shown := false
-	pinHostKey := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		actual := ssh.FingerprintSHA256(key)
-		shown = true
-		if learns {
-			*cfg.LearnedHostKey = actual
-			return nil
-		}
-		if subtle.ConstantTimeCompare([]byte(actual), []byte(cfg.HostKeyFingerprint)) != 1 {
-			mismatch = &SSHHostKeyMismatchError{Received: actual}
-			return mismatch
-		}
-		return nil
-	}
-	config := &ssh.ClientConfig{User: cfg.User, Auth: []ssh.AuthMethod{ssh.Password(string(cfg.Password))}, HostKeyAlgorithms: cfg.HostKeyAlgorithms, HostKeyCallback: pinHostKey}
-	client, err := sshlogin.Handshake(ctx, conn, cfg.Address, nodeSSHTimeout, config)
+	pin := &sshlogin.HostKeyPin{Known: cfg.HostKeyFingerprint}
+	client, err := sshlogin.Handshake(ctx, conn, cfg.Address, nodeSSHTimeout, &ssh.ClientConfig{
+		User:              cfg.User,
+		Auth:              []ssh.AuthMethod{ssh.Password(string(cfg.Password))},
+		HostKeyAlgorithms: cfg.HostKeyAlgorithms,
+		HostKeyCallback:   pin.Check,
+	})
+	var mismatch *sshlogin.HostKeyMismatchError
 	switch {
-	case err == nil:
-		return client, nil
-	case mismatch != nil:
+	case errors.As(err, &mismatch):
 		return nil, mismatch
-	case shown && ctx.Err() == nil && strings.Contains(err.Error(), "unable to authenticate"):
+	case err != nil && ctx.Err() == nil && sshlogin.Rejected(err):
 		return nil, ErrSSHCredentialRejected
+	case err != nil:
+		return nil, fmt.Errorf("SSH handshake: %w", err)
 	}
-	return nil, fmt.Errorf("SSH handshake: %w", err)
+	if learns {
+		*cfg.LearnedHostKey = ssh.FingerprintSHA256(pin.Shown)
+	}
+	return client, nil
 }

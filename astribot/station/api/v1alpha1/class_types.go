@@ -1,6 +1,9 @@
 package v1alpha1
 
 import (
+	"cmp"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -15,6 +18,16 @@ type NodeClass struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 	Spec              NodeClassSpec `json:"spec"`
+}
+
+// Identity is the class's kind and model, inferred from its labels where its spec leaves them empty; an empty kind is
+// one that nothing tells.
+func (c *NodeClass) Identity() (kind MachineCategory, model string) {
+	kind, model = c.Spec.Kind, cmp.Or(c.Spec.Model, c.Spec.Labels[RobotModelLabel])
+	if kind == "" && (model != "" || c.Spec.Labels[rlarkv1alpha1.LabelNodeCategory] == "robot") {
+		kind = MachineCategoryRobot
+	}
+	return kind, model
 }
 
 type NodeClassSpec struct {

@@ -4,23 +4,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EntryHostKeyAnnotation is, on a NodeAdmission and on the member Node,
-// the SSH host key the machine's entry device got when the machine joined.
-const EntryHostKeyAnnotation = "rlark.io/entry-host-key"
-
-// SelfHealedAnnotation is, on a NodeAdmission, what RLark found of the
-// machine's earlier attempt or earlier node and put right by itself, as the
-// console shows it. Station API and station-controller both write it.
-const SelfHealedAnnotation = "station.rlark.io/self-healed"
-
-// JoinTokenIssuedAnnotation is, on a NodeAdmission, when Station API last gave
-// the machine that redeemed it a token to join its cluster with.
-const JoinTokenIssuedAnnotation = "station.rlark.io/join-token-issued-at"
-
-// SSHJoinUIDAnnotation is, on a NodeAdmission or a NodeOperation, the UID of
-// the NodeJoin (an SSH join attempt) it belongs to.
-const SSHJoinUIDAnnotation = "station.rlark.io/ssh-join-uid"
-
 // NodeAdmission lets one machine that is not yet a node join: an operator
 // writes it and hands the machine the one-time code whose hash it holds. The
 // machine redeems the code at Station API with its WireGuard public key and
@@ -111,7 +94,7 @@ type NodeAdmissionSpec struct {
 	Serial string `json:"serial,omitempty"`
 }
 
-// Machine is the declared category and model installed on the admitted node.
+// NodeMachine is the declared category and model installed on the admitted node.
 type NodeMachine struct {
 	Category MachineCategory `json:"category"`
 	// +kubebuilder:validation:MaxLength=63

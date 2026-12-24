@@ -42,7 +42,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	stub := &nodeExecutorStub{done: true, uid: "node-uid"}
 	want := []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"}
 	for range len(want) + 1 {
-		r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 			t.Fatal(err)
 		}
@@ -114,12 +114,12 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 	member := kubefake.NewSimpleClientset(pods...)
 	// A pod its finalizers keep is still listed after its delete: the drain looks again.
 	member.PrependReactor("delete", "pods", func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
-	if done, err := ForceDrainWorker(ctx, member, "n", "node-uid"); done || err != nil {
+	if done, err := drainOnce(t, member, ForceDrainWorker); done || err != nil {
 		t.Fatalf("kept pods: %v %v", done, err)
 	}
 	member.ReactionChain = member.ReactionChain[1:]
 	// Deleted at once, they end the drain in the same pass.
-	if done, err := ForceDrainWorker(ctx, member, "n", "node-uid"); !done || err != nil {
+	if done, err := drainOnce(t, member, ForceDrainWorker); !done || err != nil {
 		t.Fatalf("first pass: %v %v", done, err)
 	}
 	left, _ := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
@@ -133,9 +133,6 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 	cordoned, _ := member.CoreV1().Nodes().Get(ctx, "n", metav1.GetOptions{})
 	if !cordoned.Spec.Unschedulable {
 		t.Fatal("node was not cordoned")
-	}
-	if _, err := ForceDrainWorker(ctx, member, "n", "another-uid"); !errors.Is(err, ErrNodeIdentityChanged) {
-		t.Fatalf("another node of the name: %v", err)
 	}
 }
 
@@ -198,6 +195,46 @@ func TestTunnelReleaseRetiresTheRecordForgetsTheMachinesKeyAndStopsTheNetworkPod
 	}
 	if done, err := release.Remove(ctx, op); !done || err != nil {
 		t.Fatalf("after the SiteNetwork let go: %v %v", done, err)
+	}
+}
+
+// The removal of an SSH join's node writes nothing unless the enrollment and the cluster both have that very Node, and
+// leaves the admission a later join took over.
+func TestTunnelReleaseAfterAnSSHJoinIsOfItsVeryNode(t *testing.T) {
+	ctx := context.Background()
+	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "server"},
+		Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster-a", NodeUID: "node-uid"}}
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "server",
+		Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: "join-1"}},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", PublicKey: "key"}}
+	for _, tc := range []struct {
+		name, joinUID, nodeUID, memberUID string
+		want                              error
+		retired, keyKept                  bool
+	}{
+		{"its node", "join-1", "node-uid", "node-uid", nil, true, false},
+		{"no node named", "join-1", "", "node-uid", ErrNodeIdentityChanged, false, true},
+		{"another node enrolled", "join-1", "earlier-uid", "earlier-uid", ErrNodeIdentityChanged, false, true},
+		{"another node in the cluster", "join-1", "node-uid", "later-uid", ErrNodeIdentityChanged, false, true},
+		{"another join's admission", "join-0", "node-uid", "node-uid", nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tunnelFixture(t, enrollment.DeepCopy(), admission.DeepCopy())
+			member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "server", UID: types.UID(tc.memberUID)}})
+			release := StationTunnelRelease{Reader: c, Writer: asStationController(t, c), Members: nodeMemberClients{"cluster-a": member}}
+			op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid",
+				Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: tc.joinUID}},
+				Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "server", NodeUID: tc.nodeUID}}
+			if done, err := release.Remove(ctx, op); done != (tc.want == nil) || !errors.Is(err, tc.want) {
+				t.Fatalf("done %v, error %v, want %v", done, err, tc.want)
+			}
+			record, admitted := &stationv1alpha1.NetworkEnrollment{}, &stationv1alpha1.NodeAdmission{}
+			_ = c.Get(ctx, client.ObjectKeyFromObject(enrollment), record)
+			_ = c.Get(ctx, client.ObjectKeyFromObject(admission), admitted)
+			if record.Spec.Retired != tc.retired || (admitted.Spec.PublicKey != "") != tc.keyKept {
+				t.Fatalf("retired %v, key %q", record.Spec.Retired, admitted.Spec.PublicKey)
+			}
+		})
 	}
 }
 
@@ -272,8 +309,8 @@ func TestARemovedRobotIsAMachineToAdmitAgain(t *testing.T) {
 	}
 }
 
-// A name its cluster has no Node of is removed all the same (nb260706069 11-16:
-// a join that never made a node could neither join nor be removed). The
+// A name its cluster has no Node of is removed all the same: a join that never
+// made a node could otherwise neither join nor be removed. The
 // removal names no UID; its Preflight finds no Node, nothing in the cluster is
 // touched, and what RLark keeps of the name goes: its record is retired, then
 // deleted, and an admission no Machine names is cleared. A Node of the

@@ -2,13 +2,6 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// SiteNetworkMode says how the nodes of the network reach each other.
-// +kubebuilder:validation:Enum=Tunnel
-type SiteNetworkMode string
-
-// SiteNetworkModeTunnel gives every node a WireGuard address and peers.
-const SiteNetworkModeTunnel SiteNetworkMode = "Tunnel"
-
 // SiteNetwork declares one network of nodes across sites: the address pool,
 // the sites, and the nodes that are more than a leaf. An administrator owns
 // spec; station-controller owns status. Nodes enroll themselves with a
@@ -27,8 +20,10 @@ type SiteNetwork struct {
 }
 
 type SiteNetworkSpec struct {
+	// Mode says how the nodes of the network reach each other.
+	// +kubebuilder:validation:Enum=Tunnel
 	// +kubebuilder:default=Tunnel
-	Mode SiteNetworkMode `json:"mode,omitempty"`
+	Mode string `json:"mode,omitempty"`
 	// Pool is the IPv4 prefix tunnel addresses are allocated from.
 	// +kubebuilder:validation:MinLength=9
 	// +kubebuilder:validation:MaxLength=18
@@ -74,8 +69,9 @@ type SiteNetworkSpec struct {
 // SiteNetworkClock is the expectation of every node's clock against the
 // management plane's, which keeps public time.
 type SiteNetworkClock struct {
-	// LocalMaxOffsetMilliseconds is the most the clock of a node on the management plane's own network may be off: one
-	// a measurement reaches and returns from in 10 ms.
+	// LocalMaxOffsetMilliseconds is the most the clock of a node on the
+	// management plane's own network may be off: one a measurement reaches and
+	// returns from in 10 ms.
 	// +kubebuilder:default=5
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=1000
@@ -223,13 +219,6 @@ type SiteNetworkUplink struct {
 	// +kubebuilder:validation:Format=ipv4
 	Gateway string `json:"gateway"`
 }
-
-// RelayTokenNamespace holds the relay token of each site with discovery, on the management plane.
-const RelayTokenNamespace = "default"
-
-// RelayTokenSecretName is the Secret of a site's relay token (key "token"), which management-rbac.yaml lets
-// station-controller and Station API read by name.
-func RelayTokenSecretName(site string) string { return "station-relay-token-" + site }
 
 // SiteNetworkDiscovery has the hubs of a site look, on the site's own
 // network, for machines that are not nodes yet: hosts whose SSH host key is

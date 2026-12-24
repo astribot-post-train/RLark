@@ -31,7 +31,7 @@ func testSiteNetwork() *stationv1alpha1.SiteNetwork {
 	return &stationv1alpha1.SiteNetwork{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNetworkKey.Namespace, Name: testNetworkKey.Name, Generation: 1},
 		Spec: stationv1alpha1.SiteNetworkSpec{
-			Mode: stationv1alpha1.SiteNetworkModeTunnel, Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
+			Mode: "Tunnel", Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
 			Sites: []stationv1alpha1.SiteNetworkSite{
 				{Name: "office", Clusters: []string{"dev"}, Mesh: true},
 				{Name: "lab", Clusters: []string{"robot-01", "robot-02"}, Reaches: []string{"office"}},
@@ -324,6 +324,23 @@ func TestAnInvalidDeclarationKeepsTheDocumentsOfEnrolledNodes(t *testing.T) {
 	reconcileNetwork(t, r)
 	if got := enrollmentStatus(t, c, "robot-01", "s1u-01-x86"); got.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || got.Reason != "" {
 		t.Fatalf("once it is valid again: %+v", got)
+	}
+}
+
+// Whether every member reaches every other is unknown while no paths are computed.
+func TestAnInvalidDeclarationDoesNotClaimToBeConnected(t *testing.T) {
+	declared := testSiteNetwork()
+	declared.Spec.Sites[1].Reaches = []string{"offce"}
+	r, c := newNetworkTest(t, declared)
+	reconcileNetwork(t, r)
+	var stored stationv1alpha1.SiteNetwork
+	if err := c.Get(context.Background(), testNetworkKey, &stored); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]metav1.ConditionStatus{"Ready": metav1.ConditionFalse, "FullyConnected": metav1.ConditionUnknown} {
+		if got := apimeta.FindStatusCondition(stored.Status.Conditions, kind); got == nil || got.Status != want || got.Reason != "InvalidTopology" {
+			t.Errorf("%s under an invalid declaration: %+v", kind, got)
+		}
 	}
 }
 
@@ -952,7 +969,7 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 }
 
 // A node declared at an address another node holds by its admission is left out, and the network says so: the
-// machine that has the address keeps it (staging 11-17: a new cluster's first hub declared at a robot's address took
+// machine that has the address keeps it (a new cluster's first hub declared at a robot's address would take
 // the robot's tunnel).
 func TestNetworkLeavesOutADeclaredNodeAtAnAddressAnAdmissionHolds(t *testing.T) {
 	siteNetwork := testSiteNetwork()

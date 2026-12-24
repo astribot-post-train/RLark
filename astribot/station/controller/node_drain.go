@@ -20,20 +20,13 @@ var ErrNodeDrainBlocked = errors.New("node drain blocked")
 // controlPlaneLabel marks a control-plane node, which is never drained.
 const controlPlaneLabel = "node-role.kubernetes.io/control-plane"
 
-// DrainWorker performs one retryable drain pass against an exact Node instance.
+// DrainWorker performs one retryable drain pass against the exact Node instance that was read.
 // It never bypasses a disruption budget or deletes a Pod directly.
-func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, uid types.UID) (bool, error) {
-	node, err := exactNode(ctx, client, name, uid, "read node")
-	if err != nil {
-		return false, err
-	}
-	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
-		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
-	}
+func DrainWorker(ctx context.Context, client kubernetes.Interface, node *corev1.Node) (bool, error) {
 	if err := cordon(ctx, client, node); err != nil {
 		return false, err
 	}
-	pods, err := podsToDrain(ctx, client, name)
+	pods, err := podsToDrain(ctx, client, node.Name)
 	if err != nil {
 		return false, err
 	}
@@ -52,17 +45,41 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
-		if _, err := exactNode(ctx, client, name, uid, "recheck node before eviction"); err != nil {
+		// Evictions are requests one after another: a Node that took the name meanwhile is not emptied.
+		if _, err := exactNode(ctx, client, node.Name, node.UID, "recheck node before eviction"); err != nil {
 			return false, err
 		}
-		eviction := &policyv1.Eviction{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace}, DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pod.UID}}}
-		if err := client.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); apierrors.IsTooManyRequests(err) { // a disruption budget
-			return false, fmt.Errorf("%w: pod %s/%s: %w", ErrNodeDrainBlocked, pod.Namespace, pod.Name, err)
-		} else if err != nil && !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		if err := evict(ctx, client, pod); err != nil {
+			return false, err
 		}
 	}
 	return len(pods) == 0, nil
+}
+
+func evict(ctx context.Context, client kubernetes.Interface, pod corev1.Pod) error {
+	eviction := &policyv1.Eviction{
+		ObjectMeta:    metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
+		DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pod.UID}},
+	}
+	err := client.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction)
+	if apierrors.IsTooManyRequests(err) { // a disruption budget
+		return fmt.Errorf("%w: pod %s/%s: %w", ErrNodeDrainBlocked, pod.Namespace, pod.Name, err)
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
+	}
+	return nil
+}
+
+// deleteNow deletes a pod without waiting for a kubelet that would never confirm it.
+func deleteNow(ctx context.Context, client kubernetes.Interface, pod corev1.Pod) error {
+	now := int64(0)
+	err := client.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name,
+		metav1.DeleteOptions{GracePeriodSeconds: &now, Preconditions: &metav1.Preconditions{UID: &pod.UID}})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // ForceDrainWorker empties a worker whose kubelet has stopped reporting: no
@@ -70,28 +87,22 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 // once and their controllers start them elsewhere. Pods without a controller
 // and their local data go with the machine. DaemonSet pods stay until the Node
 // is deleted, when Kubernetes collects them.
-func ForceDrainWorker(ctx context.Context, client kubernetes.Interface, name string, uid types.UID) (bool, error) {
-	node, err := exactNode(ctx, client, name, uid, "read node")
-	if err != nil {
-		return false, err
-	}
+func ForceDrainWorker(ctx context.Context, client kubernetes.Interface, node *corev1.Node) (bool, error) {
 	if err := cordon(ctx, client, node); err != nil {
 		return false, err
 	}
-	pods, err := podsToDrain(ctx, client, name)
+	pods, err := podsToDrain(ctx, client, node.Name)
 	if err != nil || len(pods) == 0 {
 		return err == nil, err
 	}
-	now := int64(0)
 	for _, pod := range pods {
-		err := client.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: &now, Preconditions: &metav1.Preconditions{UID: &pod.UID}})
-		if err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteNow(ctx, client, pod); err != nil {
 			return false, fmt.Errorf("delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
 		}
 	}
 	// A grace-0 delete usually removes the pod at once, so the stage ends in
 	// this pass; a pod a finalizer keeps is still listed and looked at again.
-	pods, err = podsToDrain(ctx, client, name)
+	pods, err = podsToDrain(ctx, client, node.Name)
 	return err == nil && len(pods) == 0, err
 }
 
@@ -102,10 +113,15 @@ func exactNode(ctx context.Context, client kubernetes.Interface, name string, ui
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	if node.UID != uid || node.DeletionTimestamp != nil {
+	if !isInstance(node, string(uid)) {
 		return nil, ErrNodeIdentityChanged
 	}
 	return node, nil
+}
+
+// isInstance says whether the Node is the instance of the UID and is not going.
+func isInstance(node *corev1.Node, uid string) bool {
+	return string(node.UID) == uid && node.DeletionTimestamp == nil
 }
 
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
@@ -128,7 +144,8 @@ func podsToDrain(ctx context.Context, client kubernetes.Interface, name string) 
 	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool {
 		owner := metav1.GetControllerOf(&pod)
 		daemon := owner != nil && owner.Kind == "DaemonSet"
+		mirror := metav1.HasAnnotation(pod.ObjectMeta, corev1.MirrorPodAnnotationKey)
 		// The field selector again: a pod of another node must never be evicted or deleted.
-		return daemon || metav1.HasAnnotation(pod.ObjectMeta, corev1.MirrorPodAnnotationKey) || pod.Spec.NodeName != name
+		return daemon || mirror || pod.Spec.NodeName != name
 	}), nil
 }

@@ -54,7 +54,7 @@ func newNodeTest(t *testing.T, now *time.Time, objects ...client.Object) (func()
 		t.Fatal(err)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NetworkEnrollment{}).WithObjects(objects...).Build()
-	r := NewNodeReconciler(asStationController(t, c), c, testNodeReadiness{ready: true}, DefaultOfflineAfter, func() time.Time { return *now })
+	r := &NodeReconciler{Client: asStationController(t, c), Reader: c, Readiness: testNodeReadiness{ready: true}, Now: func() time.Time { return *now }}
 	key := types.NamespacedName{Namespace: testNamespace, Name: "node-a"}
 	return func() (reconcile.Result, *stationv1alpha1.NetworkEnrollment) {
 		t.Helper()
@@ -214,21 +214,21 @@ func TestARobotTakenOverFromItsVendorTakesTheHeldRobotsRecordOver(t *testing.T) 
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	seen := metav1.NewTime(now.Add(-time.Minute))
 	enrollment := testNode("uid-held", "uid-new", now)
-	enrollment.Labels = map[string]string{RobotHolderLabel: RobotHeldVendor}
+	enrollment.Labels = map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}
 	enrollment.Status.Node = &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound, LastSeenTime: &seen}
 	redeemed := metav1.NewTime(now.Add(-time.Hour))
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Name: "node-a", Namespace: testNamespace},
-		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", RedeemedAt: &redeemed, PublicKey: enrollment.Spec.PublicKey, Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", RedeemedAt: &redeemed, PublicKey: enrollment.Spec.PublicKey, Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}}}
 	reconcileNode, c := newNodeTest(t, &now, enrollment, admission)
 	// Its vendor holds it: no Node of the name is let in.
 	if _, stored := reconcileNode(); stored.Spec.NodeUID != "uid-held" || stored.Status.Node.State != stationv1alpha1.NodeStateConflict {
 		t.Fatalf("a Node of a held robot: %+v %+v", stored.Spec, stored.Status.Node)
 	}
-	admission.Spec.Labels[RobotHolderLabel] = RobotHeldRLark
+	admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] = stationv1alpha1.RobotHeldRLark
 	if err := c.Update(context.Background(), admission); err != nil {
 		t.Fatal(err)
 	}
-	if _, stored := reconcileNode(); stored.Spec.NodeUID != "uid-new" || stored.Labels[RobotHolderLabel] != "" {
+	if _, stored := reconcileNode(); stored.Spec.NodeUID != "uid-new" || stored.Labels[stationv1alpha1.RobotHolderLabel] != "" {
 		t.Fatalf("the record of a robot taken over: %+v %v", stored.Spec, stored.Labels)
 	}
 }

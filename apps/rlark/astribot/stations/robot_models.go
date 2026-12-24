@@ -80,7 +80,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 	}
 	for _, machine := range machines {
 		admitted := ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Model
-		observed := ptr.Deref(machine.Status.ObservedIdentity, stationv1alpha1.MachineIdentity{}).Model
+		observed := ptr.Deref(machine.Status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{}).Model
 		references.of(admitted).Machines++
 		if observed != admitted {
 			references.of(observed).Machines++
