@@ -61,8 +61,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// administrator retries by asking for a new operation (a new request ID),
 	// which starts at Preflight and cannot race this one. Retrying here would
 	// let a second operation run concurrently.
-	underWay := []string{"", stationv1alpha1.NodeOperationPending, stationv1alpha1.NodeOperationRunning}
-	if !slices.Contains(underWay, op.Status.Phase) {
+	if op.Status.Phase != "" && op.Status.Phase != stationv1alpha1.NodeOperationRunning {
 		return reconcile.Result{}, nil
 	}
 	clusterID, err := r.Clusters.ClusterOfNamespace(ctx, op.Namespace)

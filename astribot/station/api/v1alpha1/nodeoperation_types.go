@@ -108,7 +108,6 @@ type NodeSSHHop struct {
 
 // The phases of an operation (status.phase).
 const (
-	NodeOperationPending = "Pending"
 	NodeOperationRunning = "Running"
 	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
 	NodeOperationBlocked   = "Blocked"
