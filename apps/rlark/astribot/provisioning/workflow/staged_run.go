@@ -129,7 +129,7 @@ func outcomeOf(readback string, err error) stageOutcome {
 
 // beginStage records that the stage runs, and reads the object for it; false when there is no object to go on with.
 func (r *stagedRun) beginStage(ctx context.Context, logger logr.Logger, stage string) bool {
-	written := untilAnswered(logger, "write the start of stage "+stage, func() error {
+	written := r.g.untilAnswered(logger, "write the start of stage "+stage, func() error {
 		return r.record.writeStatus(ctx, false, func(status *rlarkv1alpha1.StagedRunStatus) {
 			status.Phase = rlarkv1alpha1.ClusterProvisionRunning
 			setStage(status, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
@@ -138,7 +138,7 @@ func (r *stagedRun) beginStage(ctx context.Context, logger logr.Logger, stage st
 	if !written {
 		return false
 	}
-	if !untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
+	if !r.g.untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
 		return false
 	}
 	if r.audit != nil {
@@ -150,7 +150,7 @@ func (r *stagedRun) beginStage(ctx context.Context, logger logr.Logger, stage st
 
 // endStage records how the stage ended, and with the last one the run; false when there is no object to record it in.
 func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, stage string, ended stageOutcome) bool {
-	written := untilAnswered(logger, "write the end of stage "+stage, func() error {
+	written := r.g.untilAnswered(logger, "write the end of stage "+stage, func() error {
 		return r.record.writeStatus(ctx, true, func(status *rlarkv1alpha1.StagedRunStatus) {
 			if ended.state == rlarkv1alpha1.ClusterProvisionStageFailed {
 				status.Phase = rlarkv1alpha1.ClusterProvisionFailed
@@ -166,14 +166,11 @@ func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, stage stri
 	return written
 }
 
-// joinWaitStep is how often the stages that wait for the management plane look again.
-var joinWaitStep = 5 * time.Second
-
 // untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there
 // would leave its object Running with nothing running, which neither a retry nor a clear takes. It answers false when
 // the object is gone or being cleared.
-func untilAnswered(logger logr.Logger, what string, call func() error) bool {
-	for ; ; time.Sleep(joinWaitStep) {
+func (g *Service) untilAnswered(logger logr.Logger, what string, call func() error) bool {
+	for ; ; time.Sleep(g.waitStep) {
 		err := call()
 		if err == nil {
 			return true
@@ -185,10 +182,10 @@ func untilAnswered(logger logr.Logger, what string, call func() error) bool {
 	}
 }
 
-// await looks every joinWaitStep until look is done, for within at most. A look that failed is no end: the management API
+// await looks every waitStep until look is done, for within at most. A look that failed is no end: the management API
 // is away for a moment when it restarts. When the time is up the error says late, and why the last look failed.
-func await(within time.Duration, late func() string, look func() (done bool, err error)) error {
-	for deadline := time.Now().Add(within); ; time.Sleep(joinWaitStep) {
+func (g *Service) await(within time.Duration, late func() string, look func() (done bool, err error)) error {
+	for deadline := time.Now().Add(within); ; time.Sleep(g.waitStep) {
 		done, err := look()
 		switch {
 		case done:

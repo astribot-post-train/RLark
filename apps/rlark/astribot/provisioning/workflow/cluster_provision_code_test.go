@@ -30,8 +30,7 @@ func codeGateway(t *testing.T) *Service {
 		action.(ktesting.CreateAction).GetObject().(*rlarkv1alpha1.ClusterProvision).UID = "provision"
 		return false, nil, nil
 	})
-	wait, reach := codeWait, reachAPI
-	codeWait, reachAPI = 5*time.Millisecond, func(context.Context, string) error { return nil }
+	g.apiDial = func(context.Context, string) error { return nil }
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -47,7 +46,7 @@ func codeGateway(t *testing.T) *Service {
 			}
 		}
 	}()
-	t.Cleanup(func() { stop(); <-done; codeWait, reachAPI = wait, reach })
+	t.Cleanup(func() { stop(); <-done })
 	return g
 }
 
@@ -201,7 +200,8 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	provisionAt(t, g, stageControlPlane)
 
 	// Another Gateway starts while the making waits.
-	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, http: g.http, stationBootstrap: g.stationBootstrap, namespace: g.namespace}
+	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, http: g.http, stationBootstrap: g.stationBootstrap, namespace: g.namespace,
+		apiDial: g.apiDial, waitStep: g.waitStep, now: g.now}
 	if err := g.writeProvisionStatus(context.Background(), "rlark-shenzhen-gpu", func(s *rlarkv1alpha1.ClusterProvisionStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
 		t.Fatal(err)
 	}

@@ -79,7 +79,7 @@ func (r *provisionRun) accept(ctx context.Context) (string, error) {
 	}
 	defer func() { _ = jobs.Delete(context.WithoutCancel(ctx), name, metav1.DeleteOptions{}) }()
 	output := ""
-	err = await(10*time.Minute, func() string { return r.g.unprintedCheck(ctx, name, want, output) }, func() (bool, error) {
+	err = r.g.await(10*time.Minute, func() string { return r.g.unprintedCheck(ctx, name, want, output) }, func() (bool, error) {
 		var err error
 		if output, err = r.g.jobOutput(ctx, name); strings.Contains(output, want) {
 			return true, nil
@@ -100,7 +100,7 @@ func (g *Service) deleteEarlierCheck(ctx context.Context, name string) error {
 		return err
 	}
 	late := func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }
-	return await(5*time.Minute, late, func() (bool, error) {
+	return g.await(5*time.Minute, late, func() (bool, error) {
 		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return true, nil

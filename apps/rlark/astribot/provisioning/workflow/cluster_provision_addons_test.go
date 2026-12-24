@@ -54,9 +54,6 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 // checkGateway is a Gateway with a making at its check, and the Job, Task and Pod an earlier check left.
 func checkGateway(t *testing.T) (*Service, *rlarkv1alpha1.ClusterProvision) {
 	t.Helper()
-	saved := joinWaitStep
-	joinWaitStep = time.Millisecond
-	t.Cleanup(func() { joinWaitStep = saved })
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "cluster"}},
 		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: stageAccept}, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1"}},
@@ -124,16 +121,34 @@ func TestAnUnreadLogOfTheCheckJobSaysWhy(t *testing.T) {
 
 // A wait goes on over a read that fails, and says why the last one did when its time is up.
 func TestAWaitGoesOnOverAFailedLook(t *testing.T) {
-	saved := joinWaitStep
-	joinWaitStep = time.Millisecond
-	t.Cleanup(func() { joinWaitStep = saved })
+	g := &Service{waitStep: time.Millisecond}
 	looks := 0
 	refused := errors.New("connection refused")
 	late := func() string { return "not Ready" }
-	if err := await(time.Minute, late, func() (bool, error) { looks++; return looks == 2, map[int]error{1: refused}[looks] }); err != nil || looks != 2 {
+	if err := g.await(time.Minute, late, func() (bool, error) { looks++; return looks == 2, map[int]error{1: refused}[looks] }); err != nil || looks != 2 {
 		t.Fatalf("%v after %d looks", err, looks)
 	}
-	if err := await(0, late, func() (bool, error) { return false, refused }); !errors.Is(err, refused) || !strings.HasPrefix(err.Error(), "not Ready") {
+	if err := g.await(0, late, func() (bool, error) { return false, refused }); !errors.Is(err, refused) || !strings.HasPrefix(err.Error(), "not Ready") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// An Addon whose status moves on is waited for, over a read that fails, until it is Ready.
+func TestAnAddonThatMovesOnIsWaitedFor(t *testing.T) {
+	g := provisionGateway(t, provisionTestNetwork())
+	statuses := []rlarkv1alpha1.AddonStatus{
+		{Phase: "Installing", Message: "image 1 of 2"}, {}, {Phase: "Installing", Message: "image 2 of 2"}, {Phase: rlarkv1alpha1.AddonPhaseReady},
+	}
+	looks := 0
+	g.kubeClient.(*clientset.Clientset).PrependReactor("get", "addons", func(ktesting.Action) (bool, runtime.Object, error) {
+		status := statuses[looks]
+		looks++
+		if status.Phase == "" {
+			return true, nil, errors.New("connect: connection refused")
+		}
+		return true, &rlarkv1alpha1.Addon{Status: status}, nil
+	})
+	if err := g.awaitAddonReady(t.Context(), "rlark-baidu-gpu", "site-registry"); err != nil || looks != len(statuses) {
+		t.Fatalf("%v after %d looks", err, looks)
 	}
 }

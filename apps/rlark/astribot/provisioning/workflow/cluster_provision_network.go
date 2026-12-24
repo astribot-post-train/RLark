@@ -316,7 +316,7 @@ func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string,
 // a SiteNetwork of generation or later; late says that it did not in 2 min.
 func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
 	document := ""
-	err := await(2*time.Minute, func() string { return late }, func() (bool, error) {
+	err := g.await(2*time.Minute, func() string { return late }, func() (bool, error) {
 		network, err := g.siteNetwork(ctx)
 		if err != nil {
 			return false, err

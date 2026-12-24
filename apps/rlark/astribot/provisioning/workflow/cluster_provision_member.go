@@ -256,7 +256,7 @@ func (g *Service) waitCluster(
 ) error {
 	phase := "absent"
 	late := func() string { return fmt.Sprintf("cluster %s is %s after %s, not %s", name, phase, within, what) }
-	return await(within, late, func() (bool, error) {
+	return g.await(within, late, func() (bool, error) {
 		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
@@ -317,7 +317,7 @@ func (r *provisionRun) station(ctx context.Context) (string, error) {
 // bootstrap credential (forgetControlPlane).
 func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) (string, error) {
 	var phase stationv1alpha1.NetworkEnrollmentPhase
-	if err := await(5*time.Minute, func() string {
+	if err := g.await(5*time.Minute, func() string {
 		return fmt.Sprintf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
 	}, func() (bool, error) {
 		enrollment, err := g.networkEnrollment(ctx, cluster, node)

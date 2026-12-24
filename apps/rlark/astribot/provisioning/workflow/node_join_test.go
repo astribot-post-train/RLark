@@ -126,9 +126,6 @@ const boxDocument = `{"interface":"st-wg0","address":"10.254.240.6/32","peers":[
 func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...runtime.Object) *joinScene {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	saved := joinWaitStep
-	joinWaitStep = time.Millisecond
-	t.Cleanup(func() { joinWaitStep = saved })
 	s := &joinScene{t: t, reach: map[string]bool{}, follow: "10:00:00 loading the installer\n10:00:02 admitted as box in cluster-a\n10:01:00 joined\n" + sshJoinExit + "0"}
 	s.bootstrap = &fakeStationBootstrap{}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
@@ -143,7 +140,7 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 		join.UID = types.UID(fmt.Sprintf("created-join-%d", serial))
 		return false, nil, nil
 	})
-	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP()}
+	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP(), waitStep: time.Millisecond, now: time.Now}
 	s.g.namespace = "default"
 	s.box = &joinBox{answer: s.answer}
 	s.g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
@@ -479,9 +476,7 @@ func tunnelScene(t *testing.T, step time.Duration) (*joinScene, func(peers ...ma
 	}
 	report()
 	clock := time.Now()
-	saved := joinClock
-	joinClock = func() time.Time { clock = clock.Add(step); return clock }
-	t.Cleanup(func() { joinClock = saved })
+	s.g.now = func() time.Time { clock = clock.Add(step); return clock }
 	return s, report
 }
 

@@ -137,6 +137,7 @@ func provisionGateway(t *testing.T, network *unstructured.Unstructured, objects 
 	g.namespace = "default"
 	g.serverAddress = "https://rlark-server:8443"
 	g.http = testHTTP()
+	g.waitStep, g.now = time.Millisecond, time.Now
 	return g
 }
 
@@ -546,9 +547,6 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 // The management API is away when a stage ends: the stage's end and its facts are written once it is back, and the
 // making is not left Running with nothing running.
 func TestAStagesEndIsWrittenOnceTheManagementAPIIsBack(t *testing.T) {
-	saved := joinWaitStep
-	joinWaitStep = time.Millisecond
-	t.Cleanup(func() { joinWaitStep = saved })
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)}})
 	refusals := 0
 	g.kubeClient.(*clientset.Clientset).PrependReactor("get", "clusterprovisions", func(ktesting.Action) (bool, runtime.Object, error) {
@@ -944,9 +942,6 @@ func TestPartialProvisionRollbackRequiresOriginalInstallJournal(t *testing.T) {
 // The installer's directory names the making before the installer starts, and the UID of a cluster it completed is
 // recorded also when it then fails: the clear takes the control plane for the making's own by them.
 func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
-	saved := joinWaitStep
-	joinWaitStep = time.Millisecond
-	t.Cleanup(func() { joinWaitStep = saved })
 	g := provisionGateway(t, provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "gpu-1", "config": boxDocument}))
 	g.stationBootstrap = &fakeStationBootstrap{}
 	var ran []string

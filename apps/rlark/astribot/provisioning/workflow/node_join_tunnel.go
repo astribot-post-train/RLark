@@ -15,9 +15,6 @@ import (
 // tunnelAnswerWithin is how long Station API may stay silent through a tunnel whose peers have shaken hands.
 const tunnelAnswerWithin = 2 * time.Minute
 
-// joinClock is the time the tunnel's wait judges by.
-var joinClock = time.Now
-
 // tunnel starts the machine's own tunnel and waits for it on the evidence (tunnelWait).
 func (r *nodeJoinRun) tunnel(ctx context.Context) (string, error) {
 	j := r.j
@@ -76,7 +73,7 @@ type tunnelWait struct {
 // evidence of each round, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads.
 func (w tunnelWait) await(ctx context.Context) (string, error) {
 	address := w.run.g.stationBootstrap.TunnelAddress()
-	w.since = joinClock()
+	w.since = w.run.g.now()
 	state := stationidentity.PropagationState{Since: w.since}
 	enrolled := stationidentity.EnrolledKeys(w.run.g.stationClient)
 	var shaken time.Time
@@ -102,7 +99,7 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 			return describeTimings(w.facts.Timings), verdict
 		}
 		w.run.line(ctx, w.stage, message)
-		time.Sleep(joinWaitStep)
+		time.Sleep(w.run.g.waitStep)
 	}
 }
 
@@ -144,7 +141,7 @@ func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationi
 	if seen.peers, seen.keepalive, err = stationidentity.Propagation(ctx, w.run.g.stationClient, enrolled, w.self, w.document); err != nil {
 		return seen, err
 	}
-	seen.at = joinClock()
+	seen.at = w.run.g.now()
 	for _, peer := range seen.peers {
 		if peer.HasKey {
 			addTiming(w.facts, peer.Name+" has the key", seen.at)

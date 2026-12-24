@@ -24,9 +24,6 @@ import (
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
 const codeMachineWithin = 2 * time.Hour
 
-// codeWait is how often the Gateway looks for the machine of a code.
-var codeWait = 10 * time.Second
-
 // HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
 // the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
 // answered once, with the line to run on the machine.
@@ -97,7 +94,7 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
 	p := r.p
 	admissions := r.g.admissions(p.Name)
-	for lastCode := time.Now(); ; time.Sleep(codeWait) {
+	for lastCode := time.Now(); ; time.Sleep(2 * r.g.waitStep) {
 		secret, err := r.g.handedOver(ctx, p)
 		if err == nil {
 			return r.takeControlPlane(ctx, secret)
@@ -147,7 +144,7 @@ func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secr
 	facts := &r.p.Status.Facts
 	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
 	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
-	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
+	if err := r.g.awaitAPI(ctx, facts.TunnelAddress); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("the machine of the code is the control plane; %s; the API answers at %s:6443 through the tunnel",

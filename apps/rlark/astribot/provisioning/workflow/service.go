@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
@@ -70,7 +71,12 @@ type Service struct {
 	// provisionDial logs in with the login's password, and answers the host key shown.
 	provisionDial func(context.Context, provisioning.Login) (provisioning.Machine, string, error)
 	// keyDial logs in as root with RLark's login key.
-	keyDial    func(context.Context, provisioning.Login, ssh.Signer) (provisioning.Machine, error)
+	keyDial func(context.Context, provisioning.Login, ssh.Signer) (provisioning.Machine, error)
+	// apiDial opens a connection to a cluster's API at host:port, and closes it.
+	apiDial func(ctx context.Context, address string) error
+	// waitStep is how often a stage that waits looks again; now is the clock the wait for a tunnel judges by.
+	waitStep   time.Duration
+	now        func() time.Time
 	hooks      Hooks
 	http       HTTP
 	provisions stagedRuns
@@ -86,6 +92,7 @@ func New(
 	return &Service{
 		kubeClient: client, rawClient: raw, stationClient: station, stationBootstrap: bootstrap,
 		namespace: config.ManagementNamespace, serverAddress: config.ServerAddress, stationCAFile: config.StationCAFile,
-		provisionDial: provisioning.DialMachine, keyDial: provisioning.DialMachineKey, hooks: hooks, http: httpTools,
+		provisionDial: provisioning.DialMachine, keyDial: provisioning.DialMachineKey, apiDial: dialAPI,
+		waitStep: 5 * time.Second, now: time.Now, hooks: hooks, http: httpTools,
 	}
 }

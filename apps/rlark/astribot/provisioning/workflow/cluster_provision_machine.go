@@ -121,7 +121,7 @@ func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
 	}
 	// The management plane reaches the API through the tunnel: the first handshake shows the hub's UDP port is open.
 	readback := fmt.Sprintf("%s; node %s Ready; %s", tunnel, facts.NodeName, provisioning.LastLine(out, "Done"))
-	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
+	if err := r.g.awaitAPI(ctx, facts.TunnelAddress); err != nil {
 		return readback, fmt.Errorf("%w (does UDP %s reach the machine?)", err, p.Spec.Machine.TunnelEndpoint)
 	}
 	return readback + "; the API answers at " + facts.TunnelAddress + ":6443 through the tunnel", nil
@@ -144,17 +144,24 @@ func (r *provisionRun) installControlPlane(ctx context.Context, machine provisio
 	return out, err
 }
 
-// reachAPI waits until the management plane reaches a new control plane's API at its tunnel address.
-var reachAPI = func(ctx context.Context, tunnelAddress string) error {
+// awaitAPI waits until the management plane reaches a new control plane's API at its tunnel address.
+func (g *Service) awaitAPI(ctx context.Context, tunnelAddress string) error {
 	address := net.JoinHostPort(tunnelAddress, "6443")
-	var dialErr error
-	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
-		var connection net.Conn
-		if connection, dialErr = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address); dialErr == nil {
-			return connection.Close()
-		}
+	late := func() string {
+		return "the management plane does not reach the API at " + address + " through the tunnel"
 	}
-	return fmt.Errorf("the management plane does not reach the API at %s through the tunnel: %w", address, dialErr)
+	return g.await(2*time.Minute, late, func() (bool, error) {
+		err := g.apiDial(ctx, address)
+		return err == nil, err
+	})
+}
+
+func dialAPI(ctx context.Context, address string) error {
+	connection, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	return connection.Close()
 }
 
 // needAdmin reads the cluster's administrator credential from the machine, once in a run, into memory only. The
