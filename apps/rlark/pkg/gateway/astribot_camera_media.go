@@ -198,16 +198,12 @@ func (m *cameraWHEP) previousSessions(ctx context.Context) ([]uuid.UUID, error) 
 			ID uuid.UUID `json:"id"`
 		} `json:"items"`
 	}
-	err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&page)
-	if err != nil || page.ItemCount == nil || *page.ItemCount < len(page.Items) ||
-		(*page.ItemCount > 0 && len(page.Items) == 0) {
+	// An answer without a count does not say that there are no sessions.
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&page); err != nil || page.ItemCount == nil {
 		return nil, fmt.Errorf("MediaMTX returned an invalid session listing")
 	}
 	ids := make([]uuid.UUID, 0, len(page.Items))
 	for _, item := range page.Items {
-		if item.ID == uuid.Nil {
-			return nil, fmt.Errorf("MediaMTX returned a session without an ID")
-		}
 		ids = append(ids, item.ID)
 	}
 	return ids, nil
