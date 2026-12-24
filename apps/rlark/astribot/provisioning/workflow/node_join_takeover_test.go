@@ -17,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
+func TestEarlierTunnelRequiresNativeNodeAbsence(t *testing.T) {
 	const document = `{"publicKey":"original-key"}`
 	for _, tc := range []struct {
 		name, body, publicKey string
@@ -48,7 +48,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 	}
 }
 
-func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
+func TestEarlierTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 	const oldDocument = `{"publicKey":"original-key"}`
 	j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "new-attempt"}}
 	for _, tc := range []struct {
@@ -179,7 +179,7 @@ func TestAWorkerIsResetWithTheRuntimeItsKubeletHas(t *testing.T) {
 	}
 }
 
-func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
+func TestEarlierWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 	const server = "https://member-api:6443"
 	const config = `{"metadata":{"name":"cluster-info","namespace":"kube-public"},"data":{"kubeconfig":"apiVersion: v1\nkind: Config\nclusters:\n- name: member\n  cluster:\n    server: https://member-api:6443\n    certificate-authority-data: Y2E=\n"}}`
 	correct := fmt.Sprintf("box/%x/%s", sha256.Sum256([]byte(server+"\nca")), server)

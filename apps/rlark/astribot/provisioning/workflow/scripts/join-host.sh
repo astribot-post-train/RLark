@@ -27,7 +27,7 @@ claim_tunnel() {
 }
 
 require_no_control_plane() {
-  ! control_plane_left || fail 'the historical SSH host still has a Kubernetes installation'
+  ! control_plane_left || fail 'the SSH host still has a Kubernetes installation'
 }
 
 # require_idle_installer MESSAGE: no join runs on the machine.
@@ -114,16 +114,16 @@ residual_worker() {
   fi
 }
 
-hold_historical_host() {
+hold_earlier_host() {
   lock_host
   require_no_control_plane
-  require_idle_installer 'the historical SSH host still has an active installer'
+  require_idle_installer 'the SSH host still has an active installer'
 }
 
 # inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
 # marker and of the tunnel document, and the document in base64.
 inspect_takeover() {
-  hold_historical_host
+  hold_earlier_host
   worker=$(residual_worker)
   [ -z "$worker" ] || printf 'worker=%s\n' "$worker"
   marker_found=$(marker_digest)
@@ -133,11 +133,11 @@ inspect_takeover() {
 }
 
 claim_takeover() {
-  hold_historical_host
+  hold_earlier_host
   worker=$(residual_worker)
-  [ "$worker" = "$inspected_worker" ] || fail 'historical worker identity changed while verifying its ownership'
-  [ "$(marker_digest)" = "$inspected_marker" ] || fail 'historical tunnel owner changed while verifying its identity'
-  [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'historical tunnel changed while verifying its identity'
+  [ "$worker" = "$inspected_worker" ] || fail 'the identity of the earlier worker changed while verifying its ownership'
+  [ "$(marker_digest)" = "$inspected_marker" ] || fail 'the owner of the earlier tunnel changed while verifying its identity'
+  [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'the earlier tunnel changed while verifying its identity'
   reset_worker
   rm -f "$marker.identity"
   write_marker "$owner"

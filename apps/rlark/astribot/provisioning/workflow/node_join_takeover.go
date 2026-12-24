@@ -29,7 +29,7 @@ func (g *Service) startJoinTunnel(
 	}
 	inspected, err := g.authorizeTakeover(ctx, machine, j)
 	if err != nil {
-		return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
+		return "", fmt.Errorf("verify the earlier tunnel before reuse: %w", err)
 	}
 	return machine.Run(ctx, joinHostScript(j, "start_takeover", inspected.variables()...), strings.NewReader(document), nil)
 }
@@ -72,7 +72,7 @@ func (g *Service) authorizeTakeover(
 	// Without a key this join read none on the machine and built no tunnel there: a clear comes here so when the Gateway
 	// stopped as the tunnel stage began on a machine that needs none, and what is left there is not the join's to take.
 	if j.Status.Facts.PublicKey == "" {
-		return takeoverInspection{}, errors.New("historical tunnel has no verified tunnel identity")
+		return takeoverInspection{}, errors.New("the earlier tunnel has no verified tunnel identity")
 	}
 	out, err := machine.Run(ctx, joinHostScript(j, "inspect_takeover"), nil, nil)
 	if err != nil {
@@ -89,7 +89,7 @@ func (g *Service) authorizeTakeover(
 	// file there that is no JSON is not what RLark wrote, and the machine is left as it is.
 	document, _ := base64.StdEncoding.DecodeString(found["document"])
 	if !json.Valid(document) {
-		return takeoverInspection{}, errors.New("historical tunnel document is not JSON")
+		return takeoverInspection{}, errors.New("the earlier tunnel document is not JSON")
 	}
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 		return takeoverInspection{}, err
@@ -105,12 +105,12 @@ func (g *Service) verifyResidualWorker(ctx context.Context, j *rlark.NodeJoin, r
 	name, rest, _ := strings.Cut(reported, "/")
 	_, server, _ := strings.Cut(rest, "/")
 	if name != j.Spec.NodeName || server == "" {
-		return fmt.Errorf("the historical worker does not identify the requested node")
+		return fmt.Errorf("the earlier worker does not identify the requested node")
 	}
 	var info core.ConfigMap
 	found, err := g.memberGet(ctx, j.Spec.ClusterID, "api/v1/namespaces/kube-public/configmaps/cluster-info", &info)
 	if err != nil {
-		return fmt.Errorf("verify the historical worker's cluster: %w", err)
+		return fmt.Errorf("verify the earlier worker's cluster: %w", err)
 	}
 	if !found {
 		return fmt.Errorf("the member API did not provide its native cluster-info")
@@ -121,7 +121,7 @@ func (g *Service) verifyResidualWorker(ctx context.Context, j *rlark.NodeJoin, r
 	}
 	for _, cluster := range config.Clusters {
 		if cluster.Server != server {
-			return fmt.Errorf("the historical worker's API server %s is not the member cluster's (%s)", server, cluster.Server)
+			return fmt.Errorf("the earlier worker's API server %s is not the member cluster's (%s)", server, cluster.Server)
 		}
 	}
 	return nil
@@ -132,7 +132,7 @@ func (g *Service) verifyResidualWorker(ctx context.Context, j *rlark.NodeJoin, r
 func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin) error {
 	code, body, err := g.memberRead(ctx, j.Spec.ClusterID, "api/v1/nodes/"+j.Spec.NodeName)
 	if err != nil {
-		return fmt.Errorf("verify historical Node absence: %w", err)
+		return fmt.Errorf("verify the Node's absence: %w", err)
 	}
 	if code != http.StatusNotFound {
 		return fmt.Errorf("member API did not confirm that Node %s is absent (HTTP %d)", j.Spec.NodeName, code)
