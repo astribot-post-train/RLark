@@ -59,13 +59,20 @@ func relayStreamsWithDrainTimeout(stream1, stream2 io.ReadWriteCloser, drainTime
 
 	logger := log.GetLogger()
 	done := make(chan struct{}, 2)
-	go func() { relayStream(stream2, stream1, "from_"+name1+"_to_"+name2, &logger); done <- struct{}{} }()
-	go func() { relayStream(stream1, stream2, "from_"+name2+"_to_"+name1, &logger); done <- struct{}{} }()
+	relay := func(dst, src io.ReadWriteCloser, direction string) {
+		relayStream(dst, src, direction, &logger)
+		done <- struct{}{}
+	}
+	go relay(stream2, stream1, "from_"+name1+"_to_"+name2)
+	go relay(stream1, stream2, "from_"+name2+"_to_"+name1)
 	<-done
 	// smux sends the same FIN for Close and CloseWrite and drops data for a closed stream without a window
 	// update, so a copy writing to a peer that closed can block forever; a stream without deadlines (an SSH
 	// channel) cannot bound its read either. Closing both ends whichever copy is still blocked.
-	timer := time.AfterFunc(drainTimeout, func() { _ = stream1.Close(); _ = stream2.Close() })
+	timer := time.AfterFunc(drainTimeout, func() {
+		_ = stream1.Close()
+		_ = stream2.Close()
+	})
 	<-done
 	timer.Stop()
 }
