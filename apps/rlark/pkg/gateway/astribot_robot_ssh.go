@@ -97,43 +97,51 @@ func (g *Gateway) handleRobotSSH(c *gin.Context) {
 	}
 	// A cluster that joined since the keys last changed gets them now.
 	g.deliverSSHKeysToRobots(c.Request.Context())
-	var text strings.Builder
 	switch c.DefaultQuery("format", "json") {
 	case "json":
 		c.JSON(http.StatusOK, gin.H{"items": robots})
-		return
 	case "ssh_config":
-		for _, robot := range robots {
-			// ssh refuses a whole file over one User without a name: a node with no account to log in as is left out.
-			if robot.X86 == nil || robot.X86.Account == "" || robot.Address == "" {
-				continue
-			}
-			fmt.Fprintf(&text, "Host %s\n  HostName %s\n  User %s\n  HostKeyAlias %s\n\n", robot.Name, robot.Address, robot.X86.Account, robot.Name)
-			if robot.Orin != nil {
-				fmt.Fprintf(&text, "Host %s-orin\n  HostName %s\n  User %s\n  ProxyJump %s\n  HostKeyAlias %s-orin\n\n",
-					robot.Name, robot.Orin.Address, robot.Orin.Account, robot.Name, robot.Name)
-			}
-		}
+		c.String(http.StatusOK, "%s", sshConfigOf(robots))
 	case "known_hosts":
-		// By the aliases the ssh_config names them by: every Orin has the same address on its robot's own network.
-		for _, robot := range robots {
-			for _, computer := range []struct {
-				alias string
-				keys  *robotSSHKeys
-			}{{robot.Name, robot.X86}, {robot.Name + "-orin", robot.Orin}} {
-				if computer.keys == nil {
-					continue
-				}
-				for _, key := range computer.keys.Host {
-					fmt.Fprintf(&text, "%s %s\n", computer.alias, key)
-				}
-			}
-		}
+		c.String(http.StatusOK, "%s", knownHostsOf(robots))
 	default:
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "format is json, ssh_config or known_hosts")
-		return
 	}
-	c.String(http.StatusOK, text.String())
+}
+
+func sshConfigOf(robots []robotSSH) string {
+	var text strings.Builder
+	for _, robot := range robots {
+		// ssh refuses a whole file over one User without a name: a node with no account to log in as is left out.
+		if robot.X86 == nil || robot.X86.Account == "" || robot.Address == "" {
+			continue
+		}
+		fmt.Fprintf(&text, "Host %s\n  HostName %s\n  User %s\n  HostKeyAlias %s\n\n", robot.Name, robot.Address, robot.X86.Account, robot.Name)
+		if robot.Orin != nil {
+			fmt.Fprintf(&text, "Host %s-orin\n  HostName %s\n  User %s\n  ProxyJump %s\n  HostKeyAlias %s-orin\n\n",
+				robot.Name, robot.Orin.Address, robot.Orin.Account, robot.Name, robot.Name)
+		}
+	}
+	return text.String()
+}
+
+// knownHostsOf names the computers by the aliases sshConfigOf gives them: every Orin has the same address on its
+// robot's own network.
+func knownHostsOf(robots []robotSSH) string {
+	var text strings.Builder
+	trust := func(alias string, computer *robotSSHKeys) {
+		if computer == nil {
+			return
+		}
+		for _, key := range computer.Host {
+			fmt.Fprintf(&text, "%s %s\n", alias, key)
+		}
+	}
+	for _, robot := range robots {
+		trust(robot.Name, robot.X86)
+		trust(robot.Name+"-orin", robot.Orin)
+	}
+	return text.String()
 }
 
 // operatorAuthorizedKeys is every key of the SSH key page as an authorized_keys file, each line's comment naming

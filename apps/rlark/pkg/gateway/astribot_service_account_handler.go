@@ -51,10 +51,12 @@ type serviceAccountRequest struct {
 	Role        string   `json:"role"`
 	TenantIDs   []string `json:"tenant_ids"`
 	// Deliver, when set, keeps a job secret holding the token on these clusters.
-	Deliver *struct {
-		Clusters   []string `json:"clusters"`
-		SecretName string   `json:"secret_name"`
-	} `json:"deliver"`
+	Deliver *tokenDelivery `json:"deliver"`
+}
+
+type tokenDelivery struct {
+	Clusters   []string `json:"clusters"`
+	SecretName string   `json:"secret_name"`
 }
 
 type serviceAccountView struct {
@@ -183,17 +185,8 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	}
 	if req.Deliver != nil {
 		// Checked before anything is stored: the account and its delivery are one request.
-		declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{Name: req.Deliver.SecretName, Clusters: req.Deliver.Clusters, Data: map[string]string{"token": "x"}})
-		if err != nil {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "deliver: "+err.Error())
-			return
-		}
-		// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
-		if _, err := g.rawClient.CoreV1().Secrets(declaration.Namespace).Get(c.Request.Context(), declaration.Name, metav1.GetOptions{}); err == nil {
-			respondError(c, http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
-			return
-		} else if !errors.IsNotFound(err) {
-			respondKubeError(c, fmt.Sprintf("read the secret to deliver as: %v", err), err)
+		if refused := g.tokenDeliveryRefusal(c.Request.Context(), req.Deliver); refused != nil {
+			refused.answer(c)
 			return
 		}
 		data["deliver-clusters"], data["deliver-secret"] = []byte(strings.Join(req.Deliver.Clusters, ",")), []byte(req.Deliver.SecretName)
@@ -214,6 +207,23 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	}
 	// The only time the token is shown.
 	c.JSON(http.StatusCreated, answer)
+}
+
+// tokenDeliveryRefusal is why a new account's token cannot be delivered as asked; nil when it can.
+func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelivery) *stationRefusal {
+	declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{Name: deliver.SecretName, Clusters: deliver.Clusters, Data: map[string]string{"token": "x"}})
+	if err != nil {
+		return refuseInvalid("deliver: " + err.Error())
+	}
+	// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
+	_, err = g.rawClient.CoreV1().Secrets(declaration.Namespace).Get(ctx, declaration.Name, metav1.GetOptions{})
+	if err == nil {
+		return &stationRefusal{status: http.StatusConflict, code: CodeInvalidRequest, message: "deliver: a secret of this name exists"}
+	}
+	if !errors.IsNotFound(err) {
+		return refuseKubeError(fmt.Sprintf("read the secret to deliver as: %v", err), err)
+	}
+	return nil
 }
 
 // rotateServiceAccountToken replaces the token; the previous one stops working at once.
