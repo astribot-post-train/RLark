@@ -89,7 +89,7 @@ Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` un
 port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.
 
-## Repair pipeline (`device/repair.py`)
+## Repair pipeline (`device/repair.py`, `fault.py`, `limit_step.py`, `motors.py`)
 
 Runs inside the power service to recover faults that camera recovery and power convergence did not clear:
 `camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
