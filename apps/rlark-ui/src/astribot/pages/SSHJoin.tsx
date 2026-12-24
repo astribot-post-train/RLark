@@ -110,7 +110,7 @@ export function SSHJoin({
 
   return (
     <section className="join-method-panel astribot-panel-card">
-      <header className="join-method-head">
+      <header className="astribot-panel-head join-method-head">
         <div>
           <h3>{t("SSH 入网", "SSH join")}</h3>
           <p>

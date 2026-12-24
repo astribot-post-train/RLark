@@ -76,7 +76,7 @@ function MachinesPanelHead({
   const t = bilingual(zh);
   const refreshLabel = t("刷新机器列表", "Refresh machines");
   return (
-    <header className="join-panel-head">
+    <header className="astribot-panel-head join-panel-head">
       <div className="join-panel-title">
         <h3>
           {t("未加入的机器", "Machines that have not joined")}{" "}

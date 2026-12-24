@@ -89,7 +89,7 @@ export function JoinOperationRail({
 
   return (
     <section className="table-panel join-rail" aria-labelledby="join-rail-title" aria-busy={!loaded}>
-      <header className="join-rail-head">
+      <header className="astribot-panel-head join-rail-head">
         <div>
           <h2 id="join-rail-title">{t("入网操作", "Join operations")}</h2>
           <p>{t("操作在服务端继续，离开页面不会中断。", "Operations continue on the server when you leave.")}</p>

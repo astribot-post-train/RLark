@@ -70,7 +70,7 @@ export function JoinCode({
 
   return (
     <section className="join-method-panel astribot-panel-card">
-      <header className="join-method-head">
+      <header className="astribot-panel-head join-method-head">
         <div>
           <h3>{t("入网码", "Join code")}</h3>
           <p>

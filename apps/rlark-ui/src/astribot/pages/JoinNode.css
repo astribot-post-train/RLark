@@ -5,6 +5,10 @@
   max-width: 720px;
 }
 
+.join-node-page .astribot-panel-head h3 {
+  letter-spacing: -0.01em;
+}
+
 /* ---------- cluster context bar ---------- */
 
 .join-toolbar {

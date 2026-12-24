@@ -57,6 +57,29 @@
   background: var(--panel);
 }
 
+/* The head of a panel or a card in it: a title with a note under it, and what can be done to the panel. */
+.astribot-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.astribot-panel-head :is(h2, h3) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.astribot-panel-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
 .astribot-select-card {
   min-width: 0;
   border: 1px solid var(--line);

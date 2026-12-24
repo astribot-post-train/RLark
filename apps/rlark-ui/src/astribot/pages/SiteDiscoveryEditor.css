@@ -1,26 +1,17 @@
 /* The discovery form of the selected site (SiteDiscoveryEditor). */
 
 .site-network-editor-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 20px;
   padding: 16px 22px;
-  border-bottom: 1px solid var(--line);
 }
 
 .site-network-editor-head h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
   line-height: 1.3;
 }
 
 .site-network-editor-head p {
-  margin: 4px 0 0;
-  color: var(--muted);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
