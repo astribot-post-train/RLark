@@ -13,6 +13,7 @@ import (
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
@@ -145,8 +146,10 @@ func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin
 	}
 	// A proxy that does not reach the member answers 404 too, without the Node's name.
 	var status metav1.Status
-	if err := json.Unmarshal(body, &status); err != nil || status.Reason != metav1.StatusReasonNotFound ||
-		status.Details == nil || status.Details.Kind != "nodes" || status.Details.Name != j.Spec.NodeName {
+	unread := json.Unmarshal(body, &status)
+	missing := ptr.Deref(status.Details, metav1.StatusDetails{})
+	ofNode := missing.Kind == "nodes" && missing.Name == j.Spec.NodeName
+	if unread != nil || status.Reason != metav1.StatusReasonNotFound || !ofNode {
 		return errors.New("member API did not return a native Node NotFound status")
 	}
 	return nil

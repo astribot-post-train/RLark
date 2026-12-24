@@ -117,7 +117,7 @@ func (g *Service) createProvision(
 	if created, err = client.UpdateStatus(ctx, created, metav1.UpdateOptions{}); err != nil {
 		return nil, fmt.Errorf("write the cluster provision's status: %w", err)
 	}
-	g.newProvisionRun(created.Name, []byte(req.Password)).start(ctx, first)
+	g.newProvisionRun(created.Name, req.Password).start(ctx, first)
 	return created, nil
 }
 
@@ -126,7 +126,7 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: actor},
-		Status:     newProvisionStatus(),
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)},
 	}
 	if req.NodeName == "" {
 		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{
@@ -136,7 +136,7 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 	}
 	// The machine that joins by a code checks itself and brings its installer (the code's line).
 	for _, stage := range []string{stagePrecheck, stageBundle} {
-		setStage(p.Status.Stages, &p.Status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
+		setStage(&p.Status.StagedRunStatus, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
 			"done by the line of the code on the machine", "")
 	}
 	p.Status.Facts.NodeName = req.NodeName
@@ -251,7 +251,7 @@ func (g *Service) resumeProvision(
 			return nil, err
 		}
 	}
-	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {
+	if !g.newProvisionRun(p.Name, req.Password).start(ctx, p.Status.Stage) {
 		return nil, conflict("the making of " + p.Name + " is running")
 	}
 	return p, nil

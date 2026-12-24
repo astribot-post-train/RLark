@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,24 +63,8 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
-	password, sudoPassword := []byte(request.Password), []byte(request.SudoPassword)
-	var machine provisioning.Machine
-	started := false
-	defer func() {
-		if !started {
-			clear(password)
-			clear(sudoPassword)
-			if machine != nil {
-				_ = machine.Close()
-			}
-		}
-	}()
-	portProvided := request.Port != 0
-	if request.Port == 0 {
-		request.Port = 22
-	}
 	request.TunnelEndpoint = strings.TrimSpace(request.TunnelEndpoint)
-	if problem := nodeJoinRequestProblem(request, password, sudoPassword); problem != "" {
+	if problem := nodeJoinRequestProblem(request); problem != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": problem})
 		return
 	}
@@ -87,27 +72,43 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	ctx := c.Request.Context()
-	var candidate *stationv1alpha1.Machine
-	if request.MachineName != "" {
-		if candidate, err = g.scannedCandidate(ctx, &request, portProvided); err != nil {
-			g.respondJoinError(c, err)
-			return
-		}
-	}
-	var hostKey string
-	if machine, hostKey, err = g.loginNodeJoin(ctx, &request, password, sudoPassword); err != nil {
-		g.respondJoinError(c, err)
-		return
-	}
-	j, err := g.recordNodeJoin(ctx, g.http.Actor(c), request, candidate, hostKey)
+	j, err := g.createNodeJoin(c.Request.Context(), request, g.http.Actor(c), namespace)
 	if err != nil {
 		g.respondJoinError(c, err)
 		return
 	}
-	started = g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, machine).start(ctx, joinStages[0])
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, gin.H{"data": j})
+}
+
+// createNodeJoin logs in to the machine a valid request asks to join, records the join and runs its stages from that
+// login.
+func (g *Service) createNodeJoin(
+	ctx context.Context, request createNodeJoinRequest, actor, namespace string,
+) (j *rlarkv1alpha1.NodeJoin, err error) {
+	var candidate *stationv1alpha1.Machine
+	if request.MachineName != "" {
+		if candidate, err = g.scannedCandidate(ctx, &request); err != nil {
+			return nil, err
+		}
+	}
+	request.Port = cmp.Or(request.Port, 22)
+	run := g.newNodeJoinRun("", namespace, request.Password, request.SudoPassword)
+	defer func() {
+		if err != nil {
+			run.discard()
+		}
+	}()
+	var hostKey string
+	if run.machine, hostKey, err = g.loginNodeJoin(ctx, &request, run.password, run.sudoPassword); err != nil {
+		return nil, err
+	}
+	if j, err = g.recordNodeJoin(ctx, actor, request, candidate, hostKey); err != nil {
+		return nil, err
+	}
+	run.name = j.Name
+	run.start(ctx, joinStages[0])
+	return j, nil
 }
 
 // recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine.
@@ -144,7 +145,8 @@ func (g *Service) recordNodeJoin(
 		_ = g.clearNodeJoinMachineAdmission(ctx, join)
 		return nil, fmt.Errorf("create node join: %w", err)
 	}
-	j.Status = newJoinStatus(hostKey)
+	j.Status.StagedRunStatus = newStagedRunStatus(joinStages)
+	j.Status.HostKey = hostKey
 	written, err := client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
 	if err != nil {
 		_ = g.clearNodeJoinMachineAdmission(ctx, join)
@@ -228,17 +230,17 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 }
 
 // nodeJoinRequestProblem says what of a join request is invalid, if anything.
-func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPassword []byte) string {
+func nodeJoinRequestProblem(request createNodeJoinRequest) string {
 	switch {
 	case request.ClusterID == "":
 		return "cluster_id is required"
 	case net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
 		return "address must be an IP address or host name"
-	case request.Port < 1 || request.Port > 65535:
+	case request.Port < 0 || request.Port > 65535:
 		return "port must be 1-65535"
 	case request.User == "" || len(request.User) > 64 || strings.ContainsAny(request.User, " \t\r\n\x00'\"\\$`"):
 		return "user is required: at most 64 characters, without blanks, quotes, \\, $ or `"
-	case len(password) == 0 || len(password) > 4096 || len(sudoPassword) > 4096:
+	case request.Password == "" || len(request.Password) > 4096 || len(request.SudoPassword) > 4096:
 		return "password is required, and a password is at most 4096 bytes"
 	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
 		return "tunnel_endpoint must be an IPv4 ip:port"
@@ -278,14 +280,6 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
-	password, sudoPassword := []byte(request.Password), []byte(request.SudoPassword)
-	started := false
-	defer func() {
-		if !started {
-			clear(password)
-			clear(sudoPassword)
-		}
-	}()
 	j, found := g.nodeJoinOf(c)
 	if !found {
 		return
@@ -302,23 +296,23 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	if j, err = g.resumeNodeJoin(c.Request.Context(), j, namespace, request.User, password, sudoPassword); err != nil {
+	if j, err = g.resumeNodeJoin(c.Request.Context(), j, namespace, request); err != nil {
 		g.respondJoinError(c, err)
 		return
 	}
-	started = true
 	c.JSON(http.StatusAccepted, gin.H{"data": j})
 }
 
-// resumeNodeJoin goes on with a stopped join from its stage, logging in as user from now on when one is given.
+// resumeNodeJoin goes on with a stopped join from its stage, logging in as the request's user from now on when it
+// gives one.
 func (g *Service) resumeNodeJoin(
-	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, user string, password, sudoPassword []byte,
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request nodeJoinRequest,
 ) (*rlarkv1alpha1.NodeJoin, error) {
-	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, user, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
 	if err != nil {
 		return nil, err
 	}
-	if !g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, nil).start(ctx, j.Status.Stage) {
+	if !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
 		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
 	}
 	return j, nil

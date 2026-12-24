@@ -134,7 +134,8 @@ func (g *Service) awaitAddonReady(ctx context.Context, cluster, name string) err
 	return fmt.Errorf("addon %s has stayed %s for 10 min: %s", name, phase, message)
 }
 
-func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) addons(ctx context.Context) (string, error) {
+	p := r.p
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return "", err
@@ -156,7 +157,7 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		})
 	}
 	if facts.CacheVolume {
-		steps = append(steps, func() (string, error) { return r.siteCache(ctx, p, release) })
+		steps = append(steps, func() (string, error) { return r.siteCache(ctx, release) })
 	}
 	steps = append(steps, func() (string, error) {
 		// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
@@ -232,10 +233,8 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the
 // origin registry through the tunnel once, and the site's registry name points to it once it is Ready.
-func (r *provisionRun) siteCache(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, release provisionRelease,
-) (string, error) {
-	facts := p.Status.Facts
+func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) (string, error) {
+	p, facts := r.p, r.p.Status.Facts
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err
 	}

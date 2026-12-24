@@ -31,7 +31,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "new-attempt"},
 				Spec:   rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},
-				Status: rlark.NodeJoinStatus{HostKey: "SHA256:verified", Facts: rlark.NodeJoinFacts{PublicKey: tc.publicKey}}}
+				Status: rlark.NodeJoinStatus{StagedRunStatus: rlark.StagedRunStatus{HostKey: "SHA256:verified"}, Facts: rlark.NodeJoinFacts{PublicKey: tc.publicKey}}}
 			box := &joinBox{answer: func(string) (string, error) { return inspectedHost("", document), nil }}
 			g := &Service{hooks: Hooks{ProxyKubeRequest: func(_ context.Context, method, agent, path string, _ []byte) (*http.Response, error) {
 				if method != http.MethodGet || path != "api/v1/nodes/box" || agent != "cluster-a" {
@@ -165,9 +165,7 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 		{"another node", "other/" + strings.SplitN(correct, "/", 2)[1], 404, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "new-attempt"}, Spec: rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"}, Status: rlark.NodeJoinStatus{
-				HostKey: "SHA256:pinned", Facts: rlark.NodeJoinFacts{PublicKey: "original-key"},
-			}}
+			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "new-attempt"}, Spec: rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"}, Status: rlark.NodeJoinStatus{StagedRunStatus: rlark.StagedRunStatus{HostKey: "SHA256:pinned"}, Facts: rlark.NodeJoinFacts{PublicKey: "original-key"}}}
 			box := &joinBox{answer: func(string) (string, error) {
 				return inspectedHost("worker="+test.proof+"\n", `{"publicKey":"original-key"}`), nil
 			}}

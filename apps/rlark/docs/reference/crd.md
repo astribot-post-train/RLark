@@ -617,7 +617,7 @@ Responses:
     - `tunnelAddress`: `string`, optional
   - `hostKey`: `string`, optional - HostKey is the SHA256 fingerprint the machine showed the first time; every later connection must show the same.
   - `phase`: `string`, optional, enum=Running,Succeeded,Failed - ClusterProvisionPhase is where the making of a cluster stands.
-  - `stage`: `string`, optional - Stage is the stage running, or the one the making stopped at.
+  - `stage`: `string`, optional - Stage is the stage running, or the one the run stopped at.
   - `stages`: `array`, optional
     - `items`: `object`, optional - ClusterProvisionStage is one stage, as it went.
       - `finishedAt`: `string`, optional
@@ -1914,7 +1914,7 @@ Responses:
     - `tunnelAddress`: `string`, optional
   - `hostKey`: `string`, optional - HostKey is the SHA256 fingerprint the machine showed the first time; every later connection must show the same.
   - `phase`: `string`, optional, enum=Running,Succeeded,Failed - ClusterProvisionPhase is where the making of a cluster stands.
-  - `stage`: `string`, optional - Stage is the stage running, or the one the join stopped at.
+  - `stage`: `string`, optional - Stage is the stage running, or the one the run stopped at.
   - `stages`: `array`, optional
     - `items`: `object`, optional - ClusterProvisionStage is one stage, as it went.
       - `finishedAt`: `string`, optional

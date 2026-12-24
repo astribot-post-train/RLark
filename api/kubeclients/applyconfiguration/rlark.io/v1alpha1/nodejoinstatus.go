@@ -26,14 +26,8 @@ import (
 //
 // NodeJoinStatus is how the join went, stage by stage.
 type NodeJoinStatusApplyConfiguration struct {
-	Phase *rlarkiov1alpha1.ClusterProvisionPhase `json:"phase,omitempty"`
-	// Stage is the stage running, or the one the join stopped at.
-	Stage *string `json:"stage,omitempty"`
-	// HostKey is the SHA256 fingerprint the machine showed the first time;
-	// every later connection must show the same.
-	HostKey *string                                   `json:"hostKey,omitempty"`
-	Facts   *NodeJoinFactsApplyConfiguration          `json:"facts,omitempty"`
-	Stages  []ClusterProvisionStageApplyConfiguration `json:"stages,omitempty"`
+	StagedRunStatusApplyConfiguration `json:",inline"`
+	Facts                             *NodeJoinFactsApplyConfiguration `json:"facts,omitempty"`
 }
 
 // NodeJoinStatusApplyConfiguration constructs a declarative configuration of the NodeJoinStatus type for use with
@@ -46,7 +40,7 @@ func NodeJoinStatus() *NodeJoinStatusApplyConfiguration {
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Phase field is set to the value of the last call.
 func (b *NodeJoinStatusApplyConfiguration) WithPhase(value rlarkiov1alpha1.ClusterProvisionPhase) *NodeJoinStatusApplyConfiguration {
-	b.Phase = &value
+	b.StagedRunStatusApplyConfiguration.Phase = &value
 	return b
 }
 
@@ -54,7 +48,7 @@ func (b *NodeJoinStatusApplyConfiguration) WithPhase(value rlarkiov1alpha1.Clust
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Stage field is set to the value of the last call.
 func (b *NodeJoinStatusApplyConfiguration) WithStage(value string) *NodeJoinStatusApplyConfiguration {
-	b.Stage = &value
+	b.StagedRunStatusApplyConfiguration.Stage = &value
 	return b
 }
 
@@ -62,15 +56,7 @@ func (b *NodeJoinStatusApplyConfiguration) WithStage(value string) *NodeJoinStat
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the HostKey field is set to the value of the last call.
 func (b *NodeJoinStatusApplyConfiguration) WithHostKey(value string) *NodeJoinStatusApplyConfiguration {
-	b.HostKey = &value
-	return b
-}
-
-// WithFacts sets the Facts field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Facts field is set to the value of the last call.
-func (b *NodeJoinStatusApplyConfiguration) WithFacts(value *NodeJoinFactsApplyConfiguration) *NodeJoinStatusApplyConfiguration {
-	b.Facts = value
+	b.StagedRunStatusApplyConfiguration.HostKey = &value
 	return b
 }
 
@@ -82,7 +68,15 @@ func (b *NodeJoinStatusApplyConfiguration) WithStages(values ...*ClusterProvisio
 		if values[i] == nil {
 			panic("nil value passed to WithStages")
 		}
-		b.Stages = append(b.Stages, *values[i])
+		b.StagedRunStatusApplyConfiguration.Stages = append(b.StagedRunStatusApplyConfiguration.Stages, *values[i])
 	}
+	return b
+}
+
+// WithFacts sets the Facts field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Facts field is set to the value of the last call.
+func (b *NodeJoinStatusApplyConfiguration) WithFacts(value *NodeJoinFactsApplyConfiguration) *NodeJoinStatusApplyConfiguration {
+	b.Facts = value
 	return b
 }

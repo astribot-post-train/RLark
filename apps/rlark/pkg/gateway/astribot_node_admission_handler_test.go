@@ -330,7 +330,7 @@ func TestListNodeAdmissionsPaginatesAndUsesIndexedJoin(t *testing.T) {
 	}
 	g, _ := nodeAdmissionGateway(makeAdmission("node-old", "2026-11-01T00:00:00Z"), makeAdmission("node-new", "2026-11-02T00:00:00Z"))
 	g.kubeClient = clientset.NewSimpleClientset(
-		&rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "join-new", Labels: map[string]string{"rlark.io/cluster": "cluster-a"}}, Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "node-new"}, Status: rlarkv1alpha1.NodeJoinStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: "configure"}},
+		&rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "join-new", Labels: map[string]string{"rlark.io/cluster": "cluster-a"}}, Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "node-new"}, Status: rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: "configure"}}},
 	)
 	call := func(path string) (int, []byte) {
 		return nodeAdmissionCall(t, g.handleListNodeAdmissions, "GET", path, "", "")
@@ -392,7 +392,7 @@ func TestWorkflowRoutesAndAdmissionProjectionUseGatewayAuthorization(t *testing.
 	_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Create(context.Background(), &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.arm-1", Labels: map[string]string{"rlark.io/cluster": "cluster-a"}},
 		Spec:       rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "arm-1"},
-		Status:     rlarkv1alpha1.NodeJoinStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stage: "gpu"},
+		Status:     rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stage: "gpu"}},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)

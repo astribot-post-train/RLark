@@ -94,12 +94,13 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 // awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
 // and once it is redeemed for codeMachineWithin. It stops when no code is open any more, or when neither a code nor the
 // management API has been there for an hour.
-func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
+	p := r.p
 	admissions := r.g.admissions(p.Name)
 	for lastCode := time.Now(); ; time.Sleep(codeWait) {
 		secret, err := r.g.handedOver(ctx, p)
 		if err == nil {
-			return r.takeControlPlane(ctx, p, secret)
+			return r.takeControlPlane(ctx, secret)
 		}
 		var admission stationv1alpha1.NodeAdmission
 		if apierrors.IsNotFound(err) {
@@ -142,10 +143,8 @@ func codeProgress(admission *stationv1alpha1.NodeAdmission) (string, error) {
 }
 
 // takeControlPlane records what the machine handed over, once its API is reached.
-func (r *provisionRun) takeControlPlane(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, secret *corev1.Secret,
-) (string, error) {
-	facts := &p.Status.Facts
+func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secret) (string, error) {
+	facts := &r.p.Status.Facts
 	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
 	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
 	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {

@@ -16,13 +16,13 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) precheck(ctx context.Context) (string, error) {
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
 	facts, readback, err := provisioning.ReadMachine(ctx, machine, provisioning.DiskFloor)
-	p.Status.Facts = facts
+	r.p.Status.Facts = facts
 	if err != nil {
 		return readback, err
 	}
@@ -73,8 +73,8 @@ func (g *Service) nodeNameTaken(ctx context.Context, name string) (*nodeNameHold
 	return nil, nil
 }
 
-func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	facts := &p.Status.Facts
+func (r *provisionRun) bundle(ctx context.Context) (string, error) {
+	facts := &r.p.Status.Facts
 	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{
 		SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey, RegistryCA: facts.RegistryCA,
 	})
@@ -82,9 +82,10 @@ func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	return readback, err
 }
 
-func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
+	p := r.p
 	if p.Spec.Machine == nil {
-		return r.awaitCodeMachine(ctx, p)
+		return r.awaitCodeMachine(ctx)
 	}
 	machine, err := r.needMachine(ctx)
 	if err != nil {
@@ -110,7 +111,7 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if err != nil {
 		return tunnel, err
 	}
-	out, err := r.installControlPlane(ctx, machine, p, document)
+	out, err := r.installControlPlane(ctx, machine, document)
 	if err != nil {
 		return tunnel, err
 	}
@@ -128,9 +129,8 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 
 // installControlPlane runs the installer on the machine, bound to this making before it starts and with the UID of the
 // cluster it made recorded after, so that a clear knows both for its own.
-func (r *provisionRun) installControlPlane(
-	ctx context.Context, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision, document string,
-) (string, error) {
+func (r *provisionRun) installControlPlane(ctx context.Context, machine provisioning.Machine, document string) (string, error) {
+	p := r.p
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return "", fmt.Errorf("bind the installer to this making: %w", err)
 	}
@@ -159,11 +159,11 @@ var reachAPI = func(ctx context.Context, tunnelAddress string) error {
 
 // needAdmin reads the cluster's administrator credential from the machine, once in a run, into memory only. The
 // API is reached at the control plane's tunnel address, by the name its certificate holds.
-func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (*rest.Config, error) {
+func (r *provisionRun) needAdmin(ctx context.Context) (*rest.Config, error) {
 	if r.admin != nil {
 		return r.admin, nil
 	}
-	kubeconfig, err := r.adminConf(ctx, p)
+	kubeconfig, err := r.adminConf(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the cluster's admin.conf: %w", err)
 	}
@@ -171,16 +171,16 @@ func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if err != nil {
 		return nil, fmt.Errorf("the cluster's admin.conf: %w", err)
 	}
-	config.Host = "https://" + net.JoinHostPort(p.Status.Facts.TunnelAddress, "6443")
-	config.ServerName = p.Status.Facts.ControlPlaneName
+	config.Host = "https://" + net.JoinHostPort(r.p.Status.Facts.TunnelAddress, "6443")
+	config.ServerName = r.p.Status.Facts.ControlPlaneName
 	r.admin = config
 	return config, nil
 }
 
 // adminConf reads the administrator's kubeconfig from the machine, or from what a machine that joined by a code handed over.
-func (r *provisionRun) adminConf(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) ([]byte, error) {
-	if p.Spec.Machine == nil {
-		secret, err := r.g.handedOver(ctx, p)
+func (r *provisionRun) adminConf(ctx context.Context) ([]byte, error) {
+	if r.p.Spec.Machine == nil {
+		secret, err := r.g.handedOver(ctx, r.p)
 		if err != nil {
 			return nil, err
 		}

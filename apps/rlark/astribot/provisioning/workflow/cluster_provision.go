@@ -39,9 +39,9 @@ type provisionRun struct {
 	admin *rest.Config
 }
 
-func (g *Service) newProvisionRun(name string, password []byte) *provisionRun {
+func (g *Service) newProvisionRun(name, password string) *provisionRun {
 	r := &provisionRun{stagedRun: &stagedRun{
-		g: g, kind: "clusterProvision", name: name, stages: provisionStages, runs: &g.provisions, password: password,
+		g: g, kind: "clusterProvision", name: name, stages: provisionStages, runs: &g.provisions, password: []byte(password),
 	}}
 	r.record = r
 	return r
@@ -65,7 +65,7 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		}
 		// A machine that joins by a code is waited for, for days if it must be; nothing of it runs in the Gateway.
 		if p.Spec.Machine == nil && p.Status.Stage == stageControlPlane {
-			g.newProvisionRun(p.Name, nil).start(ctx, p.Status.Stage)
+			g.newProvisionRun(p.Name, "").start(ctx, p.Status.Stage)
 			continue
 		}
 		if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
@@ -84,7 +84,7 @@ func (g *Service) interruptProvision(ctx context.Context, name, stage string) er
 		}
 	}
 	return g.writeProvisionStatus(ctx, name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		interruptedStage(provisionBook(status))
+		interruptedStage(&status.StagedRunStatus)
 	})
 }
 
@@ -99,31 +99,20 @@ func (g *Service) writeProvisionStatus(
 	})
 }
 
-func provisionBook(status *rlarkv1alpha1.ClusterProvisionStatus) stageBook {
-	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: status.Stages}
-}
-
-// newProvisionStatus is the status of a making that has not started: every stage pending.
-func newProvisionStatus() rlarkv1alpha1.ClusterProvisionStatus {
-	return rlarkv1alpha1.ClusterProvisionStatus{
-		Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0], Stages: pendingStages(provisionStages),
-	}
-}
-
-type provisionStageFunc = func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error)
+type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
 
 // onReservedCluster is the work of a stage after agent, which reserved the Cluster: it goes on with that one alone.
 func onReservedCluster(work provisionStageFunc) provisionStageFunc {
-	return func(r *provisionRun, ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-		if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
+	return func(r *provisionRun, ctx context.Context) (string, error) {
+		if err := r.g.checkProvisionCluster(ctx, r.p, types.UID(r.p.Annotations[provisionClusterReceipt])); err != nil {
 			return "", err
 		}
-		return work(r, ctx, p)
+		return work(r, ctx)
 	}
 }
 
 // provisionStageFuncs are the stages' work. Each returns what it read back; it records what it found or chose in
-// p.Status.Facts, which is written with its stage.
+// the Status.Facts of the run's ClusterProvision, which is written with its stage.
 var provisionStageFuncs = map[string]provisionStageFunc{
 	stagePrecheck:     (*provisionRun).precheck,
 	stageBundle:       (*provisionRun).bundle,
@@ -135,12 +124,12 @@ var provisionStageFuncs = map[string]provisionStageFunc{
 	stageAccept:       onReservedCluster((*provisionRun).accept),
 }
 
-func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(stageBook)) error {
+func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
 	return r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
 		if withFacts {
 			status.Facts = r.p.Status.Facts
 		}
-		change(provisionBook(status))
+		change(&status.StagedRunStatus)
 	})
 }
 
@@ -150,7 +139,7 @@ func (r *provisionRun) read(ctx context.Context) (err error) {
 }
 
 func (r *provisionRun) runStage(ctx context.Context, stage string) (string, error) {
-	return provisionStageFuncs[stage](r, ctx, r.p)
+	return provisionStageFuncs[stage](r, ctx)
 }
 
 func (r *provisionRun) login() provisioning.Login { return provisionLoginOf(r.p) }
@@ -160,18 +149,23 @@ func provisionLoginOf(p *rlarkv1alpha1.ClusterProvision) provisioning.Login {
 	return provisioning.Login{Machine: *p.Spec.Machine, HostKey: p.Status.HostKey}
 }
 
-// dial logs in to the machine; the first login records the host key it shows.
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
-	p := r.p
-	login := r.login()
-	login.Password, login.SudoPassword = r.password, r.password
-	machine, hostKey, err := r.g.provisionDial(ctx, login)
+	return r.g.dialProvisionMachine(ctx, r.p, r.password)
+}
+
+// dialProvisionMachine logs in to the making's machine; the first login records the host key it shows.
+func (g *Service) dialProvisionMachine(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, password []byte,
+) (provisioning.Machine, error) {
+	login := provisionLoginOf(p)
+	login.Password, login.SudoPassword = password, password
+	machine, hostKey, err := g.provisionDial(ctx, login)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	if p.Status.HostKey == "" {
 		pin := func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }
-		if err := r.g.writeProvisionStatus(ctx, r.name, pin); err != nil {
+		if err := g.writeProvisionStatus(ctx, p.Name, pin); err != nil {
 			_ = machine.Close()
 			return nil, err
 		}

@@ -89,14 +89,8 @@ type NodeJoinFacts struct {
 
 // NodeJoinStatus is how the join went, stage by stage.
 type NodeJoinStatus struct {
-	Phase ClusterProvisionPhase `json:"phase,omitempty"`
-	// Stage is the stage running, or the one the join stopped at.
-	Stage string `json:"stage,omitempty"`
-	// HostKey is the SHA256 fingerprint the machine showed the first time;
-	// every later connection must show the same.
-	HostKey string                  `json:"hostKey,omitempty"`
-	Facts   NodeJoinFacts           `json:"facts,omitempty"`
-	Stages  []ClusterProvisionStage `json:"stages,omitempty"`
+	StagedRunStatus `json:",inline"`
+	Facts           NodeJoinFacts `json:"facts,omitempty"`
 }
 
 // NodeJoin is the joining of a machine to a cluster over SSH: the record the

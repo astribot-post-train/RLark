@@ -461,7 +461,7 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList", stationidentity.NodeOperationGVR: "NodeOperationList"},
 		admitted("lab-01", "Admitted", "JoinBlocked"), admitted("lab-02", "Joined", ""), admitted("lab-03", "Admitted", "HubUnreachable"), admitted("lab-04", "Discovered", ""),
 		operation("join-lab-01-1", "lab-01", "Blocked"), operation("join-lab-02-1", "lab-02", "Succeeded"), operation("join-lab-03-1", "lab-03", "Running"))
-	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{stationv1alpha1.MachineLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{Phase: "Failed"}}
+	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{stationv1alpha1.MachineLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{StagedRunStatus: rlark.StagedRunStatus{Phase: "Failed"}}}
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(nodeJoin), astribotState: astribotState{stationClient: client}}
 	// lab-03's join retries an unreachable hub and lab-04 is checked but not yet picked up: both are joining.
 	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-04": http.StatusConflict, "lab-09": http.StatusNotFound} {

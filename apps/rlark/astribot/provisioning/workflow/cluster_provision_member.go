@@ -92,12 +92,13 @@ func registryOf(dockerConfigJSON string) string {
 	return ""
 }
 
-func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) agent(ctx context.Context) (string, error) {
+	p := r.p
 	clusterUID, err := r.g.reserveProvisionCluster(ctx, p)
 	if err != nil {
 		return "", err
 	}
-	admin, err := r.needAdmin(ctx, p)
+	admin, err := r.needAdmin(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -268,8 +269,9 @@ func (g *Service) waitCluster(
 // station registers the cluster with the site's Station: what the cluster runs for it, and how the management
 // plane reaches its API. The tunnel of a node the installer made is a host service (station.rlark.io/network=host,
 // which the installer gives the node), so the node runs station-agent-host.
-func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	admin, err := r.needAdmin(ctx, p)
+func (r *provisionRun) station(ctx context.Context) (string, error) {
+	p := r.p
+	admin, err := r.needAdmin(ctx)
 	if err != nil {
 		return "", err
 	}

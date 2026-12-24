@@ -59,7 +59,8 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 	return networks, nil
 }
 
-func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) declare(ctx context.Context) (string, error) {
+	p := r.p
 	facts := &p.Status.Facts
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {

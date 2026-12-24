@@ -566,7 +566,7 @@ func TestARetriedTunnelIsWaitedForAnew(t *testing.T) {
 	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
 	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", PublicKey: joinKey}
 	addTiming(&status.Facts, "status.declared", time.Now().Add(-time.Hour))
-	setStage(status.Stages, &status.Stage, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
+	setStage(&status.StagedRunStatus, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
 	if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Create(context.Background(), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -719,7 +719,7 @@ func TestAHandEnteredMachineTakesItsSudoPassword(t *testing.T) {
 func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 	status := newJoinStatus("SHA256:box")
 	status.Facts.Route = rlarkv1alpha1.NodeJoinRouteDirect
-	setStage(status.Stages, &status.Stage, stageNodeReady, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+	setStage(&status.StagedRunStatus, stageNodeReady, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "previous-attempt", Labels: map[string]string{nodeJoinClusterLabel: "cluster-a"}},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
@@ -775,7 +775,7 @@ func TestAJoinThatStoppedAtItsTunnelIsCleared(t *testing.T) {
 	status := newJoinStatus("SHA256:box")
 	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
 	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", PublicKey: joinKey}
-	setStage(status.Stages, &status.Stage, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
+	setStage(&status.StagedRunStatus, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
 	other := map[string]interface{}{"clusterID": "rlark-ksyun-gpu", "nodeName": "10-0-2-57", "address": "10.254.240.3"}
@@ -799,7 +799,7 @@ func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
 	for body, want := range map[string]string{`{"password":"` + joinPassword + `"}`: "removed RLark's login key", `{"machine_gone":true}`: "login key may be in root's authorized_keys"} {
 		status := newJoinStatus("SHA256:box")
 		status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-		setStage(status.Stages, &status.Stage, stagePrecheck, rlarkv1alpha1.ClusterProvisionStageFailed, "", "too little disk")
+		setStage(&status.StagedRunStatus, stagePrecheck, rlarkv1alpha1.ClusterProvisionStageFailed, "", "too little disk")
 		s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
 			Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 22, User: "root"}}, Status: status})
 		code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", body)
@@ -817,7 +817,7 @@ func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 	status := newJoinStatus("SHA256:box")
 	status.Phase = rlarkv1alpha1.ClusterProvisionSucceeded
 	for _, stage := range joinStages {
-		setStage(status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageDone, "", "")
+		setStage(&status.StagedRunStatus, stage, rlarkv1alpha1.ClusterProvisionStageDone, "", "")
 	}
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
@@ -846,7 +846,7 @@ func TestNodeNameOfHost(t *testing.T) {
 func TestRetryRejectsUnknownJoinStage(t *testing.T) {
 	s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
-		Status:     rlarkv1alpha1.NodeJoinStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"},
+		Status:     rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"}},
 	})
 	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"fixture"}`); code != http.StatusConflict {
 		t.Fatalf("retry = %d %v", code, out)
@@ -858,7 +858,7 @@ func TestClearInterruptedJoinUsesOriginalUIDOrRefusesLegacyRecord(t *testing.T) 
 		t.Run("uid="+uid, func(t *testing.T) {
 			status := newJoinStatus("SHA256:box")
 			status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-			setStage(status.Stages, &status.Stage, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
+			setStage(&status.StagedRunStatus, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
 			j := &rlarkv1alpha1.NodeJoin{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "join-1", Annotations: map[string]string{nodeJoinNodeUID: uid}},
 				Spec:       rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},
@@ -922,7 +922,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			status := newJoinStatus("SHA256:box")
 			status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-			setStage(status.Stages, &status.Stage, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
+			setStage(&status.StagedRunStatus, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
 			j := &rlarkv1alpha1.NodeJoin{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "join-1"},
 				Spec:       rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},
@@ -977,7 +977,7 @@ func TestClearMissingIssuedAdmissionPreservesDeclaredHubAndJoin(t *testing.T) {
 	status.Facts.DeclaredHub = true
 	now := metav1.Now()
 	status.Facts.AdmissionIssuedAt = &now
-	setStage(status.Stages, &status.Stage, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
+	setStage(&status.StagedRunStatus, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
 	join := &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "join-1"},
 		Spec:       rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},
@@ -1010,7 +1010,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			status.Facts.DeclaredHub, status.Facts.TunnelAddress, status.Facts.PublicKey = true, address, joinKey
 			now := metav1.Now()
 			status.Facts.AdmissionIssuedAt = &now
-			setStage(status.Stages, &status.Stage, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
+			setStage(&status.StagedRunStatus, stageInstall, rlarkv1alpha1.ClusterProvisionStageFailed, "", "interrupted")
 			join := &rlarkv1alpha1.NodeJoin{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "join-1", ResourceVersion: "7"},
 				Spec:       rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},

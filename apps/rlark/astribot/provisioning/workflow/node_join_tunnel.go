@@ -19,7 +19,8 @@ const tunnelAnswerWithin = 2 * time.Minute
 var joinClock = time.Now
 
 // tunnel starts the machine's own tunnel and waits for it on the evidence (tunnelWait).
-func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) tunnel(ctx context.Context) (string, error) {
+	j := r.j
 	if err := routeSkip(j.Status.Facts.Route); err != nil {
 		return "", err
 	}

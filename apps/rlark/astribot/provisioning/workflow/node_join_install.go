@@ -32,7 +32,8 @@ const (
 	joinNodeUIDLogPrefix = "RLARK_JOIN_NODE_UID "
 )
 
-func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) install(ctx context.Context) (string, error) {
+	j := r.j
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
@@ -62,15 +63,16 @@ func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		return r.installReadback(ctx, admission, sshJoinExit+"0"), nil
 	}
 	if !running {
-		if err := r.startInstall(ctx, machine, j); err != nil {
+		if err := r.startInstall(ctx, machine); err != nil {
 			return "", err
 		}
 	}
-	return r.followInstall(ctx, machine, j, admission)
+	return r.followInstall(ctx, machine, admission)
 }
 
 // startInstall issues the machine's code and starts its line as the unit rlark-join.
-func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin) error {
+func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Machine) error {
+	j := r.j
 	if j.Annotations[nodeJoinNodeUID] != "" {
 		return errors.New("this SSH join already recorded a Node UID; refusing to issue a new code")
 	}
@@ -106,11 +108,11 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 
 // followInstall follows the unit rlark-join to its end, and records the Node UID its installer reports.
 func (r *nodeJoinRun) followInstall(
-	ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin, admission types.NamespacedName,
+	ctx context.Context, machine provisioning.Machine, admission types.NamespacedName,
 ) (string, error) {
 	last, status := "", ""
 	var receipts []string
-	_, err := machine.Run(ctx, joinUnitScript(j, "follow_unit", ""), nil, func(line string) {
+	_, err := machine.Run(ctx, joinUnitScript(r.j, "follow_unit", ""), nil, func(line string) {
 		if strings.HasPrefix(line, joinAttemptLogPrefix) || strings.HasPrefix(line, joinNodeUIDLogPrefix) {
 			receipts = append(receipts, line)
 			return
@@ -124,7 +126,7 @@ func (r *nodeJoinRun) followInstall(
 			r.line(ctx, stageInstall, line)
 		}
 	})
-	uidErr := r.g.recordJoinedNodeUID(ctx, j, strings.Join(receipts, "\n"))
+	uidErr := r.g.recordJoinedNodeUID(ctx, r.j, strings.Join(receipts, "\n"))
 	switch {
 	case err != nil:
 		return "", errors.Join(fmt.Errorf("lost the join on the machine before its end (see %s on the machine): %w", sshJoinLog, err), uidErr)

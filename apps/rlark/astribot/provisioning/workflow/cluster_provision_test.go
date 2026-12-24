@@ -113,7 +113,7 @@ func provisionTestRecord() *corev1.ConfigMap {
 		"node-agent": "registry.rlark.internal:5443/rlark/agent@sha256:aaaa", "station-agent": "registry.rlark.internal:5443/rlark/station-agent@sha256:cccc",
 		"station-wireguard": "registry.rlark.internal:5443/rlark/station-wireguard@sha256:dddd",
 	})
-	addons, _ := json.Marshal(map[string]releaseAddon{"registry-trust": {Version: "v0.2.4"}})
+	addons, _ := json.Marshal(map[string]release.RecordedAddon{"registry-trust": {Version: "v0.2.4"}})
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: release.RecordName, Namespace: release.RecordNamespace},
 		Data: map[string]string{
@@ -167,9 +167,9 @@ func TestPrecheckReadsTheMachineAndRefusesWhatIsMissing(t *testing.T) {
 		"gpu=NVIDIA RTX PRO 6000", "gpu=NVIDIA RTX PRO 6000", "diskfree=" + "800000000000", "address=192.168.0.10",
 		"route=192.168.0.0/24", "route=192.168.0.10/24", "route=127.0.0.1/8",
 	}, "\n")}}
-	run := testProvisionRun(g, machine)
 	p := &rlarkv1alpha1.ClusterProvision{}
-	readback, err := run.precheck(context.Background(), p)
+	run := testProvisionRun(g, machine, p)
+	readback, err := run.precheck(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "wireguard") {
 		t.Fatalf("err = %v, want the missing wireguard module named", err)
 	}
@@ -188,7 +188,7 @@ func TestPrecheckReadsTheMachineAndRefusesWhatIsMissing(t *testing.T) {
 		t.Fatal("the precheck installs a missing curl")
 	}
 	machine.answers["echo \"hostname="] = strings.Replace(machine.answers["echo \"hostname="], "curl=yes", "wireguard=yes", 1)
-	if _, err := testProvisionRun(g, machine).precheck(context.Background(), &rlarkv1alpha1.ClusterProvision{}); err == nil || !strings.Contains(err.Error(), "curl") {
+	if _, err := testProvisionRun(g, machine, &rlarkv1alpha1.ClusterProvision{}).precheck(context.Background()); err == nil || !strings.Contains(err.Error(), "curl") {
 		t.Fatalf("err = %v, want the missing curl named", err)
 	}
 }
@@ -199,9 +199,9 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	key := strings.Repeat("k", 43) + "="
 	ca := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 	machine := &fakeMachine{answers: map[string]string{"installer.tar.new": "sha256=" + sha256Hex(fakeInstaller) + "\npublickey=" + key + "\nca=" + base64Std(ca)}}
-	run := testProvisionRun(g, machine)
 	p := &rlarkv1alpha1.ClusterProvision{}
-	if _, err := run.bundle(context.Background(), p); err != nil {
+	run := testProvisionRun(g, machine, p)
+	if _, err := run.bundle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if machine.stdin[0] != fakeInstaller || p.Status.Facts.PublicKey != key || p.Status.Facts.RegistryCA != ca {
@@ -216,7 +216,7 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	// A machine that holds Station API's installer already is not sent it again: it only makes its key.
 	machine.ran, machine.stdin = nil, nil
 	machine.answers[`install -m 755 "$bootstrap/bin/station-gateway"`] = "publickey=" + key + "\nca=" + base64Std(ca)
-	readback, err := run.bundle(context.Background(), p)
+	readback, err := run.bundle(context.Background())
 	if err != nil || len(machine.stdin) != 0 || strings.Contains(machine.ran[0], "installer.tar.new") || !strings.Contains(readback, "not sent again") {
 		t.Fatalf("a machine with the installer: %v %q %q", err, machine.ran, readback)
 	}
@@ -225,7 +225,7 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	refusing := &joinBox{answer: func(string) (string, error) {
 		return "sha256=0000\n", errors.New("the installer received is not of sha256 " + sha256Hex(fakeInstaller))
 	}}
-	if _, err := testProvisionRun(g, refusing).bundle(context.Background(), p); err == nil || !strings.Contains(err.Error(), "is not of sha256") {
+	if _, err := testProvisionRun(g, refusing, p).bundle(context.Background()); err == nil || !strings.Contains(err.Error(), "is not of sha256") {
 		t.Fatalf("err = %v, want the installer's mismatch", err)
 	}
 }
@@ -241,8 +241,8 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 		}},
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
-	run := testProvisionRun(g, nil)
-	readback, err := run.declare(context.Background(), p)
+	run := testProvisionRun(g, nil, p)
+	readback, err := run.declare(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 		t.Fatalf("hub = %v", hub)
 	}
 	// Done again, nothing is added twice.
-	if _, err := run.declare(context.Background(), p); err != nil {
+	if _, err := run.declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ = g.siteNetwork(context.Background())
@@ -307,7 +307,7 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 		}
 		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
 	})
-	if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ := g.siteNetwork(context.Background())
@@ -335,7 +335,7 @@ func TestDeclareGivesClustersMadeTogetherDifferentNetworks(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+			if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -371,7 +371,7 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	for range 2 {
-		if _, err := (testProvisionRun(g, nil)).declare(context.Background(), p); err != nil {
+		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,7 +409,7 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 			}},
 		}
 		g := provisionGateway(t, fixture, p.DeepCopy())
-		if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		network, _ := g.siteNetwork(context.Background())
@@ -426,13 +426,13 @@ func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "x", PodSubnet: "10.202.0.0/16"}}}
-	if _, err := (testProvisionRun(g, nil)).declare(context.Background(), p); err == nil || !strings.Contains(err.Error(), "already has a site office") {
+	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err == nil || !strings.Contains(err.Error(), "already has a site office") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 // withProvisionStages replaces the stages' work for a test.
-func withProvisionStages(t *testing.T, stages map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error)) {
+func withProvisionStages(t *testing.T, stages map[string]func(*provisionRun, context.Context) (string, error)) {
 	t.Helper()
 	saved := provisionStageFuncs
 	provisionStageFuncs = stages
@@ -479,9 +479,10 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 	var ran []string
 	var passwords []string
 	failAt := stageControlPlane
-	stages := map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){}
+	stages := map[string]func(*provisionRun, context.Context) (string, error){}
 	for _, name := range provisionStages {
-		stages[name] = func(r *provisionRun, _ context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+		stages[name] = func(r *provisionRun, _ context.Context) (string, error) {
+			p := r.p
 			ran = append(ran, name)
 			passwords = append(passwords, string(r.password))
 			if name == stageDeclare {
@@ -550,7 +551,7 @@ func TestAStagesEndIsWrittenOnceTheManagementAPIIsBack(t *testing.T) {
 	saved := joinWaitStep
 	joinWaitStep = time.Millisecond
 	t.Cleanup(func() { joinWaitStep = saved })
-	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: newProvisionStatus()})
+	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)}})
 	refusals := 0
 	g.kubeClient.(*clientset.Clientset).PrependReactor("get", "clusterprovisions", func(ktesting.Action) (bool, runtime.Object, error) {
 		if refusals > 0 {
@@ -559,13 +560,14 @@ func TestAStagesEndIsWrittenOnceTheManagementAPIIsBack(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
-		stagePrecheck: func(_ *provisionRun, _ context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
+		stagePrecheck: func(r *provisionRun, _ context.Context) (string, error) {
+			p := r.p
 			refusals, p.Status.Facts.NodeName = 3, "gpu-1"
 			return "", errors.New("the machine has no wireguard")
 		},
 	})
-	g.newProvisionRun("rlark-baidu-gpu", nil).run(context.Background(), stagePrecheck)
+	g.newProvisionRun("rlark-baidu-gpu", "").run(context.Background(), stagePrecheck)
 	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(context.Background(), "rlark-baidu-gpu", metav1.GetOptions{})
 	if err != nil || p.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || p.Status.Facts.NodeName != "gpu-1" {
 		t.Fatalf("status = %+v %v, want the failed stage and its facts", p.Status, err)
@@ -593,8 +595,8 @@ func TestCreateRefusesATakenSiteOrClusterAndAMissingRelease(t *testing.T) {
 }
 
 func TestAMakingRunningWhenTheGatewayStartsIsMarkedStopped(t *testing.T) {
-	status := newProvisionStatus()
-	setStage(status.Stages, &status.Stage, stageAgent, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+	status := rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)}
+	setStage(&status.StagedRunStatus, stageAgent, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: status})
 	if err := g.InterruptProvisions(context.Background()); err != nil {
 		t.Fatal(err)
@@ -647,10 +649,8 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	stopped := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "original-cluster"}},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
-		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageAgent, HostKey: "SHA256:first",
-			Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6", PublicKey: "key"},
-			Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stagePrecheck, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone},
-				{Name: stageControlPlane, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageAgent, State: rlarkv1alpha1.ClusterProvisionStageFailed}}},
+		Status: rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageAgent, HostKey: "SHA256:first", Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stagePrecheck, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone},
+			{Name: stageControlPlane, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageAgent, State: rlarkv1alpha1.ClusterProvisionStageFailed}}}, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6", PublicKey: "key"}},
 	}
 	g := provisionGateway(t, network, stopped, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "original-cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}})
 	ctx := context.Background()
@@ -733,8 +733,7 @@ func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision"},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
-		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageDeclare, HostKey: "SHA256:first",
-			Stages: pendingStages(provisionStages)},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageDeclare, HostKey: "SHA256:first", Stages: newStagedRunStatus(provisionStages).Stages}},
 	})
 	machine := &fakeMachine{}
 	g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
@@ -759,7 +758,7 @@ func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 // A cluster that was made and is listed is not cleared from under it; a machine that is gone is not logged in to.
 func TestClearingLeavesAListedClusterAndAMachineThatIsGone(t *testing.T) {
 	made := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "legacy-provision"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
-		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone}}}}
+		Status: rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone}}}}}
 	g := provisionGateway(t, provisionTestNetwork(), made, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}})
 	g.provisionDial = func(context.Context, provisioning.Login) (provisioning.Machine, string, error) {
 		t.Fatal("a machine that is gone is not logged in to")
@@ -778,7 +777,7 @@ func TestRetryRejectsUnknownProvisioningStage(t *testing.T) {
 	const name = "rlark-test-gpu"
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Status:     rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"}},
 	})
 	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/retry", name, `{"password":"fixture"}`); code != http.StatusConflict {
 		t.Fatalf("retry = %d %v", code, out)
@@ -791,7 +790,7 @@ func TestClearClusterRejectsReplacementAndLegacyRecord(t *testing.T) {
 		t.Run("receipt="+receipt, func(t *testing.T) {
 			p := &rlarkv1alpha1.ClusterProvision{
 				ObjectMeta: metav1.ObjectMeta{Name: name, UID: "attempt", Annotations: map[string]string{provisionClusterReceipt: receipt}},
-				Status:     rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed},
+				Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed}},
 			}
 			// Even copied ownership annotations cannot turn a replacement into the original.
 			cluster := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "replacement", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}}}
@@ -968,7 +967,7 @@ func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "making"},
 		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6"}}}
-	_, err := testProvisionRun(g, box).controlPlane(t.Context(), p)
+	_, err := testProvisionRun(g, box, p).controlPlane(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the manifests were not applied") {
 		t.Fatalf("err = %v", err)
 	}

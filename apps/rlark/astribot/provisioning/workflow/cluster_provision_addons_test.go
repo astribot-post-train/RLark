@@ -59,7 +59,7 @@ func checkGateway(t *testing.T) (*Service, *rlarkv1alpha1.ClusterProvision) {
 	t.Cleanup(func() { joinWaitStep = saved })
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "cluster"}},
-		Status:     rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: stageAccept, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1"}},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: stageAccept}, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1"}},
 	}
 	g := provisionGateway(t, provisionTestNetwork(), p,
 		&rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: p.Name, UID: "cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: p.Name}},
@@ -95,7 +95,7 @@ func TestTheCheckWaitsForAnEarlierChecksJobToBeGone(t *testing.T) {
 		return false, nil, nil
 	})
 	g.hooks.FetchPodLogs = func(context.Context, string, string, string) (string, error) { return "node=gpu-1\n", nil }
-	readback, err := testProvisionRun(g, nil).accept(context.Background(), p)
+	readback, err := testProvisionRun(g, nil, p).accept(context.Background())
 	if err != nil || !strings.Contains(readback, "node=gpu-1") {
 		t.Fatalf("accept = %q, %v", readback, err)
 	}

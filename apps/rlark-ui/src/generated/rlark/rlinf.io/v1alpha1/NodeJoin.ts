@@ -116,7 +116,7 @@ export interface INodeJoin {
      */
     "phase"?: "Running" | "Succeeded" | "Failed";
     /**
-     * Stage is the stage running, or the one the join stopped at.
+     * Stage is the stage running, or the one the run stopped at.
      */
     "stage"?: string;
     "stages"?: Array<{

@@ -157,37 +157,22 @@ func (r *joinClear) unredeemed(ctx context.Context) error {
 
 // machine puts the machine back: the tunnel, when its stage began, and RLark's login key.
 func (r *joinClear) machine(ctx context.Context) error {
-	address := r.j.Spec.Machine.Address
-	tunnelBegun := stageBegun(r.j.Status.Stages, stageTunnel)
-	untouched := r.machineGone || len(r.password) == 0
-	switch {
-	case untouched && tunnelBegun:
-		r.steps.did("machine %s untouched (no password, or gone): its tunnel service is still there", address)
-		return nil
-	case untouched:
-		r.steps.did("machine %s untouched (no password, or gone): the join had built no tunnel on it; "+
-			"RLark's login key may be in root's authorized_keys", address)
-		return nil
+	machine := machineClear{
+		address: r.j.Spec.Machine.Address, nothingBegun: "the join had built no tunnel on it",
+		stillThere: "its tunnel service is still there",
+		dial: func() (provisioning.Machine, error) {
+			return r.g.dialRecordedJoin(ctx, r.j, r.password, r.sudoPassword)
+		},
 	}
-	machine, _, err := r.g.dialJoinMachine(ctx, joinLoginOf(r.j), r.password, r.sudoPassword)
-	if err != nil {
-		return fmt.Errorf("log in to %s@%s: %w", r.j.Spec.Machine.User, address, err)
-	}
-	defer func() { _ = machine.Close() }()
-	if tunnelBegun {
-		if err := r.g.clearJoinTunnel(ctx, machine, r.j); err != nil {
-			return fmt.Errorf("remove the tunnel on the machine: %w", err)
+	if stageBegun(r.j.Status.Stages, stageTunnel) {
+		machine.undo = func(machine provisioning.Machine) (string, error) {
+			if err := r.g.clearJoinTunnel(ctx, machine, r.j); err != nil {
+				return "", fmt.Errorf("remove the tunnel on the machine: %w", err)
+			}
+			return "removed the tunnel this join built and RLark's login key", nil
 		}
 	}
-	if err := provisioning.ForgetLoginKey(ctx, machine); err != nil {
-		return err
-	}
-	if tunnelBegun {
-		r.steps.did("machine %s: removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine", address)
-	} else {
-		r.steps.did("machine %s: removed RLark's login key; the join had built no tunnel on it, and its installer stays", address)
-	}
-	return nil
+	return machine.run(ctx, r.machineGone || len(r.password) == 0, &r.steps)
 }
 
 // removeJoinedNode submits a repeatable removal of the native Node recorded by the installer.

@@ -187,42 +187,23 @@ func (r *provisionClear) machine(ctx context.Context) error {
 			"if it already is the control plane, run sudo %s/station-bootstrap control-plane undo on it", p.Spec.NodeName, provisioning.BootstrapDir)
 		return nil
 	}
-	address := p.Spec.Machine.Address
-	untouched := len(r.password) == 0 || p.Status.HostKey == ""
-	switch {
-	case untouched && !r.reached:
-		r.steps.did("machine %s untouched (no password, or gone): the making had begun no control plane on it; "+
-			"RLark's login key may be in root's authorized_keys", address)
-		return nil
-	case untouched:
-		r.steps.did("machine %s untouched (no password, or gone): undo its old control plane on it before using it again", address)
-		return nil
+	machine := machineClear{
+		address: p.Spec.Machine.Address, nothingBegun: "the making had begun no control plane on it",
+		stillThere: "undo its old control plane on it before using it again",
+		dial:       func() (provisioning.Machine, error) { return r.g.dialProvisionMachine(ctx, p, r.password) },
 	}
-	login := provisionLoginOf(p)
-	login.Password, login.SudoPassword = r.password, r.password
-	machine, _, err := r.g.provisionDial(ctx, login)
-	if err != nil {
-		return fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, address, err)
-	}
-	defer func() { _ = machine.Close() }()
-	if !r.reached {
-		if err := provisioning.ForgetLoginKey(ctx, machine); err != nil {
-			return err
+	if r.reached {
+		machine.undo = func(machine provisioning.Machine) (string, error) {
+			// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
+			out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
+			if err != nil {
+				return "", fmt.Errorf("put the machine back: %w", err)
+			}
+			return fmt.Sprintf("removed RLark's login key and the control plane and tunnel this making created (%s)",
+				provisioning.LastLine(out, "control plane")), nil
 		}
-		r.steps.did("machine %s: removed RLark's login key; the making had begun no control plane on it, and its installer stays", address)
-		return nil
 	}
-	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-	out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
-	if err != nil {
-		return fmt.Errorf("put the machine back: %w", err)
-	}
-	if err := provisioning.ForgetLoginKey(ctx, machine); err != nil {
-		return err
-	}
-	r.steps.did("machine %s: removed RLark's login key and the control plane and tunnel this making created (%s); "+
-		"the tunnel key and installer stay on the machine", address, provisioning.LastLine(out, "control plane"))
-	return nil
+	return machine.run(ctx, len(r.password) == 0 || p.Status.HostKey == "", &r.steps)
 }
 
 // network takes the provision's own declarations out of the SiteNetwork. Station admissions and enrollments belong to

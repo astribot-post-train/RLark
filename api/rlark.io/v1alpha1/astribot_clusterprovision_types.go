@@ -112,16 +112,22 @@ type ClusterProvisionStage struct {
 	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 }
 
-// ClusterProvisionStatus is how the making went, stage by stage.
-type ClusterProvisionStatus struct {
+// StagedRunStatus is how the making of a cluster, or a NodeJoin, went, stage by
+// stage.
+type StagedRunStatus struct {
 	Phase ClusterProvisionPhase `json:"phase,omitempty"`
-	// Stage is the stage running, or the one the making stopped at.
+	// Stage is the stage running, or the one the run stopped at.
 	Stage string `json:"stage,omitempty"`
 	// HostKey is the SHA256 fingerprint the machine showed the first time;
 	// every later connection must show the same.
 	HostKey string                  `json:"hostKey,omitempty"`
-	Facts   ClusterProvisionFacts   `json:"facts,omitempty"`
 	Stages  []ClusterProvisionStage `json:"stages,omitempty"`
+}
+
+// ClusterProvisionStatus is how the making went, stage by stage.
+type ClusterProvisionStatus struct {
+	StagedRunStatus `json:",inline"`
+	Facts           ClusterProvisionFacts `json:"facts,omitempty"`
 }
 
 // ClusterProvision is the making of a cluster from a machine: the record the

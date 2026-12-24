@@ -9,7 +9,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
 
-func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) precheck(ctx context.Context) (string, error) {
+	j := r.j
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
@@ -41,7 +42,7 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 		bundle = fmt.Sprintf("installer sha %s… (Station API's is %s…)",
 			provisioning.ShortDigest(facts.BundleSHA256), provisioning.ShortDigest(want))
 	}
-	route, err := r.joinRoute(ctx, machine, j)
+	route, err := r.joinRoute(ctx, machine)
 	if err != nil {
 		return login + "; " + route, err
 	}
@@ -50,7 +51,8 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 
 // joinRoute finds how the machine reaches Station API, and records it in the join's facts: through its own tunnel
 // already up (declared with the key it has), directly, or through a tunnel the join is to build.
-func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machine) (string, error) {
+	j := r.j
 	network, err := r.g.siteNetwork(ctx)
 	if err != nil {
 		return "", err

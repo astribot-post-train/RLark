@@ -24,11 +24,11 @@ func joinTunnelEndpoint(j *rlarkv1alpha1.NodeJoin) string {
 	return cmp.Or(given, net.JoinHostPort(address, strconv.Itoa(provisioning.TunnelPort)))
 }
 
-func (r *nodeJoinRun) bundle(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	if err := routeSkip(j.Status.Facts.Route); err != nil {
+func (r *nodeJoinRun) bundle(ctx context.Context) (string, error) {
+	facts := &r.j.Status.Facts
+	if err := routeSkip(facts.Route); err != nil {
 		return "", err
 	}
-	facts := &j.Status.Facts
 	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey})
 	facts.BundleSHA256, facts.PublicKey = installed.SHA256, installed.PublicKey
 	return readback, err
@@ -51,13 +51,13 @@ func (r *nodeJoinRun) retireEarlierRecord(ctx context.Context, node string) erro
 	return nil
 }
 
-func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	if err := routeSkip(j.Status.Facts.Route); err != nil {
+func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
+	facts := &r.j.Status.Facts
+	if err := routeSkip(facts.Route); err != nil {
 		return "", err
 	}
-	facts := &j.Status.Facts
-	endpoint := joinTunnelEndpoint(j)
-	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
+	endpoint := joinTunnelEndpoint(r.j)
+	cluster, node := r.j.Spec.ClusterID, r.j.Spec.NodeName
 	if err := r.retireEarlierRecord(ctx, node); err != nil {
 		return "", err
 	}

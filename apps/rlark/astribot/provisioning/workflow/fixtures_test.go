@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -85,9 +86,16 @@ func (f *fakeStationBootstrap) BundleDigest(context.Context) (string, error) {
 // fakeInstaller is what the fake Station API serves as the installer.
 const fakeInstaller = "installer bytes"
 
-// testProvisionRun is a making's run that has logged in to machine, if any.
-func testProvisionRun(g *Service, machine provisioning.Machine) *provisionRun {
-	run := g.newProvisionRun("", nil)
-	run.machine = machine
+// testProvisionRun is the run of p, logged in to machine, if any.
+func testProvisionRun(g *Service, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision) *provisionRun {
+	run := g.newProvisionRun("", "")
+	run.machine, run.p = machine, p
 	return run
+}
+
+// newJoinStatus is the status of a join that has not started, on a machine that showed hostKey.
+func newJoinStatus(hostKey string) rlarkv1alpha1.NodeJoinStatus {
+	status := rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: newStagedRunStatus(joinStages)}
+	status.HostKey = hostKey
+	return status
 }

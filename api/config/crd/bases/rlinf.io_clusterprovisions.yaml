@@ -178,7 +178,7 @@ spec:
                 - Failed
                 type: string
               stage:
-                description: Stage is the stage running, or the one the making stopped
+                description: Stage is the stage running, or the one the run stopped
                   at.
                 type: string
               stages:

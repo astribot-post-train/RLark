@@ -71,18 +71,18 @@ func provisionAt(t *testing.T, g *Service, stage string) *rlarkv1alpha1.ClusterP
 func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	g := codeGateway(t)
 	var admin []byte
-	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
 		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
-		stageAgent: func(r *provisionRun, ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+		stageAgent: func(r *provisionRun, ctx context.Context) (string, error) {
 			var err error
-			admin, err = r.adminConf(ctx, p)
+			admin, err = r.adminConf(ctx)
 			return "", err
 		},
-		stageStation: func(r *provisionRun, ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-			return "", r.g.forgetControlPlane(ctx, p.Name)
+		stageStation: func(r *provisionRun, ctx context.Context) (string, error) {
+			return "", r.g.forgetControlPlane(ctx, r.p.Name)
 		},
-		stageAddons: func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error) { return "", nil },
-		stageAccept: func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error) { return "", nil },
+		stageAddons: func(*provisionRun, context.Context) (string, error) { return "", nil },
+		stageAccept: func(*provisionRun, context.Context) (string, error) { return "", nil },
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", `{"site":"shenzhen","type":"gpu","node_name":"desk","address":"1.2.3.4","user":"root","password":"x"}`); status != 400 {
 		t.Fatalf("a machine both by code and by SSH: %d %v", status, body)
@@ -147,7 +147,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 // A machine that redeemed its code long ago and handed nothing over stops the making, which can then be cleared.
 func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 	g := codeGateway(t)
-	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
 		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
@@ -170,7 +170,7 @@ func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 // the Gateway, and clearing withdraws its code.
 func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	g := codeGateway(t)
-	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
 		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {

@@ -109,7 +109,7 @@ export interface IClusterProvision {
      */
     "phase"?: "Running" | "Succeeded" | "Failed";
     /**
-     * Stage is the stage running, or the one the making stopped at.
+     * Stage is the stage running, or the one the run stopped at.
      */
     "stage"?: string;
     "stages"?: Array<{
