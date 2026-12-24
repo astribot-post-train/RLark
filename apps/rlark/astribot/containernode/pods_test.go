@@ -191,6 +191,26 @@ func TestInitContainersRunAgainOnAReplacedMachine(t *testing.T) {
 	}
 }
 
+func TestDirectoriesOfGonePodsAreRemoved(t *testing.T) {
+	p, _ := testPods(t, Config{}, testPod("main"))
+	directory := func(name string) string { return filepath.Join(p.cfg.WorkDirectory, "pods", name) }
+	gone := []string{"0b7c5f7e-52c4-4f0e-8d53-0d0f3a1b2c4d", "tmp"} // whatever is there, also what is no UID
+	for _, name := range append(gone, testUID) {
+		if err := os.MkdirAll(directory(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.removeGone()
+	for _, name := range gone {
+		if _, err := os.Stat(directory(name)); !os.IsNotExist(err) {
+			t.Errorf("%s is left: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(directory(testUID)); err != nil {
+		t.Errorf("the directory of a pod that is there: %v", err)
+	}
+}
+
 func TestRestartPolicyAndBackOff(t *testing.T) {
 	exited := func(code int32) corev1.ContainerState {
 		return corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, StartedAt: metav1.Unix(0, 0), FinishedAt: metav1.Unix(5, 0)}}
