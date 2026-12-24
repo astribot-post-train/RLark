@@ -61,6 +61,13 @@ type NodeOperationSpec struct {
 	RequestedBy string `json:"requestedBy"`
 }
 
+// The actions of an operation (spec.action).
+const (
+	NodeOperationJoin   = "Join"
+	NodeOperationRemove = "Remove"
+	NodeOperationReturn = "Return"
+)
+
 type NodeSSHConnection struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -98,6 +105,16 @@ type NodeSSHHop struct {
 	// +kubebuilder:validation:MaxLength=21
 	Via string `json:"via,omitempty"`
 }
+
+// The phases of an operation (status.phase).
+const (
+	NodeOperationPending = "Pending"
+	NodeOperationRunning = "Running"
+	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
+	NodeOperationBlocked   = "Blocked"
+	NodeOperationSucceeded = "Succeeded"
+	NodeOperationFailed    = "Failed"
+)
 
 type NodeOperationStatus struct {
 	// +kubebuilder:validation:Enum=Pending;Running;Blocked;Succeeded;Failed

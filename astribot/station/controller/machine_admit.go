@@ -34,7 +34,7 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 	if err := r.Reader.List(ctx, admissions, client.InNamespace(namespace)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
-	name := ""
+	name := "" // the one bound to its serial
 	for i := range admissions.Items {
 		if admissions.Items[i].Spec.Serial == status.Serial {
 			name = admissions.Items[i].Name
@@ -42,7 +42,8 @@ func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.
 	}
 	number, readable := numberOf(machine, class)
 	if name == "" && !readable {
-		status.Problem, status.Message = stationv1alpha1.MachineBodySerialUnreadable, class.Spec.Naming.BodySerial.File+" holds no SN that ends in three digits; admit the machine again with a number"
+		status.Problem = stationv1alpha1.MachineBodySerialUnreadable
+		status.Message = class.Spec.Naming.BodySerial.File + " holds no SN that ends in three digits; admit the machine again with a number"
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if number.source == numberGiven {
@@ -93,7 +94,10 @@ func numberOf(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass
 // takeName creates the NodeAdmission of a new machine, which is what takes the number: of two machines that reach for
 // the same one, one is told it exists and takes the next, or, numbered by its body's SN, the same number with -2, -3.
 // A number an administrator gave is not exchanged for another.
-func (r *MachineReconciler) takeName(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace string, admissions []stationv1alpha1.NodeAdmission, number machineNumber) (string, error) {
+func (r *MachineReconciler) takeName(
+	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace string,
+	admissions []stationv1alpha1.NodeAdmission, number machineNumber,
+) (string, error) {
 	for attempt := 0; ; attempt++ {
 		value, suffix := number.value, ""
 		if number.source != numberOfBody {
@@ -133,7 +137,9 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 }
 
 // newAdmission is the NodeAdmission that gives a machine the node name candidate.
-func (r *MachineReconciler) newAdmission(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, candidate string, number int, suffix string) *stationv1alpha1.NodeAdmission {
+func (r *MachineReconciler) newAdmission(
+	machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, candidate string, number int, suffix string,
+) *stationv1alpha1.NodeAdmission {
 	admit := machine.Spec.Admit
 	_, model := effectiveNodeClassIdentity(class)
 	labels, own := admissionLabels(class, admit.Labels, number, suffix)
@@ -141,9 +147,20 @@ func (r *MachineReconciler) newAdmission(machine *stationv1alpha1.Machine, class
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: candidate, Annotations: map[string]string{machineLabelsAnnotation: strings.Join(own, ",")}},
-		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: admit.ClusterID, Site: machine.Spec.Site, CodeHash: hex.EncodeToString(digest[:]), ExpiresAt: metav1.NewTime(r.Now()),
-			Labels: labels, Taints: class.Spec.Taints, NodeClass: class.Name, Serial: machine.Status.Serial, IssuedBy: admit.RequestedBy,
-			Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: model, Body: admit.Labels["rlark.io/robot-body"]}},
+		Spec: stationv1alpha1.NodeAdmissionSpec{
+			ClusterID: admit.ClusterID,
+			Site:      machine.Spec.Site,
+			CodeHash:  hex.EncodeToString(digest[:]),
+			ExpiresAt: metav1.NewTime(r.Now()),
+			Labels:    labels,
+			Taints:    class.Spec.Taints,
+			NodeClass: class.Name,
+			Serial:    machine.Status.Serial,
+			IssuedBy:  admit.RequestedBy,
+			Machine: &stationv1alpha1.NodeMachine{
+				Category: stationv1alpha1.MachineCategoryRobot, Model: model, Body: admit.Labels["rlark.io/robot-body"],
+			},
+		},
 	}
 }
 
