@@ -44,12 +44,9 @@ func nodeResetPodName(op *stationv1alpha1.NodeOperation) string {
 }
 
 func nodeReady(node *corev1.Node) bool {
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
+	return slices.ContainsFunc(node.Status.Conditions, func(condition corev1.NodeCondition) bool {
+		return condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue
+	})
 }
 
 // Reset is done once the kubelet has stopped reporting: after the reset pod
@@ -96,9 +93,9 @@ func nodeAgent(ctx context.Context, member kubernetes.Interface, clusterID strin
 	if err != nil {
 		return nil, fmt.Errorf("find the RLark node agent: %w", err)
 	}
-	for _, set := range slices.Backward(sets.Items) {
+	for _, set := range sets.Items {
 		spec := &set.Spec.Template.Spec
-		if len(spec.Containers) > 0 && slices.Contains(spec.Containers[0].Args, "--mode=node") {
+		if slices.Contains(spec.Containers[0].Args, "--mode=node") {
 			return spec, nil
 		}
 	}
