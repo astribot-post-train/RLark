@@ -7,6 +7,19 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+// The environment through which the Agent hands an attempt to its executor.
+const (
+	ModeEnv            = "RLARK_UPGRADE_MODE"
+	ChildUIDEnv        = "RLARK_UPGRADE_JOB_UID"
+	ChildNameEnv       = "RLARK_UPGRADE_CHILD_NAME"
+	ClusterEnv         = "RLARK_UPGRADE_CLUSTER"
+	DeploymentEnv      = "RLARK_UPGRADE_DEPLOYMENT"
+	StockLockEnv       = "RLARK_UPGRADE_STOCK_LOCK"
+	ConfigFromStateEnv = "RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE"
+	PodNameEnv         = "POD_NAME"
+	PodUIDEnv          = "POD_UID"
+)
+
 // ConfigureExecutor applies the member policy to the launcher's single-container
 // image-only Job. The launcher sets a deadline and attaches only the immutable
 // DeployConfig volume.
@@ -19,7 +32,7 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 	pod.ServiceAccountName = JobServiceAccount
 	executor.VolumeMounts[0].ReadOnly = true
 	executor.Env = append(executor.Env, podIdentityEnv(policy.Mode, childUID)...)
-	executor.Env = append(executor.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_DEPLOYMENT", Value: policy.Deployment})
+	executor.Env = append(executor.Env, corev1.EnvVar{Name: DeploymentEnv, Value: policy.Deployment})
 	if policy.Mode != ManagedNodeMode {
 		return
 	}
@@ -35,8 +48,8 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 	})
 	executor.VolumeMounts = append(executor.VolumeMounts, corev1.VolumeMount{Name: volume, MountPath: BrokerTokenMount, ReadOnly: true})
 	executor.Env = append(executor.Env,
-		corev1.EnvVar{Name: "RLARK_UPGRADE_CLUSTER", Value: cluster},
-		corev1.EnvVar{Name: "RLARK_UPGRADE_CHILD_NAME", Value: childName},
+		corev1.EnvVar{Name: ClusterEnv, Value: cluster},
+		corev1.EnvVar{Name: ChildNameEnv, Value: childName},
 	)
 }
 
@@ -50,19 +63,19 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*executorHandoffSeconds
 	container := &job.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, podIdentityEnv(DriverStock, childUID)...)
-	container.Env = append(container.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_LOCK", Value: "1"})
+	container.Env = append(container.Env, corev1.EnvVar{Name: StockLockEnv, Value: "1"})
 	if useStateConfig {
-		container.Env = append(container.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE", Value: "1"})
+		container.Env = append(container.Env, corev1.EnvVar{Name: ConfigFromStateEnv, Value: "1"})
 	}
 }
 
 // podIdentityEnv is what an executor needs to verify its own Pod and Job.
 func podIdentityEnv(mode, childUID string) []corev1.EnvVar {
 	return []corev1.EnvVar{
-		{Name: "RLARK_UPGRADE_MODE", Value: mode},
-		{Name: "RLARK_UPGRADE_JOB_UID", Value: childUID},
-		{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
-		{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
+		{Name: ModeEnv, Value: mode},
+		{Name: ChildUIDEnv, Value: childUID},
+		{Name: PodNameEnv, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+		{Name: PodUIDEnv, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
 	}
 }
 

@@ -37,7 +37,7 @@ func Run(ctx context.Context, mode string) (bool, int) {
 	case "":
 		return false, 0
 	case clusterupgrade.DriverStock:
-		if os.Getenv("RLARK_UPGRADE_STOCK_LOCK") != "1" {
+		if os.Getenv(clusterupgrade.StockLockEnv) != "1" {
 			return false, 0
 		}
 	case clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
@@ -53,8 +53,8 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
 	identity := clusterupgrade.ExecutorIdentity{
-		ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
-		PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID"),
+		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
+		PodName: os.Getenv(clusterupgrade.PodNameEnv), PodUID: os.Getenv(clusterupgrade.PodUIDEnv),
 	}
 	if mode == clusterupgrade.DriverStock {
 		return true, runLockedStock(ctx, config, identity)
@@ -72,8 +72,8 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
 		ExecutorIdentity: identity,
 		Mode:             mode,
-		Cluster:          os.Getenv("RLARK_UPGRADE_CLUSTER"),
-		Deployment:       os.Getenv("RLARK_UPGRADE_DEPLOYMENT"),
+		Cluster:          os.Getenv(clusterupgrade.ClusterEnv),
+		Deployment:       os.Getenv(clusterupgrade.DeploymentEnv),
 		DeployConfig:     string(data),
 		AutoRollback:     config.AutoRollback,
 		HealthTimeout:    config.HealthCheckTimeout,
@@ -90,7 +90,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 
 func runLockedStock(ctx context.Context, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
 	logger := log.GetLogger()
-	fromState := os.Getenv("RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE") == "1"
+	fromState := os.Getenv(clusterupgrade.ConfigFromStateEnv) == "1"
 	var requested []byte
 	if !fromState {
 		var err error
