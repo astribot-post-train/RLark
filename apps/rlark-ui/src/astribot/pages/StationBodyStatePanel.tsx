@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useId } from "react";
 import { Activity } from "lucide-react";
 import { stationsApi } from "../api";
+import { useRepeatedRead } from "../components/useRepeatedRead";
 import { bilingual } from "../i18n";
 import { partLabel, type BodyCapabilities, type StationBodyState } from "../lib/bodyCapabilities";
 import "./StationBodyStatePanel.css";
@@ -17,6 +18,8 @@ const BODY_STATE_MESSAGES: Record<string, [string, string]> = {
   ],
   unavailable: ["本体采集器未就绪", "Body observer is not ready"],
 };
+
+const REFRESH_MS = 1000;
 
 const positionAxes = ["X", "Y", "Z"];
 const orientationAxes = [...positionAxes, "W"];
@@ -53,60 +56,49 @@ function PoseValues({ axes, values }: { axes: string[]; values?: number[] }) {
   );
 }
 
-function useStationBodyState(name: string, clusterID: string, uid: string) {
-  const [data, setData] = useState<StationBodyState>();
-  const [failed, setFailed] = useState(false);
+type BodySnapshot = NonNullable<StationBodyState["snapshot"]>;
 
-  useEffect(() => {
-    setData(undefined);
-    setFailed(false);
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let busy = false;
-    const poll = async () => {
-      if (busy || document.hidden || controller.signal.aborted) return;
-      busy = true;
-      try {
-        const result = await stationsApi.bodyState(name, clusterID, uid, controller.signal);
-        if (controller.signal.aborted) return;
-        setData(result);
-        setFailed(false);
-      } catch {
-        if (controller.signal.aborted) return;
-        setData(undefined);
-        setFailed(true);
-      } finally {
-        busy = false;
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(poll, 1000);
-      }
-    };
-    const visibility = () => {
-      clearTimeout(timer);
-      if (!document.hidden) void poll();
-    };
-    document.addEventListener("visibilitychange", visibility);
-    void poll();
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [name, clusterID, uid]);
-
-  return { data, failed };
+function EndpointRow({
+  id,
+  sample,
+  zh,
+}: {
+  id: string;
+  sample?: BodySnapshot["endpoints"][number];
+  zh: boolean;
+}) {
+  const live = sample?.state === "live" ? sample : undefined;
+  return (
+    <tr>
+      <th scope="row">{partLabel(id, zh)}</th>
+      <td>
+        <PoseValues axes={positionAxes} values={live?.position} />
+      </td>
+      <td>
+        <PoseValues axes={orientationAxes} values={live?.quaternion} />
+      </td>
+      <td className="station-body-frame">
+        {live ? live.frame || bilingual(zh)("未提供", "Not provided") : "—"}
+      </td>
+      <td>
+        <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
+      </td>
+    </tr>
+  );
 }
 
 function EndpointPosesTable({
   headingId,
-  data,
+  endpoints,
+  samples,
   zh,
 }: {
   headingId: string;
-  data: StationBodyState;
+  endpoints: BodyCapabilities["endpoints"];
+  samples: BodySnapshot["endpoints"];
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const endpoints = data.capabilities?.endpoints ?? [];
   return (
     <>
       <h5 id={`${headingId}-poses`}>{t("末端位姿", "Endpoint poses")}</h5>
@@ -137,30 +129,14 @@ function EndpointPosesTable({
             </tr>
           </thead>
           <tbody>
-            {endpoints.map((id) => {
-              const sample = data.snapshot?.endpoints.find((item) => item.id === id);
-              const live = sample?.state === "live";
-              return (
-                <tr key={id}>
-                  <th scope="row">{partLabel(id, zh)}</th>
-                  <td>
-                    <PoseValues axes={positionAxes} values={live ? sample.position : undefined} />
-                  </td>
-                  <td>
-                    <PoseValues
-                      axes={orientationAxes}
-                      values={live ? sample.quaternion : undefined}
-                    />
-                  </td>
-                  <td className="station-body-frame">
-                    {live ? sample.frame || t("未提供", "Not provided") : "—"}
-                  </td>
-                  <td>
-                    <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
-                  </td>
-                </tr>
-              );
-            })}
+            {endpoints.map((id) => (
+              <EndpointRow
+                key={id}
+                id={id}
+                sample={samples.find((item) => item.id === id)}
+                zh={zh}
+              />
+            ))}
           </tbody>
         </table>
       </div>
@@ -169,7 +145,7 @@ function EndpointPosesTable({
 }
 
 type JointGroup = BodyCapabilities["jointGroups"][number] & {
-  sample?: NonNullable<StationBodyState["snapshot"]>["joints"][number];
+  sample?: BodySnapshot["joints"][number];
 };
 
 function JointsHead({ groups, zh }: { groups: JointGroup[]; zh: boolean }) {
@@ -233,17 +209,19 @@ function JointCells({ group, joint, zh }: { group: JointGroup; joint: number; zh
 
 function JointsTable({
   headingId,
-  data,
+  jointGroups,
+  samples,
   zh,
 }: {
   headingId: string;
-  data: StationBodyState;
+  jointGroups: BodyCapabilities["jointGroups"];
+  samples: BodySnapshot["joints"];
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const groups: JointGroup[] = (data.capabilities?.jointGroups ?? []).map((group) => ({
+  const groups: JointGroup[] = jointGroups.map((group) => ({
     ...group,
-    sample: data.snapshot?.joints.find((item) => item.id === group.id),
+    sample: samples.find((item) => item.id === group.id),
   }));
   const jointRows = Math.max(0, ...groups.map((group) => group.dimensions));
   return (
@@ -295,13 +273,24 @@ export function StationBodyStatePanel({
 }) {
   const t = bilingual(zh);
   const headingId = useId();
-  const { data, failed } = useStationBodyState(name, clusterID, uid);
-  const variant = data?.capabilities?.variants.find((item) => item.id === data?.body);
+  const readBodyState = useCallback(
+    (signal: AbortSignal) => stationsApi.bodyState(name, clusterID, uid, signal),
+    [name, clusterID, uid],
+  );
+  const { data, failure } = useRepeatedRead(readBodyState, {
+    refreshMs: REFRESH_MS,
+    retryMs: REFRESH_MS,
+    pauseWhenHidden: true,
+  });
+  const capabilities = data?.capabilities;
+  // Only an available state has a snapshot, and always its capabilities with it.
+  const snapshot = data?.snapshot;
+  const variant = capabilities?.variants.find((item) => item.id === data?.body);
   const [zhStateMsg, enStateMsg] = BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
     "正在读取本体状态…",
     "Reading body state…",
   ];
-  const unavailableText = failed
+  const unavailableText = failure
     ? t("暂时无法读取本体状态", "Body state is temporarily unavailable")
     : t(zhStateMsg, enStateMsg);
 
@@ -323,15 +312,25 @@ export function StationBodyStatePanel({
         )}
       </header>
       <div className="station-body-content">
-        {data?.state !== "available" ? (
+        {capabilities && snapshot ? (
+          <>
+            <EndpointPosesTable
+              headingId={headingId}
+              endpoints={capabilities.endpoints}
+              samples={snapshot.endpoints}
+              zh={zh}
+            />
+            <JointsTable
+              headingId={headingId}
+              jointGroups={capabilities.jointGroups}
+              samples={snapshot.joints}
+              zh={zh}
+            />
+          </>
+        ) : (
           <p className="muted" role="status">
             {unavailableText}
           </p>
-        ) : (
-          <>
-            <EndpointPosesTable headingId={headingId} data={data} zh={zh} />
-            <JointsTable headingId={headingId} data={data} zh={zh} />
-          </>
         )}
       </div>
     </section>

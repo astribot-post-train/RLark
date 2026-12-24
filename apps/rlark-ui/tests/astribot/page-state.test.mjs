@@ -62,6 +62,32 @@ test("a record opened from the lists stays collapsed through the polls", async (
   assert.deepEqual(expanded(), [true, false], "opening the same record again shows it");
 });
 
+test("each SSH advanced setting is tied to its label, its help and its problem", () => {
+  const { react, render } = hookRuntime();
+  let id = 0;
+  const { SSHJoinForm } = loadPage("SSHJoinForm.tsx", {
+    react: { ...react, useId: () => `id${++id}` }, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/clusterProvision": clusterProvision,
+  });
+  const advanced = () => findAll(render(() => withParts(SSHJoinForm({ zh: false, clusterID: "c" }))), ({ type }) => type === "details")[0];
+  const typed = findAll(advanced(), ({ props }) => props.placeholder === "Public IP:UDP port")[0];
+  typed.props.onChange({ target: { value: "nowhere" } });
+  const form = advanced();
+  const byID = (wanted) => findAll(form, ({ props }) => props.id === wanted)[0];
+  const labels = findAll(form, ({ type }) => type === "label");
+  assert.deepEqual(labels.map(({ props }) => props.children), ["Node name", "SSH port", "Public tunnel endpoint (UDP)"]);
+  const described = labels.map(({ props }) => {
+    const input = byID(props.htmlFor);
+    assert.equal(input.type, "input");
+    return input.props["aria-describedby"].split(" ").map((part) => byID(part).props);
+  });
+  assert.deepEqual(described.map((parts) => parts.length), [1, 1, 2]);
+  for (const [help] of described) assert.ok(help.children);
+  const problem = described[2][1];
+  assert.equal(problem.role, "alert");
+  assert.equal(problem.children, clusterProvision.tunnelEndpointProblem("nowhere", "en"));
+  assert.equal(byID(labels[2].props.htmlFor).props["aria-invalid"], true);
+});
+
 test("a record opened in one cluster is never handed to another cluster's SSH panel", async () => {
   const { react, render } = hookRuntime();
   const { JoinNodePage } = loadPage("JoinNode.tsx", {
@@ -267,15 +293,35 @@ test("a failed trend read is tried again soon, a good one at the period's own pa
   for (const [answer, delay] of [[() => refused("503"), 15_000], [async () => ({ member_uid: "uid" }), 300_000]]) {
     const { react, render } = hookRuntime();
     const delays = [];
+    const window = { setTimeout: (_, ms) => delays.push(ms), clearTimeout() {} };
+    const repeatedRead = loadPage("../components/useRepeatedRead.ts", { react, "../../api": { ApiError } }, { window });
     const { StationHardware } = loadPage("StationHardware.tsx", {
-      react, "react/jsx-runtime": jsxRuntime, "../../api": { ApiError }, "../i18n": i18n,
+      react, "react/jsx-runtime": jsxRuntime, "../components/useRepeatedRead": repeatedRead, "../i18n": i18n,
       "../api": { readHost: () => new Promise(() => {}), readTrend: answer },
       "./StationHardwareTrend": { formatMetric: () => "", StationHardwareTrend: "Trend" },
-    }, { window: { setTimeout: (_, ms) => delays.push(ms), clearTimeout() {} } });
+    });
     render(() => withParts(StationHardware({ zh: false, station: { metadata: { name: "robot", namespace: "ns" }, spec: { nodeUID: "uid" } } })));
     await settle();
     assert.deepEqual(delays, [delay]);
   }
+});
+
+test("a read that pauses with the tab reads nothing while it is hidden and at once when it is shown", async () => {
+  const { react, render } = hookRuntime();
+  let reads = 0, scheduled = 0, visibilityChanged;
+  const document = { hidden: true, addEventListener: (_, listener) => { visibilityChanged = listener; } };
+  const window = { setTimeout: () => ++scheduled, clearTimeout() {} };
+  const { useRepeatedRead } = loadPage("../components/useRepeatedRead.ts", { react, "../../api": { ApiError } }, { document, window });
+  const read = async () => ++reads;
+  const reading = () => render(() => useRepeatedRead(read, { refreshMs: 1000, retryMs: 1000, pauseWhenHidden: true }));
+  reading();
+  assert.equal(reads, 0);
+  document.hidden = false;
+  visibilityChanged();
+  visibilityChanged();
+  document.hidden = true;
+  await settle();
+  assert.deepEqual([reads, scheduled, reading().data], [1, 0, 1], "one read at a time, none planned while hidden");
 });
 
 test("a repair that waits for its first step shows its cause and what it waits for", () => {

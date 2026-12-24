@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Cpu, HardDrive, MemoryStick, Thermometer } from "lucide-react";
-import { ApiError } from "../../api";
 import { readHost, readTrend, type HostMetric, type HostSummary, type StationItem } from "../api";
+import { useRepeatedRead, type Reading } from "../components/useRepeatedRead";
 import { bilingual } from "../i18n";
 import { formatMetric, StationHardwareTrend } from "./StationHardwareTrend";
 import "./StationHardware.css";
@@ -21,40 +21,6 @@ const periods = [
 
 const LIVE_REFRESH_MS = 15_000;
 const STALE_AFTER_SECONDS = 45;
-
-interface Reading<T> {
-  data?: T;
-  failure?: "denied" | "unavailable";
-}
-
-// Reads at once and again refreshMs after each answer, or LIVE_REFRESH_MS after a failure. Another read function starts over from nothing.
-function useRepeatedRead<T>(read: (signal: AbortSignal) => Promise<T>, refreshMs: number) {
-  const [reading, setReading] = useState<Reading<T>>({});
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: number;
-    setReading({});
-    async function refresh() {
-      let next: Reading<T>;
-      try {
-        next = { data: await read(signal) };
-      } catch (error) {
-        const denied = error instanceof ApiError && error.status === 403;
-        next = { failure: denied ? "denied" : "unavailable" };
-      }
-      if (signal.aborted) return;
-      setReading(next);
-      timer = window.setTimeout(refresh, next.failure ? LIVE_REFRESH_MS : refreshMs);
-    }
-    void refresh();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [read, refreshMs]);
-  return reading;
-}
 
 function LogicalCores({ live, zh }: { live: Reading<HostSummary | null>; zh: boolean }) {
   const t = bilingual(zh);
@@ -105,7 +71,7 @@ function MetricTrend({
     },
     [name, namespace, uid, metric.id, hours],
   );
-  const { data: history, failure } = useRepeatedRead(readHistory, refreshMs);
+  const { data: history, failure } = useRepeatedRead(readHistory, { refreshMs, retryMs: LIVE_REFRESH_MS });
 
   let status = t("正在读取趋势…", "Loading…");
   if (failure === "denied") status = t("无历史读取权限", "History access denied");
@@ -157,7 +123,10 @@ export function StationHardware({ station, zh }: { station: StationItem; zh: boo
     },
     [name, namespace, uid],
   );
-  const live = useRepeatedRead(readLive, LIVE_REFRESH_MS);
+  const live = useRepeatedRead(readLive, {
+    refreshMs: LIVE_REFRESH_MS,
+    retryMs: LIVE_REFRESH_MS,
+  });
   const host = live.data;
 
   return (

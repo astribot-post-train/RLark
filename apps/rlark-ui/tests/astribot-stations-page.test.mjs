@@ -434,7 +434,8 @@ test("robot telemetry starts visible and metadata shares one closed disclosure",
   const body = await readFile(new URL("../src/astribot/pages/StationBodyStatePanel.tsx", import.meta.url), "utf8");
   const models = await readFile(new URL("../src/astribot/pages/RobotModels.tsx", import.meta.url), "utf8");
   assert.match(panel, /className="station-detail-robot"[\s\S]*?<NodeCameras[\s\S]*?<StationBodyStatePanel/);
-  assert.match(panel, /<StationBodyStatePanel[\s\S]*?\/>\s*\)\}\s*<details className="station-detail-metadata">[\s\S]*?<StationMetadataColumns[\s\S]*?<NodeLinks[\s\S]*?<\/details>/);
+  assert.match(panel, /<StationBodyStatePanel[\s\S]*?\/>\s*\)\}\s*<StationMetadata\s/);
+  assert.match(panel, /function StationMetadata\([\s\S]*?return \(\s*<details className="station-detail-metadata">[\s\S]*?<StationMetadataColumns[\s\S]*?<NodeLinks[\s\S]*?<\/details>/);
   assert.match(body, /<section className="station-body"/);
   assert.doesNotMatch(body, /<details|onToggle/);
   assert.match(body, /<table\s+className="station-body-table station-body-poses"[\s\S]*?<table\s+className="station-body-table station-body-joints"/);

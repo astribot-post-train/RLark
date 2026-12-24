@@ -70,6 +70,42 @@ function ScanRanges({
   );
 }
 
+function UnclassifiedSwitch({
+  on,
+  locked,
+  zh,
+  onUpdateDraft,
+}: {
+  on: boolean;
+  locked: boolean;
+  zh: boolean;
+  onUpdateDraft: UpdateDraft;
+}) {
+  const t = bilingual(zh);
+  return (
+    <label className="site-network-switch">
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={locked}
+        onChange={(event) =>
+          onUpdateDraft((cur) => ({ ...cur, includeUnclassified: event.target.checked }))
+        }
+      />
+      <span className="site-network-switch-track" aria-hidden="true" />
+      <span>
+        <strong>{t("发现未分类 SSH 候选", "Discover unclassified SSH candidates")}</strong>
+        <small>
+          {t(
+            "不登录、不检查机器内容；入网时再选择类型。",
+            "No login or host inspection. Choose the machine type at join time.",
+          )}
+        </small>
+      </span>
+    </label>
+  );
+}
+
 export function UnclassifiedCandidates({
   draft,
   open,
@@ -102,26 +138,12 @@ export function UnclassifiedCandidates({
         </span>
       </DisclosureSummary>
       <div className="site-network-advanced-fields">
-        <label className="site-network-switch">
-          <input
-            type="checkbox"
-            checked={Boolean(draft.includeUnclassified)}
-            disabled={locked}
-            onChange={(event) =>
-              onUpdateDraft((cur) => ({ ...cur, includeUnclassified: event.target.checked }))
-            }
-          />
-          <span className="site-network-switch-track" aria-hidden="true" />
-          <span>
-            <strong>{t("发现未分类 SSH 候选", "Discover unclassified SSH candidates")}</strong>
-            <small>
-              {t(
-                "不登录、不检查机器内容；入网时再选择类型。",
-                "No login or host inspection. Choose the machine type at join time.",
-              )}
-            </small>
-          </span>
-        </label>
+        <UnclassifiedSwitch
+          on={Boolean(draft.includeUnclassified)}
+          locked={locked}
+          zh={zh}
+          onUpdateDraft={onUpdateDraft}
+        />
         {draft.includeUnclassified && (
           <label className="site-network-field">
             {t("额外 SSH 端口", "Additional SSH ports")}

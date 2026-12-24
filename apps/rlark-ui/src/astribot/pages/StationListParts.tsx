@@ -3,7 +3,7 @@ import type { StationItem } from "../api";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import { outstandingRestart, restartPhaseLabel } from "../lib/nodeRestart";
+import { outstandingRestart, restartPhaseLabel, type NodeRestartOutstanding } from "../lib/nodeRestart";
 import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
 import { admissionStateLabel, machineModel } from "../lib/siteNodeDisplay";
 import {
@@ -35,15 +35,39 @@ export function StationHolderSwitch({ page, item }: StationPartProps) {
   );
 }
 
+// The row's name, and under it the node's identity, how it was admitted and who holds the robot.
+function InventoryName({ page, item }: StationPartProps) {
+  const { data, overlayState, admissions, zh } = page;
+  const t = bilingual(zh);
+  const admission = page.admissionOf(item);
+  const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
+  return (
+    <div className="station-inv-name">
+      <h3>
+        <NodeName node={data.nodeOf(item)} />
+      </h3>
+      <small>
+        {data.siteNodeOf(item)?.identity_verified === "False" && (
+          <strong className="is-alert">{t("身份不匹配", "identity mismatch")}</strong>
+        )}
+        {admission && (
+          <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
+        )}
+        {!admission && admissionsRead && <span>{t("未用入网码", "No code")}</span>}{" "}
+        <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
+      </small>
+      <StationHolderSwitch page={page} item={item} />
+    </div>
+  );
+}
+
 // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a chevron.
 export function StationInventoryRow({ page, item }: StationPartProps) {
-  const { data, fleet, selection, overlayState, admissions, zh } = page;
+  const { data, fleet, selection, overlayState, zh } = page;
   const t = bilingual(zh);
   const expanded = overlayState.openKey === keyOf(item);
   const facts = stationFacts(item, page.clusterOf(item), data.now, zh);
   const phase = stationPhase(item);
-  const admission = page.admissionOf(item);
-  const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
   const toggleLabel = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
   return (
     <div
@@ -62,22 +86,7 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
             <Server size={15} />
           </span>
         )}
-        <div className="station-inv-name">
-          <h3>
-            <NodeName node={data.nodeOf(item)} />
-          </h3>
-          <small>
-            {data.siteNodeOf(item)?.identity_verified === "False" && (
-              <strong className="is-alert">{t("身份不匹配", "identity mismatch")}</strong>
-            )}
-            {admission && (
-              <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
-            )}
-            {!admission && admissionsRead && <span>{t("未用入网码", "No code")}</span>}{" "}
-            <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
-          </small>
-          <StationHolderSwitch page={page} item={item} />
-        </div>
+        <InventoryName page={page} item={item} />
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}>
           <i />
           {stationPhaseLabel(phase, zh)}
@@ -108,6 +117,16 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
   );
 }
 
+function blockedRestartText({ request, phase, why }: NodeRestartOutstanding, zh: boolean) {
+  const t = bilingual(zh);
+  const phaseText = restartPhaseLabel(phase, zh);
+  const reason = why && t(`：${why}`, `: ${why}`);
+  return t(
+    `节点上已有未完成的重启请求 ${request}（${phaseText}）${reason}。等它结束后再提交新的请求。`,
+    `The Node already carries an unfinished restart request ${request} (${phaseText})${reason}. Wait for it to finish before asking again.`,
+  );
+}
+
 // Only an S1U has a whole-machine restart: the tuner that acts on the request is its Addon's.
 function restartControl(page: StationsPageModel, item: StationItem): StationRestart | undefined {
   const { fleet, zh } = page;
@@ -115,24 +134,17 @@ function restartControl(page: StationsPageModel, item: StationItem): StationRest
   const isS1U = machineModel(fleet.labelsOf(item)).toLowerCase() === "s1u";
   if (item.spec.retired || !isS1U) return undefined;
 
-  const t = bilingual(zh);
   const request = restart.requests[keyOf(item)];
   const observation = fleet.restartObservationOf(item);
   // A request of this page speaks for itself; one that another page wrote blocks a second.
   const outstanding = request ? undefined : outstandingRestart(observation);
-  const phase = outstanding && restartPhaseLabel(outstanding.phase, zh);
   const beingSent = request
     ? request.phase === "sending"
     : restart.activeLabel === item.metadata.name;
   return {
     available: stationPhase(item) === "Bound",
     pending: restart.pending && beingSent,
-    blocked:
-      outstanding &&
-      t(
-        `节点上已有未完成的重启请求 ${outstanding.request}（${phase}）${outstanding.why ? `：${outstanding.why}` : ""}。等它结束后再提交新的请求。`,
-        `The Node already carries an unfinished restart request ${outstanding.request} (${phase})${outstanding.why ? `: ${outstanding.why}` : ""}. Wait for it to finish before asking again.`,
-      ),
+    blocked: outstanding && blockedRestartText(outstanding, zh),
     request,
     outstanding,
     observation,

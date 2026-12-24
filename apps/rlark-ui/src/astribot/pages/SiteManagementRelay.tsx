@@ -34,6 +34,48 @@ function ScanningHubs({ hubs, zh }: { hubs: SiteNetworkMember[]; zh: boolean }) 
   );
 }
 
+function DialOutHub({
+  from,
+  hubs,
+  hubLabel,
+  locked,
+  zh,
+  onUpdateDraft,
+}: {
+  from: HubRef;
+  hubs: SiteNetworkMember[];
+  hubLabel: (hub: SiteNetworkMember) => string;
+  locked: boolean;
+  zh: boolean;
+  onUpdateDraft: UpdateDraft;
+}) {
+  const t = bilingual(zh);
+  const choose = (key: string) => {
+    const hub = hubs.find((item) => hubKey(item) === key);
+    onUpdateDraft((cur) => ({
+      ...cur,
+      from: { clusterID: hub?.clusterID ?? "", nodeName: hub?.nodeName ?? "" },
+    }));
+  };
+  return (
+    <label className="site-network-field">
+      {t("管理面拨号 Hub", "Management-plane dial-out Hub")}
+      <select
+        value={isChosen(from) ? hubKey(from) : ""}
+        disabled={locked}
+        onChange={(event) => choose(event.target.value)}
+      >
+        <option value="">{t("选择网络中的 Hub", "Select a network Hub")}</option>
+        {hubs.map((hub) => (
+          <option key={hubKey(hub)} value={hubKey(hub)}>
+            {hubLabel(hub)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 // The Hub station-controller dials the site through, and the Hubs that scan it.
 export function SiteManagementRelay({
   from,
@@ -62,13 +104,6 @@ export function SiteManagementRelay({
     const hub = hubs.find((item) => hubKey(item) === hubKey(savedFrom));
     return hub ? hubLabel(hub) : `${clusterTitle(savedFrom.clusterID)} · ${savedFrom.nodeName}`;
   };
-  const choose = (key: string) => {
-    const hub = hubs.find((item) => hubKey(item) === key);
-    onUpdateDraft((cur) => ({
-      ...cur,
-      from: { clusterID: hub?.clusterID ?? "", nodeName: hub?.nodeName ?? "" },
-    }));
-  };
   return (
     <section className="site-network-editor-col site-network-relay">
       <div className="site-network-col-meta">
@@ -84,21 +119,14 @@ export function SiteManagementRelay({
         </p>
       </div>
       <div className="site-network-group-fields">
-        <label className="site-network-field">
-          {t("管理面拨号 Hub", "Management-plane dial-out Hub")}
-          <select
-            value={isChosen(from) ? hubKey(from) : ""}
-            disabled={locked}
-            onChange={(event) => choose(event.target.value)}
-          >
-            <option value="">{t("选择网络中的 Hub", "Select a network Hub")}</option>
-            {hubs.map((hub) => (
-              <option key={hubKey(hub)} value={hubKey(hub)}>
-                {hubLabel(hub)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <DialOutHub
+          from={from}
+          hubs={hubs}
+          hubLabel={hubLabel}
+          locked={locked}
+          zh={zh}
+          onUpdateDraft={onUpdateDraft}
+        />
         <div className="site-network-readonly">
           <small>{t("已保存的拨号源", "Saved dial-out source")}</small>
           <span>{savedLabel()}</span>

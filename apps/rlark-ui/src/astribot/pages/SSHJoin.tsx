@@ -50,6 +50,41 @@ function SSHJoinGuide({ zh }: { zh: boolean }) {
   );
 }
 
+// What failed, and what the last clear took away.
+function JoinMessages({
+  error,
+  pollError,
+  cleared,
+  zh,
+}: {
+  error: string;
+  pollError: string;
+  cleared: string[];
+  zh: boolean;
+}) {
+  return (
+    <>
+      {error && (
+        <div className="cert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {pollError && (
+        <div className="cert-error" role="status">
+          {bilingual(zh)(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
+        </div>
+      )}
+      {cleared.length > 0 && (
+        <ol className="provision-cleared">
+          {cleared.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
 // The cluster's SSH joins, polled, and the one that is open.
 function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { record: string }) {
   const [pollError, setPollError] = useState("");
@@ -137,23 +172,7 @@ export function SSHJoin({
               await refresh();
             }}
           >
-            {error && (
-              <div className="cert-error" role="alert">
-                {error}
-              </div>
-            )}
-            {pollError && (
-              <div className="cert-error" role="status">
-                {t(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
-              </div>
-            )}
-            {cleared.length > 0 && (
-              <ol className="provision-cleared">
-                {cleared.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-            )}
+            <JoinMessages error={error} pollError={pollError} cleared={cleared} zh={zh} />
           </SSHJoinForm>
           <SSHJoinGuide zh={zh} />
         </div>
