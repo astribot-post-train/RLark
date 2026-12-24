@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -30,7 +31,9 @@ func memberClient(ctx context.Context, members NodeMemberClientSource, op *stati
 
 // findNode reads the Node of the operation's name in its member cluster; nil
 // when the cluster has none.
-func findNode(ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation) (kubernetes.Interface, *corev1.Node, error) {
+func findNode(
+	ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation,
+) (kubernetes.Interface, *corev1.Node, error) {
 	member, err := memberClient(ctx, members, op)
 	if err != nil {
 		return nil, nil, err
@@ -47,7 +50,9 @@ func findNode(ctx context.Context, members NodeMemberClientSource, op *stationv1
 
 // memberNode reads the operation's Node in its member cluster. A Node that is
 // not the one the operation is of (another UID, or going) is ErrNodeIdentityChanged.
-func memberNode(ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation, what string) (kubernetes.Interface, *corev1.Node, error) {
+func memberNode(
+	ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation, what string,
+) (kubernetes.Interface, *corev1.Node, error) {
 	member, err := memberClient(ctx, members, op)
 	if err != nil {
 		return nil, nil, err
@@ -86,20 +91,34 @@ type NodeLifecycleExecutor struct {
 
 var ErrNodeStageUnavailable = errors.New("node operation stage is not implemented")
 
+// nodeStages act on the Node itself. A removal of a name its cluster has no Node of (Preflight found none) has nothing
+// there to quiet: a machine that joins again under the name is reset by its installer.
+var nodeStages = []string{stagePowerOff, stageDrain, stageReset}
+
 // Execute only completes stages whose effects are verified by current state.
 // The kind of the operation (kindOf) says which stages run. Those that are not
 // of the clusters' records are the installer's, on the machine.
-func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (done bool, nodeUID string, err error) {
+func (e *NodeLifecycleExecutor) Execute(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string,
+) (done bool, nodeUID string, err error) {
+	if op.Spec.NodeUID == "" && slices.Contains(nodeStages, stage) {
+		return true, "", nil
+	}
 	switch stage {
 	case stagePreflight:
 		if op.Spec.Action == stationv1alpha1.NodeOperationJoin {
 			return e.Installer.Execute(ctx, op, stage)
 		}
-		done, err = e.removalPreflight(ctx, op)
-	case stagePowerOff, stageDrain, stageReset:
-		done, err = e.quietNode(ctx, op, stage)
+		nodeUID, err = e.removalPreflight(ctx, op)
+		return err == nil, nodeUID, err
+	case stagePowerOff:
+		done, err = e.Power.PowerOff(ctx, op)
+	case stageDrain:
+		done, err = e.drain(ctx, op)
 	case stageRemovePeer:
 		done, err = e.PeerCleaner.Remove(ctx, op)
+	case stageReset:
+		done, err = e.ResetDriver.Reset(ctx, op)
 	case stageDeleteNode:
 		done, err = e.deleteNode(ctx, op)
 	case stageVerifyRemoval:
@@ -116,47 +135,29 @@ func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1
 	return done, op.Spec.NodeUID, err
 }
 
-// removalPreflight records the Node the removal is of and checks it can be removed.
-// Nothing logs in to the machine: a reporting node is reset from inside its cluster.
-func (e *NodeLifecycleExecutor) removalPreflight(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+// removalPreflight checks that the Node can be removed and answers its UID, empty when its cluster has no Node of the
+// name. Nothing logs in to the machine: a reporting node is reset from inside its cluster.
+func (e *NodeLifecycleExecutor) removalPreflight(ctx context.Context, op *stationv1alpha1.NodeOperation) (nodeUID string, err error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if node == nil && op.Spec.NodeUID != "" {
-		return false, fmt.Errorf("cluster %s has no node %s to remove", op.Spec.ClusterID, op.Spec.NodeName)
+		return "", fmt.Errorf("cluster %s has no node %s to remove", op.Spec.ClusterID, op.Spec.NodeName)
 	}
-	if node != nil {
-		op.Spec.NodeUID = cmp.Or(op.Spec.NodeUID, string(node.UID))
-		if !isInstance(node, op.Spec.NodeUID) {
-			return false, ErrNodeIdentityChanged
-		}
+	if node != nil && !isInstance(node, cmp.Or(op.Spec.NodeUID, string(node.UID))) {
+		return "", ErrNodeIdentityChanged
 	}
 	if err := e.PeerCleaner.Check(ctx, op); err != nil {
-		return false, fmt.Errorf("verify removal prerequisites: %w", err)
+		return "", fmt.Errorf("verify removal prerequisites: %w", err)
 	}
-	if node != nil && metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
-		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
+	if node == nil {
+		return "", nil
 	}
-	return true, nil
-}
-
-// quietNode powers the node off, drains it or resets it. A removal of a name
-// its cluster has no Node of (Preflight found none) has nothing there to
-// quiet: a machine that joins again under the name is reset by its installer.
-func (e *NodeLifecycleExecutor) quietNode(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, error) {
-	if op.Spec.NodeUID == "" {
-		return true, nil
+	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
+		return "", fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
 	}
-	switch stage {
-	case stagePowerOff:
-		return e.Power.PowerOff(ctx, op)
-	case stageDrain:
-		return e.drain(ctx, op)
-	case stageReset:
-		return e.ResetDriver.Reset(ctx, op)
-	}
-	return false, fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
+	return string(node.UID), nil
 }
 
 // drain takes the node's pods off it, by eviction where a kubelet confirms one:

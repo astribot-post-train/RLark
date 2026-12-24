@@ -27,6 +27,7 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 	if err != nil {
 		return false, err
 	}
+	// Preflight refused one too, some passes ago: here the label is of the Node that is drained now.
 	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
 		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
 	}
@@ -52,6 +53,7 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, name string, 
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
+		// Evictions are requests one after another: a Node that took the name meanwhile is not emptied.
 		if _, err := exactNode(ctx, client, name, uid, "recheck node before eviction"); err != nil {
 			return false, err
 		}
