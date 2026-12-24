@@ -22,6 +22,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import cameras  # noqa: E402
 import camera_frames  # noqa: E402
+import camera_orin  # noqa: E402
+import camera_reasons  # noqa: E402
 import camera_recovery  # noqa: E402
 import camera_rtsp  # noqa: E402
 
@@ -84,10 +86,10 @@ class Robot:
 
 
 def test_the_views_are_four_in_the_walls_order_and_a_body_has_its_own():
-    assert camera_recovery.VIEWS == ("head", "torso", "wrist_left", "wrist_right")
+    assert camera_orin.VIEWS == ("head", "torso", "wrist_left", "wrist_right")
     assert cameras.VENDOR == {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd",
                               "wrist_right": "right_wrist_rgbd"}
-    assert cameras.Cameras(BODIES["s1u"]).views == camera_recovery.VIEWS
+    assert cameras.Cameras(BODIES["s1u"]).views == camera_orin.VIEWS
     assert cameras.Cameras(BODIES["s1u_observer"]).views == ("head", "torso")
     assert cameras.Cameras(["wrist_left", "head"]).views == ("head", "wrist_left")  # the wall's order, however listed
     assert cameras.TOPIC % cameras.VENDOR["torso"] == "/astribot_camera/torso_rgbd/color_compress/compressed"
@@ -105,7 +107,7 @@ def test_a_camera_is_ok_slow_stale_or_absent_by_its_topic_alone(tmp_path):
     assert {view: camera["state"] for view, camera in said["cameras"].items()} == {
         "head": "ok", "torso": "ok", "wrist_left": "ok", "wrist_right": "absent"}  # under 10 a second, not yet for 30 s
     assert said["cameras"]["head"] == dict(state="ok", fps=30.0, age_seconds=0.0, step=0, attempts=0, next_attempt_at=None,
-                                           last_action=None, last_result=None, diagnosis=None, usb=None, usb_advice=None)
+                                           last_action=None, last_result=None, diagnosis=None, usb=None, usb_advice=None, reason=None)
     assert said["cameras"]["torso"]["fps"] == 6.0 and said["cameras"]["wrist_right"]["age_seconds"] is None
     robot.run(25)
     assert robot.said()["cameras"]["torso"]["state"] == "slow"
@@ -161,7 +163,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
     robot.run(1)
     said = robot.said()
     assert said["state"] == "stuck" and said["cameras"]["head"]["step"] == 3 and said["cameras"]["head"]["next_attempt_at"] is None
-    assert said["cameras"]["head"]["last_result"] == "相机需要断电或 USB 复位" == camera_recovery.STUCK
+    assert said["cameras"]["head"]["last_result"] == "相机需要断电或 USB 复位" == camera_reasons.STUCK.text
     # What the Orin shows of it is asked for; the Event says both once the orin container answers.
     asked = json.loads((tmp_path / "diagnose-request").read_text())
     assert asked["cameras"] == ["head_rgbd"] and robot.events[-1][0] == "CameraDriverRestart"
@@ -183,7 +185,7 @@ def test_the_ladder_restarts_the_driver_resets_the_usb_and_says_stuck(tmp_path):
         robot.run(1)
     assert robot.restarts[-1] == robot.now and robot.events[-1] == (
         "CameraDriverRestart", "the camera driver restarted for head (stuck)", "Normal")
-    assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == camera_recovery.STUCK
+    assert robot.said()["state"] == "stuck" and robot.said()["cameras"]["head"]["last_result"] == camera_reasons.STUCK.text
     retried = robot.now
     # A moment of frames is not out of stuck, nor called ok: stalled again, stuck again at once, and nothing until the next hour.
     robot.sending.add("head")
@@ -249,7 +251,7 @@ def test_a_camera_that_stalls_again_soon_after_its_usb_reset_is_stuck_at_once_an
     robot.run(1)
     head = robot.said()["cameras"]["head"]
     assert robot.said()["state"] == "stuck" and head["step"] == 3 and len(robot.restarts) == 3
-    assert head["last_result"] == "疑似硬件：USB 复位后 100 秒又停，需要断电或现场检查接线" + camera_recovery.HEAD_CHECKS
+    assert head["last_result"] == "疑似硬件：USB 复位后 100 秒又停，需要断电或现场检查接线" + camera_reasons.HEAD_CHECKS
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["head_rgbd"]
     # Another camera that stalls has the whole ladder; the stuck one is no step of it.
     robot.sending.discard("wrist_left")
@@ -335,7 +337,7 @@ def test_a_head_whose_stream_stops_and_comes_back_is_said_so_and_degraded_when_i
     robot.run(400)
     assert stopped(0) == ("ok", None)
     state, advice = stopped(1)
-    assert state == "ok" and "停了 1 次" in advice and advice.endswith(camera_recovery.HEAD_CHECKS)
+    assert state == "ok" and "停了 1 次" in advice and advice.endswith(camera_reasons.HEAD_CHECKS)
     assert stopped(camera_recovery.LINK_STOPS)[0] == "degraded"
     robot.run(400)
     assert not robot.restarts and not robot.events and not robot.recovery.stuck  # it sends: no step of the ladder
@@ -385,9 +387,9 @@ def test_a_camera_connected_but_silent_on_the_usb_is_said_so_and_not_called_miss
         robot.run(1)
         return robot.said()["cameras"]["head"]["last_result"]
 
-    assert answer(unanswering=["2-3.2.3"]) == camera_recovery.UNANSWERING % "2-3.2.3" and robot.said()["state"] == "stuck"
+    assert answer(unanswering=["2-3.2.3"]) == camera_reasons.UNANSWERING.text % "2-3.2.3" and robot.said()["state"] == "stuck"
     robot.run(camera_recovery.STUCK_RETRY_SECONDS)
-    assert answer(unanswering=[]) == camera_recovery.NO_DEVICE  # its port's power anew each hour, as for one not there
+    assert answer(unanswering=[]) == camera_reasons.NO_DEVICE.text  # its port's power anew each hour, as for one not there
     assert not (tmp_path / "reset-request").exists() and len(robot.restarts) == 2
 
 
@@ -401,14 +403,14 @@ def test_a_stuck_camera_off_the_bus_stays_stuck_for_its_reason_when_its_retry_re
                                                            detail="no USB device of head_rgbd")))
     robot.run(1)
     stuck = robot.said()["cameras"]["head"]
-    assert stuck["step"] == 3 and stuck["last_result"] == camera_recovery.NO_DEVICE
+    assert stuck["step"] == 3 and stuck["last_result"] == camera_reasons.NO_DEVICE.text
     robot.run(camera_recovery.STUCK_RETRY_SECONDS)
     asked = json.loads((tmp_path / "reset-request").read_text())["id"]
-    robot.run(camera_recovery.ANSWER_SECONDS)
+    robot.run(camera_orin.ANSWER_SECONDS)
     head = robot.said()["cameras"]["head"]
     assert robot.events[-1] == ("CameraUsbReset", "USB reset of head: the orin container did not answer", "Warning")
-    assert (head["step"], head["last_result"], head["next_attempt_at"]) == (3, camera_recovery.NO_DEVICE, None)
-    robot.run(camera_recovery.STUCK_RETRY_SECONDS - camera_recovery.ANSWER_SECONDS)
+    assert (head["step"], head["last_result"], head["next_attempt_at"]) == (3, camera_reasons.NO_DEVICE.text, None)
+    robot.run(camera_recovery.STUCK_RETRY_SECONDS - camera_orin.ANSWER_SECONDS)
     assert json.loads((tmp_path / "reset-request").read_text())["id"] != asked and len(robot.restarts) == 2  # its port again
     # Back on the bus, the Orin powered anew: its ladder from the start.
     (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(path="2-3.3.3", device=13)}))
@@ -425,7 +427,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     # Asked every 45 s from 90 s, no backoff and no USB reset; after 5 minutes of it the cameras are stuck, which
     # the robot's repair takes up, and the driver is asked on.
     assert head["state"] == "absent" and head["step"] == 3 and head["attempts"] == 0 and robot.said()["state"] == "stuck"
-    assert head["last_result"] == camera_recovery.NO_SERVICE % ("vendor service failed: " + robot.fails)
+    assert head["last_result"] == camera_reasons.NO_SERVICE.text % ("vendor service failed: " + robot.fails)
     assert not (tmp_path / "reset-request").exists()
     assert len([event for event in robot.events if event[0] == "CameraDriverRestart"]) == 21
     # The monitor is up: the driver starts on the restart's True within 45 s, and the cameras send.
@@ -465,7 +467,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
                                                            detail="no USB device of torso_rgbd")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_recovery.NO_DEVICE and len(robot.restarts) == 3
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_reasons.NO_DEVICE.text and len(robot.restarts) == 3
     assert json.loads((tmp_path / "diagnose-request").read_text())["cameras"] == ["torso_rgbd"]
 
 
@@ -480,7 +482,7 @@ def test_a_usb_reset_the_kernel_refused_is_stuck_at_once(tmp_path):
                                                            failed={"torso_rgbd": "No such device"}, detail="torso_rgbd: No such device")))
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
-    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_recovery.RESET_FAILED % "No such device"
+    assert robot.said()["state"] == "stuck" and torso["last_result"] == camera_reasons.RESET_FAILED.text % "No such device"
 
 
 def test_the_driver_restart_after_a_usb_reset_counts_for_every_camera_down_with_restarts_to_go(tmp_path):
@@ -833,7 +835,7 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
 def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(tmp_path, monkeypatch):
     robot, started, told = Robot(tmp_path), [], []
     # Each look's (seconds, cameras sending); at 2.2 s the vendor's monitor is away, asked again, and it takes.
-    looks = iter([(0.1, camera_recovery.VIEWS), (0.6, ()), (0.1, ()), (5.0, ()), (0.1, ("head",)), (0.6, ()), (0.1, ())])
+    looks = iter([(0.1, camera_orin.VIEWS), (0.6, ()), (0.1, ()), (5.0, ()), (0.1, ("head",)), (0.6, ()), (0.1, ())])
     failing = iter([True, False, False])
 
     def start():
@@ -852,7 +854,7 @@ def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(
             robot.cameras.receive(view, bytes(12))
 
     monkeypatch.setattr(cameras.time, "sleep", look)
-    for view in camera_recovery.VIEWS:
+    for view in camera_orin.VIEWS:
         robot.cameras.receive(view, bytes(12))
     with pytest.raises(SystemExit):
         cameras.revive(robot.cameras, start, lambda *event: told.append(event[0]), lambda: -float("inf"))
@@ -884,7 +886,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     again = Robot(tmp_path)
     again.sending = set()
     again.run(90 + 300 + 50)
-    assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == camera_recovery.ALL_SILENT
+    assert again.said()["state"] == "stuck" and again.said()["cameras"]["torso"]["last_result"] == camera_reasons.ALL_SILENT.text
 
 
 def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not_feed_each_other(tmp_path):
@@ -893,7 +895,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     2 minutes."""
     robot = Robot(tmp_path)
     robot.recovery.stuck.add("head")
-    robot.recovery.records["head"]["last_result"] = camera_recovery.STUCK
+    robot.recovery.records["head"]["last_result"] = camera_reasons.STUCK.text
     robot.sending.discard("head")
     robot.recovery.retried_at = 0.0
     robot.run(200)

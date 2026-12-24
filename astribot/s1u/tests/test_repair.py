@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
-import camera_recovery  # noqa: E402
+import camera_reasons  # noqa: E402
 import convergence  # noqa: E402
 import fault  # noqa: E402
 import host  # noqa: E402
@@ -71,8 +71,10 @@ def clear(pipeline, clock, annotations={}):
     pipeline.tick(GOOD, annotations)
 
 
-def camera(result, view="head", state="absent"):
-    return {"rlark.io/cameras": json.dumps({"cameras": {view: {"state": state, "step": 3, "last_result": result}}})}
+def camera(reason, view="head", state="absent"):
+    """A camera its ladder gave up for ``reason`` (camera_reasons.Reason)."""
+    return {"rlark.io/cameras": json.dumps({"cameras": {view: {
+        "state": state, "step": 3, "last_result": reason.text, "reason": reason.code}}})}
 
 
 def codes(service, pipeline, clock, *errors):
@@ -184,7 +186,7 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
 
     service.pose = Pose()
     # Found under a call for something else: no movement while a person may be at the robot, then once.
-    unanswering = camera(camera_recovery.UNANSWERING % "2-3.2.3")
+    unanswering = camera(camera_reasons.UNANSWERING.of("2-3.2.3"))
     service.monitor.past_limit = []
     pipeline.tick(STUCK, unanswering)
     assert pipeline.calling() and [step["step"] for step in pipeline.now["steps"]] == ["call"]
@@ -285,7 +287,7 @@ def test_each_step_in_turn_while_the_fault_stays_then_the_call(tmp_path):
 
 
 def test_a_robot_whose_restart_was_asked_for_is_kept_down_until_it_goes_down(tmp_path):
-    gone = {"rlark.io/cameras": json.dumps({"cameras": {"head": {"state": "absent", "step": 3, "last_result": fault.BEYOND_DRIVER[0]}}})}
+    gone = {"rlark.io/cameras": json.dumps({"cameras": {"head": {"state": "absent", "step": 3, "last_result": camera_reasons.NO_DEVICE.text}}})}
     service, pipeline, clock, calls, events = robot(tmp_path)
     waited = []
 
@@ -353,8 +355,8 @@ def self_check(clock, *failed, round="powered"):
     return {"rlark.io/self-check": json.dumps(dict(round=round, checked_at=clock.now, failed=[dict(name=name) for name in failed]))}
 
 
-@pytest.mark.parametrize("camera_state, stuck", [("recovering", {}), ("stuck", camera(camera_recovery.MISWIRED)),
-                                                 ("stuck", camera(camera_recovery.NO_DEVICE))])
+@pytest.mark.parametrize("camera_state, stuck", [("recovering", {}), ("stuck", camera(camera_reasons.MISWIRED)),
+                                                 ("stuck", camera(camera_reasons.NO_DEVICE))])
 def test_a_driver_that_serves_no_joints_is_restarted_whatever_the_cameras_do(tmp_path, camera_state, stuck):
     """A wrist camera that came and went hid for hours that the driver had stopped serving joints: the self-check said
     so all the while, and its failure was taken for the camera's."""
@@ -473,6 +475,7 @@ def test_a_fault_is_the_same_one_read_back_from_the_pipelines_record(tmp_path):
     seen = fault.fault_of(service, STUCK, self_check(clock, "驱动新订阅"))
     assert str(seen) == ("camera stuck; self-check failed: 驱动新订阅; hardware errors 12230400; the vendor's control process does "
                          "not answer; the driver does not stay up; astribot_arm_right joint 5 at 0.860 is past its limit")
+    assert fault.fault_in(json.loads(json.dumps(dict(fault=vars(seen))))) == seen
     assert fault.kept_fault(str(seen)) == seen and seen.kinds == set(fault.KINDS) - {fault.CHECK_FAILED}
     assert seen.kind == fault.PAST_LIMIT and not fault.kept_fault("")
 
@@ -528,10 +531,10 @@ def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
     gone = {"rlark.io/cameras": json.dumps({"cameras": {
         "head": {"state": "absent", "step": 3, "last_result": "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来"},
         "torso": {"state": "ok", "step": 0, "last_result": None}}})}
-    assert fault.all_stuck_for(gone, fault.BEYOND_DRIVER) and not fault.all_stuck_for(CAMERAS, fault.BEYOND_DRIVER)
+    assert fault.all_stuck_for(gone, camera_reasons.BEYOND_DRIVER) and not fault.all_stuck_for(CAMERAS, camera_reasons.BEYOND_DRIVER)
     stalled = json.loads(gone["rlark.io/cameras"])
     stalled["cameras"]["torso"] = {"state": "stale", "step": 3, "last_result": "相机需要断电或 USB 复位"}
-    assert not fault.all_stuck_for({"rlark.io/cameras": json.dumps(stalled)}, fault.BEYOND_DRIVER)
+    assert not fault.all_stuck_for({"rlark.io/cameras": json.dumps(stalled)}, camera_reasons.BEYOND_DRIVER)
     service, pipeline, clock, calls, events = robot(tmp_path := __import__("pathlib").Path(__import__("tempfile").mkdtemp()))
     pipeline.tick(STUCK, gone)
     finish(pipeline)
@@ -696,7 +699,7 @@ def test_a_silent_motor_is_called_for_at_once_and_its_driver_stays_off_until_set
 def test_a_motor_silent_for_a_moment_is_called_for_and_named_under_a_call_for_something_else(vendor, tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.convergence.step("ready.1", 0.0, dict(kind=""))
-    unanswering = camera(camera_recovery.UNANSWERING % "2-3.2.3")
+    unanswering = camera(camera_reasons.UNANSWERING.of("2-3.2.3"))
     pipeline.tick(STUCK, unanswering)
     assert pipeline.calling() and not pipeline.driver_refusal()
     for _ in range(2):
@@ -744,12 +747,12 @@ def test_a_driver_not_started_under_an_emergency_stop_is_no_fault(tmp_path):
 
 
 def test_a_camera_that_needs_hands_is_called_for_at_once(tmp_path):
-    miswired = camera_recovery.MISWIRED % ("wrist_left", "2-1.3.3", "wrist_left", "2-1.2")
-    for index, (reason, state) in enumerate(((miswired, "ok"), (camera_recovery.UNANSWERING % "2-3.2.3", "absent"))):
+    miswired = camera_reasons.MISWIRED.of("wrist_left", "2-1.3.3", "wrist_left", "2-1.2")
+    for index, (reason, state) in enumerate(((miswired, "ok"), (camera_reasons.UNANSWERING.of("2-3.2.3"), "absent"))):
         (tmp_path / str(index)).mkdir()
         service, pipeline, clock, calls, events = robot(tmp_path / str(index))
         pipeline.tick(STUCK, camera(reason, "wrist_left", state))  # a miswired one sends now and then
-        assert pipeline.calling() and not calls and pipeline.now["part"] == "wrist_left：" + reason
+        assert pipeline.calling() and not calls and pipeline.now["part"] == "wrist_left：" + reason.text
 
 
 def test_a_step_that_leaves_the_driver_down_is_no_repair(tmp_path):

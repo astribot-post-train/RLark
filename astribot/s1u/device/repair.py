@@ -21,8 +21,9 @@ import time
 
 import kube
 import limit_step
-from fault import (BEYOND_DRIVER, CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HANDS, HARDWARE,
-                   ROBOT_FAILED, Fault, all_stuck_for, camera_parts, fault_of, hardware_fault, kept_fault, noted, self_checked_at)
+from camera_reasons import BEYOND_DRIVER, HANDS
+from fault import (CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HARDWARE, ROBOT_FAILED, Fault,
+                   all_stuck_for, camera_parts, fault_in, fault_of, hardware_fault, noted, self_checked_at)
 from motors import joint_name, motor_of
 
 STEPS = ("limit", "driver", "power", "reboot", "call")
@@ -72,21 +73,23 @@ class Repair:
         # {kind: (index, at)}: the last step of the last pipeline that ran any for that kind, and when it ended. Of each
         # kind, since one bad camera is a stuck camera and a failed self-check by turns.
         self.tried = {}
+        self.fault = Fault()  # the one under repair, whose text is the record's cause
         self.saving = threading.Lock()  # the step's thread writes too
         if record.exists():
             kept = json.loads(record.read_text())
             self.now.update(kept["now"])
-            self.tried = kept.get("tried", {})
+            self.tried = kept.get("tried", {})  # an image before the steps tried were kept wrote none
+            self.fault = fault_in(kept)
             if self.now["phase"] == "acting":  # this service restarted under a step: judged as any
                 step = self.now["steps"][-1]
                 step.update(ended_at=self.wall(), result=step["result"] or "the power service restarted during it")
                 self.now["phase"] = "verifying"
-        self.fault = kept_fault(self.now["cause"])  # the one under repair, whose text is the record's cause
         limit_step.put_back()  # a limit step this service was stopped under
 
     def save(self):
         with self.saving:
-            kube.replace(str(self.record), json.dumps(dict(now=self.now, tried=self.tried), ensure_ascii=False))
+            kube.replace(str(self.record), json.dumps(dict(now=self.now, tried=self.tried, fault=vars(self.fault)),
+                                                      ensure_ascii=False))
 
     def blame(self, fault):
         """``fault`` is what is repaired from now on."""

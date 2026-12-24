@@ -32,7 +32,8 @@ import body_observer  # noqa: E402
 from camera_driver import SERVICE, restart_camera_driver  # noqa: E402
 from camera_frames import Cameras  # noqa: E402
 from camera_http import SILENT_SECONDS, handler, report  # noqa: E402
-from camera_recovery import SETTLE_SECONDS, VENDOR, Recovery  # noqa: E402
+from camera_orin import VENDOR  # noqa: E402
+from camera_recovery import SETTLE_SECONDS, Recovery  # noqa: E402
 from camera_rtsp import SourceLease  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 

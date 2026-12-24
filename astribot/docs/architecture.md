@@ -221,7 +221,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 
 | 路径 | 回答 |
 |---|---|
-| `GET /cameras` | `{state, cameras: {<view>: {state, fps, age_seconds, step, attempts, next_attempt_at, last_action, last_result, diagnosis, usb, usb_advice}}, updated_at, clock}`。HTTP 响应中的 `clock.received_ms`、`clock.sent_ms` 为浏览器对时提供 Unix 毫秒。 |
+| `GET /cameras` | `{state, cameras: {<view>: {state, fps, age_seconds, step, attempts, next_attempt_at, last_action, last_result, reason, diagnosis, usb, usb_advice}}, updated_at, clock}`。HTTP 响应中的 `clock.received_ms`、`clock.sent_ms` 为浏览器对时提供 Unix 毫秒。 |
 | `GET /cameras/<view>.jpg` | 最新一帧 JPEG（头 `X-Age-Seconds`）；机体没有这路 404，还没有帧 503 |
 | `GET /cameras/<view>/stream?fps=N&scale=S&kbps=K` | `multipart/x-mixed-replace`，相机自己的 JPEG 原样转发，N 为 1–30（默认 10）；S 为 2、4、8 时每帧在机器人上按宽高的 1/S 重新编码（默认 1，原样），K 为码率上限 kbit/s（默认 0，不限，墙的流也认），供隔着机器人上行看的一方（Dashboard 的完整画面）把上行留给 episode。时间戳有效时，分片的 `X-Camera-Capture-Ms` 携带 ROS 采集时间（Unix 毫秒）。 |
 | `GET /body-state` | S1U Addon v1.7.3 起提供。视频进程订阅实际关节和端点状态，按型号和硬件变体返回最新快照，各组独立标记等待、实时和过期。Gateway 核对场站记录、节点 UID 与 Addon Pod 归属后，向管理员返回快照。 |

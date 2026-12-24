@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
 from camera_frames import scaled
-from camera_recovery import LINK_STOPS, VIEWS
+from camera_orin import VIEWS
+from camera_recovery import LINK_STOPS
 
 BOUNDARY = "s1ucamera"
 STREAMS = 16  # open streams at most

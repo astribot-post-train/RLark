@@ -8,7 +8,8 @@ from collections import deque
 import cv2
 import numpy
 
-from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS, VIEWS
+from camera_orin import VIEWS
+from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS
 
 CELL = (128, 72)
 FPS_SECONDS = 5  # the rate that is reported

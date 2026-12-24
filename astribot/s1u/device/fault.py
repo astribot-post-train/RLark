@@ -3,7 +3,7 @@ annotations and the power service, and the cameras their ladder gave up."""
 import json
 from dataclasses import dataclass
 
-from camera_recovery import MISWIRED, NO_DEVICE, NO_SERVICE, UNANSWERING
+from camera_reasons import code_of
 from motors import MOTOR_SILENT
 
 # The kinds of a fault's causes, each as it stands in the cause's text; the first of a fault's is what makes it the same
@@ -20,11 +20,6 @@ CHECK_FAILED = "self-check failed"
 KINDS = (PAST_LIMIT, ROBOT_FAILED, CAMERA, HARDWARE, CONTROL_GONE, DRIVER_DOWN, CHECK_FAILED)
 DRIVER_ATTEMPTS = 3
 CAMERA_ITEM = "相机 "  # how the self-check names its item of a camera
-# How the cameras' ladder begins its reason for a camera off the Orin's USB and for the Orin's vendor service away:
-# neither the robot's driver nor its motors bring such a camera back.
-BEYOND_DRIVER = tuple(reason.split("（")[0] for reason in (NO_DEVICE, NO_SERVICE))
-# And for one that only hands bring back: another plug, cable or camera.
-HANDS = tuple(reason.split("%")[0] for reason in (MISWIRED, UNANSWERING))
 
 
 @dataclass(frozen=True)
@@ -66,8 +61,15 @@ def hardware_fault(codes):
     return Fault(((HARDWARE, "%s %s" % (HARDWARE, ",".join(codes))),), tuple(codes)) if codes else Fault()
 
 
+def fault_in(kept):
+    """The fault under repair in the pipeline's record ``kept``, for a service that starts under it."""
+    if "fault" not in kept:  # written by an image before the fault itself was kept
+        return kept_fault(kept["now"]["cause"])
+    return Fault(tuple(map(tuple, kept["fault"]["causes"])), tuple(kept["fault"]["codes"]))
+
+
 def kept_fault(text):
-    """The fault whose ``text`` the pipeline's record kept, for a service that starts under it."""
+    """The fault that ``text`` says."""
     causes = tuple((next(kind for kind in KINDS if kind in cause), cause) for cause in text.split("; ")) if text else ()
     codes = [cause[len(HARDWARE) + 1:].split(",") for kind, cause in causes if kind == HARDWARE]
     return Fault(causes, tuple(codes[0]) if codes else ())
@@ -121,9 +123,9 @@ def stuck_cameras(annotations):
 
 
 def all_stuck_for(annotations, reasons):
-    """Whether the reason of every camera the ladder gave up begins with one of ``reasons``."""
+    """Whether the ladder gave up a camera, and every one it did for one of ``reasons`` (codes of camera_reasons.py)."""
     stuck = stuck_cameras(annotations).values()
-    return bool(stuck) and all((camera.get("last_result") or "").startswith(reasons) for camera in stuck)
+    return bool(stuck) and all(code_of(camera) in reasons for camera in stuck)
 
 
 def camera_parts(annotations):
