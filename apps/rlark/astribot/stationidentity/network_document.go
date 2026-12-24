@@ -80,30 +80,36 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest
 	now := clock(d.Now)
 	challenge, _ := base64.StdEncoding.DecodeString(request.Challenge)
 	proof, _ := base64.StdEncoding.DecodeString(request.Proof)
-	proven := false
-	if len(challenge) == 24 && now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)) <= documentChallengeLife {
-		node, _ := ecdh.X25519().NewPublicKey(publicKey)
-		// A key of low order has no secret with anyone: it proves nothing.
-		if shared, err := d.serverKey(challenge, publicKey).ECDH(node); err == nil {
-			mac := hmac.New(sha256.New, shared)
-			mac.Write([]byte(nodeapi.ProofLabel))
-			mac.Write(challenge)
-			proven = hmac.Equal(mac.Sum(nil), proof)
-		}
+	if d.proves(publicKey, challenge, proof, now) {
+		return true
 	}
-	if !proven {
-		// Also the answer to a proof that is wrong, too old or for the
-		// challenge of another process: the node starts over with this one.
-		challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
-		challenge = append(challenge, make([]byte, 16)...)
-		_, _ = rand.Read(challenge[8:])
-		writeJSON(w, http.StatusUnauthorized, map[string]string{
-			"challenge":  base64.StdEncoding.EncodeToString(challenge),
-			"server_key": base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
-		})
+	// Also the answer to a proof that is wrong, too old or for the
+	// challenge of another process: the node starts over with this one.
+	challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
+	challenge = append(challenge, make([]byte, 16)...)
+	_, _ = rand.Read(challenge[8:])
+	writeJSON(w, http.StatusUnauthorized, map[string]string{
+		"challenge":  base64.StdEncoding.EncodeToString(challenge),
+		"server_key": base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
+	})
+	return false
+}
+
+// proves says whether proof is the one the holder of the key's private half makes for a challenge that is still good.
+func (d *NetworkDocuments) proves(publicKey, challenge, proof []byte, now time.Time) bool {
+	if len(challenge) != 24 || now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)) > documentChallengeLife {
 		return false
 	}
-	return true
+	node, _ := ecdh.X25519().NewPublicKey(publicKey)
+	shared, err := d.serverKey(challenge, publicKey).ECDH(node)
+	if err != nil {
+		// A key of low order has no secret with anyone: it proves nothing.
+		return false
+	}
+	mac := hmac.New(sha256.New, shared)
+	mac.Write([]byte(nodeapi.ProofLabel))
+	mac.Write(challenge)
+	return hmac.Equal(mac.Sum(nil), proof)
 }
 
 func (d *NetworkDocuments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -136,40 +142,50 @@ func (d *NetworkDocuments) document(ctx context.Context, key string) (config, ha
 	return withGatewayRelayToken(ctx, d.Client, holder, config, hash)
 }
 
-// withGatewayRelayToken keeps the token outside Kubernetes status. Only an
-// enrolled Hub receives it, for its WireGuard key or its agent's Pod token.
-// Both answers go through here: agent and gateway store them in one file, and
-// two different documents would replace each other there.
+// withGatewayRelayToken gives a document with a discovery the relay token of
+// its Hub, which is kept outside Kubernetes status. The answers to a node's
+// WireGuard key and to its agent's Pod token both go through here: agent and
+// gateway store them in one file, and two different documents would replace
+// each other there.
 func withGatewayRelayToken(ctx context.Context, client dynamic.Interface, holder *unstructured.Unstructured, config, hash string) (string, string, error) {
-	var payload map[string]json.RawMessage
+	// Decoded no further than needed: what this program does not know of the document stays in it.
+	var payload, discovery map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(config), &payload); err != nil {
 		return "", "", errors.New("stored network document is not an object")
 	}
-	var discovery map[string]json.RawMessage
-	if raw := payload["discovery"]; len(raw) == 0 || json.Unmarshal(raw, &discovery) != nil {
+	if json.Unmarshal(payload["discovery"], &discovery) != nil || len(discovery) == 0 {
 		return config, hash, nil
 	}
-	delete(discovery, "relayToken")
-	site := nestedString(holder, "status", "site")
-	if holder.GetKind() == "NetworkEnrollment" && nestedString(holder, "status", "role") == "Hub" && site != "" {
-		secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-		secret, err := client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
-		if err == nil {
-			if token, err := base64.StdEncoding.DecodeString(nestedString(secret, "data", "token")); err == nil && len(token) > 0 {
-				discovery["relayToken"], _ = json.Marshal(string(token))
-			}
-		} else if !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) {
-			return "", "", errors.New("could not read the Hub's relay token")
-		}
+	token, err := relayToken(ctx, client, holder)
+	if err != nil {
+		return "", "", err
 	}
-	if len(discovery) == 0 {
-		delete(payload, "discovery")
-	} else {
-		payload["discovery"], _ = json.Marshal(discovery)
+	if token != "" {
+		discovery["relayToken"], _ = json.Marshal(token)
 	}
+	payload["discovery"], _ = json.Marshal(discovery)
 	data, _ := json.Marshal(payload)
 	digest := sha256.Sum256(data)
 	return string(data), hex.EncodeToString(digest[:]), nil
+}
+
+// relayToken is the relay token of an enrolled Hub's site; "" for any other node, and for a site whose token is not
+// there or not among those this API may read.
+func relayToken(ctx context.Context, client dynamic.Interface, holder *unstructured.Unstructured) (string, error) {
+	site := nestedString(holder, "status", "site")
+	if holder.GetKind() != "NetworkEnrollment" || nestedString(holder, "status", "role") != "Hub" || site == "" {
+		return "", nil
+	}
+	secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	secret, err := client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.New("could not read the Hub's relay token")
+	}
+	token, _ := base64.StdEncoding.DecodeString(nestedString(secret, "data", "token")) // the API server's own encoding
+	return string(token), nil
 }
 
 // holder is the object whose document is the node's that holds the key: its enrollment, read now (the index only
