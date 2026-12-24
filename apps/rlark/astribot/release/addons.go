@@ -11,6 +11,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -87,7 +88,7 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 // writes one, as the command's own identity in kcp: its Package published first, its required values there
 // (addons.Publish).
 func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonState, install bool) error {
-	managed, err := ReadCluster(ctx, s.Management, cluster)
+	managed, err := observe.ReadCluster(ctx, s.Management, cluster)
 	if err != nil {
 		return err
 	}
@@ -152,7 +153,7 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 //
 // A run back leaves out what is not Ready before it too, until it writes it: an Addon the new agents broke comes up
 // only once they are taken back, stages after the Addons' own.
-func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
+func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
 	kept, goesOn, err := r.readNotReadyAddons(path)
 	if err != nil {
 		return err
@@ -201,7 +202,7 @@ func (r *Run) readNotReadyAddons(path string) (kept []string, goesOn bool, err e
 }
 
 // addonsLeft are the stated Addons the run waits for that are not yet ready at their version.
-func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
+func (r *Run) addonsLeft(ctx context.Context, _ observe.Snapshot) ([]string, error) {
 	var left []string
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters[cluster].Addons)) {
@@ -222,7 +223,7 @@ func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 }
 
 func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, error) {
-	managed, err := ReadCluster(ctx, r.Site.Management, cluster)
+	managed, err := observe.ReadCluster(ctx, r.Site.Management, cluster)
 	if err != nil {
 		return "", err
 	}

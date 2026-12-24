@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"sigs.k8s.io/yaml"
 )
 
@@ -182,12 +183,12 @@ func (r Release) render(values map[string]string) (map[string]string, error) {
 // Compose is the control plane's compose file of tree and the site's values of it: the environment's variables,
 // STATION_API_BOOTSTRAP_URL and STATION_BOOTSTRAP_DIR its station's, STATION_INSTALLER the release's installer for it
 // and ADDONS its addonCatalog.
-func (e Environment) Compose(tree Tree, r Release) *ComposeFile {
+func (e Environment) Compose(tree Tree, r Release) *controlplane.ComposeFile {
 	variables := map[string]string{}
 	maps.Copy(variables, e.ControlPlane.Variables)
 	variables["STATION_API_BOOTSTRAP_URL"], variables["STATION_BOOTSTRAP_DIR"] = e.Station.BootstrapURL, e.Station.BootstrapDir
-	variables[installerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
-	return &ComposeFile{File: tree.Compose, Variables: variables}
+	variables[controlplane.InstallerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
+	return &controlplane.ComposeFile{File: tree.Compose, Variables: variables}
 }
 
 // SiteImages are the images the site's registry is to hold: every image of the release but the environment's
@@ -209,7 +210,7 @@ func (e Environment) Desired(r Release, clusters map[string][]string) State {
 		Clusters:      map[string]ClusterState{},
 		AddonsAfter:   map[string][]string{},
 	}
-	for service := range composeVariables {
+	for service := range controlplane.ImageVariables {
 		// An image as the control plane's machine names it.
 		repository, digest, _ := strings.Cut(images[service], "@")
 		if local, mapped := e.ControlPlane.Images[repository]; mapped {

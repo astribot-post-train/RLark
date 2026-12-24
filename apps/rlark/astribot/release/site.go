@@ -9,8 +9,9 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -24,12 +25,6 @@ const (
 	agentNamespace   = "rlark-system"
 	nodeAgentDaemon  = "rlark-agent-node"
 	stationNamespace = "station-system"
-)
-
-// Station's services of the control plane.
-const (
-	stationAPI        = "station-api"
-	stationController = "station-controller"
 )
 
 // StationDaemonSets are Station's DaemonSets in every member cluster.
@@ -60,15 +55,28 @@ type ControlPlane interface {
 	// Configs is service -> the hash of the definition its running container was made from.
 	Configs(ctx context.Context) (map[string]string, error)
 	// Compose is the compose file and its env file but the services' images, as the machine has them.
-	Compose(ctx context.Context) (*ComposeFile, error)
+	Compose(ctx context.Context) (*controlplane.ComposeFile, error)
 	// Hashes is service -> the hash of its definition by compose and images, as the machine's compose makes it.
-	Hashes(ctx context.Context, compose ComposeFile, images map[string]string) (map[string]string, error)
+	Hashes(ctx context.Context, compose controlplane.ComposeFile, images map[string]string) (map[string]string, error)
 	// Write writes compose's file and values; the services' images in the env file stay, and nothing is started.
-	Write(ctx context.Context, compose ComposeFile) error
+	Write(ctx context.Context, compose controlplane.ComposeFile) error
 	// Set starts the service anew with image; the others are not touched.
 	Set(ctx context.Context, service, image string) error
 	// Pull brings an image onto the machine.
 	Pull(ctx context.Context, image string) error
+}
+
+// StationHost is Station's API and controller on the management machine, which the command runs on.
+type StationHost interface {
+	// Put lays down the installer the artifact holds, beside the earlier ones, and says its SHA-256.
+	Put(ctx context.Context, artifact string) (sum string, err error)
+	// Served is the SHA-256 of the installer Station API serves now.
+	Served(ctx context.Context) (string, error)
+	// Ready fails unless the service (station-api or station-controller) says it is ready.
+	Ready(ctx context.Context, service string) error
+	// DocumentLevel is the level of the documents the running station-controller writes; one that is not running, or
+	// is of a build that does not say, is an error.
+	DocumentLevel(ctx context.Context) (int32, error)
 }
 
 // Site is an environment as the command reaches it.
@@ -94,37 +102,15 @@ type Site struct {
 	VerifyStationOperator func(ctx context.Context) error
 }
 
-// ReadCluster is the management plane's Cluster name.
-func ReadCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
-	return objects.Get[rlark.Cluster](ctx, management.Resource(objects.ClusterGVR), name)
-}
-
-// Clusters are the management plane's Clusters by their names.
-func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rlark.Cluster, error) {
-	list, err := objects.List[rlark.Cluster](ctx, management.Resource(objects.ClusterGVR), metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	clusters := make(map[string]rlark.Cluster, len(list))
-	for _, cluster := range list {
-		clusters[cluster.Name] = cluster
-	}
-	return clusters, nil
-}
-
-func (s *Site) addons(ctx context.Context, namespace string) ([]rlark.Addon, error) {
-	return objects.List[rlark.Addon](ctx, s.Management.Resource(objects.AddonGVR).Namespace(namespace), metav1.ListOptions{})
-}
-
 // Installed is every cluster of the site -> the Addons installed in it.
 func (s *Site) Installed(ctx context.Context) (map[string][]string, error) {
 	installed := map[string][]string{}
 	for name := range s.Members {
-		cluster, err := ReadCluster(ctx, s.Management, name)
+		cluster, err := observe.ReadCluster(ctx, s.Management, name)
 		if err != nil {
 			return nil, err
 		}
-		addons, err := s.addons(ctx, cluster.Spec.AgentNamespace)
+		addons, err := observe.Addons(ctx, s.Management, cluster.Spec.AgentNamespace)
 		if err != nil {
 			return nil, err
 		}
@@ -179,12 +165,12 @@ func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState,
 	if err := readStationDaemonSets(ctx, member, &current); err != nil {
 		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
 	}
-	cluster, err := ReadCluster(ctx, s.Management, name)
+	cluster, err := observe.ReadCluster(ctx, s.Management, name)
 	if err != nil {
 		return ClusterState{}, err
 	}
 	current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
-	installed, err := s.addons(ctx, cluster.Spec.AgentNamespace)
+	installed, err := observe.Addons(ctx, s.Management, cluster.Spec.AgentNamespace)
 	if err != nil {
 		return ClusterState{}, err
 	}

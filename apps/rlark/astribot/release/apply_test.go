@@ -20,7 +20,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
@@ -73,7 +75,7 @@ type fakeSite struct {
 	plane map[string]string
 	// compose is the control plane's compose file and values as its machine has them; configs the hash of the
 	// definition each running container was made from.
-	compose ComposeFile
+	compose controlplane.ComposeFile
 	configs map[string]string
 	writes  []string
 	uid     int
@@ -116,8 +118,8 @@ func object(apiVersion, kind, namespace, name string, fields map[string]any) *un
 func newFakeSite(t *testing.T) *fakeSite {
 	s := &fakeSite{t: t, members: map[string]*fake.Clientset{}, memberDefinitions: map[string]*dynamicfake.FakeDynamicClient{}, mcore: fake.NewClientset(),
 		plane: map[string]string{"rlark-server": oldRLark, "rlark-controller-manager": oldRLark, "rlark-gateway": oldRLark, "rlark-ui": oldUI,
-			stationAPI: oldRLark, stationController: oldRLark},
-		compose: ComposeFile{File: "services: {}\n", Variables: map[string]string{"R": "/var/lib/rlark"}}, configs: map[string]string{}}
+			controlplane.StationAPI: oldRLark, controlplane.StationController: oldRLark},
+		compose: controlplane.ComposeFile{File: "services: {}\n", Variables: map[string]string{"R": "/var/lib/rlark"}}, configs: map[string]string{}}
 	for service, image := range s.plane {
 		s.configs[service] = fakeHash(s.compose, service, image)
 	}
@@ -316,7 +318,7 @@ func (s *fakeSite) Images(context.Context) (map[string]string, error) {
 }
 
 // fakeHash is a service's definition by compose and its image (every value counts for every service).
-func fakeHash(compose ComposeFile, service, image string) string {
+func fakeHash(compose controlplane.ComposeFile, service, image string) string {
 	return registry.Digest([]byte(fmt.Sprint(compose.File, compose.Variables, service, image)))[7:23]
 }
 
@@ -324,11 +326,11 @@ func (s *fakeSite) Configs(context.Context) (map[string]string, error) {
 	return maps.Clone(s.configs), nil
 }
 
-func (s *fakeSite) Compose(context.Context) (*ComposeFile, error) {
-	return &ComposeFile{File: s.compose.File, Variables: maps.Clone(s.compose.Variables)}, nil
+func (s *fakeSite) Compose(context.Context) (*controlplane.ComposeFile, error) {
+	return &controlplane.ComposeFile{File: s.compose.File, Variables: maps.Clone(s.compose.Variables)}, nil
 }
 
-func (s *fakeSite) Hashes(_ context.Context, compose ComposeFile, images map[string]string) (map[string]string, error) {
+func (s *fakeSite) Hashes(_ context.Context, compose controlplane.ComposeFile, images map[string]string) (map[string]string, error) {
 	hashes := map[string]string{}
 	for service, image := range images {
 		hashes[service] = fakeHash(compose, service, image)
@@ -336,9 +338,9 @@ func (s *fakeSite) Hashes(_ context.Context, compose ComposeFile, images map[str
 	return hashes, nil
 }
 
-func (s *fakeSite) Write(_ context.Context, compose ComposeFile) error {
+func (s *fakeSite) Write(_ context.Context, compose controlplane.ComposeFile) error {
 	s.writes = append(s.writes, "compose files")
-	s.compose = ComposeFile{File: compose.File, Variables: maps.Clone(compose.Variables)}
+	s.compose = controlplane.ComposeFile{File: compose.File, Variables: maps.Clone(compose.Variables)}
 	return nil
 }
 
@@ -366,7 +368,7 @@ func (s *fakeSite) Put(_ context.Context, artifact string) (string, error) {
 
 // Served: Station API serves the installer the compose values name.
 func (s *fakeSite) Served(context.Context) (string, error) {
-	return installerSum(s.compose.Variables[installerVariable]), nil
+	return installerSum(s.compose.Variables[controlplane.InstallerVariable]), nil
 }
 
 func (s *fakeSite) Ready(_ context.Context, service string) error {
@@ -796,7 +798,7 @@ func TestApplyStopsAtAStageThatDoesNotSettle(t *testing.T) {
 
 func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 	s := newFakeSite(t)
-	s.stuck = stationAPI
+	s.stuck = controlplane.StationAPI
 	_, environment, release := writeFiles(t)
 	desired := environment.Desired(release, testClusters)
 	var out bytes.Buffer
@@ -932,7 +934,7 @@ func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
 
 // Which Addons a run waits for, by what was not Ready before it, before the run it goes on from, and what it writes.
 func TestTheAddonsARunWaitsFor(t *testing.T) {
-	baseline := Snapshot{Addons: map[string]Addon{"lab/old": {Phase: "Failed"}, "lab/new": {Phase: "Upgrading"}, "lab/ready": {Phase: "Ready"}}}
+	baseline := observe.Snapshot{Addons: map[string]observe.Addon{"lab/old": {Phase: "Failed"}, "lab/new": {Phase: "Upgrading"}, "lab/ready": {Phase: "Ready"}}}
 	for name, test := range map[string]struct {
 		kept             string
 		back             bool
@@ -965,7 +967,7 @@ func TestTheAddonsARunWaitsFor(t *testing.T) {
 			if got := awaited(); !slices.Equal(got, test.written) {
 				t.Errorf("after its writes it waits for %v", got)
 			}
-			if kept := mustReadFile(t, path); kept != test.keptAfterReading {
+			if kept, err := os.ReadFile(path); err != nil || string(kept) != test.keptAfterReading {
 				t.Errorf("kept for the next run: %s", kept)
 			}
 		})
@@ -1637,7 +1639,7 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	desired.Compose = environment.Compose(Tree{Compose: "services: {gateway: {}}\n"}, release)
 	if want := map[string]string{"R": "/var/lib/rlark", "STATION_API_ADDRESS": "https://10.254.240.1:18443", "GATEWAY_TOKEN_TTL": "168h",
 		"STATION_API_BOOTSTRAP_URL": "https://192.168.60.173:18443", "STATION_BOOTSTRAP_DIR": "/var/lib/rlark/station-bootstrap",
-		installerVariable: newInstaller, "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
+		controlplane.InstallerVariable: newInstaller, "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
 		t.Fatalf("the compose values: %v", desired.Compose.Variables)
 	}
 	machine := s.compose
@@ -1669,7 +1671,7 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 			plane = append(plane, strings.Fields(write)[1])
 		}
 	}
-	if want := []string{"files", "rlark-gateway", stationAPI, stationController, "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
+	if want := []string{"files", "rlark-gateway", controlplane.StationAPI, controlplane.StationController, "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
 		t.Errorf("the control plane's writes: %v", plane)
 	}
 	if s.compose.File != desired.Compose.File || !maps.Equal(s.compose.Variables, desired.Compose.Variables) {
@@ -1695,143 +1697,6 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	if s.compose.File != machine.File || !maps.Equal(s.compose.Variables, machine.Variables) || files < 0 || files > iam || iam > console {
 		t.Errorf("back: the machine's compose %+v, writes %v", s.compose, s.writes)
 	}
-}
-
-func TestDockersOwnErrorIsReported(t *testing.T) {
-	directory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte("#!/bin/sh\necho 'permission denied on the daemon socket' >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if _, err := (Compose{}).Configs(t.Context()); err == nil || !strings.Contains(err.Error(), "permission denied on the daemon socket") {
-		t.Errorf("%v", err)
-	}
-}
-
-// A service that is stopped or has no container still has an image, which the state before a run records, and no
-// running definition, so that a run starts it.
-func TestComposeReadsTheImageOfAServiceThatDoesNotRun(t *testing.T) {
-	directory := t.TempDir()
-	script := `#!/bin/sh
-case "$3 $4" in
-  *State.Running*rlark-gateway) echo 'false hash' ;;
-  *State.Running*rlark-ui) echo 'true hash' ;;
-  *rlark-gateway) echo stopped-image ;;
-  *rlark-ui) echo running-image ;;
-  *) echo 'Error: No such object' >&2; exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	compose := Compose{Env: filepath.Join(directory, "env")}
-	if err := os.WriteFile(compose.Env, []byte("RLARK_GATEWAY_IMAGE=next-image\nRLARK_SERVER_IMAGE=env-image\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	images, err := compose.Images(t.Context())
-	if want := map[string]string{"rlark-gateway": "stopped-image", "rlark-ui": "running-image", "rlark-server": "env-image"}; err != nil || !maps.Equal(images, want) {
-		t.Errorf("images %v, %v", images, err)
-	}
-	configs, err := compose.Configs(t.Context())
-	if want := map[string]string{"rlark-ui": "hash"}; err != nil || !maps.Equal(configs, want) {
-		t.Errorf("configs %v, %v", configs, err)
-	}
-}
-
-func TestComposeSetRemovesOnlyOwnedOrphans(t *testing.T) {
-	directory := t.TempDir()
-	composeFile := filepath.Join(directory, "compose.yaml")
-	envFile := filepath.Join(directory, "env")
-	if err := os.WriteFile(composeFile, []byte("services:\n  rlark-ui: {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(envFile, []byte("ASTRIBOT_IAM_IMAGE=iam\nR=/tmp/rlark\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	docker := filepath.Join(directory, "docker")
-	logFile := filepath.Join(directory, "docker.log")
-	script := `#!/bin/sh
-printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
-case "$1" in
-  compose) printf 'rlark-ui\n' ;;
-  inspect) printf '%s astribot-iam\n' "$FAKE_DOCKER_PROJECT" ;;
-  rm) exit 0 ;;
-  *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_DOCKER_LOG", logFile)
-	compose := Compose{Project: "rlark", File: composeFile, Env: envFile}
-
-	t.Setenv("FAKE_DOCKER_PROJECT", "rlark")
-	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err != nil {
-		t.Fatalf("remove owned orphan: %v", err)
-	}
-	log, err := os.ReadFile(logFile)
-	if err != nil || !strings.Contains(string(log), "rm -f astribot-iam") {
-		t.Fatalf("owned orphan was not removed, docker log %q, err %v", log, err)
-	}
-	if env, err := os.ReadFile(envFile); err != nil || string(env) != "R=/tmp/rlark\n" {
-		t.Fatalf("the removed service's image is still in the env file: %q, %v", env, err)
-	}
-
-	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKE_DOCKER_PROJECT", "another-project")
-	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err == nil || !strings.Contains(err.Error(), "refuse to remove container") {
-		t.Fatalf("foreign container removal error = %v", err)
-	}
-	log, err = os.ReadFile(logFile)
-	if err != nil || strings.Contains(string(log), "rm -f astribot-iam") {
-		t.Fatalf("foreign container removal was attempted, docker log %q, err %v", log, err)
-	}
-}
-
-// A service is started with its image in the env file, then the services that depend on it are restarted, and no other.
-func TestComposeSetStartsTheServiceAndRestartsItsDependents(t *testing.T) {
-	directory := t.TempDir()
-	script := `#!/bin/sh
-printf '%s\n' "${*##*--env-file "$FAKE_ENV" }" >> "$FAKE_DOCKER_LOG"
-case "$*" in
-  *"config --services") echo rlark-gateway ;;
-  *"config --format json") echo '{"services":{"rlark-gateway":{},"rlark-ui":{"depends_on":{"rlark-gateway":{}}},"station-api":{}}}' ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	compose := Compose{Project: "rlark", File: filepath.Join(directory, "compose.yaml"), Env: filepath.Join(directory, "env")}
-	logFile := filepath.Join(directory, "docker.log")
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_DOCKER_LOG", logFile)
-	t.Setenv("FAKE_ENV", compose.Env)
-	if err := os.WriteFile(compose.Env, []byte("R=/tmp/rlark\nRLARK_GATEWAY_IMAGE=old\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := compose.Set(t.Context(), "rlark-gateway", "new"); err != nil {
-		t.Fatal(err)
-	}
-	if env, want := mustReadFile(t, compose.Env), "R=/tmp/rlark\nRLARK_GATEWAY_IMAGE=new\n"; env != want {
-		t.Errorf("the env file: %q", env)
-	}
-	want := "config --services\nup -d --quiet-pull --no-deps rlark-gateway\nconfig --format json\nrestart rlark-ui\n"
-	if log := mustReadFile(t, logFile); log != want {
-		t.Errorf("docker compose ran %q", log)
-	}
-}
-
-func mustReadFile(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 // A Station DaemonSet a cluster has is made what the tree states (station-agent.yaml) by the stage that sets its

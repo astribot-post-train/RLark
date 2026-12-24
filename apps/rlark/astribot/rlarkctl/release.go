@@ -17,6 +17,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/stationoperator"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/spf13/cobra"
@@ -78,7 +79,7 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 	site := &release.Site{
 		Environment: environment, Management: management, Core: core,
 		Members: map[string]kubernetes.Interface{}, MemberDefinitions: map[string]dynamic.Interface{},
-		Plane:                 release.Compose{Project: environment.ControlPlane.Project, File: environment.ControlPlane.Compose, Env: environment.ControlPlane.Env},
+		Plane:                 controlplane.Compose{Project: environment.ControlPlane.Project, File: environment.ControlPlane.Compose, Env: environment.ControlPlane.Env},
 		VerifyStationOperator: func(ctx context.Context) error { return stationoperator.VerifyMembers(ctx, management, core) },
 	}
 	// The clusters are the management plane's, each by the release's credential for it.
@@ -99,7 +100,7 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 	if site.SiteRegistry, err = registry.NewClient(ctx, environment.Registry.Name, environment.Registry.Site, core); err != nil {
 		return nil, err
 	}
-	site.Station = &release.StationServices{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Registry: site.Registry}
+	site.Station = &controlplane.StationServices{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Registry: site.Registry}
 	return site, nil
 }
 

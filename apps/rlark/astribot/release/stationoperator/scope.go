@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,7 +24,7 @@ func SetScope(ctx context.Context, management dynamic.Interface, core kubernetes
 		if _, duplicate := members[id]; duplicate {
 			return fmt.Errorf("duplicate station operator member %q", id)
 		}
-		cluster, err := release.ReadCluster(ctx, management, id)
+		cluster, err := observe.ReadCluster(ctx, management, id)
 		if err != nil {
 			return fmt.Errorf("read station operator member %q: %w", id, err)
 		}

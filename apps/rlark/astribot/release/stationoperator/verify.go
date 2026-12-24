@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
@@ -53,7 +53,7 @@ func scopeMembers(ctx context.Context, management dynamic.Interface, core kubern
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := release.Clusters(ctx, management)
+	clusters, err := observe.Clusters(ctx, management)
 	if err != nil {
 		return nil, err
 	}

@@ -3,10 +3,11 @@ package release
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"sigs.k8s.io/yaml"
 )
 
@@ -27,10 +28,10 @@ var shippedStages = func() []Stage {
 
 // Stage is one step of a batch; stages.yaml describes the fields.
 type Stage struct {
-	Name  string      `json:"name"`
-	Gate  []Condition `json:"gate,omitempty"`
-	Check []Condition `json:"check,omitempty"`
-	Note  string      `json:"note,omitempty"`
+	Name  string              `json:"name"`
+	Gate  []observe.Condition `json:"gate,omitempty"`
+	Check []observe.Condition `json:"check,omitempty"`
+	Note  string              `json:"note,omitempty"`
 	// Recreates are the owners ("<namespace>/<owner>", path patterns) whose
 	// Pods the stage replaces; a Pod of any other owner replaced meanwhile
 	// stops the run.
@@ -39,37 +40,6 @@ type Stage struct {
 	Back bool `json:"back,omitempty"`
 	// TimeoutFactor is how many times the run's timeout the stage may take.
 	TimeoutFactor int `json:"timeoutFactor,omitempty"`
-}
-
-// Condition is a check of Checks by name, or a check of LevelChecks with the level it is asked for.
-type Condition struct {
-	Check string
-	Level int32
-}
-
-func (c *Condition) UnmarshalJSON(data []byte) error {
-	if json.Unmarshal(data, &c.Check) == nil {
-		return nil
-	}
-	var entry map[string]json.RawMessage
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return err
-	}
-	if len(entry) != 1 {
-		return fmt.Errorf("%s is not one check with its level", data)
-	}
-	for name, value := range entry {
-		c.Check = name
-		return json.Unmarshal(value, &c.Level)
-	}
-	return nil
-}
-
-func (c Condition) String() string {
-	if c.Level > 0 {
-		return fmt.Sprintf("%s: %d", c.Check, c.Level)
-	}
-	return c.Check
 }
 
 // LoadStages reads a stages file: its stages in the file's order.
@@ -86,10 +56,7 @@ func LoadStages(data []byte) ([]Stage, error) {
 			return nil, fmt.Errorf("stage name %q is empty or used twice", stage.Name)
 		}
 		for _, condition := range slices.Concat(stage.Gate, stage.Check) {
-			_, plain := Checks[condition.Check]
-			_, levelled := LevelChecks[condition.Check]
-			known := plain && condition.Level == 0 || levelled && condition.Level > 0
-			if !known {
+			if !condition.Known() {
 				return nil, fmt.Errorf("stage %s names %q, which is neither a check nor a check with its level", stage.Name, condition.Check)
 			}
 		}
@@ -109,7 +76,7 @@ type stageKind struct {
 	prepare func(r *Run, ctx context.Context, current State) error
 	act     func(r *Run, ctx context.Context, current State) error
 	// left is what keeps what the stage changed from being ready, beside its changes still to make.
-	left func(r *Run, ctx context.Context, baseline Snapshot) ([]string, error)
+	left func(r *Run, ctx context.Context, baseline observe.Snapshot) ([]string, error)
 	// recreates are owners whose Pods the stage replaces beside its Recreates, which are named as each cluster has them.
 	recreates func(current State) []string
 	// always: the stage has no changes of its own, it acts on every run.
@@ -125,8 +92,8 @@ func init() {
 		"prewarm":         {act: (*Run).prewarm, always: true},
 		"crds-rbac":       {changes: (*Run).treeDefinitionChanges, act: (*Run).applyTreeDefinitions},
 		"gateway":         {services: []string{"rlark-gateway"}, changes: (*Run).composeChanges},
-		"station-api":     {services: []string{stationAPI}, prepare: (*Run).layInstaller, left: (*Run).stationAPIReady},
-		"controller":      {services: []string{stationController}, left: (*Run).controllerReady},
+		"station-api":     {services: []string{controlplane.StationAPI}, prepare: (*Run).layInstaller, left: (*Run).stationAPIReady},
+		"controller":      {services: []string{controlplane.StationController}, left: (*Run).controllerReady},
 		"cluster-agents":  {changes: (*Run).agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
 		"node-agents":     {changes: (*Run).nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
 		stationAgentStage: {changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},

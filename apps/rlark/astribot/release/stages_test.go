@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 )
 
 func TestLoadStages(t *testing.T) {
@@ -19,10 +21,10 @@ stages:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Condition{{Check: "links-connected"}}; len(stages) != 2 || !slices.Equal(stages[0].Check, want) {
+	if want := []observe.Condition{{Check: "links-connected"}}; len(stages) != 2 || !slices.Equal(stages[0].Check, want) {
 		t.Fatalf("stages %+v", stages)
 	}
-	if gate := stages[0].Gate[0]; gate != (Condition{Check: "gateways-understand", Level: 3}) || gate.String() != "gateways-understand: 3" {
+	if gate := stages[0].Gate[0]; gate != (observe.Condition{Check: "gateways-understand", Level: 3}) || gate.String() != "gateways-understand: 3" {
 		t.Fatalf("gate %+v", gate)
 	}
 }

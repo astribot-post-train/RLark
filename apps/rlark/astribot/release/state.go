@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -16,7 +17,7 @@ type State struct {
 	// Compose is the control plane's compose file and the site's values of it. Stated by a run with a tree (the
 	// tree's file, the environment's values) and by a state recorded before a run; none stated leaves them as
 	// they are.
-	Compose *ComposeFile `json:"compose,omitempty"`
+	Compose *controlplane.ComposeFile `json:"compose,omitempty"`
 	// ControlPlaneConfig is compose service -> the hash of its definition (docker compose config --hash): its
 	// running container's (read), or what the stated file, values and image make of it.
 	ControlPlaneConfig map[string]string       `json:"controlPlaneConfig,omitempty"`
@@ -27,12 +28,6 @@ type State struct {
 	// Record is the record of the release the site runs (CurrentRelease), written when a run is done; none is
 	// stated by a run without a tree, which leaves it as it is.
 	Record map[string]string `json:"record,omitempty"`
-}
-
-// ComposeFile is the control plane's compose file and its env file but the services' images.
-type ComposeFile struct {
-	File      string            `json:"file"`
-	Variables map[string]string `json:"variables"`
 }
 
 type ClusterState struct {

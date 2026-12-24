@@ -1,4 +1,6 @@
-package release
+// Package controlplane is the management machine's containers as a release changes them: its docker compose project, and
+// Station's API and controller, which the installer is laid down for.
+package controlplane
 
 import (
 	"context"
@@ -12,16 +14,22 @@ import (
 	"strings"
 )
 
-// composeVariables is the variable of the control plane's env file that
+// ImageVariables is the variable of the control plane's env file that
 // names each service's image (astribot/release/control-plane/rlark.compose.yaml).
-var composeVariables = map[string]string{
+var ImageVariables = map[string]string{
 	"rlark-server":             "RLARK_SERVER_IMAGE",
 	"rlark-controller-manager": "RLARK_CONTROLLER_MANAGER_IMAGE",
 	"rlark-gateway":            "RLARK_GATEWAY_IMAGE",
 	"rlark-ui":                 "RLARK_UI_IMAGE",
 	"astribot-iam":             "ASTRIBOT_IAM_IMAGE",
-	stationAPI:                 "STATION_API_IMAGE",
-	stationController:          "STATION_CONTROLLER_IMAGE",
+	StationAPI:                 "STATION_API_IMAGE",
+	StationController:          "STATION_CONTROLLER_IMAGE",
+}
+
+// ComposeFile is the control plane's compose file and its env file but the services' images.
+type ComposeFile struct {
+	File      string            `json:"file"`
+	Variables map[string]string `json:"variables"`
 }
 
 // Compose is the control plane as docker compose runs it on the management
@@ -37,7 +45,7 @@ func (c Compose) Images(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	images := map[string]string{}
-	for service, variable := range composeVariables {
+	for service, variable := range ImageVariables {
 		image, found, err := inspect(ctx, "{{.Config.Image}}", service)
 		if err != nil {
 			return nil, err
@@ -54,7 +62,7 @@ func (c Compose) Images(ctx context.Context) (map[string]string, error) {
 
 func (c Compose) Configs(ctx context.Context) (map[string]string, error) {
 	hashes := map[string]string{}
-	for service := range composeVariables {
+	for service := range ImageVariables {
 		out, found, err := inspect(ctx, `{{.State.Running}} {{index .Config.Labels "com.docker.compose.config-hash"}}`, service)
 		if err != nil {
 			return nil, err
@@ -91,7 +99,7 @@ func (c Compose) Compose(context.Context) (*ComposeFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, image := range composeVariables {
+	for _, image := range ImageVariables {
 		delete(variables, image)
 	}
 	return &ComposeFile{File: string(file), Variables: variables}, nil
@@ -109,7 +117,7 @@ func (c Compose) Hashes(ctx context.Context, compose ComposeFile, images map[str
 		return nil, err
 	}
 	variables := maps.Clone(compose.Variables)
-	for service, variable := range composeVariables {
+	for service, variable := range ImageVariables {
 		variables[variable] = images[service]
 	}
 	if err := os.WriteFile(env, envFile(variables), 0o600); err != nil {
@@ -134,7 +142,7 @@ func (c Compose) Write(_ context.Context, compose ComposeFile) error {
 		return err
 	}
 	variables := maps.Clone(compose.Variables)
-	for _, image := range composeVariables {
+	for _, image := range ImageVariables {
 		if value, set := env[image]; set {
 			variables[image] = value
 		}
@@ -184,10 +192,10 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 			return err
 		}
 		// Images reads the line of a service without a container.
-		delete(variables, composeVariables[service])
+		delete(variables, ImageVariables[service])
 		return replaceFile(c.Env, envFile(variables), 0o600)
 	}
-	variables[composeVariables[service]] = image
+	variables[ImageVariables[service]] = image
 	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {
 		return err
 	}

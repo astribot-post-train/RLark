@@ -187,7 +187,7 @@ services:
       - --management-kubeconfig=/etc/rlark/kcp/kubeconfig
       - --member-credentials-namespace=station-member-credentials
       - --metrics-bind-address=127.0.0.1:18080
-      # A release asks this port whether the controller is ready (apps/rlark/astribot/release/installer.go).
+      # A release asks this port whether the controller is ready (apps/rlark/astribot/release/controlplane/station.go).
       - --health-probe-bind-address=127.0.0.1:18081
       - --installer-bundle=/var/run/station-bootstrap/${STATION_INSTALLER}
       - --station-api-bootstrap-url=${STATION_API_BOOTSTRAP_URL}

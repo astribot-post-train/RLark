@@ -1,3 +1,6 @@
+// Package release brings a site to a release. A Run walks the stages of stages.yaml; the Site is what it reads and
+// writes; each stage is done once its changes read back and its checks hold, which compare a snapshot of the
+// management plane (package observe) with the one taken before the run.
 package release
 
 import (
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 )
 
 // Run is one convergence of a site to a desired state.
@@ -182,7 +186,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	}
 	defer func() { _ = record.Close() }()
 
-	baseline, err := Read(ctx, r.Site.Management, time.Now())
+	baseline, err := observe.Read(ctx, r.Site.Management, time.Now())
 	if err != nil {
 		return err
 	}
@@ -222,7 +226,7 @@ func (r *Run) stopped(ctx context.Context, stage, before string, err error) erro
 }
 
 // stage does one stage: its changes, its gates, its writes, and the reading back until it is settled.
-func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
+func (r *Run) stage(ctx context.Context, stage Stage, baseline observe.Snapshot) error {
 	started := time.Now()
 	current, err := r.Site.Read(ctx)
 	if err != nil {
@@ -270,12 +274,12 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 }
 
 // passGates fails with the first gate of the stage that does not hold.
-func (r *Run) passGates(ctx context.Context, stage Stage, baseline Snapshot) error {
+func (r *Run) passGates(ctx context.Context, stage Stage, baseline observe.Snapshot) error {
 	for _, gate := range stage.Gate {
 		if gate.Level > 0 && r.levelWritten(ctx, stage.Name, gate) {
 			continue
 		}
-		snapshot, err := Read(ctx, r.Site.Management, time.Now())
+		snapshot, err := observe.Read(ctx, r.Site.Management, time.Now())
 		if err != nil {
 			return err
 		}
@@ -289,7 +293,7 @@ func (r *Run) passGates(ctx context.Context, stage Stage, baseline Snapshot) err
 // levelWritten: the running controller already writes documents of the gate's level. A gate with a level is for
 // documents the site does not have yet: a member that is off for long and states none holds up only the release that
 // raises it.
-func (r *Run) levelWritten(ctx context.Context, stage string, gate Condition) bool {
+func (r *Run) levelWritten(ctx context.Context, stage string, gate observe.Condition) bool {
 	running, err := r.Site.Station.DocumentLevel(ctx)
 	if err != nil {
 		r.log.printf("%s: the running controller does not say its document level (%v): gate %s is read", stage, err, gate)
@@ -351,7 +355,7 @@ func (r *Run) wait(ctx context.Context, what string, timeout time.Duration, read
 }
 
 // settledAsStated reads back a stage the run finds as stated and does not act on.
-func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, baseline Snapshot) (string, error) {
+func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, baseline observe.Snapshot) (string, error) {
 	if prepare := stageKinds[stage.Name].prepare; prepare != nil {
 		if err := prepare(r, ctx, current); err != nil {
 			return "", err
@@ -362,7 +366,7 @@ func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, b
 
 // settled reads back what the stage changed and runs its checks; it says
 // what is not yet so, nothing when everything is.
-func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (string, error) {
+func (r *Run) settled(ctx context.Context, stage Stage, baseline observe.Snapshot) (string, error) {
 	kind := stageKinds[stage.Name]
 	var left []string
 	if !kind.always {
@@ -390,7 +394,7 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 		return strings.Join(left, "; "), nil
 	}
 
-	snapshot, err := Read(ctx, r.Site.Management, time.Now())
+	snapshot, err := observe.Read(ctx, r.Site.Management, time.Now())
 	if err != nil {
 		return "", err
 	}

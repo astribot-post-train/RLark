@@ -10,6 +10,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -131,14 +132,14 @@ func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 }
 
 // nodeAgentsLeft are the node agents' DaemonSets of every cluster not yet replaced and ready.
-func (r *Run) nodeAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
+func (r *Run) nodeAgentsLeft(ctx context.Context, _ observe.Snapshot) ([]string, error) {
 	return r.daemonSetsLeft(ctx, agentNamespace, []string{nodeAgentDaemon}, func(want ClusterState, container corev1.Container) bool {
 		return want.NodeAgent == "" || container.Image == want.NodeAgent
 	})
 }
 
 // stationAgentsLeft are Station's DaemonSets of every cluster not yet replaced and ready.
-func (r *Run) stationAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
+func (r *Run) stationAgentsLeft(ctx context.Context, _ observe.Snapshot) ([]string, error) {
 	return r.daemonSetsLeft(ctx, stationNamespace, StationDaemonSets, func(want ClusterState, container corev1.Container) bool {
 		image := want.stationImage(container.Name)
 		return image == nil || container.Image == *image

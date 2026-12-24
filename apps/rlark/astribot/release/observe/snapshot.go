@@ -1,7 +1,6 @@
-// Package release brings a site to a release. A Run walks the stages of stages.yaml; the Site is what it reads and
-// writes; each stage is done once its changes read back and its checks hold, which compare a Snapshot of the
-// management plane with the one taken before the run.
-package release
+// Package observe reads the management plane as a release judges a site by it: a Snapshot of what the site's agents
+// report, and the checks that compare one with the snapshot taken before a run.
+package observe
 
 import (
 	"context"
@@ -83,7 +82,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Observations: map[string]Observation{},
 	}
 
-	network, err := readSiteNetwork(ctx, client)
+	network, err := ReadSiteNetwork(ctx, client)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -121,7 +120,7 @@ func (snapshot *Snapshot) readCluster(ctx context.Context, client dynamic.Interf
 	for _, node := range nodes {
 		snapshot.Nodes[clusterID+"/"+node.Name] = string(node.Status.Phase)
 	}
-	addons, err := objects.List[rlark.Addon](ctx, client.Resource(objects.AddonGVR).Namespace(namespace), metav1.ListOptions{})
+	addons, err := Addons(ctx, client, namespace)
 	if err != nil {
 		return err
 	}
@@ -157,8 +156,4 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 		}
 	}
 	return nil
-}
-
-func readSiteNetwork(ctx context.Context, management dynamic.Interface) (stationv1alpha1.SiteNetwork, error) {
-	return objects.Get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(stationNamespace), "default")
 }

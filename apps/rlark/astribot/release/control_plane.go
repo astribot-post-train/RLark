@@ -8,6 +8,8 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 )
 
 // planeDesired is the desired state with the control plane's definitions: the hash of each service's definition by
@@ -116,7 +118,7 @@ func (r *Run) operatorPreflight(ctx context.Context, current State) error {
 // layInstaller lays down the installer before Station API starts: it, and its controller after it, start with the one
 // their definition names.
 func (r *Run) layInstaller(ctx context.Context, current State) error {
-	installer := cmp.Or(r.Desired.Compose, current.Compose).Variables[installerVariable]
+	installer := cmp.Or(r.Desired.Compose, current.Compose).Variables[controlplane.InstallerVariable]
 	var err error
 	if r.progress.installerSum, err = r.Site.Station.Put(ctx, installer); err != nil {
 		return fmt.Errorf("lay down the installer %s: %w", short(installer), err)
@@ -126,9 +128,9 @@ func (r *Run) layInstaller(ctx context.Context, current State) error {
 }
 
 // stationAPIReady is what keeps Station API from being ready and from serving the installer laid down.
-func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error) {
-	if err := r.Site.Station.Ready(ctx, stationAPI); err != nil {
-		return []string{stationAPI + ": " + err.Error()}, nil
+func (r *Run) stationAPIReady(ctx context.Context, _ observe.Snapshot) ([]string, error) {
+	if err := r.Site.Station.Ready(ctx, controlplane.StationAPI); err != nil {
+		return []string{controlplane.StationAPI + ": " + err.Error()}, nil
 	}
 	served, err := r.Site.Station.Served(ctx)
 	if err != nil {
@@ -141,9 +143,9 @@ func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error)
 }
 
 // controllerReady is what keeps Station's controller from being ready.
-func (r *Run) controllerReady(ctx context.Context, _ Snapshot) ([]string, error) {
-	if err := r.Site.Station.Ready(ctx, stationController); err != nil {
-		return []string{stationController + ": " + err.Error()}, nil
+func (r *Run) controllerReady(ctx context.Context, _ observe.Snapshot) ([]string, error) {
+	if err := r.Site.Station.Ready(ctx, controlplane.StationController); err != nil {
+		return []string{controlplane.StationController + ": " + err.Error()}, nil
 	}
 	return nil, nil
 }

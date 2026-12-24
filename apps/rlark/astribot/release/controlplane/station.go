@@ -1,4 +1,4 @@
-package release
+package controlplane
 
 import (
 	"archive/tar"
@@ -22,11 +22,17 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
-// installerVariable is the compose value that names the installer Station API serves and its controller sends: the
+// Station's services of the control plane.
+const (
+	StationAPI        = "station-api"
+	StationController = "station-controller"
+)
+
+// InstallerVariable is the compose value that names the installer Station API serves and its controller sends: the
 // artifact's reference, which is also where the file lies in the bootstrap directory. The site registry's CA is in an
 // installer, so it is an environment's (installer), not a release's: one artifact (rlark/staging-artifact,
 // <tag>.bundle.tar at its root, astribot/station/bootstrap/Dockerfile.installer) per site.
-const installerVariable = "STATION_INSTALLER"
+const InstallerVariable = "STATION_INSTALLER"
 
 // controllerReadyURL is where the compose file has station-controller answer its probes.
 const controllerReadyURL = "http://127.0.0.1:18081/readyz"
@@ -35,20 +41,7 @@ const controllerReadyURL = "http://127.0.0.1:18081/readyz"
 // it writes.
 const controllerDocumentLevelURL = "http://127.0.0.1:18080/document-level"
 
-// StationHost is Station's API and controller on the management machine, which the command runs on.
-type StationHost interface {
-	// Put lays down the installer the artifact holds, beside the earlier ones, and says its SHA-256.
-	Put(ctx context.Context, artifact string) (sum string, err error)
-	// Served is the SHA-256 of the installer Station API serves now.
-	Served(ctx context.Context) (string, error)
-	// Ready fails unless the service (station-api or station-controller) says it is ready.
-	Ready(ctx context.Context, service string) error
-	// DocumentLevel is the level of the documents the running station-controller writes; one that is not running, or
-	// is of a build that does not say, is an error.
-	DocumentLevel(ctx context.Context) (int32, error)
-}
-
-// StationServices is the StationHost of a site: Dir is the directory both services mount, URL Station API as a machine
+// StationServices are Station's API and controller on the management machine: Dir is the directory both services mount, URL Station API as a machine
 // that joins reaches it, the CA it is verified with Dir/ca.crt.
 type StationServices struct {
 	Dir, URL string
@@ -130,7 +123,7 @@ func (b *StationServices) Served(ctx context.Context) (string, error) {
 
 func (b *StationServices) Ready(ctx context.Context, service string) error {
 	url := controllerReadyURL
-	if service == stationAPI {
+	if service == StationAPI {
 		url = b.stationURL("/readyz")
 	}
 	body, err := b.get(ctx, url)

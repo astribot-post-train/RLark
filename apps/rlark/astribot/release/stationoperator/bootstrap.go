@@ -11,6 +11,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -78,7 +79,7 @@ func BootstrapMember(ctx context.Context, inventory dynamic.Interface, managemen
 // verifyMemberIdentity checks that admin reaches the cluster the release's own credential for it does, an active
 // registered member, and returns that credential's config.
 func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, management kubernetes.Interface, cluster string, admin *rest.Config) (*rest.Config, error) {
-	registered, err := release.ReadCluster(ctx, inventory, cluster)
+	registered, err := observe.ReadCluster(ctx, inventory, cluster)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -198,7 +199,7 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 		t.Fatalf("preview did not report deferred member: %v %v", changes, err)
 	}
 	run.progress = newProgress()
-	if err := run.stage(work, stage, Snapshot{}); err != nil {
+	if err := run.stage(work, stage, observe.Snapshot{}); err != nil {
 		t.Fatalf("busy Job blocked the stage: %v", err)
 	}
 	if !strings.Contains(log.String(), "upgrade Job pending is still active") {
@@ -217,11 +218,11 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	if err := jobs.Delete(ctx, pending.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if reading, err := run.settled(work, stage, Snapshot{}); err != nil || reading != "" {
+	if reading, err := run.settled(work, stage, observe.Snapshot{}); err != nil || reading != "" {
 		t.Fatalf("deferred member restarted the readback: %q %v", reading, err)
 	}
 	run.progress = newProgress()
-	if err := run.stage(work, stage, Snapshot{}); err != nil {
+	if err := run.stage(work, stage, observe.Snapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := policy("lab"); err != nil {

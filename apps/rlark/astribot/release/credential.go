@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -169,7 +170,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 		return "", "", err
 	}
 	name := cmp.Or(administrator.ServerName, api.Hostname())
-	network, err := readSiteNetwork(ctx, management)
+	network, err := observe.ReadSiteNetwork(ctx, management)
 	if err != nil {
 		return "", "", fmt.Errorf("SiteNetwork station-system/default: %w", err)
 	}
@@ -185,7 +186,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 // leaves out. Only an administrator's delisting (machines given back, declaration kept) leaves a cluster out: one that
 // is merely Offline, its heartbeat lost, may be one a release broke and is reached like any other.
 func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
-	clusters, err := Clusters(ctx, management)
+	clusters, err := observe.Clusters(ctx, management)
 	if err != nil {
 		return nil, nil, err
 	}
