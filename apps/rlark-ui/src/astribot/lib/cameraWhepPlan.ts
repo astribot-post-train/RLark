@@ -26,12 +26,8 @@ export function stationWhepEnabled(
   node: string,
   env: StationWhepEnvironment = import.meta.env as StationWhepEnvironment,
 ): boolean {
-  if (env.VITE_STATION_WHEP !== "1" || !node) return false;
-  const nodes =
-    env.VITE_STATION_WHEP_NODES?.split(",")
-      .map((value) => value.trim())
-      .filter(Boolean) ?? [];
-  return nodes.length === 0 || nodes.includes(node);
+  const nodes = env.VITE_STATION_WHEP_NODES;
+  return env.VITE_STATION_WHEP === "1" && (!nodes || nodes.split(/, */).includes(node));
 }
 
 export function phaseAfterWhepFailure(failure: WhepFailure): WhepUiPhase {

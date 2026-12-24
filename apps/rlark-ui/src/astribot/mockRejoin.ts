@@ -1,3 +1,4 @@
+import { parseJSON } from "./lib/parseJSON.js";
 import { json, type Route } from "./mockResponses.js";
 import { mockStationClusterNames } from "./mockStations.js";
 
@@ -13,15 +14,9 @@ type MockRejoinOp = {
   startedAt: number;
 };
 
-// A corrupt record starts the mock afresh; the unit tests load this module without a sessionStorage at all.
-function storedMockRejoinOps(): MockRejoinOp[] {
-  try {
-    return JSON.parse(sessionStorage.getItem(MOCK_REJOIN_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-}
-const mockRejoinOps = new Map(storedMockRejoinOps().map((op) => [op.name, op]));
+// The unit tests load this module without a sessionStorage.
+const storedOps = parseJSON<MockRejoinOp[]>(globalThis.sessionStorage?.getItem(MOCK_REJOIN_KEY), []);
+const mockRejoinOps = new Map(storedOps.map((op) => [op.name, op]));
 
 // The phase and stage a simulated rejoin has reached after so many milliseconds.
 const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded", string][] = [

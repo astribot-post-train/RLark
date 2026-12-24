@@ -1,9 +1,10 @@
-import { parseStoredRemovals, removalOperationKey, removalOutcome } from "../lib/nodeRemoval";
+import { parseStoredRemovals, removalOutcome } from "../lib/nodeRemoval";
+import { clusterNodeKey } from "../lib/stationKeys";
 import type { RemovalEntry } from "./removalProgressContext";
 
 export type RemovalOutcome = ReturnType<typeof removalOutcome>;
 
-export const entryKey = (entry: RemovalEntry) => removalOperationKey(entry.clusterID, entry.nodeName);
+export const entryKey = (entry: RemovalEntry) => clusterNodeKey(entry.clusterID, entry.nodeName);
 
 // A removal without an operation is still being asked for.
 export const entryOutcome = ({ operation }: RemovalEntry): RemovalOutcome => (operation ? removalOutcome(operation) : "active");

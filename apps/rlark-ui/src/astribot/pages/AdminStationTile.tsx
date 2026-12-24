@@ -4,7 +4,7 @@ import { Fact } from "../components/Fact";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotCommands } from "../components/useRobotCommands";
 import { cameraCells, publishedCameras } from "../lib/cameras";
-import { vendorPageURL } from "../lib/nodeNetwork";
+import { vendorPageURL } from "../lib/vendorPage";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
 import { desiredPoseView } from "../lib/robotPose";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";

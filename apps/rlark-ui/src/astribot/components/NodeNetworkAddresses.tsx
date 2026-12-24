@@ -3,16 +3,15 @@ import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n.js";
+import { nodeClockContested, nodeClockLine } from "../lib/nodeClock.js";
 import {
-  nodeClockContested,
-  nodeClockLine,
   nodeLinkHealth,
   nodeLinkLine,
   nodeNetworkModel,
-  vendorPageURL,
   type NodeNetworkDisplay,
 } from "../lib/nodeNetwork.js";
 import { nodeSelfLine, nodeSelfTone } from "../lib/nodeSelfLink.js";
+import { vendorPageURL } from "../lib/vendorPage.js";
 import { CopyButton } from "./CopyButton.js";
 
 function NetworkLine({ label, tone = "", title, children }: { label: string; tone?: string; title?: string; children: ReactNode }) {

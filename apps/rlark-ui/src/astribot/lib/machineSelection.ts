@@ -1,5 +1,5 @@
 import { bilingual } from "../i18n.js";
-import { joiningCluster, machineUnseen, type Machine } from "./machine.js";
+import { machineUnseen, type Machine } from "./machine.js";
 import { joinStageLabel, type NodeJoin } from "./nodeJoin.js";
 
 export type MachineSource = "all" | "scanned" | "manual";
@@ -26,6 +26,37 @@ export function machineKindLabel(kind: Machine["machine_type"], zh: boolean) {
     Server: t("服务器", "Server"),
     Unknown: t("类型待确认", "Unclassified"),
   }[kind];
+}
+
+export const joiningCluster = (machine: Machine, clusterID: string) =>
+  machine.joining && machine.admit_cluster_id === clusterID;
+
+// The machines the "add node" list of a cluster shows: every one that is not a node yet and is not being joined to
+// this cluster (those are in its join progress), the ones that can be ticked first, and among them the newest
+// sighting first.
+export function unjoinedMachines(machines: Machine[], clusterID: string): Machine[] {
+  return machines
+    .filter((machine) => machine.phase !== "Joined" && !joiningCluster(machine, clusterID))
+    .sort(
+      (a, b) =>
+        Number(b.admissible) - Number(a.admissible) ||
+        (b.last_seen ?? "").localeCompare(a.last_seen ?? ""),
+    );
+}
+
+// Those of them this scan found and a hub still sees, then the ones being joined to the cluster.
+export function scanJoinMachines(
+  machines: Machine[],
+  clusterID: string,
+  now: number,
+  scanID?: string,
+): Machine[] {
+  const found = (machine: Machine) =>
+    scanID && machine.discovery_scan_id === scanID && !machineUnseen(machine, now);
+  return [
+    ...unjoinedMachines(machines, clusterID).filter(found),
+    ...machines.filter((machine) => joiningCluster(machine, clusterID)),
+  ];
 }
 
 export const canJoinCluster = (machine: Machine, clusterID: string) =>

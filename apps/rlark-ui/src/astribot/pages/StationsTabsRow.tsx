@@ -1,6 +1,6 @@
 import { FleetPagination } from "../components/FleetPagination";
 import { bilingual } from "../i18n";
-import { CAMERA_FPS_OPTIONS, type CameraFps } from "../lib/cameras";
+import { CAMERA_FPS_OPTIONS, type CameraFps } from "../lib/cameraRequests";
 import {
   CAMERA_STREAMS_PER_VIEWER,
   LIVE_STREAM_CHOICES,

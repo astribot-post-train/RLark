@@ -1,9 +1,8 @@
 // A robot's cameras as its model Addon reports them (astribot/s1u/device/cameras.py): the Node's annotation
 // rlark.io/cameras (the site-node view's `cameras`), written when a camera's state changes, and the same JSON live
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
-import { withQuery } from "../../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 import { formatAgo } from "./format.js";
 
 // The views a robot may have, in the order of its camera wall: head, torso / wrist_left, wrist_right.
@@ -63,7 +62,7 @@ export interface CamerasReport {
 export function publishedCameras(
   annotation: string | undefined,
 ): CamerasReport | undefined {
-  return parseAnnotation<CamerasReport | undefined>(annotation, undefined);
+  return parseJSON<CamerasReport | undefined>(annotation, undefined);
 }
 
 // The console's status class it shows as (status-<tone>).
@@ -93,14 +92,15 @@ export const cameraViewNames: Record<CameraView, ZhEn> = {
 
 // A stuck camera's reason (astribot/s1u/device/camera_recovery.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT,
 // MISWIRED, UNANSWERING), said as what the person sent to the robot does about it.
-const stuckBadges: [string, string, string][] = [
-  ["Orin 的 USB 上没有这路相机", "USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"],
-  ["疑似硬件", "复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"],
-  ["相机驱动重启不了", "相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"],
-  ["相机驱动重启后所有相机仍然没有画面", "驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
-  ["头部相机与", "和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"],
-  ["相机在 USB", "有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"],
+const stuckBadges: [reason: string, badge: ZhEn][] = [
+  ["Orin 的 USB 上没有这路相机", ["USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"]],
+  ["疑似硬件", ["复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"]],
+  ["相机驱动重启不了", ["相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"]],
+  ["相机驱动重启后所有相机仍然没有画面", ["驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"]],
+  ["头部相机与", ["和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"]],
+  ["相机在 USB", ["有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"]],
 ];
+const otherwiseStuck: ZhEn = ["需要断电或 USB 复位", "Needs a power cycle or USB reset"];
 
 const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camera.state === "absent";
 
@@ -108,10 +108,8 @@ const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camer
 const cameraStuck = (camera: CameraReport) => camera.step === 3 && cameraSilent(camera);
 
 function stuckBadge(camera: CameraReport, zh: boolean): string {
-  const t = bilingual(zh);
-  for (const [reason, zhText, enText] of stuckBadges)
-    if (camera.last_result?.startsWith(reason)) return t(zhText, enText);
-  return t("需要断电或 USB 复位", "Needs a power cycle or USB reset");
+  const known = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
+  return bilingual(zh)(...(known?.[1] ?? otherwiseStuck));
 }
 
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
@@ -177,56 +175,4 @@ function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boo
     note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
     advice: camera.usb_advice ?? undefined,
   };
-}
-
-// How a page fetches camera frames and reports. The console uses its own session; the guest operator page passes
-// a client that only lets through the requests its role is allowed.
-export type CameraMediaClient = {
-  request: (path: string, init?: RequestInit) => Promise<Response>;
-  requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
-};
-
-// A node's camera report, and what is under it. nodeUID pins a request to the node the page listed, so a node replaced
-// under the same name is not shown instead.
-const nodeCamerasPath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras`;
-
-export function camerasPath(node: string, namespace: string, nodeUID?: string): string {
-  return withQuery(nodeCamerasPath(node), { namespace, node_uid: nodeUID });
-}
-
-// A view's newest JPEG (its age in the header X-Age-Seconds; 404 the body has no such view, 503 no frame yet).
-export function cameraFramePath(
-  node: string,
-  namespace: string,
-  view: CameraView,
-  nodeUID?: string,
-): string {
-  return withQuery(`${nodeCamerasPath(node)}/${view}.jpg`, { namespace, node_uid: nodeUID });
-}
-
-// The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
-// card at the lowest rate so that it does not ask the camera service for high frame rates by default.
-export const CAMERA_FPS_OPTIONS = [5, 10, 15, 30] as const;
-export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number];
-export const DEFAULT_CAMERA_FPS: CameraFps = CAMERA_FPS_OPTIONS[0];
-
-export function cameraStreamPath(
-  node: string,
-  namespace: string,
-  view: CameraView,
-  fps: number,
-  nodeUID?: string,
-): string {
-  return withQuery(`${nodeCamerasPath(node)}/${view}/stream`, { namespace, fps, node_uid: nodeUID });
-}
-
-export function readCameraAge(header: string | null): number | undefined {
-  if (!header?.trim()) return undefined;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
-}
-
-export function formatCameraMilliseconds(ms: number | undefined): string {
-  if (ms === undefined) return "—";
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }

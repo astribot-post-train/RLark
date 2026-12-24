@@ -25,19 +25,16 @@ export function stationPhase(item: StationItem): StationPhase {
     : (item.status?.node?.state ?? "Unknown");
 }
 
-// Maps a site node's phase onto the shared `.status-*` pill variants.
-export function stationStatusClass(phase: StationPhase) {
-  switch (phase) {
-    case "Bound":
-      return "status-online";
-    case "Offline":
-      return "status-pending";
-    case "Conflict":
-      return "status-failed";
-    default:
-      return "status-stopped";
-  }
-}
+// The shared `.status-*` pill variant of each phase.
+const statusClasses: Record<StationPhase, string> = {
+  Bound: "status-online",
+  Offline: "status-pending",
+  Conflict: "status-failed",
+  Retired: "status-stopped",
+  Unknown: "status-stopped",
+};
+
+export const stationStatusClass = (phase: StationPhase) => statusClasses[phase];
 
 const phaseLabels: Record<StationPhase, ZhEn> = {
   Bound: ["在线", "Bound"],

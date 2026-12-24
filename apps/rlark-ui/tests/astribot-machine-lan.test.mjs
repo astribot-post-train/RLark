@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  machineLANAddresses,
-  machineLANKey,
-} from "../dist/test/astribot/lib/machineLAN.js";
+import { machineLANAddresses } from "../dist/test/astribot/lib/machineLAN.js";
+import { clusterNodeKey } from "../dist/test/astribot/lib/stationKeys.js";
 
 const seen = "2026-12-02T12:45:40Z";
 const older = {
@@ -20,7 +18,7 @@ const routed = {
   last_seen: seen,
   holder: undefined,
 };
-const key = machineLANKey("dongguan", "s1u-322");
+const key = clusterNodeKey("dongguan", "s1u-322");
 
 test("a newer joined scan supplies its routed LAN address without a holder or MAC", () => {
   const otherCluster = {
@@ -30,7 +28,7 @@ test("a newer joined scan supplies its routed LAN address without a holder or MA
   };
   assert.deepEqual(machineLANAddresses([routed, otherCluster, older]), {
     [key]: routed.address,
-    [machineLANKey("other", "s1u-322")]: otherCluster.address,
+    [clusterNodeKey("other", "s1u-322")]: otherCluster.address,
   });
 });
 

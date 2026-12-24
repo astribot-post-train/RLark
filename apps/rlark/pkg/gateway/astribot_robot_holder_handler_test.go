@@ -52,7 +52,7 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 			c.Set(authRoleKey, "admin")
 			c.Set(authSubjectKey, "alice")
 			g.handleSetRobotHolder(c)
-			if recorder.Code != tc.status {
+			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"ChangingHands"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
 			stored, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
@@ -101,7 +101,7 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturnedAsItsAdmissionSays(t *tes
 			c.Set(authRoleKey, "admin")
 			c.Set(authSubjectKey, "alice")
 			g.handleSetRobotHolder(c)
-			if recorder.Code != tc.status {
+			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"NoHolder"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
 			stored, _ := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
@@ -160,7 +160,7 @@ func TestARobotChangesHandsThroughAStatusWriteButNotThroughAnotherAsker(t *testi
 			c.Set(authRoleKey, "admin")
 			c.Set(authSubjectKey, "alice")
 			g.handleSetRobotHolder(c)
-			if recorder.Code != tc.status {
+			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"ChangedMeanwhile"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
 			stored, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})

@@ -1,4 +1,5 @@
 import type { RegistryTagDetail } from "../registryApi";
+import { DAY_MS } from "./format.js";
 
 /** Tags that resolve to the same manifest digest, shown as one image version. */
 export interface RegistryVersion {
@@ -23,7 +24,7 @@ function mainTagFirst(tags: string[]): string[] {
 }
 
 function createdTime(version: RegistryVersion): number {
-  const value = version.created ? Date.parse(version.created) : NaN;
+  const value = Date.parse(version.created ?? "");
   return Number.isNaN(value) ? -Infinity : value;
 }
 
@@ -68,6 +69,6 @@ export function splitRepository(name: string): {
 }
 
 export function isRecent(value: string | undefined, now: number): boolean {
-  const time = value ? Date.parse(value) : NaN;
-  return !Number.isNaN(time) && now - time >= 0 && now - time < 86400000;
+  const age = now - Date.parse(value ?? "");
+  return age >= 0 && age < DAY_MS;
 }

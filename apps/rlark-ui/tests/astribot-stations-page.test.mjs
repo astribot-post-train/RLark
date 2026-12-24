@@ -374,8 +374,8 @@ test("the card top line carries the main camera name, frame age and fetch time",
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
   assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{camera\.metrics\}\s+className="station-tile-camera-metrics"/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
-  assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatCameraMilliseconds\(age\)\}`/);
-  assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
+  assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatMilliseconds\(age\)\}`/);
+  assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatMilliseconds\(shot\.fetchMs\)\}`/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-top \{ display: flex; flex-wrap: wrap/);
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
 });

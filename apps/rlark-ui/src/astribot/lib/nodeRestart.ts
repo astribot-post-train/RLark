@@ -2,7 +2,7 @@
 // the robot's node tuner runs each value once, under its own guards (node profile, emergency stop, its wave). What became
 // of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
 import { bilingual, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 import { formatRelativeTime } from "./format.js";
 
 export const RESTART_REQUEST_LABEL = "rlark.io/restart-request";
@@ -92,9 +92,9 @@ export function readNodeRestart(
   annotations?: Record<string, string>,
 ): NodeRestartObservation {
   return {
-    request: labels?.[RESTART_REQUEST_LABEL] || undefined,
-    record: parseAnnotation<NodeRestartRecord | undefined>(annotations?.[RESTART_STATE_ANNOTATION], undefined),
-    maintenance: parseAnnotation<NodeRestartMaintenance | undefined>(annotations?.[MAINTENANCE_ANNOTATION], undefined),
+    request: labels?.[RESTART_REQUEST_LABEL],
+    record: parseJSON<NodeRestartRecord | undefined>(annotations?.[RESTART_STATE_ANNOTATION], undefined),
+    maintenance: parseJSON<NodeRestartMaintenance | undefined>(annotations?.[MAINTENANCE_ANNOTATION], undefined),
   };
 }
 

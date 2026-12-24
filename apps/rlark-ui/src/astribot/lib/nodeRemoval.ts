@@ -1,9 +1,11 @@
 import type { NodeOperation, StationItem } from "../api.js";
 import { labelOf, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
+import { DAY_MS } from "./format.js";
 import {
   isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
 } from "./nodeOperation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
 // node was removed or another Node reports under the name (Conflict). Empty,
@@ -74,8 +76,6 @@ export function removalStagesDone(completed: string | undefined): number {
   return completed ? removalStages.indexOf(completed) + 1 : 0;
 }
 
-const maxRemovalAgeMs = 24 * 60 * 60 * 1000;
-
 export function removalOutcome(
   operation: NodeOperation,
 ): "active" | "succeeded" | "failed" {
@@ -89,13 +89,6 @@ export function removalIsActive(operation: NodeOperation): boolean {
 
 export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
-}
-
-export function removalOperationKey(
-  clusterID: string,
-  nodeName: string,
-): string {
-  return `${clusterID}/${nodeName}`;
 }
 
 export function latestRemovalOperation(
@@ -116,7 +109,7 @@ export function removalAppliesToNode(
 ): boolean {
   if (removalIsActive(operation)) return true;
   const createdAt = operationCreatedAt(operation);
-  if (now - createdAt > maxRemovalAgeMs) return false;
+  if (now - createdAt > DAY_MS) return false;
   const nodeIsNewer = Date.parse(nodeCreationTimestamp ?? "") > createdAt;
   return !(operation.status?.phase === "Succeeded" && nodeIsNewer);
 }
@@ -146,13 +139,9 @@ export interface StoredRemoval {
 // This page alone writes the records: only their age is checked, and an unreadable value starts afresh. A record without
 // an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
-  try {
-    return (JSON.parse(value ?? "[]") as StoredRemoval[])
-      .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
-      .slice(0, 10);
-  } catch {
-    return [];
-  }
+  return parseJSON<StoredRemoval[]>(value, [])
+    .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= DAY_MS)
+    .slice(0, 10);
 }
 
 const stuckAfterMs = 10 * 60 * 1000;

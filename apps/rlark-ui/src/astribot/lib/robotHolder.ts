@@ -1,4 +1,5 @@
 import { bilingual, type ZhEn } from "../i18n.js";
+import { errorBody } from "./errorBody.js";
 import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
@@ -16,6 +17,9 @@ export const hasHolder = (labels?: Record<string, string>) => Boolean(labels?.["
 
 // Its vendor's software has the robot: it has its tunnel and no kubelet, and RLark runs nothing on it.
 export const vendorHolds = (labels?: Record<string, string>) => labels?.["rlark.io/robot-holder"] === "vendor";
+
+// A Run or another program (a batch replay) has the robot: the claim the Gateway grants.
+export const robotClaimed = (labels?: Record<string, string>) => Boolean(labels?.["rlark.io/robot-claim"]);
 
 export interface RobotHolderState {
   holder: RobotHolder;
@@ -87,23 +91,21 @@ export function robotHolderState(
   return { holder: label, desired, phase: "settled", text: bilingual(zh)(...holderTexts.settled[label]) };
 }
 
-export function robotHolderConfirm(
-  names: string[],
-  holder: RobotHolder,
-  zh: boolean,
-): string {
-  const t = bilingual(zh);
-  const list = names.join(t("、", ", "));
-  if (holder === "rlark") {
-    return t(
-      `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
-      `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
-    );
-  }
-  return t(
+// What an administrator confirms before RLark takes robots over or returns them.
+const holderQuestions: Record<RobotHolder, (list: string) => ZhEn> = {
+  rlark: (list) => [
+    `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
+    `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
+  ],
+  vendor: (list) => [
     `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
     `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
-  );
+  ],
+};
+
+export function robotHolderConfirm(names: string[], holder: RobotHolder, zh: boolean): string {
+  const t = bilingual(zh);
+  return t(...holderQuestions[holder](names.join(t("、", ", "))));
 }
 
 // A return that stopped because the robot does not answer can go on without it.
@@ -119,14 +121,14 @@ export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
   );
 }
 
+// The Gateway's refusals of a change of hands (PUT nodes/{name}/robot-holder), by its reason.
 const holderRefusals: Record<string, string> = {
-  "the robot is changing hands already": "正在交接中，等它完成",
-  "the robot did not join held by its vendor or by RLark": "没有归属记录，不能交接",
-  "the robot changed meanwhile; try again": "机器人状态刚变了，再试一次",
-  "no robot joined from the list of machines is this node": "机器列表里没有接入的这台机器人",
+  ChangingHands: "正在交接中，等它完成",
+  NoHolder: "没有归属记录，不能交接",
+  ChangedMeanwhile: "机器人状态刚变了，再试一次",
+  NoMachine: "机器列表里没有接入的这台机器人",
 };
 
-// The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
-export function robotHolderRefusal(message: string, zh: boolean): string {
-  return (zh && holderRefusals[message]) || message;
+export function robotHolderRefusal(error: Error, zh: boolean): string {
+  return (zh && holderRefusals[errorBody(error).reason ?? ""]) || error.message;
 }

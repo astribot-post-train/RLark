@@ -3,6 +3,7 @@ import { clusterForStation } from "./stationDisplay.js";
 import { isValidJobDisplayName } from "../../utils/job.js";
 import { ApiError } from "../../api.js";
 import { bilingual } from "../i18n.js";
+import { errorBody } from "./errorBody.js";
 
 // A Cluster's or Node's spec.displayName is only what the console shows: its
 // metadata.name (the cluster ID, the Kubernetes Node name) is what routes,
@@ -84,14 +85,14 @@ export function displayNameError(
 }
 
 // A rename the Gateway refused, in displayNameError's shape: its 400 for the
-// format, its 409 whose message ends "used by <id>". Other errors are not one.
+// format, its 409 whose details name the object. Other errors are not one.
 export function displayNameRefusal(error: unknown) {
   if (
     !(error instanceof ApiError) ||
     (error.status !== 400 && error.status !== 409)
   )
     return undefined;
-  return { status: error.status, usedBy: error.message.split(" used by ")[1] };
+  return { status: error.status, usedBy: errorBody(error).details?.usedBy };
 }
 
 // What the console says about a refused display name, for a cluster (used

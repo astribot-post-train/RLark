@@ -35,7 +35,6 @@ const shared = {
 test("the node table names the jobs of each node in its own cluster", () => {
   const modules = {
     ...shared,
-    "../lib/machineLAN": { machineLANKey: () => "" },
     "../lib/nodeRemoval": nodeRemoval,
     "../lib/robotHolder": { vendorHolds: () => false },
     "./removalProgressContext": { useRemovalProgress: () => ({ entryFor: () => undefined }) },

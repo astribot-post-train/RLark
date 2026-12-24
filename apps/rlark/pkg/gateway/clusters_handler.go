@@ -349,8 +349,8 @@ func (g *Gateway) updateClusterWithCleanup(c *gin.Context, update func(*rlarkv1a
 			return
 		}
 		switch {
-		case errors.Is(err, errClusterDelisted), errors.Is(err, errClusterDraining), errors.Is(err, errDisplayNameUsed):
-			respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
+		case errors.Is(err, errClusterDelisted), errors.Is(err, errClusterDraining), displayNameConflict(err) != nil:
+			respondErrorWithDetails(c, http.StatusConflict, CodeResourceConflict, err.Error(), displayNameConflict(err))
 		case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
 			respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		default:

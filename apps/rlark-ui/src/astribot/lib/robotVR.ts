@@ -1,5 +1,5 @@
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // The VR headsets on a robot's Orin, as s1u-robot's orin container publishes them (Node annotation rlark.io/vr). A state
 // to show only: nothing about the robot's use depends on it.
@@ -23,7 +23,7 @@ export interface RobotVR {
 }
 
 export function parseRobotVR(raw: string | undefined): RobotVR | null {
-  return parseAnnotation<RobotVR | null>(raw, null);
+  return parseJSON<RobotVR | null>(raw, null);
 }
 
 const unusableHeadsets: Record<string, ZhEn> = {

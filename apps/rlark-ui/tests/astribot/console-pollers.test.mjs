@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
+import * as cameraRequests from "../../dist/test/astribot/lib/cameraRequests.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as robotPowerNote from "../../dist/test/astribot/lib/robotPowerNote.js";
 import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "../react-hooks.mjs";
@@ -32,6 +33,7 @@ test("the node page polls its cameras only while they are shown, keeps the last 
       return { url: `frame-${++frame}` };
     } },
     "../lib/cameras": cameras,
+    "../lib/cameraRequests": cameraRequests,
     "../lib/pollSerially": pollingOn(browser),
     "./useCameraSnapshots": loadModule("components/useCameraSnapshots.ts", { "../lib/pollSerially": pollingOn(browser) }, globals),
     "./usePageForeground": { usePageForeground: () => props.foreground },

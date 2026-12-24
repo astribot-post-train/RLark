@@ -106,7 +106,7 @@ export class NetworkObservabilityController {
   private readonly listeners = new Set<(next: NetworkObservabilityState) => void>();
   private started = false;
   private activeAbort: AbortController | null = null;
-  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | undefined;
   // Scope the cached overview was read for; a scope change forces a new overview.
   private overviewScope: NetworkObservabilityScope | null = null;
   // Table query the shown paths were read for; another one leaves the paths to be read by whichever cycle comes next.
@@ -155,7 +155,7 @@ export class NetworkObservabilityController {
 
   stop() {
     this.started = false;
-    this.clearPollTimer();
+    clearTimeout(this.pollTimer);
     this.abortInFlight();
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
   }
@@ -215,10 +215,10 @@ export class NetworkObservabilityController {
   // Pausing or hiding the tab stops polling and drops the request in flight; undoing it reloads at once.
   private haltOrResume(halt: boolean) {
     if (halt) {
-      this.clearPollTimer();
+      clearTimeout(this.pollTimer);
       this.abortInFlight();
       if (this.state.refreshing || this.state.loading) this.update({ loading: false, refreshing: false });
-    } else if (this.canSchedulePoll()) {
+    } else if (this.canPoll()) {
       void this.runCycle("overview");
     }
   }
@@ -228,74 +228,36 @@ export class NetworkObservabilityController {
     for (const listener of this.listeners) listener(this.state);
   }
 
-  private clearPollTimer() {
-    if (this.pollTimer === null) return;
-    clearTimeout(this.pollTimer);
-    this.pollTimer = null;
-  }
-
   private abortInFlight() {
     this.activeAbort?.abort();
     this.activeAbort = null;
   }
 
   private canPoll(): boolean {
-    return !this.state.disabled && !this.state.paused && !this.state.hidden;
-  }
-
-  private canSchedulePoll(): boolean {
-    return this.started && this.canPoll();
-  }
-
-  private scheduleNextPoll() {
-    this.clearPollTimer();
-    if (!this.canSchedulePoll()) return;
-    this.pollTimer = setTimeout(() => {
-      this.pollTimer = null;
-      if (this.canSchedulePoll()) void this.runCycle("overview");
-    }, POLL_INTERVAL_MS);
+    return this.started && !this.state.disabled && !this.state.paused && !this.state.hidden;
   }
 
   private overviewMatchesScope(): boolean {
     return this.overviewScope?.cluster === this.state.scope.cluster && this.overviewScope?.node === this.state.scope.node;
   }
 
-  private fetchOverview(signal: AbortSignal) {
-    const { cluster, node } = this.state.scope;
-    return this.api.getOverview({ cluster: cluster || undefined, node: node || undefined }, { signal });
-  }
-
   private async readSnapshot(overview: NetworkOverviewResponse, signal: AbortSignal) {
-    const { tableQuery: query, scope } = this.state;
-    const paths = await this.api.getPaths(
-      {
-        snapshotId: overview.snapshotId,
-        cluster: scope.cluster || undefined,
-        node: scope.node || undefined,
-        cursor: query.cursor || undefined,
-        limit: query.limit,
-        transport: query.transport || undefined,
-        state: query.state || undefined,
-        source: query.source || undefined,
-        destination: query.destination || undefined,
-        sort: query.sort,
-        order: query.order,
-      },
-      { signal },
-    );
+    const { scope, tableQuery } = this.state;
+    const paths = await this.api.getPaths({ snapshotId: overview.snapshotId, ...scope, ...tableQuery }, { signal });
     const selectedPathId = pickSelectedPathId(this.state.selectedPathId, paths, overview);
     const samples = selectedPathId ? await this.fetchSamples(selectedPathId, overview, signal) : null;
     return { overview, paths, selectedPathId, samples, lastUpdatedAt: overview.serverTime };
   }
 
   private fetchSamples(pathId: string, overview: NetworkOverviewResponse, signal: AbortSignal) {
-    return this.api.getPathSamples(pathId, { snapshotId: overview.snapshotId, rangeSeconds: this.state.rangeSeconds }, { signal });
+    const { rangeSeconds } = this.state;
+    return this.api.getPathSamples(pathId, { snapshotId: overview.snapshotId, rangeSeconds }, { signal });
   }
 
   private async load(from: CycleStart, signal: AbortSignal): Promise<Partial<NetworkObservabilityState>> {
-    const { selectedPathId, tableQuery } = this.state;
+    const { scope, selectedPathId, tableQuery } = this.state;
     const cached = from !== "overview" && this.overviewMatchesScope() ? this.state.overview : null;
-    const overview = cached ?? (await this.fetchOverview(signal));
+    const overview = cached ?? (await this.api.getOverview(scope, { signal }));
     try {
       if (cached && from === "samples" && selectedPathId && this.pathsQuery === tableQuery)
         return { samples: await this.fetchSamples(selectedPathId, cached, signal) };
@@ -303,7 +265,7 @@ export class NetworkObservabilityController {
     } catch (error) {
       if (!isStatusError(error, 409)) throw error;
       // The snapshot expired between requests: take a new one and read everything from it.
-      const renewed = await this.fetchOverview(signal);
+      const renewed = await this.api.getOverview(scope, { signal });
       const staleRefresh = { count: this.state.staleRefresh.count + 1, lastRefreshedAt: renewed.serverTime };
       return { ...(await this.readSnapshot(renewed, signal)), staleRefresh };
     }
@@ -311,7 +273,7 @@ export class NetworkObservabilityController {
 
   private async runCycle(from: CycleStart) {
     if (this.state.disabled) return;
-    this.clearPollTimer();
+    clearTimeout(this.pollTimer);
     this.abortInFlight();
     // Whatever supersedes this cycle (a newer one, a stop, a pause, a hidden tab) aborts it.
     const controller = new AbortController();
@@ -329,11 +291,12 @@ export class NetworkObservabilityController {
       this.update({ ...settled, ...loaded });
     } catch (error) {
       if (signal.aborted) return;
-      this.update(isStatusError(error, 404) ? { ...settled, disabled: true } : { ...settled, error: toObservabilityError(error) });
+      const outcome = isStatusError(error, 404) ? { disabled: true } : { error: toObservabilityError(error) };
+      this.update({ ...settled, ...outcome });
     } finally {
       if (!signal.aborted) {
         this.activeAbort = null;
-        this.scheduleNextPoll();
+        if (this.canPoll()) this.pollTimer = setTimeout(() => void this.runCycle("overview"), POLL_INTERVAL_MS);
       }
     }
   }

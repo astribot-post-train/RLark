@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { guestSnapshotCells, type CameraMediaClient } from "../lib/cameras";
+import type { CameraMediaClient } from "../lib/cameraRequests";
+import { guestSnapshotCells } from "../lib/cameras";
 import { stationTileState } from "../lib/stationTile";
 import { StationTile } from "./StationTile";
 import { StationTileActions } from "./StationTileActions";

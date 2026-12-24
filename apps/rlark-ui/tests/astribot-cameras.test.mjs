@@ -4,11 +4,10 @@ import {
   CAMERA_VIEWS,
   cameraAge,
   cameraCells,
-  cameraFramePath,
-  camerasPath,
   guestSnapshotCells,
   publishedCameras,
 } from "../dist/test/astribot/lib/cameras.js";
+import { cameraFramePath, camerasPath } from "../dist/test/astribot/lib/cameraRequests.js";
 
 const camera = (fields) => ({
   state: "ok", fps: 30, age_seconds: 0.03, step: 0, attempts: 0, next_attempt_at: null, last_action: null, last_result: null,

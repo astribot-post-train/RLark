@@ -2,11 +2,12 @@ import { Layers3 } from "lucide-react";
 import type { SiteNetworkDiscovery, SiteNetworkMember } from "../siteNetworkApi";
 import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
+import { clusterNodeKey } from "../lib/stationKeys";
 import type { UpdateDraft } from "./SiteScanScope";
 
 type HubRef = SiteNetworkDiscovery["from"];
 
-const hubKey = (hub: HubRef) => `${hub.clusterID}/${hub.nodeName}`;
+const hubKey = (hub: HubRef) => clusterNodeKey(hub.clusterID, hub.nodeName);
 const isChosen = (hub: HubRef | undefined): hub is HubRef => Boolean(hub?.clusterID && hub.nodeName);
 
 function ScanningHubs({ hubs, zh }: { hubs: SiteNetworkMember[]; zh: boolean }) {

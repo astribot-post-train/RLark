@@ -164,7 +164,7 @@ func TestSetClusterDisplayName(t *testing.T) {
 			if stored.Spec.DisplayName != tt.wantDisplayName || !stored.Spec.Cordoned {
 				t.Fatalf("stored spec = %+v, want displayName %q and the rest kept", stored.Spec, tt.wantDisplayName)
 			}
-			if tt.wantStatus == http.StatusConflict && !strings.Contains(recorder.Body.String(), "display name already used by cluster-b") {
+			if tt.wantStatus == http.StatusConflict && (!strings.Contains(recorder.Body.String(), "display name already used by cluster-b") || !strings.Contains(recorder.Body.String(), `"details":{"usedBy":"cluster-b"}`)) {
 				t.Fatalf("conflict names the other cluster: %s", recorder.Body.String())
 			}
 			if tt.wantStatus == http.StatusBadRequest {

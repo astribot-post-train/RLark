@@ -8,7 +8,7 @@ import { categoryLabels, getNodeCategories } from "../../utils/nodes";
 import { NodeName } from "../components/NodeName";
 import { phaseOf } from "../components/useNodeBrowserFilters";
 import { bilingual } from "../i18n";
-import { seenTime } from "../lib/machine";
+import { seenTime } from "../lib/format";
 import { nodeNetworkModel } from "../lib/nodeNetwork";
 import { removalWorkloadPreview } from "../lib/nodeRemoval";
 import type { RemovalTarget } from "./useRemovalPreflight";

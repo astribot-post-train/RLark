@@ -14,12 +14,13 @@ import (
 type refusal struct {
 	status                int
 	code, message, reason string
+	details               map[string]any
 }
 
 func (r *refusal) Error() string { return r.message }
 
 func respondRefusal(c *gin.Context, refused *refusal) {
-	respondErrorFull(c, refused.status, refused.code, refused.reason, refused.message, nil)
+	respondErrorFull(c, refused.status, refused.code, refused.reason, refused.message, refused.details)
 }
 
 func refuse(status int, code, message string) *refusal {
@@ -32,6 +33,11 @@ func refuseInvalid(message string) *refusal {
 
 func refuseConflict(message string) *refusal {
 	return refuse(http.StatusConflict, CodeResourceConflict, message)
+}
+
+// refuseConflictFor is a conflict whose reason the console tells apart from others.
+func refuseConflictFor(reason, message string) *refusal {
+	return &refusal{status: http.StatusConflict, code: CodeResourceConflict, reason: reason, message: message}
 }
 
 func refuseUnavailable(message string) *refusal {

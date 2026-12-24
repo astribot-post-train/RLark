@@ -3,7 +3,7 @@ import { Fact } from "../components/Fact";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import type { CameraFps } from "../lib/cameras";
+import type { CameraFps } from "../lib/cameraRequests";
 import { admissionStateLabel } from "../lib/siteNodeDisplay";
 import { shortUID, stationPhase } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";

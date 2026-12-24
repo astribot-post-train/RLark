@@ -1,4 +1,5 @@
 import type { StorageClass as OfficialStorageClass } from "../../data";
+import { STORAGE_DRIVER } from "./storageVolume.js";
 
 /** "s3": S3-compatible object storage; "smb": an SMB/CIFS share (NAS); "hostpath": a directory nodes have mounted. */
 export type StorageType = "s3" | "smb" | "hostpath";
@@ -182,7 +183,7 @@ export function storageVolumeExample(name: string, profile?: string): string {
     "volumes:",
     "  - name: data",
     "    csi:",
-    "      driver: storage.rlark.io",
+    `      driver: ${STORAGE_DRIVER}`,
     "      volumeAttributes:",
     `        storage: ${name}`,
     ...(profile ? [`        profile: ${profile}`] : []),

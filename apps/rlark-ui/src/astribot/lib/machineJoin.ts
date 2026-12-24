@@ -1,12 +1,7 @@
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { Stage } from "./stages.js";
-import {
-  machineStateLabel,
-  machineUnseen,
-  seenTime,
-  unseenFor,
-  type Machine,
-} from "./machine.js";
+import { DAY_MS, seenTime, unseenFor } from "./format.js";
+import { machineStateLabel, machineUnseen, type Machine } from "./machine.js";
 import { joinStages } from "./nodeJoin.js";
 import { holderChange } from "./robotHolder.js";
 
@@ -29,10 +24,6 @@ export const machineJoinSteps: Stage[] = [
   },
 ];
 
-// A machine that joined is shown for a day after it was asked for; one still to join or whose join stopped, as long
-// as the request stands.
-const shownFor = 24 * 60 * 60 * 1000;
-
 // The problems of a machine that is not admitted yet which go away by themselves, and how often RLark tries again:
 // one the machine does not answer, every 5 minutes; a fault of the site's hub or of the login, after a wait that
 // grows to about 16 minutes (station-controller's retry).
@@ -41,7 +32,7 @@ const retryBackingOff: ZhEn = [
   "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
   "RLark tries again, waiting longer each time, up to about 16 minutes",
 ];
-const passing: Record<string, ZhEn> = {
+const retriedProblems: Record<string, ZhEn> = {
   EntryUnreachable: retryEveryFive,
   NodeUnreachable: retryEveryFive,
   HubUnreachable: retryBackingOff,
@@ -96,7 +87,7 @@ const unreachable: Record<string, (seen: string) => ZhEn> = {
 };
 
 // Why a machine stopped, in words: who cannot reach it and since when, or its problem and what RLark said.
-function cause(machine: Machine, now: number, zh: boolean): string {
+function stopReason(machine: Machine, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const unreached = unreachable[machine.problem ?? ""];
   if (unreached) return t(...unreached(seenTime(machine.last_seen, now)));
@@ -107,13 +98,13 @@ function cause(machine: Machine, now: number, zh: boolean): string {
 const stoppedAt = ({ step, place }: JoinPosition, why: string, zh: boolean) =>
   bilingual(zh)(`停在第 ${place} 步「${step.zh}」：${why}`, `Stopped at step ${place}, ${step.en}: ${why}`);
 
-// What a stopped machine's row says: the cause, and what starts it again.
+// What a stopped machine's row says: the reason, and what starts it again.
 function stoppedText(machine: Machine, at: JoinPosition, now: number, zh: boolean): string {
   const t = bilingual(zh);
-  const why = cause(machine, now, zh);
+  const why = stopReason(machine, now, zh);
   if (machine.phase === "Admitted")
     return stoppedAt(at, why, zh) + t("。勾选它再点加入，重新入网", ". Tick it and add it again to join it anew");
-  const again = passing[machine.problem ?? ""];
+  const again = retriedProblems[machine.problem ?? ""];
   return again ? why + t("；", "; ") + t(...again) : why;
 }
 
@@ -127,7 +118,7 @@ function runningText(machine: Machine, { step, place }: JoinPosition, now: numbe
 function serverRow(machine: Machine, now: number, zh: boolean): MachineJoinRow {
   const current = Math.max(0, joinStages.findIndex((stage) => stage.name === machine.join?.stage));
   const at = positionAt(joinStages, current);
-  if (machine.problem) return { machine, state: "failed", text: stoppedAt(at, cause(machine, now, zh), zh) };
+  if (machine.problem) return { machine, state: "failed", text: stoppedAt(at, stopReason(machine, now, zh), zh) };
   return { machine, state: "running", text: runningText(machine, at, now, zh) };
 }
 
@@ -157,16 +148,16 @@ const order: Record<MachineJoinState, number> = {
   joined: 2,
 };
 
-// A request whose join succeeded while the machine is Discovered again made a node that was removed since: it is
-// spent, and the machine waits to be ticked anew.
-const spent = (machine: Machine) =>
+// Its join succeeded and it is Discovered again: the machine waits to be ticked anew.
+const nodeRemovedSince = (machine: Machine) =>
   machine.phase === "Discovered" && machine.join?.phase === "Succeeded";
 
-// Whether a machine is one this cluster's page follows now.
+// Whether a machine is one this cluster's page follows now: one that joined for a day after it was asked for, one still
+// to join or whose join stopped as long as the request stands.
 function followed(machine: Machine, clusterID: string, now: number): boolean {
-  if (machine.admit_cluster_id !== clusterID || spent(machine)) return false;
+  if (machine.admit_cluster_id !== clusterID || nodeRemovedSince(machine)) return false;
   if (machine.phase !== "Joined") return true;
-  return !returned(machine) && now - Date.parse(machine.requested_at ?? "") < shownFor;
+  return !returned(machine) && now - Date.parse(machine.requested_at ?? "") < DAY_MS;
 }
 
 const rowName = ({ machine }: MachineJoinRow) => machine.node_name ?? machine.serial ?? machine.name;

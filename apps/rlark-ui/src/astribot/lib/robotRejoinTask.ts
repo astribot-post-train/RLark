@@ -1,15 +1,10 @@
 import type { NodeOperation } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { dnsLabel } from "./dnsLabel.js";
 import { machineJoinSteps } from "./machineJoin.js";
-import type { Machine } from "./machine.js";
-import { isOperationTerminal, newestOperation, operationCreatedAt, operationReason } from "./nodeOperation.js";
+import { isOperationTerminal, operationReason } from "./nodeOperation.js";
 
 // A robot rejoin is one NodeOperation, isolated by the cluster, the node and the task id the Gateway returns.
 // The card never invents a phase: it renders this record, and a refresh reads the same record back.
-
-const STORAGE_KEY = "rlark.robot-rejoin.v1";
-const SHOWN_FOR_MS = 24 * 60 * 60 * 1000;
 
 export interface RejoinRobot {
   clusterID: string;
@@ -73,22 +68,6 @@ export function describeRejoin(
   return { phase, text, title: text, alert };
 }
 
-// The Gateway prefixes the request id of a rejoin's Join with "rejoin-".
-// clusterID is required: an operation that does not name this cluster is another task.
-export function isRobotRejoinOperation(
-  operation: NodeOperation,
-  clusterID: string,
-  nodeName: string,
-): boolean {
-  const { action, requestID } = operation.spec;
-  return (
-    action === "Join" &&
-    operation.spec.nodeName === nodeName &&
-    operation.spec.clusterID === clusterID &&
-    Boolean(requestID?.startsWith("rejoin-"))
-  );
-}
-
 export interface RobotRejoinCardState {
   submitting?: boolean;
   error?: string;
@@ -133,71 +112,4 @@ export function rejoinObservation(
   }
   const text = t("正在提交重接…", "Submitting rejoin…");
   return { phase: "submitting", text, title: text, alert: false };
-}
-
-// The task for this cluster and node only. The one the page waits for (track) wins while it still runs; otherwise the
-// newest non-terminal rejoin, then the newest terminal one that is still worth showing: one that succeeded says nothing
-// about a robot that is offline again, unless this page waits for one. Another node's operation is never selected.
-export function pickRejoinOperation(
-  operations: NodeOperation[],
-  { clusterID, nodeName }: RejoinRobot,
-  track: RobotRejoinTrack | undefined,
-  now: number,
-): NodeOperation | undefined {
-  const running = (operation: NodeOperation) => !isOperationTerminal(operation.status?.phase);
-  const mine = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
-  const active = mine.filter(running);
-  const named = active.find((operation) => operation.metadata.name === track?.operationName);
-  if (named) return named;
-  if (active.length) return newestOperation(active);
-  const ended = newestOperation(mine.filter((operation) => track || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
-  return ended?.status?.phase === "Succeeded" && !track ? undefined : ended;
-}
-
-// Its join succeeded once, or its latest one stopped and may be asked for again.
-const rejoinable = ({ phase, join }: Machine) =>
-  phase === "Joined" || (phase === "Admitted" && (join?.phase === "Failed" || join?.phase === "Blocked"));
-
-const ofCluster = (machine: Machine, clusterID: string) =>
-  machine.cluster_id === clusterID || machine.admit_cluster_id === clusterID;
-
-// One joined robot Machine for this cluster and node. Zero or several means the card must not guess.
-export function machinesForRejoin(
-  machines: Machine[],
-  clusterID: string,
-  nodeName: string,
-): Machine[] {
-  return machines.filter(
-    (machine) =>
-      machine.node_name === nodeName &&
-      machine.machine_type !== "Server" &&
-      ofCluster(machine, clusterID) &&
-      rejoinable(machine),
-  );
-}
-
-// The robot's model label as the rejoin request takes it; left out when it is no name a model can have.
-export function robotModelForRejoin(label = ""): string | undefined {
-  const model = label.toLowerCase();
-  return dnsLabel.test(model) ? model : undefined;
-}
-
-// The page alone writes these records, each for a rejoin the Gateway accepted; an unreadable value starts afresh.
-export function readRejoinTracks(storage: Pick<Storage, "getItem">): RobotRejoinTrack[] {
-  try {
-    return JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-}
-
-const tracksWithout = (storage: Pick<Storage, "getItem">, clusterID: string, nodeName: string) =>
-  readRejoinTracks(storage).filter((track) => track.clusterID !== clusterID || track.nodeName !== nodeName);
-
-export function writeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, track: RobotRejoinTrack): void {
-  storage.setItem(STORAGE_KEY, JSON.stringify([...tracksWithout(storage, track.clusterID, track.nodeName), track]));
-}
-
-export function removeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, clusterID: string, nodeName: string): void {
-  storage.setItem(STORAGE_KEY, JSON.stringify(tracksWithout(storage, clusterID, nodeName)));
 }

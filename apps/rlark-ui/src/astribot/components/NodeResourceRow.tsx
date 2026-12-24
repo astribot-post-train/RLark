@@ -9,12 +9,11 @@ import { nodeWorkloadKey, type NodeWorkload } from "../../utils/nodeWorkloads";
 import { bilingual } from "../i18n";
 import { nodeLabel } from "../lib/displayName";
 import type { Machine } from "../lib/machine";
-import { machineLANKey } from "../lib/machineLAN";
 import { nodeLinkHealth, type NodeNetworkDisplay } from "../lib/nodeNetwork";
 import { removalStageLabel, removalStageProgress } from "../lib/nodeRemoval";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { vendorHolds } from "../lib/robotHolder";
-import { keyOf } from "../lib/stationKeys";
+import { clusterNodeKey, keyOf } from "../lib/stationKeys";
 import { ClusterName } from "./ClusterName";
 import { NodeAdminActions, type AdminActions } from "./NodeAdminActions";
 import { NodeName } from "./NodeName";
@@ -29,7 +28,7 @@ export interface NodeRowSources {
   c: Copy;
   zh: boolean;
   clusters: ClusterSummary[];
-  // By namespace/name; machines and lan are the robots' Machines by node name and their addresses by machineLANKey.
+  // By namespace/name; machines and lan are the robots' Machines by node name and their addresses by clusterNodeKey.
   networks: Record<string, NodeNetworkDisplay>;
   workloads: Record<string, NodeWorkload>;
   machines: Record<string, Machine>;
@@ -78,7 +77,7 @@ export function NodeRow({ node, clusterID, location, columnsClass, sources, offl
         <ClusterName clusters={clusters} namespace={namespaceOf(node)} stacked />
       </span>
       <span className="node-row-location" title={location}>{location}</span>
-      <NodeNetworkAddresses node={node} network={network} lan={sources.lan[machineLANKey(clusterID, name)]} zh={zh} />
+      <NodeNetworkAddresses node={node} network={network} lan={sources.lan[clusterNodeKey(clusterID, name)]} zh={zh} />
       <NodeResourceLines node={node} zh={zh} />
       <NodeTaskCell workload={sources.workloads[nodeWorkloadKey(node)]} zh={zh} />
       <NodeRowActions

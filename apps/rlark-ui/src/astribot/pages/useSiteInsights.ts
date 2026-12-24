@@ -8,7 +8,8 @@ import { bilingual } from "../i18n";
 import { publishedCameras } from "../lib/cameras";
 import { siteDisplay } from "../lib/siteNetwork";
 import type { SiteNode } from "../lib/siteNodeDisplay";
-import { type Machine, seenTime } from "../lib/machine.js";
+import { seenTime } from "../lib/format";
+import type { Machine } from "../lib/machine.js";
 import { robotPowerState, isRobotNode } from "../lib/robotPower.js";
 
 export type ScanEventTone = "ok" | "warn" | "bad" | "info";

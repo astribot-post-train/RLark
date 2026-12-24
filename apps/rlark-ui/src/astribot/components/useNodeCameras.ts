@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { request, requestJson } from "../../api.js";
 import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
-import { cameraCells, cameraFramePath, camerasPath, type CamerasReport, type CameraView } from "../lib/cameras";
+import { cameraFramePath, camerasPath } from "../lib/cameraRequests";
+import { cameraCells, type CamerasReport, type CameraView } from "../lib/cameras";
 import { pollSerially } from "../lib/pollSerially";
 import { pollSnapshots } from "./useCameraSnapshots";
 import { usePageForeground } from "./usePageForeground";

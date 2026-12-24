@@ -1,6 +1,6 @@
 // What the forms that join a machine read from their text fields and say of a refusal.
-import { ApiError } from "../../api.js";
 import { bilingual } from "../i18n.js";
+import { errorBody } from "./errorBody.js";
 
 const sshRefusals: Record<string, string> = {
   Unreachable: "连不上这台机器的 SSH：检查 IP、端口，以及它是否开机、在网上。",
@@ -14,11 +14,7 @@ const sshRefusals: Record<string, string> = {
 };
 
 // The Gateway's reason for refusing an SSH join; undefined for any other error.
-export function sshJoinFailureReason(error: unknown) {
-  return error instanceof ApiError
-    ? (error.body as { reason?: string } | undefined)?.reason
-    : undefined;
-}
+export const sshJoinFailureReason = (error: unknown) => errorBody(error).reason;
 
 // What a refused SSH join says to an administrator, by the Gateway's reason.
 export function sshJoinFailure(

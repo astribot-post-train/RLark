@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
 import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
-import { cameraFramePath, type CameraCell, type CameraMediaClient, type CameraView } from "../lib/cameras";
+import { cameraFramePath, type CameraMediaClient } from "../lib/cameraRequests";
+import type { CameraCell, CameraView } from "../lib/cameras";
 import { pollSerially } from "../lib/pollSerially";
 
 // Each camera's last picture ("<namespace>/<node>/<view>"), kept through what starts a preview anew

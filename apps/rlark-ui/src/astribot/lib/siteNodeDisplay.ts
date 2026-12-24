@@ -1,7 +1,8 @@
 // GET /api/v1/site-nodes?cluster_id=: what the console reads of one machine's heartbeat, labels and site-network
 // membership, joined by the Gateway.
 import { bilingual, type ZhEn } from "../i18n.js";
-import type { NodeClock, SiteNodeLink } from "./nodeNetwork.js";
+import type { NodeClock } from "./nodeClock.js";
+import type { SiteNodeLink } from "./nodeNetwork.js";
 
 export interface SiteNode {
   cluster_id: string;
@@ -18,7 +19,7 @@ export interface SiteNode {
   cameras?: string;
   // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeSelfLink.ts).
   link?: string;
-  // Its clock against the management plane's (lib/nodeNetwork.ts).
+  // Its clock against the management plane's (lib/nodeClock.ts).
   clock?: NodeClock;
   network?: {
     public_key?: string;
@@ -85,16 +86,14 @@ export function stationModel(labels?: Record<string, string>, siteNode?: SiteNod
   );
 }
 
-export function admissionStateClass(state: NodeAdmissionState): string {
-  return (
-    {
-      Pending: "status-pending",
-      Redeemed: "status-pending",
-      Joined: "status-online",
-      Expired: "status-offline",
-    } as const
-  )[state];
-}
+const admissionStateClasses: Record<NodeAdmissionState, string> = {
+  Pending: "status-pending",
+  Redeemed: "status-pending",
+  Joined: "status-online",
+  Expired: "status-offline",
+};
+
+export const admissionStateClass = (state: NodeAdmissionState) => admissionStateClasses[state];
 
 const admissionStates: Record<NodeAdmissionState, ZhEn> = {
   Pending: ["待使用", "Pending"],

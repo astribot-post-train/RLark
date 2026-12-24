@@ -110,10 +110,10 @@ export function matchesSummaryFilter(
   meta: StationFleetMeta,
   phase: string,
   filter: SummaryFilter,
-  isRobot?: boolean,
+  isRobot = false,
 ): boolean {
   switch (filter) {
-    case "robots": return Boolean(isRobot);
+    case "robots": return isRobot;
     case "allClear": return meta.allClear;
     case "alerts": return meta.alertSeverity > 0;
     case "vendor": return meta.vendorHeld;
@@ -125,7 +125,7 @@ export function matchesSummaryFilter(
     case "calling": return meta.calling;
     case "camera": return meta.cameraFault;
     case "occupied": return meta.occupied;
-    case "free": return Boolean(isRobot) && !meta.occupied;
+    case "free": return isRobot && !meta.occupied;
     case "offline": return phase === "Offline";
     default: return true;
   }

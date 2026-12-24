@@ -1,5 +1,5 @@
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
 // tried in turn while a fault stays (driver, power, reboot, call), each with what the robot showed at it.
@@ -33,7 +33,7 @@ export interface RobotRepair {
 }
 
 export function robotRepair(annotation?: string): RobotRepair | null {
-  return parseAnnotation<RobotRepair | null>(annotation, null);
+  return parseJSON<RobotRepair | null>(annotation, null);
 }
 
 // Who has a robot call for people: RLark, or the robot itself once its repair gave up.

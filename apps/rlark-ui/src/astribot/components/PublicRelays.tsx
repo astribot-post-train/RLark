@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { siteNetworkApi, type SiteNetworkSpec } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
+import { clusterNodeKey } from "../lib/stationKeys";
 import { useAction } from "./useAction";
 
 type SiteNetworkNode = SiteNetworkSpec["nodes"][number];
@@ -38,7 +39,7 @@ export function PublicRelays({ zh, disabled }: { zh: boolean; disabled: boolean 
       </p>
       {error && <div className="site-network-error" role="alert">{error}</div>}
       {hubs.map((hub) => (
-        <label key={`${hub.clusterID}/${hub.nodeName}`} className="site-network-switch">
+        <label key={clusterNodeKey(hub.clusterID, hub.nodeName)} className="site-network-switch">
           <input
             type="checkbox"
             checked={Boolean(hub.relay)}

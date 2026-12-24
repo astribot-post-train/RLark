@@ -7,6 +7,7 @@ import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
 import * as clusterReads from "../../dist/test/astribot/lib/clusterReads.js";
 import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
+import * as format from "../../dist/test/astribot/lib/format.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
@@ -234,6 +235,7 @@ async function openMachines() {
     "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
     "../lib/machine.js": machine,
     "../lib/machineSelection": machineSelection,
+    "../lib/nodeClass": nodeClass,
     "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row" },
     "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
   };
@@ -295,7 +297,7 @@ test("labels typed for one batch are not the next batch's", async () => {
 test("only a machine that can join here is told to click Join", () => {
   const { ScannedMachineCard } = loadPage("UnjoinedMachineRows.tsx", {
     "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/machine.js": machine, "../lib/machineReach.js": machineReach,
-    "../lib/machineSelection": machineSelection,
+    "../lib/machineSelection": machineSelection, "../lib/format": format,
   });
   const stopped = (extra) => JSON.stringify(withParts(ScannedMachineCard({
     zh: false, clusterID: "c1", now: Date.now(), classes: { s1u: {} },
@@ -561,6 +563,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
     "../lib/cameras": cameras,
     "../components/useKeptReads": useKeptReadsOf(react),
     "../lib/siteNetwork": siteNetwork,
+    "../lib/format": format,
     "../lib/machine.js": machine,
     "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },
   });
@@ -839,7 +842,7 @@ test("a relay is switched on the site network as it is now, whatever was written
   let version = 1, nodes = [hub("a", true), hub("b", false)];
   const spec = () => ({ resourceVersion: String(version), nodes });
   const { PublicRelays } = loadPage("../components/PublicRelays.tsx", {
-    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/stationKeys": stationKeys,
     "./useAction": { useAction: useActionOf(react) },
     "../siteNetworkApi": { siteNetworkApi: {
       spec: async () => spec(),

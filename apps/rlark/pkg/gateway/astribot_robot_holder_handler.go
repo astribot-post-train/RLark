@@ -48,7 +48,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		return
 	}
 	if machine == nil {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no robot joined from the list of machines is this node")
+		respondErrorFull(c, http.StatusNotFound, CodeResourceNotFound, "NoMachine", "no robot joined from the list of machines is this node", nil)
 		return
 	}
 	asked, refused := g.askRobotHolder(ctx, machine, namespace, request, c.GetString(authSubjectKey))
@@ -108,9 +108,9 @@ func (g *Gateway) robotHolder(
 	}
 	switch {
 	case machine.Status.Phase == stationv1alpha1.MachineAdmitted && !stopped:
-		return "", false, refuseConflict("the robot is changing hands already")
+		return "", false, refuseConflictFor("ChangingHands", "the robot is changing hands already")
 	case holder == "" || discovered:
-		return "", false, refuseConflict("the robot did not join held by its vendor or by RLark")
+		return "", false, refuseConflictFor("NoHolder", "the robot did not join held by its vendor or by RLark")
 	}
 	return holder, stopped, nil
 }
@@ -137,7 +137,7 @@ func (g *Gateway) askRobotHolder(
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
 		"node", decision.machine.Status.NodeName, "was", decision.found, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 	if apierrors.IsConflict(err) {
-		return false, refuseConflict("the robot changed meanwhile; try again")
+		return false, refuseConflictFor("ChangedMeanwhile", "the robot changed meanwhile; try again")
 	}
 	if err != nil {
 		return false, refuseUnavailable("Machine request failed")

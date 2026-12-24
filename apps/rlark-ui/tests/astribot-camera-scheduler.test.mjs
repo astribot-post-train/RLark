@@ -115,7 +115,7 @@ test("a view asks for an MJPEG slot at once without WHEP, and only after WHEP fa
           return () => onChange(false);
         },
       } },
-      "../lib/cameras": { camerasPath: () => "" },
+      "../lib/cameraRequests": { camerasPath: () => "" },
       "../lib/cameraWhepPlan": { cameraTransportPlan, whepRetryBlocked, stationWhepEnabled: () => whepEnabled },
       "./useCameraClock": { useCameraClock: () => ({}) },
       "./useStationWhep": { useStationWhep: () => whep },

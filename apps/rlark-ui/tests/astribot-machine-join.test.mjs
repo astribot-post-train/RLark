@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { machineJoinProgress, machineJoinSteps } from "../dist/test/astribot/lib/machineJoin.js";
-import { scanJoinMachines, seenTime, unseenFor } from "../dist/test/astribot/lib/machine.js";
+import { seenTime, unseenFor } from "../dist/test/astribot/lib/format.js";
+import { scanJoinMachines } from "../dist/test/astribot/lib/machineSelection.js";
 
 // Local times, as the page shows them.
 const now = new Date(2026, 10, 20, 16, 0, 0).getTime();

@@ -4,7 +4,13 @@ import { robotPowerHomeBlocked, robotPowerState } from "./robotPower.js";
 import { robotPowerNote, type RobotPoseReport } from "./robotPowerNote.js";
 import { parenthesized, robotReasonLabel } from "./robotReasons.js";
 
-// What this page asked of a robot last. status is the Gateway's for the robot, 0 while it has not answered; reportedAt is
+// The statuses of an ask: the Gateway's for the robot, and that of one it has not answered.
+const UNANSWERED = 0;
+const STOPPED = 200;
+const ACCEPTED = 202;
+const TIMED_OUT = 504;
+
+// What this page asked of a robot last. status is one of the above, or the Gateway's for a refusal; reportedAt is
 // the robot's report at the time, so that a later one is known by being another one (no clocks are compared).
 export interface PoseAsk {
   action: "home" | "stop";
@@ -68,6 +74,13 @@ function reportView(report: RobotPoseReport, zh: boolean): PoseView {
 const isNews = (report: RobotPoseReport, now: number) =>
   inMotion(report) || report.reason === "not_stopped" || now / 1000 - report.at < REPORT_SHOWN_SECONDS;
 
+// The answers to a home after which the robot moves or may.
+const homeMayMove: Record<number, { said: keyof typeof texts; tone: PoseView["tone"] } | undefined> = {
+  [UNANSWERED]: { said: "starting", tone: "moving" },
+  [ACCEPTED]: { said: "moving", tone: "moving" },
+  [TIMED_OUT]: { said: "startUnknown", tone: "emergency" },
+};
+
 // A home the robot has not reported on since it was asked. told, its last report, stands over a refusal while the robot
 // moves and once the refusal is old.
 function homeAskView(
@@ -76,17 +89,17 @@ function homeAskView(
   now: number,
   zh: boolean,
 ): PoseView | undefined {
-  switch (ask.status) {
-    case 0:
-      return { text: text("starting", zh), tone: "moving", moving: true };
-    case 202:
-      return { text: text("moving", zh), tone: "moving", moving: true };
-    case 504:
-      return { text: text("startUnknown", zh), tone: "emergency", moving: true };
-  }
+  const mayMove = homeMayMove[ask.status];
+  if (mayMove) return { text: text(mayMove.said, zh), tone: mayMove.tone, moving: true };
   if (told?.moving || now - ask.at >= REPORT_SHOWN_SECONDS * 1000) return told;
   return { text: text("notStarted", zh) + robotReasonLabel(ask.reason, zh), tone: "alert", moving: false };
 }
+
+// A stop neither the Gateway nor the robot has confirmed.
+const stopAskView = ({ status, moving }: PoseAsk, zh: boolean): PoseView =>
+  status === UNANSWERED
+    ? { text: text("stopPending", zh), tone: "moving", moving }
+    : { text: text("stopUnconfirmed", zh), tone: "emergency", moving };
 
 // What the page says of a robot, from what it asked last and the robot's own report; undefined when there is nothing to
 // say.
@@ -101,11 +114,8 @@ export function poseView(
   const reportSince = report && report.at !== ask.reportedAt ? report : undefined;
   if (ask.action === "home") return reportSince ? told : homeAskView(ask, told, now, zh);
   // The start's own report coming after the stop was asked confirms nothing.
-  const stopConfirmed = ask.status === 200 || (reportSince && !inMotion(reportSince));
-  if (stopConfirmed) return told;
-  return ask.status === 0
-    ? { text: text("stopPending", zh), tone: "moving", moving: ask.moving }
-    : { text: text("stopUnconfirmed", zh), tone: "emergency", moving: ask.moving };
+  const stopConfirmed = ask.status === STOPPED || (reportSince && !inMotion(reportSince));
+  return stopConfirmed ? told : stopAskView(ask, zh);
 }
 
 // What is known of a robot's movement, as one mark: while it stays the same nothing new was heard of the robot.
@@ -143,10 +153,11 @@ export function homeBlocked(
 
 // The desired pose on a robot Node: "home" for rlark.io/robot-pose "home.<when>" (each press a new value), "" for any.
 export function robotPoseDesired(labels?: Record<string, string>): "" | "home" {
-  return labels?.["rlark.io/robot-pose"]?.split(".")[0] === "home"
-    ? "home"
-    : "";
+  return labels?.["rlark.io/robot-pose"]?.split(".")[0] === "home" ? "home" : "";
 }
+
+// Where a robot wanted home is, as it reports it; "" before its first report.
+export const robotPoseState = (labels?: Record<string, string>) => labels?.["rlark.io/pose-state"] ?? "";
 
 export interface DesiredPoseView {
   short: string;
@@ -210,7 +221,7 @@ export function desiredPoseView(
   zh: boolean,
 ): DesiredPoseView | undefined {
   if (!robotPoseDesired(labels)) return undefined;
-  const state = labels?.["rlark.io/pose-state"] ?? "";
+  const state = robotPoseState(labels);
   const pair = desiredPosePair(state, robotPowerNote(power).pose_waiting ?? "");
   const t = bilingual(zh);
   return { short: t(...pair.short), text: t(...pair.text), home: state === "home" };

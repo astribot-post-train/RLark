@@ -4,6 +4,7 @@ import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n";
 import { joinStageLabel } from "../lib/nodeJoin";
 import { keyFingerprint, type NodeAdmission } from "../lib/siteNodeDisplay";
+import { clusterNodeKey } from "../lib/stationKeys";
 import { AdmissionStatus } from "./AdmissionStatus";
 import { useAdmissionActions } from "./useAdmissionActions";
 import type { OpenJoin } from "./useStationsPage";
@@ -126,7 +127,7 @@ function AdmissionTable({ admissions, clusters, actions, zh, onJoin }: {
       <tbody>
         {admissions.map((admission) => (
           <AdmissionRow
-            key={`${admission.cluster_id}/${admission.node_name}`}
+            key={clusterNodeKey(admission.cluster_id, admission.node_name)}
             admission={admission}
             cluster={clusters.find((cluster) => cluster.id === admission.cluster_id)}
             actions={actions}

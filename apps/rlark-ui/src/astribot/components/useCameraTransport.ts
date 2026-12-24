@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import { camerasPath, type CameraMediaClient } from "../lib/cameras";
+import { camerasPath, type CameraMediaClient } from "../lib/cameraRequests";
 import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../lib/cameraWhepPlan";
 import { useCameraClock } from "./useCameraClock";
 import { useStationWhep, type StationWhepInputs } from "./useStationWhep";

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { request } from "../../api";
-import { cameraStreamPath, type CameraFps, type CameraView } from "../lib/cameras";
+import { cameraStreamPath, type CameraFps } from "../lib/cameraRequests";
+import type { CameraView } from "../lib/cameras";
 import { cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { phaseAfterWhepFailure, whepRetryBlocked, type WhepUiPhase } from "../lib/cameraWhepPlan";
 import { startScheduledStationWhepPreview } from "../lib/cameraWhepSession";

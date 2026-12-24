@@ -3,11 +3,11 @@ import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 import { stationModel, type SiteNode } from "./siteNodeDisplay.js";
 import { robotMaintenanceState, robotSelfCheckFailures, robotSelfCheckState } from "./robotHealth.js";
-import { vendorHolds } from "./robotHolder.js";
+import { robotClaimed, vendorHolds } from "./robotHolder.js";
 import { robotPowerState, type RobotPowerState } from "./robotPower.js";
 import { robotPowerCodes } from "./robotPowerNote.js";
 import { robotCall } from "./robotRepair.js";
-import { robotPoseDesired } from "./robotPose.js";
+import { robotPoseDesired, robotPoseState } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import { reportedCameraCells } from "./stationCameras.js";
 
@@ -113,7 +113,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
   const alert: FleetAlert | undefined = cause && fleetAlerts[cause];
 
   const wantedHome = robotPoseDesired(labels) === "home";
-  const atHome = labels["rlark.io/pose-state"] === "home";
+  const atHome = robotPoseState(labels) === "home";
   const notHome = wantedHome && !atHome;
   const { fromRLark, byItself } = robotCall(annotations);
   const calling = fromRLark || byItself;
@@ -126,8 +126,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     notHome,
     calling,
     cameraFault,
-    // Held by a Run or another program (a batch replay): the claim the Gateway grants, rlark.io/robot-claim.
-    occupied: Boolean(labels["rlark.io/robot-claim"]),
+    occupied: robotClaimed(labels),
     alertSeverity: alert?.severity ?? 0,
     allClear: !alert && power === "ready" && !calling && !notHome,
     vendorHeld: vendorHolds(labels),

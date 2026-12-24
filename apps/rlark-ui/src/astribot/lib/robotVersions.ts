@@ -1,6 +1,6 @@
 import type { CameraView, CamerasReport } from "./cameras";
 import { bilingual } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // What a robot runs, as RLark reads it off the robot: the driver from the vendor's record on the x86 (node_profile.sh
 // facts), the cameras' driver and the head camera's firmware from the Orin (orin.py), and every camera's USB device
@@ -29,9 +29,9 @@ export function robotVersions(
   zh: boolean,
 ): RobotVersions {
   const t = bilingual(zh);
-  const facts = parseAnnotation<NodeFacts>(annotations["rlark.io/node-facts"], {});
-  const orin = parseAnnotation<OrinReport>(annotations["s1u.rlark.io/orin"], {});
-  const images = parseAnnotation<PodImages>(annotations["rlark.io/images"], {});
+  const facts = parseJSON<NodeFacts>(annotations["rlark.io/node-facts"], {});
+  const orin = parseJSON<OrinReport>(annotations["s1u.rlark.io/orin"], {});
+  const images = parseJSON<PodImages>(annotations["rlark.io/images"], {});
   const imageLabels = [
     [t("RLark 镜像", "RLark image"), shortDigest(images.robot)],
     [t("设备层镜像", "Device image"), shortDigest(images.device)],

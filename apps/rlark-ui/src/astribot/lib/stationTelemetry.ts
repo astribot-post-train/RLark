@@ -1,4 +1,5 @@
 import type { StationItem } from "../api.js";
+import { clusterNodeKey } from "./stationKeys.js";
 
 type StationObservation = NonNullable<NonNullable<StationItem["status"]>["observation"]>;
 
@@ -50,8 +51,7 @@ export function enrolledStations(stations: StationItem[]) {
 }
 
 // A station among the members of every cluster: "<cluster>/<node>", as a report names its peers.
-export const memberID = (station: StationItem) =>
-  `${station.spec.clusterID}/${station.metadata.name}`;
+export const memberID = ({ spec, metadata }: StationItem) => clusterNodeKey(spec.clusterID, metadata.name);
 
 function isStale(observedAt: string, now: number) {
   const age = now - Date.parse(observedAt);

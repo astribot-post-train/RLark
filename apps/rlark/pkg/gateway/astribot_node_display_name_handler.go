@@ -66,7 +66,9 @@ func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, disp
 		}
 	}
 	if err := displayNameFree(displayName, others); err != nil {
-		return refuseConflict(err.Error())
+		refused := refuseConflict(err.Error())
+		refused.details = displayNameConflict(err)
+		return refused
 	}
 	return nil
 }

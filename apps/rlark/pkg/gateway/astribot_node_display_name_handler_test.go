@@ -99,7 +99,7 @@ func TestANodesDisplayNameIsSetInOnePlaceUniqueAndRecordedWithItsActor(t *testin
 	} {
 		if status, answer := call(g.handleSetNodeDisplayName, roleAdmin, http.MethodPut, body); status != want || len(patches) != 4 {
 			t.Fatalf("%s: %d %s, want %d", body, status, answer, want)
-		} else if want == http.StatusConflict && !strings.Contains(answer, "display name already used by rlark-robot/s1u-0") {
+		} else if want == http.StatusConflict && (!strings.Contains(answer, "display name already used by rlark-robot/s1u-0") || !strings.Contains(answer, `"details":{"usedBy":"rlark-robot/s1u-0`)) {
 			t.Fatalf("the conflict names the other Node: %s", answer)
 		}
 	}

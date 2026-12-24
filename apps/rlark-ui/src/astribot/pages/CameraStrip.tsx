@@ -1,15 +1,16 @@
 import { Camera } from "lucide-react";
 import { bilingual } from "../i18n";
 import type { CameraSnapshot } from "../lib/cameraPreview";
-import { formatCameraMilliseconds, type CameraCell, type CameraView } from "../lib/cameras";
+import type { CameraCell, CameraView } from "../lib/cameras";
+import { formatMilliseconds } from "../lib/format";
 
 function snapshotMetrics(shot: CameraSnapshot | undefined, zh: boolean) {
   const t = bilingual(zh);
   const stale = shot && ((shot.age ?? 0) >= 5 || performance.now() - shot.receivedAt >= 10000);
-  const age = formatCameraMilliseconds(shot?.age === undefined ? undefined : shot.age * 1000);
+  const age = formatMilliseconds(shot?.age === undefined ? undefined : shot.age * 1000);
   return [
     `${t("帧龄", "Frame age")} ${age}`,
-    `${t("取图", "Fetch")} ${formatCameraMilliseconds(shot?.fetchMs)}`,
+    `${t("取图", "Fetch")} ${formatMilliseconds(shot?.fetchMs)}`,
     stale && t("画面已过期", "Stale frame"),
   ]
     .filter(Boolean)

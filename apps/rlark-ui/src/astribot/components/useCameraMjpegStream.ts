@@ -1,14 +1,9 @@
 import { useEffect, useState, type RefObject } from "react";
 import { bilingual } from "../i18n";
 import { openCameraPreview, type CameraSnapshot, type FrameTimes } from "../lib/cameraPreview";
-import {
-  cameraFramePath,
-  cameraStreamPath,
-  formatCameraMilliseconds,
-  type CameraFps,
-  type CameraMediaClient,
-  type CameraView,
-} from "../lib/cameras";
+import { cameraFramePath, cameraStreamPath, type CameraFps, type CameraMediaClient } from "../lib/cameraRequests";
+import type { CameraView } from "../lib/cameras";
+import { formatMilliseconds } from "../lib/format";
 import { frameRate, frameURLs } from "../lib/liveFrames";
 
 // How old a streamed frame is, in milliseconds: as the camera reports it, else from the robot's clock.
@@ -30,8 +25,8 @@ function formatLiveMetrics(
   // A frame kept for more than ten seconds is stale even if the service reported a smaller age for it.
   const stale = at - shot.receivedAt >= 10000 || (age !== undefined && age >= 5000);
   return [
-    bigName ? `${bigName} · ${t("帧龄", "Frame age")} ${formatCameraMilliseconds(age)}` : "",
-    `${t("取图", "Fetch")} ${formatCameraMilliseconds(shot.fetchMs)}`,
+    bigName ? `${bigName} · ${t("帧龄", "Frame age")} ${formatMilliseconds(age)}` : "",
+    `${t("取图", "Fetch")} ${formatMilliseconds(shot.fetchMs)}`,
     stale && t("画面已过期", "Stale frame"),
   ]
     .filter(Boolean)

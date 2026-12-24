@@ -7,8 +7,8 @@ export const json = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-export const refusal = (error: { status: number; message: string }) =>
-  json({ code: error.status === 409 ? "RESOURCE_CONFLICT" : "INVALID_REQUEST", message: error.message }, error.status);
+export const refusal = ({ status, message, usedBy }: { status: number; message: string; usedBy?: string }) =>
+  json({ code: status === 409 ? "RESOURCE_CONFLICT" : "INVALID_REQUEST", message, details: usedBy && { usedBy } }, status);
 export const conflict = (message: string) => refusal({ status: 409, message });
 export const notFound = (message = "not found") => json({ code: "RESOURCE_NOT_FOUND", message }, 404);
 

@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -24,9 +23,20 @@ const displayNameMaxLength = 64
 // the gateway runs as one replica.
 var displayNameMu sync.Mutex
 
-// errDisplayNameUsed is a display name another object already shows, as its
-// display name or as its metadata.name.
-var errDisplayNameUsed = errors.New("display name already used")
+// displayNameUsedError is a display name the object it names already shows, as
+// its display name or as its metadata.name.
+type displayNameUsedError string
+
+func (by displayNameUsedError) Error() string { return "display name already used by " + string(by) }
+
+// displayNameConflict is the details of the 409 for a displayNameUsedError; nil for any other error.
+func displayNameConflict(err error) map[string]any {
+	var by displayNameUsedError
+	if !errors.As(err, &by) {
+		return nil
+	}
+	return map[string]any{"usedBy": string(by)}
+}
 
 // shownNames are what an object is shown by, and id is what it is called in a refusal.
 type shownNames struct{ id, name, displayName string }
@@ -35,7 +45,7 @@ type shownNames struct{ id, name, displayName string }
 func displayNameFree(displayName string, others []shownNames) error {
 	for _, other := range others {
 		if other.name == displayName || other.displayName == displayName {
-			return fmt.Errorf("%w by %s", errDisplayNameUsed, other.id)
+			return displayNameUsedError(other.id)
 		}
 	}
 	return nil

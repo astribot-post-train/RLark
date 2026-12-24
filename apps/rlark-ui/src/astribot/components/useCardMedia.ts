@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { request } from "../../api";
 import { bilingual } from "../i18n";
-import type { CameraCell, CameraFps, CameraMediaClient } from "../lib/cameras";
+import type { CameraFps, CameraMediaClient } from "../lib/cameraRequests";
+import type { CameraCell } from "../lib/cameras";
 import { useCameraMjpegStream, type RateLabel } from "./useCameraMjpegStream";
 import { useCameraSnapshots } from "./useCameraSnapshots";
 import { useCameraTransport } from "./useCameraTransport";

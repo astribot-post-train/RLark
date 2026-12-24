@@ -3,9 +3,9 @@ import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeJoinsApi } from "../joiningApi";
 import { useDiscoveryScan } from "../components/DiscoveryScan";
 import { useKeptReads } from "../components/useKeptReads";
-import { scanJoinMachines, type MachineList } from "../lib/machine.js";
+import type { MachineList } from "../lib/machine.js";
 import { machineJoinProgress } from "../lib/machineJoin";
-import { manualJoinRows } from "../lib/machineSelection";
+import { manualJoinRows, scanJoinMachines } from "../lib/machineSelection";
 import type { NodeJoin } from "../lib/nodeJoin";
 
 // The list is undefined until read once.

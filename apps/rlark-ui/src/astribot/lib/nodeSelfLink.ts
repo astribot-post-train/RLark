@@ -1,6 +1,6 @@
 import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 import { nodeLinkHealth, type SiteNodeLinks } from "./nodeNetwork.js";
 
 interface SelfAction {
@@ -24,7 +24,7 @@ export interface NodeSelfLink {
 
 // The record Station API writes; a node that has done nothing yet has null for its actions.
 export function nodeSelfLink(raw?: string): NodeSelfLink | undefined {
-  const link = parseAnnotation<
+  const link = parseJSON<
     (Omit<NodeSelfLink, "actions"> & { actions: SelfAction[] | null }) | undefined
   >(raw, undefined);
   return link && { ...link, actions: link.actions ?? [] };

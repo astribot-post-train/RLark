@@ -5,7 +5,7 @@ import { DisclosureSummary } from "../components/DisclosureSummary";
 import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import { seenTime } from "../lib/machine.js";
+import { seenTime } from "../lib/format";
 import type { useSiteInsights } from "./useSiteInsights";
 
 type Insights = ReturnType<typeof useSiteInsights>;

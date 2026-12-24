@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { removalIsActive, removalOperationKey } from "../lib/nodeRemoval";
+import { removalIsActive } from "../lib/nodeRemoval";
+import { clusterNodeKey } from "../lib/stationKeys";
 import { entryKey, entryOutcome } from "./removalEntries";
 import { RemovalTaskCard, RemovalToast } from "./RemovalNotices";
 import { RemovalOperationDrawer } from "./RemovalOperationDrawer";
@@ -22,7 +23,7 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
   const start = useCallback(async (input: { clusterID: string; nodeName: string; nodeUID: string }) => {
     const existing = entryFor(input.clusterID, input.nodeName);
     if (existing?.operation && removalIsActive(existing.operation)) {
-      setDrawerKey(removalOperationKey(input.clusterID, input.nodeName));
+      setDrawerKey(clusterNodeKey(input.clusterID, input.nodeName));
       return;
     }
     await submit(input.clusterID, input.nodeName, input.nodeUID);
@@ -31,7 +32,7 @@ export function RemovalProgressProvider({ children, zh, compact = false }: { chi
   const value = useMemo(
     () => ({
       entries, entryFor, registerClusters, registerNodes, start, retry, completionRevision,
-      openDrawer: (clusterID: string, nodeName: string) => setDrawerKey(removalOperationKey(clusterID, nodeName)),
+      openDrawer: (clusterID: string, nodeName: string) => setDrawerKey(clusterNodeKey(clusterID, nodeName)),
     }),
     [entries, entryFor, registerClusters, registerNodes, start, retry, completionRevision],
   );

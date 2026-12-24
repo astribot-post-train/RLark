@@ -2,13 +2,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { cameraDisplayLatency, type CameraClock } from "../lib/cameraLatency";
 import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
 import { fetchCameraSnapshot, playCameraStream } from "../lib/cameraPreview";
-import {
-  cameraFramePath,
-  cameraStreamPath,
-  type CameraFps,
-  type CameraMediaClient,
-  type CameraView,
-} from "../lib/cameras";
+import { cameraFramePath, cameraStreamPath, type CameraFps, type CameraMediaClient } from "../lib/cameraRequests";
+import type { CameraView } from "../lib/cameras";
 import { frameRate, frameURLs } from "../lib/liveFrames";
 import { pollSnapshots } from "./useCameraSnapshots";
 

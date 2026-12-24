@@ -116,8 +116,8 @@ func requestedTarget(r *http.Request) Target {
 	return Target{ClusterID: query.Get("cluster_id"), Name: r.PathValue("name"), NodeUID: query.Get("node_uid")}
 }
 
-// lookup verifies the station a request names. The camera requests of the console and rlarkctl name its cluster by the
-// agent namespace, which is that cluster's alone.
+// lookup verifies the station a request names. The camera requests of the console (lib/cameraRequests.ts) and rlarkctl
+// name its cluster by the agent namespace, which is that cluster's alone.
 func (h ReadRoutes) lookup(r *http.Request) (Station, error) {
 	target, namespace := requestedTarget(r), r.URL.Query().Get("namespace")
 	for _, name := range []string{cmp.Or(target.ClusterID, namespace), target.Name, target.NodeUID} {

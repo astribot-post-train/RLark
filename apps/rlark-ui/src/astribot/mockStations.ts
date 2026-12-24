@@ -124,7 +124,7 @@ const station = (
   node: Partial<NonNullable<StationItem["status"]>["node"]>,
   observedUID = uid(index),
 ): StationItem => ({
-  metadata: { name, namespace },
+  metadata: { name, namespace, uid: `mock-record-${index}` },
   spec: { nodeUID: uid(index) },
   status: {
     observation: { nodeUID: observedUID, systemUUID: system(index) },
@@ -132,7 +132,13 @@ const station = (
   },
 });
 
-const site = (cluster_id: string, node_name: string, index: number, labels: Record<string, string>, extra: Partial<SiteNode> = {}): SiteNode => ({
+const site = (
+  cluster_id: string,
+  node_name: string,
+  index: number,
+  labels: Record<string, string>,
+  extra: Partial<SiteNode> = {},
+): SiteNode => ({
   cluster_id,
   node_name,
   online: true,
@@ -205,7 +211,7 @@ export const mockStations: StationItem[] = [
       lastSeenTime: ago(64),
       reboots: 1,
       conditions: conditions({
-        IdentityMatched: ["False", "UIDMismatch", "A node with this name reported a different UID.", 58],
+        IdentityMatched: ["False", "NodeUIDChanged", "A node with this name reported a different UID.", 58],
         NetworkVerified: ["False", "ProbeUnavailable", "No successful probe result is available.", 41],
         RLarkLinked: ["False", "IdentityConflict", "A node with this name reported a different UID.", 58],
         Rebooted: ["True", "BootTimeChanged", "A boot time change was detected.", 78],

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { requestJson } from "../../api";
-import { camerasPath, type CameraMediaClient, type CamerasReport } from "../lib/cameras";
+import { camerasPath, type CameraMediaClient } from "../lib/cameraRequests";
+import type { CamerasReport } from "../lib/cameras";
 import { cameraClockSample, type CameraClock } from "../lib/cameraLatency";
 
 const RECALIBRATE_MS = 15000;

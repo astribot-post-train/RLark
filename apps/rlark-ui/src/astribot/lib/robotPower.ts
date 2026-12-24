@@ -157,10 +157,23 @@ function powerLimit(state: RobotPowerState | "", place: keyof PowerLimits, zh: b
 
 // Per action, the states with their own answer: what is in the way, or null where the action can be used.
 const powerActionBlocks: Record<RobotPowerAction, Partial<Record<RobotPowerState | "", ZhEn | null>>> = {
-  power_on: { powered: ["已上电", "Already powered"], ready: ["已上电，驱动在跑", "Powered; the driver is running"], off: null, "": null },
+  power_on: {
+    powered: ["已上电", "Already powered"],
+    ready: ["已上电，驱动在跑", "Powered; the driver is running"],
+    off: null,
+    "": null,
+  },
   power_off: { off: ["已下电", "Already off"], powered: null, ready: null, estop: null, fault: null, "": null },
-  driver_on: { off: ["先上电", "Power it on first"], ready: ["驱动已在跑", "The driver is already running"], powered: null },
-  driver_off: { off: ["未上电", "Power is off"], powered: ["驱动已停", "The driver is already stopped"], ready: null },
+  driver_on: {
+    off: ["先上电", "Power it on first"],
+    ready: ["驱动已在跑", "The driver is already running"],
+    powered: null,
+  },
+  driver_off: {
+    off: ["未上电", "Power is off"],
+    powered: ["驱动已停", "The driver is already stopped"],
+    ready: null,
+  },
 };
 
 // Why a power or driver button cannot be used from the state the robot reports now: "" when it can. The robot's

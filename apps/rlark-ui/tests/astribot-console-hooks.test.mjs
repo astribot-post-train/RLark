@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as cameraLatency from "../dist/test/astribot/lib/cameraLatency.js";
-import * as cameras from "../dist/test/astribot/lib/cameras.js";
+import * as format from "../dist/test/astribot/lib/format.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as stationDisplay from "../dist/test/astribot/lib/stationDisplay.js";
@@ -9,7 +9,9 @@ import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
+import * as dnsLabel from "../dist/test/astribot/lib/dnsLabel.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import * as robotRejoinTracks from "../dist/test/astribot/lib/robotRejoinTracks.js";
 import * as requestID from "../dist/test/astribot/lib/requestID.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
@@ -51,7 +53,9 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../joiningApi": api,
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
-      "../../api.js": { ApiError }, "../api.js": api, "../joiningApi.js": api, "./robotRejoinTask.js": robotRejoinTask,
+      "../api.js": api, "../joiningApi.js": api,
+      "./dnsLabel.js": dnsLabel, "./format.js": format,
+      "./errorBody.js": loadModule("lib/errorBody.ts", { "../../api.js": { ApiError } }),
       "./requestID.js": requestID,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
@@ -59,6 +63,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
+    "../lib/robotRejoinTracks": robotRejoinTracks,
     "../lib/rejoinObservations": rejoinObservations,
   }, (module) => module.useRobotRejoin({
     items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
@@ -190,7 +195,8 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   };
   const mounted = mountHook("components/useCameraMjpegStream.ts", {
     "../i18n": { bilingual },
-    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/cameraRequests": { cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/format": format,
     "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
     "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, globals),
   }, (module) => module.useCameraMjpegStream({
@@ -242,7 +248,7 @@ test("the dialog's stream gives its measured rate, starts it anew after an inter
   let stream;
   let stopped = 0;
   const mounted = mountHook("components/useCameraDialogMedia.ts", {
-    "../lib/cameras": { cameraStreamPath: () => "/stream" },
+    "../lib/cameraRequests": { cameraStreamPath: () => "/stream" },
     "../lib/cameraPreview": { playCameraStream: (_path, events) => { stream = events; return () => { stopped++; events.onStopped(""); }; } },
     "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, { performance, URL }),
   }, (module) => module.useCameraDialogMedia({ node: "s1u-01", namespace: "site", view: "head" }, { fps: 15, wantsStills: false, ...props }), { performance, URL, window: { ...browser.window, cancelAnimationFrame() {} } });
@@ -282,7 +288,7 @@ test("a card asks for each view's still in turn, keeps the last one when a fetch
   const document = { hidden: false };
   const mounted = mountHook("components/useCameraSnapshots.ts", {
     "../lib/cameraMediaScheduler": { nextSnapshotDelayMs: () => 5000 },
-    "../lib/cameras": { cameraFramePath: (_node, _namespace, view) => view },
+    "../lib/cameraRequests": { cameraFramePath: (_node, _namespace, view) => view },
     "../lib/cameraPreview": { fetchCameraSnapshot: async (_load, view, signal) => {
       asked.push(view);
       signals.push(signal);
@@ -404,7 +410,7 @@ test("a camera opened again shows its latency from the last clock sample, and ke
   const setTimeout = (callback, delay) => { delays.push(delay); return browser.window.setTimeout(callback); };
   const mounted = mountHook("components/useCameraClock.ts", {
     "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
-    "../lib/cameras": { camerasPath: () => "/cameras" },
+    "../lib/cameraRequests": { camerasPath: () => "/cameras" },
     "../lib/cameraLatency": cameraLatency,
   }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
     AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },
