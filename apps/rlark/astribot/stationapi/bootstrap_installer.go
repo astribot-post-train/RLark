@@ -21,7 +21,7 @@ var installScript = template.Must(template.New("install").Parse(installScriptTex
 // the CA it carries and runs it.
 func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
-	if !validCode(code) {
+	if !codePattern.MatchString(code) {
 		writeError(w, r, http.StatusNotFound, "not found")
 		return
 	}

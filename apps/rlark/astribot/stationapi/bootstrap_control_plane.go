@@ -50,8 +50,14 @@ func (b *Bootstrap) HandOver(ctx context.Context, req nodeapi.ControlPlaneHandov
 	if !itsOwn || admission.Status.Phase == v1alpha1.NodeAdmissionJoined {
 		return errNotForControlPlane
 	}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: stationidentity.ControlPlaneSecretName(admission.Spec.ClusterID)}, Data: map[string][]byte{
-		stationidentity.ControlPlaneKubeconfig: []byte(req.Kubeconfig), stationidentity.ControlPlaneRegistryCA: []byte(req.RegistryCA), stationidentity.ControlPlaneGPUs: []byte(req.GPUs)}}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: stationidentity.ControlPlaneSecretName(admission.Spec.ClusterID)},
+		Data: map[string][]byte{
+			stationidentity.ControlPlaneKubeconfig: []byte(req.Kubeconfig),
+			stationidentity.ControlPlaneRegistryCA: []byte(req.RegistryCA),
+			stationidentity.ControlPlaneGPUs:       []byte(req.GPUs),
+		},
+	}
 	_, err = b.ControlPlanes.Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		_, err = b.ControlPlanes.Update(ctx, secret, metav1.UpdateOptions{})

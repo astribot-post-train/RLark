@@ -38,10 +38,11 @@ func leafUplinkOf(network *v1alpha1.SiteNetwork, clusterID, nodeName, site strin
 }
 
 func stationAPIFor(network *v1alpha1.SiteNetwork, clusterID, nodeName string, bootstrap Bootstrap) string {
-	for _, node := range network.Spec.Nodes {
-		if node.ClusterID == clusterID && node.NodeName == nodeName && node.PublicKey != "" {
-			return bootstrap.TunnelAddress()
-		}
+	keyed := func(node v1alpha1.SiteNetworkNode) bool {
+		return node.ClusterID == clusterID && node.NodeName == nodeName && node.PublicKey != ""
+	}
+	if slices.ContainsFunc(network.Spec.Nodes, keyed) {
+		return bootstrap.TunnelAddress()
 	}
 	return bootstrap.Address()
 }

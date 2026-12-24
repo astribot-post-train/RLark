@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -117,7 +118,7 @@ func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request) {
 // UplinkSetup returns the uplink setup of the class of the machine the code admits (NodeClass, uplink), while the code
 // can still be redeemed: once the machine has joined with it, the code opens nothing. known says whether the code is one.
 func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte, known bool, err error) {
-	if !validCode(code) {
+	if !codePattern.MatchString(code) {
 		return nil, false, nil
 	}
 	admission, _, err := b.admission(ctx, code)
@@ -173,17 +174,7 @@ func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeA
 	return admission, all, nil
 }
 
-func validCode(code string) bool {
-	if len(code) < 8 || len(code) > 32 {
-		return false
-	}
-	for _, c := range code {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
-}
+var codePattern = regexp.MustCompile(`^[a-z0-9]{8,32}$`)
 
 func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	if b.refusesCodes(w, r) {
@@ -193,7 +184,7 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if _, valid := stationidentity.WireguardKey(req.PublicKey); !valid || !validCode(req.Code) {
+	if _, valid := stationidentity.WireguardKey(req.PublicKey); !valid || !codePattern.MatchString(req.Code) {
 		writeError(w, r, http.StatusBadRequest, "code and a WireGuard public_key are required")
 		return
 	}

@@ -60,9 +60,8 @@ func (a *Agent) probePeer(ctx context.Context, probe *v1alpha1.StationProbe) {
 	}
 }
 
-// stationPeerProbe separates TCP setup from the health request made over the
-// connected peer socket: a peer whose health request fails still gives the
-// TCP observation.
+// stationPeerProbe separates TCP setup from the health request made over the connected peer socket: a peer whose health
+// request fails still gives the TCP observation.
 func stationPeerProbe(ctx context.Context, address string) (time.Duration, *time.Duration, error) {
 	started := time.Now()
 	connection, err := (&net.Dialer{}).DialContext(ctx, "tcp4", address)

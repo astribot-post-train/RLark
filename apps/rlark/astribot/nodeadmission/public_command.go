@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"time"
@@ -50,11 +49,7 @@ func (svc Service) publicCommand(ctx context.Context, written *v1alpha1.NodeAdmi
 		return "", err
 	}
 	stationAPI := svc.Bootstrap.TunnelAddress()
-	host, _, err := net.SplitHostPort(stationAPI)
-	if err != nil {
-		return "", err
-	}
-	station, err := netip.ParseAddr(host)
+	station, err := netip.ParseAddrPort(stationAPI)
 	if err != nil {
 		return "", err
 	}
@@ -65,7 +60,7 @@ func (svc Service) publicCommand(ctx context.Context, written *v1alpha1.NodeAdmi
 	}
 	relayed := func(allowed string) bool {
 		prefix, err := netip.ParsePrefix(allowed)
-		return err == nil && prefix.Contains(station)
+		return err == nil && prefix.Contains(station.Addr())
 	}
 	if !slices.ContainsFunc(routes, relayed) {
 		return "", errors.New("no hub with a public endpoint relays to Station API: give one relay in the SiteNetwork")

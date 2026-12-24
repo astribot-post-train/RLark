@@ -32,8 +32,7 @@ type IssueRequest struct {
 	Site string `json:"site,omitempty"`
 	// Address pins the tunnel address; empty lets station-controller allocate one.
 	Address string `json:"address,omitempty"`
-	// Uplink is the gateway of a machine whose default route does not lead
-	// out, where its site declares no leafUplink.
+	// Uplink is the gateway of a machine whose default route does not lead out, where its site declares no leafUplink.
 	Uplink string `json:"uplink,omitempty"`
 	// NodeClass names the NodeClass of the machine; the node follows it.
 	NodeClass  string                `json:"node_class,omitempty"`
@@ -80,8 +79,7 @@ type View struct {
 	// by SSH: user@host:port, and the host key it showed when it was logged in to.
 	SSHLogin   string `json:"ssh_login,omitempty"`
 	SSHHostKey string `json:"ssh_host_key,omitempty"`
-	// SelfHealed is what RLark found of the machine's earlier attempt or
-	// earlier node and put right by itself.
+	// SelfHealed is what RLark found of the machine's earlier attempt or earlier node and put right by itself.
 	SelfHealed string `json:"self_healed,omitempty"`
 	// JoinTokenAt is when Station API gave the machine its token to join its cluster.
 	JoinTokenAt string `json:"join_token_at,omitempty"`
@@ -106,8 +104,7 @@ const (
 // installer takes a few minutes, one that pulls its images through a slow uplink about ten.
 const joinStuckAfter = 20 * time.Minute
 
-// Issued is the one answer that carries the code, and the line
-// the operator runs as root on the machine.
+// Issued is the one answer that carries the code, and the line the operator runs as root on the machine.
 type Issued struct {
 	Admission View   `json:"admission"`
 	Code      string `json:"code"`
@@ -120,12 +117,25 @@ type Issued struct {
 func ViewOf(admission *v1alpha1.NodeAdmission, now time.Time) View {
 	spec, annotations := admission.Spec, admission.Annotations
 	view := View{
-		ClusterID: spec.ClusterID, NodeName: admission.Name, Site: spec.Site, Address: spec.Address,
-		NodeClass: spec.NodeClass, Labels: spec.Labels, Taints: spec.Taints, ExpiresAt: stationidentity.Timestamp(&spec.ExpiresAt),
-		IssuedBy: spec.IssuedBy, IssuedAt: stationidentity.Timestamp(spec.IssuedAt), RedeemedAt: stationidentity.Timestamp(spec.RedeemedAt),
-		PublicKey: spec.PublicKey, TunnelAddress: admission.Status.Address, Public: spec.JoinKey != "", Reason: admission.Status.Reason,
-		SSHLogin: annotations[SSHLoginAnnotation], SSHHostKey: annotations[SSHHostKeyAnnotation],
-		SelfHealed: annotations[v1alpha1.SelfHealedAnnotation], JoinTokenAt: annotations[v1alpha1.JoinTokenIssuedAnnotation],
+		ClusterID:     spec.ClusterID,
+		NodeName:      admission.Name,
+		Reason:        admission.Status.Reason,
+		Site:          spec.Site,
+		Address:       spec.Address,
+		NodeClass:     spec.NodeClass,
+		Labels:        spec.Labels,
+		Taints:        spec.Taints,
+		ExpiresAt:     stationidentity.Timestamp(&spec.ExpiresAt),
+		IssuedBy:      spec.IssuedBy,
+		IssuedAt:      stationidentity.Timestamp(spec.IssuedAt),
+		RedeemedAt:    stationidentity.Timestamp(spec.RedeemedAt),
+		PublicKey:     spec.PublicKey,
+		TunnelAddress: admission.Status.Address,
+		Public:        spec.JoinKey != "",
+		SSHLogin:      annotations[SSHLoginAnnotation],
+		SSHHostKey:    annotations[SSHHostKeyAnnotation],
+		SelfHealed:    annotations[v1alpha1.SelfHealedAnnotation],
+		JoinTokenAt:   annotations[v1alpha1.JoinTokenIssuedAnnotation],
 	}
 	if spec.Uplink != nil {
 		view.Uplink = spec.Uplink.Gateway
@@ -209,8 +219,7 @@ func validTaint(taint string) bool {
 // RandomText is a secret of length lower-case letters and digits.
 func RandomText(length int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	// 252 is the largest multiple of 36 that fits a byte: rejecting above it
-	// keeps every character equally likely.
+	// 252 is the largest multiple of 36 that fits a byte: rejecting above it keeps every character equally likely.
 	text := make([]byte, 0, length)
 	buffer := make([]byte, 2*length)
 	for len(text) < length {

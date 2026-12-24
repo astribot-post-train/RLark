@@ -142,18 +142,14 @@ func (a *Agent) Run(ctx context.Context) error {
 
 func (a *Agent) probeHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.RLock()
 		last := a.lastSuccessfulReport
 		a.mu.RUnlock()
-		if last.IsZero() || a.now().Sub(last) > 2*a.config.Interval+a.config.RequestLimit {
+		if a.now().Sub(last) > 2*a.config.Interval+a.config.RequestLimit {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		}
-		w.WriteHeader(http.StatusOK)
 	})
 	return mux
 }
