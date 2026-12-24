@@ -48,10 +48,7 @@ func (g *Gateway) nodePatchAllowed(c *gin.Context, namespace, name string, body 
 		return true
 	}
 	existing, found := g.nodeOf(c, namespace, name)
-	if !found {
-		return false
-	}
-	return displayNameKept(c, existing, value)
+	return found && displayNameKept(c, existing, value)
 }
 
 func displayNameKept(c *gin.Context, node *rlarkiov1alpha1.Node, value string) bool {
