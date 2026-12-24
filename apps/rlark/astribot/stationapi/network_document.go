@@ -2,11 +2,9 @@ package stationapi
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -19,35 +17,19 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// NetworkDocuments serves a node its own configuration document for its WireGuard key, with no Pod and no cluster in
+// networkDocument serves a node its own configuration document for its WireGuard key, with no Pod and no cluster in
 // between: a node whose kubelet looks for its control plane where it no longer is can start no agent Pod, and the
-// document says where the control plane is now. How a node proves its key is in network_proof.go.
-type NetworkDocuments struct {
-	Client   dynamic.Interface
-	Enrolled *stationidentity.KeyIndex
-	Admitted *stationidentity.KeyIndex
-	Now      func() time.Time
-
-	// secret is what the server's key of each challenge is derived from.
-	secret [32]byte
-}
-
-func NewNetworkDocuments(client dynamic.Interface, enrolled *stationidentity.KeyIndex) *NetworkDocuments {
-	d := &NetworkDocuments{Client: client, Enrolled: enrolled, Admitted: stationidentity.AdmittedKeys(client), Now: time.Now}
-	_, _ = rand.Read(d.secret[:]) // crypto/rand does not fail
-	return d
-}
-
-func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request) {
+// document says where the control plane is now.
+func (a *API) networkDocument(w http.ResponseWriter, r *http.Request) {
 	var request nodeapi.KeyProof
-	if !decodeBody(w, r, &request) || !d.proven(w, r, request) {
+	if !decodeBody(w, r, &request) || !a.Keys.proven(w, r, request) {
 		return
 	}
-	holder := d.requestHolder(w, r, request.PublicKey, "network document")
+	holder := a.Keys.requestHolder(w, r, request.PublicKey, "network document")
 	if holder == nil {
 		return
 	}
-	config, hash, err := documentWithRelayToken(r.Context(), d.Client, holder)
+	config, hash, err := documentWithRelayToken(r.Context(), a.Keys.Client, holder)
 	if err != nil {
 		unavailable(w, r, "network document", err, "network document storage unavailable")
 		return

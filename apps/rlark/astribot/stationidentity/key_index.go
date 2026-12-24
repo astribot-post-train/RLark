@@ -66,13 +66,9 @@ type KeyHolder struct {
 // Member is how a node is named among its peers' observations: "<cluster>/<name>" of its enrollment or admission.
 func (h *KeyHolder) Member() string { return h.ClusterID + "/" + h.Name }
 
-// EnrolledHolder is the holder an enrollment is; nil when it is not Enrolled (one that was rejected leaves its key
-// behind).
+// EnrolledHolder is the holder an Enrolled enrollment is.
 func EnrolledHolder(enrollment *v1alpha1.NetworkEnrollment) *KeyHolder {
 	status := enrollment.Status
-	if status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
-		return nil
-	}
 	holder := &KeyHolder{
 		Enrolled: true, Namespace: enrollment.Namespace, Name: enrollment.Name, ClusterID: enrollment.Spec.ClusterID,
 		PublicKey: status.PublicKey, Config: status.Config, ConfigHash: status.ConfigHash,
@@ -113,9 +109,14 @@ func holdersByKey[T any](client dynamic.Interface, resource schema.GroupVersionR
 	}}
 }
 
-// EnrolledKeys indexes the NetworkEnrollments that are Enrolled.
+// EnrolledKeys indexes the NetworkEnrollments that are Enrolled: one that was rejected leaves its key behind.
 func EnrolledKeys(client dynamic.Interface) *KeyIndex {
-	return holdersByKey(client, NetworkEnrollmentGVR, EnrolledHolder)
+	return holdersByKey(client, NetworkEnrollmentGVR, func(enrollment *v1alpha1.NetworkEnrollment) *KeyHolder {
+		if enrollment.Status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
+			return nil
+		}
+		return EnrolledHolder(enrollment)
+	})
 }
 
 // AdmittedKeys indexes the NodeAdmissions that hold a document.

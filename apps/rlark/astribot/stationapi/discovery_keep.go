@@ -37,7 +37,7 @@ type discoveryReport struct {
 }
 
 // newDiscoveryReport reads what the site of the scan's hub knows.
-func (d *NetworkDocuments) newDiscoveryReport(ctx context.Context, scan *pendingScan) (*discoveryReport, error) {
+func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingScan) (*discoveryReport, error) {
 	all := metav1.ListOptions{}
 	enrollments, err := typedobject.List[v1alpha1.NetworkEnrollment](ctx, d.Client.Resource(stationidentity.NetworkEnrollmentGVR), all)
 	if err != nil {

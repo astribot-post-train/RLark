@@ -15,6 +15,9 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
+// discoveryScans hands the scans the SiteNetwork asks for to the Hubs of their sites and keeps what those find.
+type discoveryScans struct{ *NodeKeys }
+
 // pendingScan is a scan a Hub has still to report on, for the discovery its site declares.
 type pendingScan struct {
 	stationidentity.DiscoveryScan
@@ -26,14 +29,14 @@ func (s *pendingScan) deadline() time.Time {
 	return s.StartedAt.Add(stationidentity.DiscoveryScanLifetime)
 }
 
-// pendingDiscoveryScan is the scan outstanding for the Hub enrolled with the key; nil when there is none.
-func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string) (*pendingScan, error) {
+// pending is the scan outstanding for the Hub enrolled with the key; nil when there is none.
+func (d discoveryScans) pending(ctx context.Context, key string) (*pendingScan, error) {
 	hub, err := d.enrollment(ctx, key)
 	if hub == nil || err != nil {
 		return nil, err
 	}
 	site := stationidentity.DiscoveryScanHubSite(hub)
-	if site == "" || hub.Status.PublicKey != key {
+	if site == "" {
 		return nil, nil
 	}
 	network, err := stationidentity.ReadSiteNetwork(ctx, d.Client)
@@ -65,13 +68,13 @@ func siteDiscovery(network *v1alpha1.SiteNetwork, site string) v1alpha1.SiteNetw
 	return v1alpha1.SiteNetworkDiscovery{}
 }
 
-// ServeDiscoveryScan returns an outstanding scan only to a Hub that proves the key of an enrollment the scan targets.
-func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Request) {
+// serveScan returns an outstanding scan only to a Hub that proves the key of an enrollment the scan targets.
+func (d discoveryScans) serveScan(w http.ResponseWriter, r *http.Request) {
 	var request nodeapi.KeyProof
 	if !decodeBody(w, r, &request) || !d.proven(w, r, request) {
 		return
 	}
-	scan, err := d.pendingDiscoveryScan(r.Context(), request.PublicKey)
+	scan, err := d.pending(r.Context(), request.PublicKey)
 	if err != nil {
 		unavailable(w, r, "discovery scan", err, "discovery scan storage unavailable")
 		return
@@ -83,10 +86,8 @@ func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Req
 	httpjson.Write(w, http.StatusOK, nodeapi.DiscoveryScan{ID: scan.ID, Deadline: scan.deadline()})
 }
 
-var errDiscoveryHubChanged = errors.New("the discovery Hub enrollment changed")
-
-// finishDiscoveryScan records on the enrollment of the scan's Hub, if it is still the one of the key, how the scan ended.
-func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendingScan, key string, failed bool) error {
+// finish records on the enrollment of the scan's Hub, if it is still the one of the key, how the scan ended.
+func (d discoveryScans) finish(ctx context.Context, scan *pendingScan, key string, failed bool) error {
 	hub := scan.hub
 	enrollments := d.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(hub.Namespace)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -96,7 +97,7 @@ func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendin
 		}
 		sameHub := current.UID == hub.UID && stationidentity.DiscoveryScanHubSite(&current) == stationidentity.DiscoveryScanHubSite(hub)
 		if !sameHub || current.Status.PublicKey != key {
-			return errDiscoveryHubChanged
+			return errors.New("the discovery Hub enrollment changed")
 		}
 		if done, _ := stationidentity.DiscoveryScanHubResult(&current, scan.ID); done {
 			return nil

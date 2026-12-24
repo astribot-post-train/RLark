@@ -92,15 +92,15 @@ func newAPI(o options) (*stationapi.API, error) {
 	}
 	registry := stationidentity.NewKubernetesClusterRegistry(management, core, o.credentialsNamespace)
 	enrolled := stationidentity.EnrolledKeys(management)
-	documents := stationapi.NewNetworkDocuments(management, enrolled)
+	keys := stationapi.NewNodeKeys(management, enrolled)
 	return &stationapi.API{
 		Now:                time.Now,
 		Registry:           registry,
-		Documents:          documents,
+		Keys:               keys,
 		ObservationLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
 		Observations: &stationapi.KubernetesObservationSink{
 			Client: management, Enrolled: enrolled,
-			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management), Now: time.Now,
+			Admitted: keys.Admitted, Declared: stationidentity.DeclaredNodeKeys(management), Now: time.Now,
 		},
 		Enrollments:       &stationapi.KubernetesNetworkEnroller{Client: management},
 		EnrollmentLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},

@@ -35,8 +35,8 @@ type API struct {
 	EnrollmentLimiter  *NodeLimiter
 	// Bootstrap admits machines that are not nodes yet by a one-time code.
 	Bootstrap *Bootstrap
-	// Documents gives a node its document for its WireGuard key.
-	Documents *NetworkDocuments
+	// Keys tells which node asks by its WireGuard key, on the routes that take no token.
+	Keys *NodeKeys
 	// GatewayCredentialFile holds what the Gateway reads NetworkSummary with.
 	GatewayCredentialFile string
 	NetworkSummary        *NodeNetworkSummaryReader
@@ -54,11 +54,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("/v1/bootstrap/", bootstrap)
 	// For the node's WireGuard key, with no token: its own document, its link record, how far a new node's key has
 	// reached its peers, and what a hub found on its site's network.
-	mux.HandleFunc("POST /v1/network/document", a.Documents.ServeDocument)
-	mux.HandleFunc("POST /v1/network/link", a.Documents.ServeLink)
-	mux.HandleFunc("POST /v1/network/propagation", a.Documents.ServePropagation)
-	mux.HandleFunc("POST /v1/network/discovery-scan", a.Documents.ServeDiscoveryScan)
-	mux.HandleFunc("POST /v1/network/discovered", a.Documents.ServeDiscovered)
+	mux.HandleFunc("POST /v1/network/document", a.networkDocument)
+	mux.HandleFunc("POST /v1/network/link", a.nodeLink)
+	mux.HandleFunc("POST /v1/network/propagation", a.networkPropagation)
+	discovery := discoveryScans{a.Keys}
+	mux.HandleFunc("POST /v1/network/discovery-scan", discovery.serveScan)
+	mux.HandleFunc("POST /v1/network/discovered", discovery.serveDiscovered)
 	mux.HandleFunc("POST /v1/internal/node-network", withToken(a.nodeNetwork))
 	mux.HandleFunc("POST /v1/observations", withToken(a.observe))
 	mux.HandleFunc("POST /v1/network/enrollments", withToken(a.enroll))

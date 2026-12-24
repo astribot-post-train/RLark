@@ -1,6 +1,7 @@
 package stationapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -10,17 +11,18 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 // nodeLinkLimit bounds one record: ten actions with their results take 2-3 KiB, and all of a Node's annotations
 // together may not exceed 256 KiB.
 const nodeLinkLimit = 8 << 10
 
-// ServeLink takes an enrolled node's link record for its WireGuard key and keeps it on the node's RLark Node
+// nodeLink takes an enrolled node's link record for its WireGuard key and keeps it on the node's RLark Node
 // (annotation rlark.io/link), so every node kind's record reaches RLark the one way every node asks Station API.
-func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
+func (a *API) nodeLink(w http.ResponseWriter, r *http.Request) {
 	var request nodeapi.LinkReport
-	if !decodeBody(w, r, &request) || !d.proven(w, r, request.KeyProof) {
+	if !decodeBody(w, r, &request) || !a.Keys.proven(w, r, request.KeyProof) {
 		return
 	}
 	record, _ := json.Marshal(request.Link)
@@ -29,20 +31,16 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "invalid link record")
 		return
 	}
-	holder, err := d.holder(r.Context(), request.PublicKey)
-	if err != nil {
-		unavailable(w, r, "node link", err, "network document storage unavailable")
+	holder := a.Keys.requestHolder(w, r, request.PublicKey, "node link")
+	if holder == nil {
 		return
 	}
 	// An admitted machine that has not enrolled has no RLark Node yet.
-	if holder == nil || !holder.Enrolled {
+	if !holder.Enrolled {
 		writeError(w, r, http.StatusNotFound, "no enrolled node for this key")
 		return
 	}
-	annotations := map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
-	nodes := d.Client.Resource(stationidentity.RLarkNodeGVR).Namespace(holder.Namespace)
-	_, err = nodes.Patch(r.Context(), holder.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	err := storeLink(r.Context(), a.Keys.Client, holder, record)
 	switch {
 	case apierrors.IsNotFound(err):
 		writeError(w, r, http.StatusNotFound, "no RLark Node of this name")
@@ -51,4 +49,13 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// storeLink puts the record on the RLark Node of the enrolled node.
+func storeLink(ctx context.Context, client dynamic.Interface, node *stationidentity.KeyHolder, record []byte) error {
+	annotations := map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
+	nodes := client.Resource(stationidentity.RLarkNodeGVR).Namespace(node.Namespace)
+	_, err := nodes.Patch(ctx, node.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }

@@ -8,23 +8,23 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
-// ServePropagation answers a node that waits for its peers to take its key (station-gateway --await-peers), for its
+// networkPropagation answers a node that waits for its peers to take its key (station-gateway --await-peers), for its
 // own identity: its peers' reports of it and the verdict on the wait, with the state it sends back next time.
-func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Request) {
+func (a *API) networkPropagation(w http.ResponseWriter, r *http.Request) {
 	var request nodeapi.PropagationRequest[propagation.State]
-	if !decodeBody(w, r, &request) || !d.proven(w, r, request.KeyProof) {
+	if !decodeBody(w, r, &request) || !a.Keys.proven(w, r, request.KeyProof) {
 		return
 	}
-	holder := d.requestHolder(w, r, request.PublicKey, "network propagation")
+	holder := a.Keys.requestHolder(w, r, request.PublicKey, "network propagation")
 	if holder == nil {
 		return
 	}
-	peers, keepalive, err := propagation.Read(r.Context(), d.Client, d.Enrolled, holder.Member(), holder.Config)
+	peers, keepalive, err := propagation.Read(r.Context(), a.Keys.Client, a.Keys.Enrolled, holder.Member(), holder.Config)
 	if err != nil {
 		unavailable(w, r, "network propagation", err, "the peers' observations are unavailable")
 		return
 	}
-	now := d.Now()
+	now := a.Keys.Now()
 	if request.State.Since.IsZero() || request.State.Since.After(now) {
 		request.State.Since = now
 	}
