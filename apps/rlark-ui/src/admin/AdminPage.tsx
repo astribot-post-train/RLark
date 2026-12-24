@@ -52,10 +52,17 @@ const NODE_FREE_TEXT_ANNOTATION_KEYS = [
 
 const NODE_MANAGED_ANNOTATION_KEYS = [
   ...NODE_FREE_TEXT_ANNOTATION_KEYS,
-  ...NODE_CATEGORY_KEYS,
-] as const;
+  ...NODE_CATEGORIES.map(
+    (category) => `rlark.io/node-category-${category}` as const,
+  ),
+];
 
-const NODE_MANAGED_KEYS = new Set<string>(NODE_MANAGED_ANNOTATION_KEYS);
+// Also holds the legacy comma-separated category key, which is read as a
+// fallback but must never be written as an annotation.
+const NODE_MANAGED_KEYS = new Set<string>([
+  ...NODE_MANAGED_ANNOTATION_KEYS,
+  ...NODE_CATEGORY_KEYS,
+]);
 
 type BatchMetadataField = "location" | "categories" | "gpu" | "device";
 
