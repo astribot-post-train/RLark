@@ -21,17 +21,14 @@ spec:
       hostPID: true
       automountServiceAccountToken: false
       {{- if .Values.nodeSelector }}
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
       {{- end }}
       tolerations:
         - operator: Exists
       terminationGracePeriodSeconds: 10
       containers:
         - name: mount
-          image: {{ .Values.image }}
-          imagePullPolicy: IfNotPresent
-          command: [/bin/sh, -c]
+          @shared node-script.yaml
           args:
             - |
               @shared on-node.sh
@@ -44,8 +41,3 @@ spec:
             exec:
               command: [test, -f, /tmp/answers]
             periodSeconds: 5
-          securityContext:
-            privileged: true
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {memory: 64Mi}

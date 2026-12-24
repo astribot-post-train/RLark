@@ -1,5 +1,4 @@
 {{- /* Robots have a DaemonSet of their own, whose Pods never restart the container runtime. */ -}}
-{{- $values := .Values }}
 {{- range $name := splitList "," "registry-trust,registry-trust-robot" }}
 {{- $robot := eq $name "registry-trust-robot" }}
 ---
@@ -36,7 +35,7 @@ spec:
       terminationGracePeriodSeconds: 1
       initContainers:
         - name: install
-          image: {{ $values.image }}
+          image: {{ $.Values.image }}
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -48,12 +47,12 @@ spec:
             - name: ROBOT
               value: "{{ $robot }}"
             - name: HOSTS
-              value: "{{ $values.hosts }}"
+              value: "{{ $.Values.hosts }}"
             - name: MIRRORS
-              value: "{{ $values.mirrors }}"
+              value: "{{ $.Values.mirrors }}"
             - name: CA_CERT
               value: |
-{{ indent 16 $values.caCert }}
+{{ indent 16 $.Values.caCert }}
           securityContext:
             privileged: true
           volumeMounts:
@@ -65,26 +64,13 @@ spec:
             - name: shared
               mountPath: /shared
         - name: annotate
-          image: {{ $values.kubectlImage }}
-          imagePullPolicy: IfNotPresent
-          args: [patch, node, $(NODE_NAME), --type=merge, --patch-file=/shared/node.json]
-          env:
-            - name: NODE_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
-          volumeMounts:
-            - name: shared
-              mountPath: /shared
+          @shared annotate-node.yaml
       containers:
         - name: idle
-          image: {{ $values.image }}
-          imagePullPolicy: IfNotPresent
-          command: [/bin/sh, -c, "while :; do sleep 3600; done"]
+          image: {{ $.Values.image }}
+          @shared idle.yaml
           resources:
-            requests:
-              cpu: 1m
-              memory: 8Mi
+            requests: {cpu: 1m, memory: 8Mi}
       volumes:
         - name: host-etc
           hostPath:

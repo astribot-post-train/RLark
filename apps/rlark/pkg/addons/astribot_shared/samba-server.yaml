@@ -1,0 +1,6 @@
+readinessProbe:
+  tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
+  periodSeconds: 5
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {memory: 2Gi}

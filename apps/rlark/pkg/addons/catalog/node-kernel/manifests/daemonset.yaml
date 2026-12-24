@@ -22,14 +22,13 @@ spec:
       hostPID: true
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
-      @shared chosen-nodes.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - operator: Exists
       terminationGracePeriodSeconds: 10
       containers:
         - name: kernel
-          image: {{ .Values.image }}
-          imagePullPolicy: IfNotPresent
-          # The script is in the Pod's spec, so a new one replaces the Pods.
-          command: [/bin/sh, -c]
+          @shared node-script.yaml
           args:
             - |
               @shared on-node.sh
@@ -41,8 +40,3 @@ spec:
             exec:
               command: [test, -f, /tmp/held]
             periodSeconds: 10
-          securityContext:
-            privileged: true
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {memory: 64Mi}

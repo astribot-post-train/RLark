@@ -17,7 +17,9 @@ spec:
       # The sandbox's runtime is chosen when the Pod is made: nvidia, which exists once nvidia-runtime has run.
       runtimeClassName: nvidia
       priorityClassName: system-node-critical
-      @shared chosen-nodes.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - operator: Exists
       containers:
         - name: device-plugin
           image: {{ .Values.devicePluginImage }}

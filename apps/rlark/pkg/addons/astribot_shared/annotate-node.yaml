@@ -1,0 +1,10 @@
+image: {{ $.Values.kubectlImage }}
+imagePullPolicy: IfNotPresent
+args: [patch, node, $(NODE_NAME), --type=merge, --patch-file=/shared/node.json]
+env:
+  - name: NODE_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+volumeMounts:
+  - {name: shared, mountPath: /shared}

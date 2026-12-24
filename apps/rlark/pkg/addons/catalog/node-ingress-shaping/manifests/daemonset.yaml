@@ -23,15 +23,14 @@ spec:
       hostPID: true
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
-      @shared chosen-nodes.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - operator: Exists
       # Long enough to take the shaping off before the container is killed.
       terminationGracePeriodSeconds: 30
       containers:
         - name: shape
-          image: {{ .Values.image }}
-          imagePullPolicy: IfNotPresent
-          # The script is in the Pod's spec, so a new one replaces the Pods.
-          command: [/bin/sh, -c]
+          @shared node-script.yaml
           args:
             - |
               @shared on-node.sh
@@ -47,8 +46,3 @@ spec:
             exec:
               command: [test, -f, /tmp/shaped]
             periodSeconds: 10
-          securityContext:
-            privileged: true
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {memory: 64Mi}

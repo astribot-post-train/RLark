@@ -16,7 +16,9 @@ spec:
     spec:
       hostPID: true
       priorityClassName: system-node-critical
-      @shared chosen-nodes.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - operator: Exists
       terminationGracePeriodSeconds: 1
       initContainers:
         - name: install
@@ -40,12 +42,9 @@ spec:
       containers:
         - name: idle
           image: {{ .Values.toolkitImage }}
-          imagePullPolicy: IfNotPresent
-          command: [/bin/sh, -c, "while :; do sleep 3600; done"]
+          @shared idle.yaml
           resources:
-            requests:
-              cpu: 1m
-              memory: 8Mi
+            requests: {cpu: 1m, memory: 8Mi}
       volumes:
         - name: host
           hostPath:

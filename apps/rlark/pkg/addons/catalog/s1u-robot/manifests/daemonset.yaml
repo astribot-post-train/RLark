@@ -22,8 +22,7 @@ spec:
       labels:
         app.kubernetes.io/name: s1u-robot
     spec:
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
       # The robot's own layer stays through what keeps other Pods off a node: its category's taints, a cordon, the
       # node's pressure, a node not ready or cut off from the API server. Not out-of-service: a robot declared gone is
       # gone.
@@ -56,10 +55,7 @@ spec:
             - /bin/sh
             - -ec
             - |
-              find /device-data -xdev ! \( -user 0 -group 0 \) -exec chown -h 0:0 {} +
-              find /device-data -xdev -type d ! -perm -u+rwx -exec chmod u+rwx {} +
-              find /device-data -xdev -type f ! -perm -u+rw -exec chmod u+rw {} +
-              chmod 0755 /device-data
+              @shared s1u-robot-device-data.sh
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

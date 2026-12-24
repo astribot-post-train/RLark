@@ -18,8 +18,7 @@ spec:
       serviceAccountName: csi-driver-rclone
       {{- if .Values.controllerNodeSelector }}
       nodeSelector:
-        {{- $parts := splitList "=" .Values.controllerNodeSelector }}
-        {{ index $parts 0 }}: "{{ index $parts 1 }}"
+        {{ index (splitList "=" .Values.controllerNodeSelector) 0 }}: {{ index (splitList "=" .Values.controllerNodeSelector) 1 | printf "%q" }}
       {{- end }}
       priorityClassName: system-cluster-critical
       tolerations:

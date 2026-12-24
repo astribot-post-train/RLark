@@ -27,16 +27,16 @@ spec:
       hostPID: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false
-      @shared chosen-node.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       initContainers:
         # A logical volume, not a file on the root disk as the other node volumes are: what people put here must not
         # bring the node to the kubelet's disk eviction. Mounted by the node's systemd, now and on every boot.
         - name: make-volume
-          image: {{ .Values.image }}
-          imagePullPolicy: IfNotPresent
-          command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
+          @shared in-node-namespaces.yaml
           args:
             - |
               @shared mount-unit.sh
@@ -44,8 +44,6 @@ spec:
             - make-volume
             - {{ .Values.volumeGroup | printf "%q" }}
             - {{ .Values.volumeSize | printf "%q" }}
-          securityContext:
-            privileged: true
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 256Mi}
@@ -60,11 +58,7 @@ spec:
             - -ec
             - |
               cat > /etc/samba/smb.conf <<CONF
-              [global]
-                server role = standalone server
-                hosts allow = {{ .Values.allowFrom }}
-                smb ports = 445
-                server min protocol = SMB3
+              @shared samba-global.conf
                 guest account = workspace
                 load printers = no
                 disable spoolss = yes
@@ -81,12 +75,7 @@ spec:
               CONF
               useradd -M -u 1000 -s /usr/sbin/nologin workspace
               exec smbd --foreground --no-process-group --debug-stdout
-          readinessProbe:
-            tcpSocket: {host: {{ .Values.address | printf "%q" }}, port: 445}
-            periodSeconds: 5
-          resources:
-            requests: {cpu: 100m, memory: 128Mi}
-            limits: {memory: 2Gi}
+          @shared samba-server.yaml
           volumeMounts:
             - {name: share, mountPath: /share}
       volumes:

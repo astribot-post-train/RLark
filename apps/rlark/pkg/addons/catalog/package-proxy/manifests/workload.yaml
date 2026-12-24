@@ -22,7 +22,9 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false
-      @shared chosen-node.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       containers:
         - name: relay
           image: {{ .Values.image }}
