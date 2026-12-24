@@ -70,7 +70,7 @@ export function useRobotFleetToggles({
     const powerNote =
       nodesByKey[robot.key]?.metadata?.annotations?.["rlark.io/power"] ?? robot.powerNote;
     const view = desiredPoseView(labelsOf(robot), powerNote, zh);
-    return view && !view.home ? [`${robot.node}：${view.text}`] : [];
+    return view && !view.home ? [`${robot.node}${t("：", ": ")}${view.text}`] : [];
   });
 
   const switchRobots = async (

@@ -497,6 +497,18 @@ test("the pose asked of one robot is never shown for the next one chosen", async
   assert.deepEqual(sent, [["a", "home"], ["b", "home"]]);
 });
 
+test("a robot that is not home yet is named in the console's own punctuation", () => {
+  for (const [zh, separator] of [[true, "："], [false, ": "]]) {
+    const { react, render } = hookRuntime();
+    const { useRobotFleetToggles } = loadPage("useRobotFleetToggles.ts", {
+      react, "../i18n": i18n, "../lib/robotPose": { ...robotPose, desiredPoseView: () => ({ home: false, text: "moving" }) },
+    });
+    const chosenEntries = [{ key: "ns/a", node: "a", namespace: "ns" }];
+    const { notHome } = render(() => useRobotFleetToggles({ heldRobots: [], chosenEntries, nodesByKey: {}, zh, load: async () => {} }));
+    assert.deepEqual(plain(notHome), [`a${separator}moving`]);
+  }
+});
+
 test("a refused cluster action stays told in its dialog through the polls", async () => {
   const { react, render } = hookRuntime();
   let poll;
