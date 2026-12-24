@@ -47,8 +47,8 @@ func Published(item, name string) (data []byte, builtIn bool, err error) {
 // it uses beside its addon.yaml.
 var sharedLine = regexp.MustCompile(`(?m)^( *)@shared (\S+)$`)
 
-// withShared puts the files a manifest shares in the place of its @shared lines, at their indentation. This is done
-// when the item is read, before it is rendered, so a part of a manifest may hold templates and the item's Package holds
+// withShared puts the files a manifest shares in the place of its @shared lines, at their indentation; a shared file may
+// have such lines itself. This is done when the item is read, before it is rendered, so a part of a manifest may hold templates and the item's Package holds
 // the whole text.
 func withShared(manifest []byte, shared fs.FS) ([]byte, error) {
 	var failed error
@@ -56,6 +56,9 @@ func withShared(manifest []byte, shared fs.FS) ([]byte, error) {
 		match := sharedLine.FindSubmatch(line)
 		indentation := string(match[1])
 		text, err := fs.ReadFile(shared, string(match[2]))
+		if err == nil {
+			text, err = withShared(text, shared)
+		}
 		if err != nil {
 			failed = err
 		}

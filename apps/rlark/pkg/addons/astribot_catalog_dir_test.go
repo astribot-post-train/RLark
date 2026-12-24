@@ -111,6 +111,20 @@ func TestCatalogDirectoryItemBringsItsSharedText(t *testing.T) {
 	if got := PackageOf(relay).Files["c.yaml"]; got != "data:\n  volume.sh: |\n    set -eu\n    echo made\n  a: b\n" {
 		t.Fatalf("packaged as %q", got)
 	}
+	// Shared text may itself share text, at the sum of both indentations; what that lacks is a problem as well.
+	os.WriteFile(filepath.Join(item, "node-volume.sh"), []byte("make() {\n  @shared steps.sh\n}\n"), 0o644)
+	r.readAt = time.Time{}
+	if _, ok := r.Get("relay"); ok || !strings.Contains(r.problem, "steps.sh") {
+		t.Fatalf("offered without the text its shared text shares: %q", r.problem)
+	}
+	os.WriteFile(filepath.Join(item, "steps.sh"), []byte("one\ntwo\n"), 0o644)
+	r.readAt = time.Time{}
+	if relay, ok = r.Get("relay"); !ok {
+		t.Fatalf("not offered: %s", r.problem)
+	}
+	if got := PackageOf(relay).Files["c.yaml"]; got != "data:\n  volume.sh: |\n    make() {\n      one\n      two\n    }\n  a: b\n" {
+		t.Fatalf("packaged as %q", got)
+	}
 }
 
 // A Package holds what an item is rendered from, and renders the same after it was published and read back.
