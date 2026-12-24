@@ -115,9 +115,11 @@ func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlark
 // preconditions.
 func (r *provisionClear) run(ctx context.Context) error {
 	g, p := r.g, r.p
+	// Declarations that are not the making's own stop the clear before the machine is touched.
+	declared := false
 	network, err := g.siteNetwork(ctx)
 	if err == nil {
-		_, err = verifyProvisionNetwork(p, network)
+		declared, err = verifyProvisionNetwork(p, network)
 	}
 	if err != nil && !errors.Is(err, errNoSiteNetwork) {
 		return err
@@ -128,7 +130,9 @@ func (r *provisionClear) run(ctx context.Context) error {
 	if err := r.credentials(ctx); err != nil {
 		return err
 	}
-	if err := r.network(ctx); err != nil {
+	if !declared {
+		r.steps.did("SiteNetwork: nothing to remove")
+	} else if err := r.network(ctx); err != nil {
 		return fmt.Errorf("take the making's declarations out of the SiteNetwork: %w", err)
 	}
 	if r.cluster != nil {
@@ -225,13 +229,10 @@ func (r *provisionClear) machine(ctx context.Context) error {
 // individual nodes, so provisioning leaves them alone.
 func (r *provisionClear) network(ctx context.Context) error {
 	p, facts := r.p, r.p.Status.Facts
-	owned := false
-	_, err := r.g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) (err error) {
-		if owned, err = verifyProvisionNetwork(p, network); err != nil {
+	_, err := r.g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
+		// Undoing the control plane took minutes, in which an administrator may have changed them.
+		if _, err := verifyProvisionNetwork(p, network); err != nil {
 			return err
-		}
-		if !owned {
-			return errUnchanged
 		}
 		network.Spec.Names = slices.DeleteFunc(network.Spec.Names, func(n stationv1alpha1.SiteNetworkName) bool {
 			return n.Name == controlPlaneName(p.Name) && n.Address == facts.TunnelAddress
@@ -241,12 +242,8 @@ func (r *provisionClear) network(ctx context.Context) error {
 		delete(network.Annotations, siteProvisionAnnotation(p.Name))
 		return nil
 	})
-	if err != nil && !errors.Is(err, errNoSiteNetwork) {
+	if err != nil {
 		return err
-	}
-	if !owned {
-		r.steps.did("SiteNetwork: nothing to remove")
-		return nil
 	}
 	r.steps.did("SiteNetwork: removed the site declarations this making created")
 	return nil
