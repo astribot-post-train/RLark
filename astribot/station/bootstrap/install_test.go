@@ -21,7 +21,7 @@ esac`)
 		h.command(command, body)
 	}
 	for _, file := range []string{"etc/hosts", "etc/kubernetes/.keep", "etc/sysctl.d/.keep", "etc/modules-load.d/.keep", "etc/systemd/system/.keep", "var/lib/rlark/bootstrap/images/pause.ref",
-		"var/lib/rlark/bootstrap/images/node.tar", "var/lib/rlark/bootstrap/cni/bridge", "var/lib/rlark/bootstrap/tag"} {
+		"var/lib/rlark/bootstrap/images/node.tar", "var/lib/rlark/bootstrap/tag"} {
 		h.write(file, "")
 	}
 	return h.run("./install.sh", append([]string{"JOIN_API_SERVER=cp.test.rlark.internal:6443", "JOIN_TOKEN=token", "JOIN_CA_HASH=hash", "NODE_NAME=n1", "NODE_LABELS=",

@@ -24,6 +24,7 @@ func newHost(t *testing.T) host {
 	}
 	h.command("id", "echo 0")
 	h.write("var/lib/rlark/bootstrap/import.log", "")
+	h.write("var/lib/rlark/bootstrap/cni/bridge", "")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
 	scripts, _ := filepath.Glob("*.sh")
 	for _, script := range scripts {
