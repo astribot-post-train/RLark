@@ -15,14 +15,16 @@ import (
 
 // rollingOut reports that the DaemonSet's controller works on image.
 func rollingOut(ds *appsv1.DaemonSet, image string) bool {
-	observed := ds.Status.ObservedGeneration >= ds.Generation && ds.Status.DesiredNumberScheduled > 0 && ds.Status.NumberMisscheduled == 0
+	status := ds.Status
+	observed := status.ObservedGeneration >= ds.Generation && status.DesiredNumberScheduled > 0 && status.NumberMisscheduled == 0
 	return observed && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
 }
 
 // fullyAvailable reports a completed rollout of image.
 func fullyAvailable(ds *appsv1.DaemonSet, image string) bool {
 	status := ds.Status
-	return rollingOut(ds, image) && status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
+	return rollingOut(ds, image) &&
+		status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
 }
 
 func hasNodeAgentImage(containers []corev1.Container, image string) bool {

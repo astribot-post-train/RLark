@@ -52,7 +52,7 @@ func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]strin
 	if len(spec.ClusterNames) > 0 {
 		return spec.ClusterNames, nil
 	}
-	selects, err := Selector(spec)
+	selects, err := selector(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -69,18 +69,34 @@ func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]strin
 	return targets, nil
 }
 
-// Selector tells which clusters the batch asks for: names win over the label selector, and without either it is every
+// TargetFor plans one Cluster, and refuses one that the batch does not ask for.
+func TargetFor(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) (Target, error) {
+	selects, err := selector(spec)
+	if err != nil {
+		return Target{}, err
+	}
+	if !selects(cluster) {
+		return Target{}, fmt.Errorf("the batch does not ask for cluster %s", cluster.Name)
+	}
+	plan, err := Parse(spec)
+	if err != nil {
+		return Target{}, err
+	}
+	return plan.ForCluster(cluster)
+}
+
+// selector tells which clusters the batch asks for: names win over the label selector, and without either it is every
 // cluster, as in the upstream controller.
-func Selector(spec rlark.UpgradeJobSpec) (func(rlark.Cluster) bool, error) {
+func selector(spec rlark.UpgradeJobSpec) (func(rlark.Cluster) bool, error) {
 	if len(spec.ClusterNames) > 0 {
 		return func(cluster rlark.Cluster) bool { return slices.Contains(spec.ClusterNames, cluster.Name) }, nil
 	}
 	if spec.ClusterSelector == nil {
 		return func(rlark.Cluster) bool { return true }, nil
 	}
-	selector, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector)
+	labelSelector, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector)
 	if err != nil {
 		return nil, fmt.Errorf("invalid upgrade cluster selector: %w", err)
 	}
-	return func(cluster rlark.Cluster) bool { return selector.Matches(labels.Set(cluster.Labels)) }, nil
+	return func(cluster rlark.Cluster) bool { return labelSelector.Matches(labels.Set(cluster.Labels)) }, nil
 }

@@ -132,6 +132,9 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	fenced.checkLease = func(context.Context) error { return clusterupgrade.ErrLeaseLost }
 	require.ErrorIs(t, fenced.Apply(ctx, snap), clusterupgrade.ErrLeaseLost)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
+	replaced := clusterupgrade.NodeAgentTarget{ClusterUID: snap.ClusterUID, Before: "another baseline"}
+	require.ErrorIs(t, client.Apply(ctx, replaced), errNoGrant)
+	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	require.NoError(t, client.Apply(ctx, snap))
 	require.NoError(t, client.Apply(ctx, snap))
 
@@ -204,7 +207,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 		return true, review, nil
 	})
 	served.authorizer = authorizer
-	read := imageRequest{Cluster: "lab", Executor: id, Action: readImage}
+	read := imageRequest{Cluster: "lab", Executor: id, Action: readImage, Plan: grant.plan()}
 	_, err = served.Execute(ctx, read, "bound-token")
 	require.ErrorIs(t, err, clusterupgrade.ErrBatchAuthority)
 	memberMayWrite = false
@@ -217,12 +220,27 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	result, err := served.Execute(ctx, read, "bound-token")
 	require.NoError(t, err)
 	require.Equal(t, grantApproved, result.Phase)
-	require.Equal(t, grant.Before, result.Before)
+	require.Equal(t, snap, result.Baseline)
 	record, err := readGrant(readCluster(), grant.ChildUID)
 	require.NoError(t, err)
 	require.True(t, time.Now().Before(record.Expires))
 	require.Equal(t, grant.DaemonSetUID, record.DaemonSetUID)
 	require.Equal(t, grant.Target, record.Target)
+
+	// An operator removes the grant during the attempt: its next write needs the same baseline.
+	current = readCluster()
+	delete(current.Annotations, grantAnnotation)
+	require.NoError(t, clusters.Update(ctx, current))
+	apply := imageRequest{Cluster: "lab", Executor: id, Action: applyImage, Plan: grant.plan(), Recorded: &replaced}
+	_, err = served.Execute(ctx, apply, "bound-token")
+	require.ErrorIs(t, err, errNoGrant)
+	require.Empty(t, readCluster().Annotations[grantAnnotation])
+	apply.Recorded = &snap
+	_, err = served.Execute(ctx, apply, "bound-token")
+	require.NoError(t, err)
+	record, err = readGrant(readCluster(), grant.ChildUID)
+	require.NoError(t, err)
+	require.Equal(t, grantApplied, record.Phase)
 }
 
 func TestVerifyManagedCompletionRequiresAppliedAttemptAndSameReadyDaemonSet(t *testing.T) {

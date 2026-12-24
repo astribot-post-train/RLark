@@ -20,10 +20,18 @@ import (
 
 const brokerPath = "/internal/upgrade/node-image"
 
+// imageRequest carries the attempt's plan and, once it has recorded one, its
+// baseline. The broker refuses to act for an attempt that its grant differs from.
 type imageRequest struct {
 	Cluster  string                          `json:"cluster"`
 	Executor clusterupgrade.ExecutorIdentity `json:"executor"`
 	Action   imageAction                     `json:"action"`
+	Plan     clusterupgrade.ImagePlan        `json:"plan"`
+	Recorded *clusterupgrade.NodeAgentTarget `json:"recorded,omitempty"`
+}
+
+func (r imageRequest) agreesWith(grant imageGrant) bool {
+	return r.Plan == grant.plan() && (r.Recorded == nil || *r.Recorded == grant.baseline())
 }
 
 func (r imageRequest) valid() bool {
@@ -101,8 +109,10 @@ func readBrokerError(status int) error {
 		}
 	}
 	switch status {
-	case http.StatusBadGateway, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests:
-		return apierrors.NewGenericServerResponse(status, "POST", schema.GroupResource{}, "", "node image broker temporarily unavailable", 0, false)
+	case http.StatusBadGateway, http.StatusInternalServerError, http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout, http.StatusTooManyRequests:
+		return apierrors.NewGenericServerResponse(status, "POST", schema.GroupResource{}, "",
+			"node image broker temporarily unavailable", 0, false)
 	}
 	return fmt.Errorf("node image broker returned HTTP %d", status)
 }

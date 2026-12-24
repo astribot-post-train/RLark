@@ -32,6 +32,14 @@ type imageGrant struct {
 	Phase                              grantPhase
 }
 
+func (g imageGrant) plan() clusterupgrade.ImagePlan {
+	return clusterupgrade.ImagePlan{Target: g.Deployment, NodeImage: g.Target}
+}
+
+func (g imageGrant) baseline() clusterupgrade.NodeAgentTarget {
+	return clusterupgrade.NodeAgentTarget{ClusterUID: string(g.ClusterUID), Before: g.Before}
+}
+
 type grantPhase string
 
 const (
@@ -57,21 +65,18 @@ var errNoGrant = errors.New("no matching active node Agent image grant")
 type broker struct {
 	management client.Client
 	members    map[string]brokerMember
-	// authorizer tells what a member may write before a read issues its grant.
+	// authorizer tells what a member may write before the broker issues its grant.
 	authorizer kubernetes.Interface
 }
 
 type imageResult struct {
-	ClusterUID types.UID             `json:"clusterUID"`
-	Before     string                `json:"before"`
-	Target     string                `json:"target"`
-	Phase      grantPhase            `json:"phase"`
-	Deployment clusterupgrade.Images `json:"deployment"`
-	Ready      bool                  `json:"ready"`
+	Baseline clusterupgrade.NodeAgentTarget `json:"baseline"`
+	Phase    grantPhase                     `json:"phase"`
+	Ready    bool                           `json:"ready"`
 }
 
 // Execute re-reads and authorizes every operation. The worker supplies identity
-// and direction only. The approved images never come from a worker request.
+// and direction. The images it names are only compared with the approved ones.
 // A grant write that loses the Cluster resourceVersion race re-reads and re-authorizes.
 func (b broker) Execute(ctx context.Context, request imageRequest, token string) (imageResult, error) {
 	var result imageResult
@@ -92,14 +97,16 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 		return imageResult{}, err
 	}
 	grant, err := authorize(ctx, cluster, member, request.Executor, token)
-	mayIssue := request.Action == readImage && mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
-	if mayIssue && errors.Is(err, errNoGrant) {
-		if grant, err = b.approve(ctx, cluster, member, request.Executor, token); err == nil {
-			err = b.storeGrant(ctx, cluster, grant)
-		}
+	// Any action but observing also re-issues a grant that an operator removed.
+	issue := errors.Is(err, errNoGrant) && request.Action != observeRollout && mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
+	if issue {
+		grant, err = b.approve(ctx, cluster, member, request.Executor, token)
 	}
 	if err != nil {
 		return imageResult{}, err
+	}
+	if !request.agreesWith(grant) {
+		return imageResult{}, errNoGrant
 	}
 	daemonSet, err := member.client.AppsV1().DaemonSets(clusterupgrade.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 	if err != nil {
@@ -108,10 +115,13 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 	if daemonSet.UID != grant.DaemonSetUID || !managedNodeDaemonSet(daemonSet) {
 		return imageResult{}, nodeagent.ErrImageDeclarationChanged
 	}
-	result := imageResult{ClusterUID: grant.ClusterUID, Before: grant.Before, Target: grant.Target, Phase: grant.Phase, Deployment: grant.Deployment}
+	result := imageResult{Baseline: grant.baseline(), Phase: grant.Phase}
 	switch request.Action {
 	case readImage:
-		return result, nil
+		if issue {
+			err = b.storeGrant(ctx, cluster, grant)
+		}
+		return result, err
 	case observeRollout:
 		if grant.Phase == grantApproved {
 			return result, nil
@@ -126,7 +136,8 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 }
 
 // authorize returns the verified executor's active grant.
-func authorize(ctx context.Context, cluster *rlark.Cluster, member brokerMember, identity clusterupgrade.ExecutorIdentity, token string) (imageGrant, error) {
+func authorize(ctx context.Context, cluster *rlark.Cluster, member brokerMember,
+	identity clusterupgrade.ExecutorIdentity, token string) (imageGrant, error) {
 	grant, err := readGrant(cluster, types.UID(identity.ChildUID))
 	if err != nil {
 		return imageGrant{}, err
@@ -206,7 +217,8 @@ func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
 // VerifyCompletion checks the persisted management and member evidence of a
 // completed checkpoint after the executor is gone. Grant expiry disables writes,
 // but does not invalidate evidence for the same applied attempt.
-func VerifyCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob, checkpoint clusterupgrade.Checkpoint) bool {
+func VerifyCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob,
+	checkpoint clusterupgrade.Checkpoint) bool {
 	plan, err := clusterupgrade.ParseImagePlan(job.Spec.ConfigPatch, clusterupgrade.ManagedNodeMode)
 	if err != nil || plan != checkpoint.ImagePlan {
 		return false
@@ -215,9 +227,8 @@ func VerifyCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.C
 	if err != nil {
 		return false
 	}
-	sameBaseline := checkpoint.NodeAgent == clusterupgrade.NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}
-	samePlan := plan == clusterupgrade.ImagePlan{Target: grant.Deployment, NodeImage: grant.Target}
+	sameAttempt := plan == grant.plan() && checkpoint.NodeAgent == grant.baseline()
 	applied := grant.Phase == grantApplied && grant.ExecutorImage == job.Spec.Image
 	rolledOut := ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
-	return sameBaseline && samePlan && applied && rolledOut
+	return sameAttempt && applied && rolledOut
 }

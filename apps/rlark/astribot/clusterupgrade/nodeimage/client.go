@@ -79,7 +79,7 @@ func (c *brokerClient) Read(ctx context.Context) (clusterupgrade.NodeAgentTarget
 	if state.Phase != grantApproved {
 		return clusterupgrade.NodeAgentTarget{}, errNoGrant
 	}
-	return clusterupgrade.NodeAgentTarget{ClusterUID: string(state.ClusterUID), Before: state.Before}, nil
+	return state.Baseline, nil
 }
 
 func (c *brokerClient) Apply(ctx context.Context, snap clusterupgrade.NodeAgentTarget) error {
@@ -94,11 +94,6 @@ func (c *brokerClient) Restore(ctx context.Context, snap clusterupgrade.NodeAgen
 
 func (c *brokerClient) spendGrant(ctx context.Context, snap clusterupgrade.NodeAgentTarget, action imageAction) error {
 	if err := c.checkLease(ctx); err != nil {
-		return err
-	}
-	// The broker re-issues on read a grant that an operator removed. Its
-	// baseline must still be this attempt's before the write spends it.
-	if _, err := c.call(ctx, readImage, &snap); err != nil {
 		return err
 	}
 	_, err := c.call(ctx, action, &snap)
@@ -120,14 +115,14 @@ func (c *brokerClient) WaitReady(ctx context.Context, snap clusterupgrade.NodeAg
 	})
 }
 
-// call refuses an answer for another plan, or for another baseline than the
-// attempt recorded; recorded is nil until there is one.
-func (c *brokerClient) call(ctx context.Context, action imageAction, recorded *clusterupgrade.NodeAgentTarget) (imageResult, error) {
+// call has recorded nil until the attempt has recorded a baseline.
+func (c *brokerClient) call(ctx context.Context, action imageAction,
+	recorded *clusterupgrade.NodeAgentTarget) (imageResult, error) {
 	token, err := c.token()
 	if err != nil {
 		return imageResult{}, err
 	}
-	payload, _ := json.Marshal(imageRequest{Cluster: c.cluster, Executor: c.identity, Action: action})
+	payload, _ := json.Marshal(imageRequest{Cluster: c.cluster, Executor: c.identity, Action: action, Plan: c.plan, Recorded: recorded})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return imageResult{}, err
@@ -143,13 +138,6 @@ func (c *brokerClient) call(ctx context.Context, action imageAction, recorded *c
 		return imageResult{}, readBrokerError(response.StatusCode)
 	}
 	var result imageResult
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
-		return imageResult{}, err
-	}
-	samePlan := result.Target == c.plan.NodeImage && result.Deployment == c.plan.Target
-	answered := clusterupgrade.NodeAgentTarget{ClusterUID: string(result.ClusterUID), Before: result.Before}
-	if !samePlan || (recorded != nil && answered != *recorded) {
-		return imageResult{}, errNoGrant
-	}
-	return result, nil
+	err = json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result)
+	return result, err
 }

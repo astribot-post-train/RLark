@@ -45,34 +45,11 @@ func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brok
 // the executor's child still equals it.
 func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 	identity clusterupgrade.ExecutorIdentity, pinned string) (batchplan.Target, error) {
-	var child rlark.ClusterUpgradeJob
-	if err := b.management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
-		return batchplan.Target{}, err
-	}
-	owner := metav1.GetControllerOf(&child)
-	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) {
-		return batchplan.Target{}, errNoGrant
-	}
-	if err := verifyBatchWriters(ctx, b.authorizer, cluster.Name, child.Name, owner.Name); err != nil {
-		return batchplan.Target{}, err
-	}
-	var parent rlark.UpgradeJob
-	if err := b.management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
-		return batchplan.Target{}, err
-	}
-	selects, err := batchplan.Selector(parent.Spec)
+	child, parent, err := b.activeAttempt(ctx, cluster, identity)
 	if err != nil {
-		return batchplan.Target{}, errNoGrant
+		return batchplan.Target{}, err
 	}
-	activeParent := parent.UID == owner.UID && parent.DeletionTimestamp == nil && parent.Status.CompletionTime == nil
-	if !activeParent || !selects(*cluster) {
-		return batchplan.Target{}, errNoGrant
-	}
-	plan, err := batchplan.Parse(parent.Spec)
-	if err != nil {
-		return batchplan.Target{}, errNoGrant
-	}
-	target, err := plan.ForCluster(*cluster)
+	target, err := batchplan.TargetFor(parent.Spec, *cluster)
 	if err != nil || !target.Managed {
 		return batchplan.Target{}, errNoGrant
 	}
@@ -83,6 +60,29 @@ func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 		return batchplan.Target{}, errNoGrant
 	}
 	return target, nil
+}
+
+// activeAttempt reads the executor's child and the UpgradeJob that owns it. Both must still run, and the member must
+// not be able to write either.
+func (b broker) activeAttempt(ctx context.Context, cluster *rlark.Cluster,
+	identity clusterupgrade.ExecutorIdentity) (child rlark.ClusterUpgradeJob, parent rlark.UpgradeJob, err error) {
+	if err = b.management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
+		return child, parent, err
+	}
+	owner := metav1.GetControllerOf(&child)
+	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) {
+		return child, parent, errNoGrant
+	}
+	if err = verifyBatchWriters(ctx, b.authorizer, cluster.Name, child.Name, owner.Name); err != nil {
+		return child, parent, err
+	}
+	if err = b.management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
+		return child, parent, err
+	}
+	if parent.UID != owner.UID || parent.DeletionTimestamp != nil || parent.Status.CompletionTime != nil {
+		return child, parent, errNoGrant
+	}
+	return child, parent, nil
 }
 
 // managedBaseline returns the member's node Agent DaemonSet once it runs the
@@ -105,7 +105,8 @@ func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *
 // activeChild is a still-running ClusterUpgradeJob that the owning UpgradeJob
 // created for exactly this Cluster. The name admits only one such child.
 func activeChild(child *rlark.ClusterUpgradeJob, cluster *rlark.Cluster, owner *metav1.OwnerReference) bool {
-	running := child.Status.Phase == "" || child.Status.Phase == rlark.ClusterUpgradeJobPending || child.Status.Phase == rlark.ClusterUpgradeJobUpgrading
+	phase := child.Status.Phase
+	running := phase == "" || phase == rlark.ClusterUpgradeJobPending || phase == rlark.ClusterUpgradeJobUpgrading
 	ownedByUpgradeJob := owner != nil && owner.Kind == "UpgradeJob" && owner.APIVersion == rlark.GroupVersion.String()
 	return running && child.DeletionTimestamp == nil && ownedByUpgradeJob &&
 		child.Annotations[batchplan.ChildClusterUIDAnnotation] == string(cluster.UID) && child.Name == owner.Name+"-"+cluster.Name
