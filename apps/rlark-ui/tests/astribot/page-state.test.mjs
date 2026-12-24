@@ -122,12 +122,15 @@ async function openMachines() {
     "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row" },
     "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
   };
+  const selection = loadPage("UnjoinedMachineSelection.tsx", modules);
   const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
     ...modules,
     "./useUnjoinedMachines": loadPage("useUnjoinedMachines.ts", modules),
-    "./UnjoinedMachineSelection": loadPage("UnjoinedMachineSelection.tsx", modules),
+    "./useTickedMachines": loadPage("useTickedMachines.ts", modules),
+    "./UnjoinedMachineSelection": selection,
+    "./UnjoinedMachinesPanel": loadPage("UnjoinedMachinesPanel.tsx", { ...modules, "./UnjoinedMachineSelection": selection }),
   });
-  const page = () => withParts(render(() => UnjoinedMachines({
+  const page = () => render(() => withParts(UnjoinedMachines({
     zh: false, clusterID: "c1", site: "lab", scanEnabled: true, ticked,
     setTicked: (update) => { ticked = typeof update === "function" ? update(ticked) : update; },
   })));
