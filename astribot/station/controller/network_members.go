@@ -131,7 +131,6 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 func (p *networkPass) leftOut(
 	answer *stationv1alpha1.NetworkEnrollmentStatus, enrollment *stationv1alpha1.NetworkEnrollment, id, movedTo string,
 ) bool {
-	admission := p.nodes.admissions[id]
 	switch {
 	case enrollment.Spec.Retired:
 		answer.Reason = "the node was removed; a machine admitted under the name takes the record over"
@@ -145,6 +144,11 @@ func (p *networkPass) leftOut(
 		return true
 	}
 	answer.Site = p.siteOf(enrollment.Spec.ClusterID, enrollment.Name)
+	// A redeemed admission names the machine that now holds this node name; an enrollment with another key is the
+	// machine it replaced.
+	admission := p.nodes.admissions[id]
+	redeemed := admission != nil && admission.Spec.PublicKey != "" && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
+	replaced := redeemed && admission.Spec.PublicKey != enrollment.Spec.PublicKey
 	switch {
 	case answer.Site == "":
 		answer.Reason = "cluster " + enrollment.Spec.ClusterID + " is not in any site of the SiteNetwork"
@@ -155,10 +159,7 @@ func (p *networkPass) leftOut(
 		// A machine that redeemed an admission elsewhere has moved: the
 		// enrollment it left behind, under the same key, no longer speaks for it.
 		answer.Reason = "the machine moved to " + movedTo
-	case admission != nil && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined &&
-		admission.Spec.PublicKey != "" && admission.Spec.PublicKey != enrollment.Spec.PublicKey:
-		// A redeemed admission names the machine that now holds this node
-		// name; an enrollment with another key is the machine it replaced.
+	case replaced:
 		answer.Reason = "superseded by the machine admitted under this node name"
 	default:
 		return false
