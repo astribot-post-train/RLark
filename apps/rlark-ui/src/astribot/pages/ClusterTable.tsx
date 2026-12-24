@@ -90,6 +90,21 @@ type RowActions = {
   onClusterAction: (cluster: ClusterSummary, action: ClusterAction) => void;
 };
 
+function ClusterNameCell({ cluster }: { cluster: ClusterSummary }) {
+  return (
+    <span className="cluster-management-name">
+      <i>
+        <CloudCog size={16} />
+      </i>
+      <span>
+        <strong>{cluster.name}</strong>
+        {cluster.name !== cluster.id && <code className="real-name">{cluster.id}</code>}
+        {cluster.region && <small>{cluster.region}</small>}
+      </span>
+    </span>
+  );
+}
+
 function ClusterRow({
   cluster,
   adminMode,
@@ -120,16 +135,7 @@ function ClusterRow({
         }
       }}
     >
-      <span className="cluster-management-name">
-        <i>
-          <CloudCog size={16} />
-        </i>
-        <span>
-          <strong>{cluster.name}</strong>
-          {cluster.name !== cluster.id && <code className="real-name">{cluster.id}</code>}
-          {cluster.region && <small>{cluster.region}</small>}
-        </span>
-      </span>
+      <ClusterNameCell cluster={cluster} />
       <span className="cluster-type-chip" title={clusterTypeLabel(cluster.type, zh)}>
         {ourClusterTypeLabel(cluster.clusterType, zh)}
         {cluster.agentNamespaceConflict && t(" · 命名空间冲突", " · Namespace conflict")}

@@ -70,14 +70,7 @@ type ClusterRenameDialogProps = {
   onSaved: () => Promise<unknown>;
 };
 
-export function ClusterRenameDialog({
-  cluster,
-  clusters,
-  zh,
-  onClose,
-  onSaved,
-}: ClusterRenameDialogProps) {
-  const t = bilingual(zh);
+function useClusterRename({ cluster, clusters, zh, onClose, onSaved }: ClusterRenameDialogProps) {
   const savedName = cluster.displayName ?? "";
   const savedLocation = cluster.location ?? "";
   const [displayName, setDisplayName] = useState(savedName);
@@ -105,7 +98,61 @@ export function ClusterRenameDialog({
       }),
     );
   };
+  return { displayName, setDisplayName, location, setLocation, pending, error, save };
+}
 
+function RenameFields({
+  clusterID,
+  rename,
+  zh,
+}: {
+  clusterID: string;
+  rename: ReturnType<typeof useClusterRename>;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <>
+      <div className="form-section">
+        <div className="form-section-head">
+          <small>{t("集群 ID（不变）", "Cluster ID (never changes)")}</small>
+        </div>
+        <code className="real-name">{clusterID}</code>
+      </div>
+      <ClusterTextField
+        label={t("显示名", "Display name")}
+        hint={t(
+          "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_.",
+          "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and .",
+        )}
+        value={rename.displayName}
+        placeholder={clusterID}
+        autoFocus
+        pending={rename.pending}
+        onChange={rename.setDisplayName}
+        onEnter={rename.save}
+      />
+      <ClusterTextField
+        label={t("物理位置", "Location")}
+        hint={t(
+          "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。",
+          "Every node of the cluster shows it, unless a node names its own.",
+        )}
+        value={rename.location}
+        placeholder={t("例如 东莞", "e.g. Dongguan")}
+        pending={rename.pending}
+        onChange={rename.setLocation}
+        onEnter={rename.save}
+      />
+    </>
+  );
+}
+
+export function ClusterRenameDialog(props: ClusterRenameDialogProps) {
+  const { cluster, zh, onClose } = props;
+  const t = bilingual(zh);
+  const rename = useClusterRename(props);
+  const { pending, error } = rename;
   return (
     <div className="modal-backdrop cluster-rename-backdrop">
       <div
@@ -117,37 +164,7 @@ export function ClusterRenameDialog({
       >
         <RenameHead pending={pending} zh={zh} onClose={onClose} />
         <div className="modal-body">
-          <div className="form-section">
-            <div className="form-section-head">
-              <small>{t("集群 ID（不变）", "Cluster ID (never changes)")}</small>
-            </div>
-            <code className="real-name">{cluster.id}</code>
-          </div>
-          <ClusterTextField
-            label={t("显示名", "Display name")}
-            hint={t(
-              "留空则显示 ID。最多 64 个字符，支持中英文、数字以及-_.",
-              "Leave empty to show the ID. At most 64 Chinese/English letters, digits, -, _ and .",
-            )}
-            value={displayName}
-            placeholder={cluster.id}
-            autoFocus
-            pending={pending}
-            onChange={setDisplayName}
-            onEnter={save}
-          />
-          <ClusterTextField
-            label={t("物理位置", "Location")}
-            hint={t(
-              "集群里的节点都显示这个位置，单个节点设置了自己的位置时以节点为准。",
-              "Every node of the cluster shows it, unless a node names its own.",
-            )}
-            value={location}
-            placeholder={t("例如 东莞", "e.g. Dongguan")}
-            pending={pending}
-            onChange={setLocation}
-            onEnter={save}
-          />
+          <RenameFields clusterID={cluster.id} rename={rename} zh={zh} />
           {error && (
             <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
               {error}
@@ -157,7 +174,7 @@ export function ClusterRenameDialog({
             <button className="secondary-button" disabled={pending} onClick={onClose}>
               {t("取消", "Cancel")}
             </button>
-            <button className="primary-button" disabled={pending} onClick={save}>
+            <button className="primary-button" disabled={pending} onClick={rename.save}>
               {pending ? t("保存中…", "Saving…") : t("保存", "Save")}
             </button>
           </div>

@@ -1,7 +1,25 @@
+import type { MouseEvent } from "react";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
 import { clusterActions, type ClusterAction } from "../lib/clusterActions";
 import type { ClusterSummary } from "../lib/clusterDisplay";
+
+function confirmText(danger: boolean | undefined, zh: boolean) {
+  const t = bilingual(zh);
+  return danger
+    ? {
+        eyebrow: t("危险操作", "Danger zone"),
+        title: t("确认删除集群？", "Delete this cluster?"),
+        confirm: t("确认删除", "Delete cluster"),
+        pending: t("删除中…", "Deleting…"),
+      }
+    : {
+        eyebrow: t("集群操作", "Cluster action"),
+        title: t("确认执行集群操作？", "Confirm cluster action?"),
+        confirm: t("确认执行", "Confirm"),
+        pending: t("处理中…", "Processing…"),
+      };
+}
 
 export function ClusterActionConfirmDialog({
   cluster,
@@ -21,28 +39,15 @@ export function ClusterActionConfirmDialog({
   onConfirm: () => Promise<void>;
 }) {
   useEscape(onClose, pending);
-
   const t = bilingual(zh);
   const { danger, description } = clusterActions[action];
-  const text = danger
-    ? {
-        eyebrow: t("危险操作", "Danger zone"),
-        title: t("确认删除集群？", "Delete this cluster?"),
-        confirm: t("确认删除", "Delete cluster"),
-        pending: t("删除中…", "Deleting…"),
-      }
-    : {
-        eyebrow: t("集群操作", "Cluster action"),
-        title: t("确认执行集群操作？", "Confirm cluster action?"),
-        confirm: t("确认执行", "Confirm"),
-        pending: t("处理中…", "Processing…"),
-      };
+  const text = confirmText(danger, zh);
+  const pressBackdrop = (event: MouseEvent) => {
+    if (event.target === event.currentTarget && !pending) onClose();
+  };
 
   return (
-    <div
-      className="modal-backdrop job-lifecycle-backdrop"
-      onMouseDown={(event) => event.target === event.currentTarget && !pending && onClose()}
-    >
+    <div className="modal-backdrop job-lifecycle-backdrop" onMouseDown={pressBackdrop}>
       <section
         className="modal job-lifecycle-modal"
         role="dialog"
@@ -59,7 +64,7 @@ export function ClusterActionConfirmDialog({
           </button>
         </div>
         <div className="job-lifecycle-body">
-          <p>{description[zh ? 0 : 1]}</p>
+          <p>{t(...description)}</p>
           <div className="delete-job-target">
             <span>{t("目标集群", "Target cluster")}</span>
             <strong>{cluster.name}</strong>

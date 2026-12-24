@@ -149,51 +149,90 @@ function ClusterMetrics({ cluster, zh }: { cluster: ClusterSummary; zh: boolean 
   );
 }
 
-type ClusterDetailProps = {
+type ClusterNodesProps = {
   cluster: ClusterSummary;
   clusters: ClusterSummary[];
   nodes: CRDNode[];
   copy: Copy;
   zh: boolean;
-  adminMode: boolean;
-  error: string;
   refreshing: boolean;
   chosenRobotKeys: Set<string>;
   onChosenRobotKeys: (keys: Set<string>) => void;
   robotPower: ReturnType<typeof useRobotPower>;
-  onBack: () => void;
   onSelectNode: (name: string) => void;
   onRefresh: () => Promise<void>;
-  onReload: () => Promise<void>;
 };
 
-export function ClusterDetail({
+// The cluster's nodes, with the power controls of its robots that no vendor holds.
+function ClusterNodes({
   cluster,
   clusters,
   nodes,
   copy,
   zh,
-  adminMode,
-  error,
   refreshing,
   chosenRobotKeys,
   onChosenRobotKeys,
   robotPower,
-  onBack,
   onSelectNode,
   onRefresh,
-  onReload,
-}: ClusterDetailProps) {
+}: ClusterNodesProps) {
   const t = bilingual(zh);
-  const [renameOpen, setRenameOpen] = useState(false);
-  // A cluster type that was not saved; error is the list's own, which the next read clears.
-  const [saveError, setSaveError] = useState("");
   const robots =
     cluster.clusterType === "robot"
       ? nodes.filter((node) => hasNodeCategory(node, "robot") && !heldByVendor(node)).map(controlledRobot)
       : [];
   const hasSelectableRobots =
     robots.length > 0 || nodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
+  const selection = hasSelectableRobots
+    ? {
+        selectedNodeKeys: chosenRobotKeys,
+        onSelectionChange: onChosenRobotKeys,
+        onClearSelection: () => onChosenRobotKeys(new Set()),
+      }
+    : {};
+  return (
+    <section className="cluster-detail-nodes">
+      <div className="section-heading compact">
+        <div>
+          <span className="eyebrow">{t("集群节点", "Cluster nodes")}</span>
+          <h2>{t("节点资源", "Node resources")}</h2>
+        </div>
+      </div>
+      {robots.length > 0 && (
+        <RobotControls
+          robots={robots}
+          chosen={robots.filter((robot) => chosenRobotKeys.has(robot.key))}
+          power={robotPower}
+          zh={zh}
+        />
+      )}
+      <NodeResourceBrowser
+        nodes={nodes}
+        clusters={clusters}
+        copy={copy}
+        onRefresh={onRefresh}
+        refreshing={refreshing}
+        onSelectNode={onSelectNode}
+        {...selection}
+      />
+    </section>
+  );
+}
+
+type ClusterDetailProps = ClusterNodesProps & {
+  adminMode: boolean;
+  error: string;
+  onBack: () => void;
+  onReload: () => Promise<void>;
+};
+
+export function ClusterDetail({ adminMode, error, onBack, onReload, ...list }: ClusterDetailProps) {
+  const { cluster, clusters, zh } = list;
+  const t = bilingual(zh);
+  const [renameOpen, setRenameOpen] = useState(false);
+  // A cluster type that was not saved; error is the list's own, which the next read clears.
+  const [saveError, setSaveError] = useState("");
 
   return (
     <div className="page-content resource-page cluster-management-page cluster-detail-page">
@@ -228,35 +267,7 @@ export function ClusterDetail({
         />
       )}
       <ClusterMetrics cluster={cluster} zh={zh} />
-      <section className="cluster-detail-nodes">
-        <div className="section-heading compact">
-          <div>
-            <span className="eyebrow">{t("集群节点", "Cluster nodes")}</span>
-            <h2>{t("节点资源", "Node resources")}</h2>
-          </div>
-        </div>
-        {robots.length > 0 && (
-          <RobotControls
-            robots={robots}
-            chosen={robots.filter((robot) => chosenRobotKeys.has(robot.key))}
-            power={robotPower}
-            zh={zh}
-          />
-        )}
-        <NodeResourceBrowser
-          nodes={nodes}
-          clusters={clusters}
-          copy={copy}
-          onRefresh={onRefresh}
-          refreshing={refreshing}
-          onSelectNode={onSelectNode}
-          {...(hasSelectableRobots && {
-            selectedNodeKeys: chosenRobotKeys,
-            onSelectionChange: onChosenRobotKeys,
-            onClearSelection: () => onChosenRobotKeys(new Set()),
-          })}
-        />
-      </section>
+      <ClusterNodes {...list} />
     </div>
   );
 }
