@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,51 +54,49 @@ func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Ma
 	return inspected, nil
 }
 
-// verifyResidualWorker checks that a worker left on the machine (its node's name, the digest of its API server and CA,
-// and the server) is the join's node of the member's own cluster, or of an earlier cluster of the member's name: the
-// same API server name with another CA is a cluster deleted and made again, whose worker the claim resets.
+// verifyResidualWorker checks that a worker left on the machine, reported as its node's name, a digest of its API server
+// and CA, and that server, is the join's node of the member's cluster, or of an earlier cluster of the member's name:
+// the same API server name with another CA is a cluster deleted and made again, whose worker the claim resets. The
+// digest is for the claim alone, which finds the worker unchanged by it.
 func (g *Service) verifyResidualWorker(ctx context.Context, j *rlark.NodeJoin, reported string) error {
-	name, rest, ok := strings.Cut(reported, "/")
-	digest, server, _ := strings.Cut(rest, "/")
-	raw, decodeErr := hex.DecodeString(digest)
-	if !ok || name != j.Spec.NodeName || decodeErr != nil || len(raw) != sha256.Size {
+	name, rest, _ := strings.Cut(reported, "/")
+	_, server, _ := strings.Cut(rest, "/")
+	if name != j.Spec.NodeName || server == "" {
 		return fmt.Errorf("the historical worker does not identify the requested node")
 	}
 	var info core.ConfigMap
 	found, err := g.memberGet(ctx, j.Spec.ClusterID, "api/v1/namespaces/kube-public/configmaps/cluster-info", &info)
 	if err != nil {
-		return fmt.Errorf("verify the historical worker CA: %w", err)
+		return fmt.Errorf("verify the historical worker's cluster: %w", err)
 	}
-	if !found || info.Name != "cluster-info" || info.Namespace != "kube-public" {
+	if !found {
 		return fmt.Errorf("the member API did not provide its native cluster-info")
 	}
 	config, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
 	if err != nil || len(config.Clusters) != 1 {
-		return fmt.Errorf("the member cluster-info does not identify one Kubernetes CA")
+		return fmt.Errorf("the member cluster-info does not identify one Kubernetes cluster")
 	}
 	for _, cluster := range config.Clusters {
-		material := append([]byte(cluster.Server+"\n"), cluster.CertificateAuthorityData...)
-		identified := cluster.Server != "" && len(cluster.CertificateAuthorityData) > 0
-		if identified && (fmt.Sprintf("%x", sha256.Sum256(material)) == digest || server == cluster.Server) {
-			return nil
+		if cluster.Server != server {
+			return fmt.Errorf("the historical worker's API server %s is not the member cluster's (%s)", server, cluster.Server)
 		}
 	}
-	return fmt.Errorf("the historical worker CA does not match the member cluster")
+	return nil
 }
 
 // confirmNativeNodeAbsent asks the member's own API whether the join's Node is gone: only a NotFound for that Node
 // lets a worker be reset or a tunnel left on the machine be taken over.
 func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin) error {
-	response, err := g.hooks.ProxyKubeRequest(ctx, http.MethodGet, provisionAgentID(j.Spec.ClusterID), "api/v1/nodes/"+j.Spec.NodeName, nil)
+	code, body, err := g.memberRead(ctx, j.Spec.ClusterID, "api/v1/nodes/"+j.Spec.NodeName)
 	if err != nil {
 		return fmt.Errorf("verify historical Node absence: %w", err)
 	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("member API did not confirm that Node %s is absent (HTTP %d)", j.Spec.NodeName, response.StatusCode)
+	if code != http.StatusNotFound {
+		return fmt.Errorf("member API did not confirm that Node %s is absent (HTTP %d)", j.Spec.NodeName, code)
 	}
+	// A proxy that does not reach the member answers 404 too, without the Node's name.
 	var status metav1.Status
-	if err := json.NewDecoder(response.Body).Decode(&status); err != nil || status.Reason != metav1.StatusReasonNotFound ||
+	if err := json.Unmarshal(body, &status); err != nil || status.Reason != metav1.StatusReasonNotFound ||
 		status.Details == nil || status.Details.Kind != "nodes" || status.Details.Name != j.Spec.NodeName {
 		return errors.New("member API did not return a native Node NotFound status")
 	}

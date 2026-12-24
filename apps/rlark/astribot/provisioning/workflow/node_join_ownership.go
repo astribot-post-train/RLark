@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,27 +76,27 @@ func reportedNodeUID(j *rlarkv1alpha1.NodeJoin, output string) (string, error) {
 	return uid, nil
 }
 
+// memberBusy are the answers of a member's API, or of the way to it, that pass.
+var memberBusy = []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+
 // verifyNativeJoinUID asks the member's own API whether the join's Node has the UID, over answers that pass.
 func (g *Service) verifyNativeJoinUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, uid string) error {
 	var transient error
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 20*time.Second, true, func(call context.Context) (bool, error) {
-		response, err := g.hooks.ProxyKubeRequest(call, http.MethodGet, provisionAgentID(j.Spec.ClusterID), "api/v1/nodes/"+j.Spec.NodeName, nil)
-		if err != nil {
-			var network net.Error
-			if errors.As(err, &network) {
-				transient = err
-				return false, nil
-			}
+		status, body, err := g.memberRead(call, j.Spec.ClusterID, "api/v1/nodes/"+j.Spec.NodeName)
+		var network net.Error
+		switch {
+		case errors.As(err, &network):
+			transient = err
+			return false, nil
+		case err != nil:
 			return false, err
-		}
-		defer func() { _ = response.Body.Close() }()
-		switch response.StatusCode {
-		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusInternalServerError:
-			transient = fmt.Errorf("member API returned HTTP %d", response.StatusCode)
+		case slices.Contains(memberBusy, status):
+			transient = fmt.Errorf("member API returned HTTP %d", status)
 			return false, nil
 		}
 		var node corev1.Node
-		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&node) != nil ||
+		if status != http.StatusOK || json.Unmarshal(body, &node) != nil ||
 			node.Name != j.Spec.NodeName || string(node.UID) != uid || node.DeletionTimestamp != nil {
 			return false, fmt.Errorf("the member API did not confirm the SSH join's original Node UID")
 		}
