@@ -15,6 +15,7 @@ go test -mod=vendor github.com/rclone/rclone/backend/s3 -run TestKS3 -count=1
 go test -mod=vendor github.com/rclone/rclone/fs/chunkedreader github.com/rclone/rclone/vfs/vfscache/downloaders -count=1
 go test -mod=vendor -tags all ./pkg/rclone -count=1
 # "all" compiles every rclone backend in, as the upstream image does; without it the plugin has none.
+variables=github.com/veloxpack/csi-driver-rclone/pkg/rclone
 CGO_ENABLED=0 go build -mod=vendor -trimpath -tags "netgo all" \
-    -ldflags "-s -w -extldflags '-static' -X github.com/veloxpack/csi-driver-rclone/pkg/rclone.driverVersion=$version -X github.com/veloxpack/csi-driver-rclone/pkg/rclone.gitCommit=${base:0:8} -X github.com/veloxpack/csi-driver-rclone/pkg/rclone.rcloneVersion=1.71.2" \
+    -ldflags "-s -w -extldflags '-static' -X $variables.driverVersion=$version -X $variables.gitCommit=${base:0:8} -X $variables.rcloneVersion=1.71.2" \
     -o rcloneplugin ./cmd/rcloneplugin
