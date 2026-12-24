@@ -57,7 +57,7 @@ type egress struct {
 }
 
 // egressOf is the node's route to destination. A route back into the tunnel,
-// or one with no source address, is no way on.
+// or one with no source address, cannot carry it on.
 func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 	route, link, err := wayTo(destination.Addr().AsSlice())
 	if err != nil {

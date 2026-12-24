@@ -161,31 +161,38 @@ func (u uplinkRoute) set() error {
 	if err != nil {
 		return err
 	}
-	existing, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: u.dst, Table: routeTable},
-		netlink.RT_FILTER_DST|netlink.RT_FILTER_TABLE)
-	if err != nil {
-		return fmt.Errorf("inspect uplink route: %w", err)
-	}
 	route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: u.dst, Gw: u.gateway, Src: src,
 		Protocol: routeProtocol, Priority: routePriority, Table: routeTable}
-	current := false
-	for _, e := range existing {
-		if e.Priority != routePriority {
-			continue
-		}
-		if e.Protocol != routeProtocol {
-			return fmt.Errorf("uplink route %s conflicts with a route of another origin at the same metric", u.dst)
-		}
-		if e.LinkIndex == route.LinkIndex && e.Gw.Equal(u.gateway) && e.Src.Equal(src) {
-			current = true
-		}
-	}
-	if current {
-		return nil
+	installed, err := uplinkInstalled(route)
+	if err != nil || installed {
+		return err
 	}
 	if err := netlink.RouteReplace(&route); err != nil {
 		return fmt.Errorf("set uplink route %s: %w", u.dst, err)
 	}
 	log.Printf("uplink route %s via %s from %s", u.dst, u.gateway, src)
 	return nil
+}
+
+// uplinkInstalled is whether the kernel has the route. It refuses a route of
+// another origin that the kernel could not tell from this one by its metric.
+func uplinkInstalled(route netlink.Route) (bool, error) {
+	existing, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: route.Dst, Table: routeTable},
+		netlink.RT_FILTER_DST|netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return false, fmt.Errorf("inspect uplink route: %w", err)
+	}
+	installed := false
+	for _, e := range existing {
+		if e.Priority != routePriority {
+			continue
+		}
+		if e.Protocol != routeProtocol {
+			return false, fmt.Errorf("uplink route %s conflicts with a route of another origin at the same metric", route.Dst)
+		}
+		if e.LinkIndex == route.LinkIndex && e.Gw.Equal(route.Gw) && e.Src.Equal(route.Src) {
+			installed = true
+		}
+	}
+	return installed, nil
 }
