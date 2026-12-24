@@ -23,7 +23,7 @@ import (
 // robotPod is the running s1u-robot Addon pod on node, through which a robot's body state and cameras are read.
 func robotPod(ctx context.Context, client kubernetes.Interface, node string) (string, error) {
 	s := stations.RobotAddonNamespace
-	addon, err := client.AppsV1().DaemonSets(s).Get(ctx, "s1u-robot", metav1.GetOptions{})
+	addon, err := client.AppsV1().DaemonSets(s).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
 	if err != nil || addon.DeletionTimestamp != nil {
 		return "", errors.New("robot add-on identity unavailable")
 	}
@@ -44,18 +44,15 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
-	station, stream, err := h.media(r, "/body-state", false)
+	station, stream, err := h.media(r, stations.BodySnapshotPath, false)
 	if err != nil {
 		respondLookup(w, err)
 		return
 	}
 	defer stream.Close()
-	var snapshot struct {
-		Version int    `json:"version"`
-		NodeUID string `json:"nodeUID"`
-	}
-	raw, err := io.ReadAll(io.LimitReader(stream, 32<<10))
-	if err != nil || json.Unmarshal(raw, &snapshot) != nil || snapshot.Version != 1 || snapshot.NodeUID != station.NodeUID {
+	var source stations.BodySnapshotSource
+	raw, err := io.ReadAll(io.LimitReader(stream, stations.BodySnapshotLimit))
+	if err != nil || json.Unmarshal(raw, &source) != nil || !source.Is(station.NodeUID) {
 		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
 		return
 	}

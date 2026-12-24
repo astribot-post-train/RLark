@@ -39,7 +39,7 @@ type RobotRoutes struct {
 	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
 	TenantScope         func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
 	Actor               func(*gin.Context) string
-	RespondError        func(*gin.Context, int, ErrorKind, string)
+	RespondError        ErrorResponder
 	ValidateRobot       func(context.Context, *rlarkv1alpha1.Node, string) error
 	ValidateMemberRobot func(context.Context, string, string, string) error
 	ForwardPose         func(context.Context, string, string, string, []byte) (*http.Response, error)

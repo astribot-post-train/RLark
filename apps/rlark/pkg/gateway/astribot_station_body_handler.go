@@ -6,12 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -53,8 +50,7 @@ type bodyStateSample struct {
 }
 
 type stationBodySnapshot struct {
-	Version   int               `json:"version"`
-	NodeUID   string            `json:"nodeUID"`
+	stations.BodySnapshotSource
 	Body      string            `json:"body"`
 	Joints    []bodyStateSample `json:"joints"`
 	Endpoints []bodyStateSample `json:"endpoints"`
@@ -76,20 +72,13 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var node corev1.Node
-	if status, err := observation.ReadMemberObject(ctx, agentID, "/api/v1/nodes/"+url.PathEscape(name), &node); err != nil {
-		if status == http.StatusNotFound {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "Node is absent from the member cluster")
-		} else {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Member node is unavailable")
-		}
+	node, ok := observation.MemberNode(c, agentID, name, uid, func(error) {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Member node is unavailable")
+	})
+	if !ok {
 		return
 	}
-	if node.Name != name || string(node.UID) != uid {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "Member node identity does not match the site node record")
-		return
-	}
-	model, body := node.Labels["rlark.io/robot-model"], node.Labels["rlark.io/robot-body"]
+	model, body := node.Labels[stations.RobotModelLabel], node.Labels["rlark.io/robot-body"]
 	capabilities := stationModelCapabilities(model)
 	c.Header("Cache-Control", "no-store")
 	if capabilities == nil || !s1uBodyVariants[body] {
@@ -100,14 +89,14 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	unavailable := func() {
 		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "body": body, "capabilities": capabilities})
 	}
-	pod, err := bodyObserverPod(ctx, observation, agentID, name)
+	pod, err := observation.ReadMember.InstalledRobotAddonPod(ctx, agentID, name)
 	if pod == "" && err == nil {
 		unavailable()
 		return
 	}
 	var response *http.Response
 	if err == nil {
-		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, "/body-state"), nil)
+		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath), nil)
 	}
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer is unavailable")
@@ -119,31 +108,10 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		return
 	}
 	var snapshot stationBodySnapshot
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&snapshot) != nil ||
-		snapshot.Version != 1 || snapshot.NodeUID != uid || snapshot.Body != body {
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, stations.BodySnapshotLimit)).Decode(&snapshot) != nil ||
+		!snapshot.Is(uid) || snapshot.Body != body {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer returned an unavailable or mismatched snapshot")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
-}
-
-// bodyObserverPod is the running pod on the node of the installed model Addon, the only source of body state; ""
-// while the Addon or such a pod is absent.
-func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes, agentID, name string) (string, error) {
-	var addon appsv1.DaemonSet
-	status, err := observation.ReadMemberObject(ctx, agentID, "/apis/apps/v1/namespaces/"+stations.RobotAddonNamespace+"/daemonsets/s1u-robot", &addon)
-	if err != nil && status == http.StatusNotFound {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var pods corev1.PodList
-	if _, err := observation.ReadMemberObject(ctx, agentID, stations.RobotAddonPodsOn(name), &pods); err != nil {
-		return "", err
-	}
-	if running := stations.RunningPodsOf(&addon, pods.Items); len(running) > 0 {
-		return running[0].Name, nil
-	}
-	return "", nil
 }

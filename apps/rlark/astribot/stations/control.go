@@ -30,7 +30,7 @@ type ControlRoutes struct {
 	AuthorizeNode           func(*gin.Context, string, string) bool
 	Actor                   func(*gin.Context) string
 	IsOperator              func(*gin.Context) bool
-	RespondError            func(*gin.Context, int, ErrorKind, string)
+	RespondError            ErrorResponder
 	RespondErrorWithDetails func(*gin.Context, int, ErrorKind, string, map[string]any)
 	RespondKubeError        func(*gin.Context, string, error)
 	RespondWriteError       func(*gin.Context, error)

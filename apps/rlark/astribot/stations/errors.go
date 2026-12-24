@@ -3,6 +3,8 @@ package stations
 import (
 	"fmt"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
 // ErrorKind describes the failure without coupling station routes to Gateway error codes.
@@ -28,6 +30,13 @@ type refusal struct {
 }
 
 func (refused *refusal) Error() string { return refused.message }
+
+// ErrorResponder answers a request with the failure.
+type ErrorResponder func(c *gin.Context, status int, kind ErrorKind, message string)
+
+func (respond ErrorResponder) refusal(c *gin.Context, refused *refusal) {
+	respond(c, refused.status, refused.kind, refused.message)
+}
 
 func refuse(status int, kind ErrorKind, message string) *refusal {
 	return &refusal{status: status, kind: kind, message: message}

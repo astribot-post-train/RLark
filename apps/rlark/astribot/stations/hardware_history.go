@@ -80,7 +80,7 @@ type hardwareSeries struct {
 
 // readHardwareTrace reads the trace of the member Node that has the name now.
 func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, request hardwareHistoryRequest) (*hardwareTrace, error) {
-	node, _, err := r.ReadMember.nodeMetadata(ctx, agent, request.node)
+	node, _, err := r.ReadMember.NodeMetadata(ctx, agent, request.node)
 	if err != nil {
 		return nil, err
 	}

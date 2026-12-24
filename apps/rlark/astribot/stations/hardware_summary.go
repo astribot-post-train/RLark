@@ -111,7 +111,7 @@ func (r HardwareRoutes) currentHardware(ctx context.Context, agent string, names
 	group.SetLimit(16)
 	for name, reading := range readings {
 		group.Go(func() error {
-			node, status, err := r.ReadMember.nodeMetadata(ctx, agent, name)
+			node, status, err := r.ReadMember.NodeMetadata(ctx, agent, name)
 			if status == 0 && name == names[0] {
 				return err
 			}

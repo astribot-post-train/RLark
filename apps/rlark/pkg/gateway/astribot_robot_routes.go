@@ -150,8 +150,7 @@ func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, u
 	if !ok || len(validation.IsDNS1123Label(agent)) != 0 || len(validation.IsDNS1123Subdomain(name)) != 0 {
 		return apierrors.NewBadRequest("invalid member node identity")
 	}
-	var node corev1.Node
-	status, err := g.stationObservation().ReadMemberObject(ctx, agent, "/api/v1/nodes/"+url.PathEscape(name), &node)
+	node, status, err := stations.MemberReader(g.readStationMember).NodeMetadata(ctx, agent, name)
 	if status == http.StatusNotFound {
 		return apierrors.NewNotFound(corev1.Resource("nodes"), name)
 	}

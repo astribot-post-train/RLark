@@ -3,7 +3,6 @@ package stations
 import (
 	"cmp"
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -29,7 +29,7 @@ type ObservationRoutes struct {
 	Clusters, Enrollments schema.GroupVersionResource
 	ClusterNamespace      func(*gin.Context) (string, string, bool)
 	ReadMember            MemberReader
-	RespondError          func(*gin.Context, int, ErrorKind, string)
+	RespondError          ErrorResponder
 	RespondKubeError      func(*gin.Context, string, error)
 }
 
@@ -64,46 +64,37 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	if !ok {
 		return
 	}
-	images, err := r.imagesOfInstance(ctx, agentID, name, uid)
-	if refused, ok := errors.AsType[*refusal](err); ok {
-		r.RespondError(c, refused.status, refused.kind, refused.message)
+	// A Pod names its node without a UID: the Node is checked on both sides of the read, so that a name used again
+	// meanwhile cannot mix two instances.
+	if _, ok := r.MemberNode(c, agentID, name, uid, upstreamError); !ok {
 		return
 	}
+	images, err := r.nodeImages(ctx, agentID, name)
 	if err != nil {
 		upstreamError(err)
+		return
+	}
+	if _, ok := r.MemberNode(c, agentID, name, uid, upstreamError); !ok {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"items": images})
 }
 
-// imagesOfInstance is nodeImages of the Node instance uid. A Pod names its node without a UID: the Node is checked on
-// both sides of the read, so that a name used again meanwhile cannot mix two instances.
-func (r ObservationRoutes) imagesOfInstance(ctx context.Context, agentID, name, uid string) ([]stationRunningImage, error) {
-	if err := r.verifyInstance(ctx, agentID, name, uid); err != nil {
-		return nil, err
+// MemberNode reads the station's Node in its cluster, which must be the instance uid, or answers the request.
+func (r ObservationRoutes) MemberNode(c *gin.Context, agentID, name, uid string, upstreamError func(error)) (metav1.ObjectMeta, bool) {
+	node, status, err := r.ReadMember.NodeMetadata(c.Request.Context(), agentID, name)
+	switch {
+	case status == http.StatusNotFound:
+		r.RespondError(c, status, NotFound, "Node is absent from the member cluster")
+	case err != nil:
+		upstreamError(err)
+	case string(node.UID) != uid:
+		r.RespondError(c, http.StatusConflict, Conflict, "Member node identity does not match the site node record")
+	default:
+		return node, true
 	}
-	images, err := r.nodeImages(ctx, agentID, name)
-	if err != nil {
-		return nil, err
-	}
-	return images, r.verifyInstance(ctx, agentID, name, uid)
-}
-
-// verifyInstance refuses a member Node that is absent or not the instance uid.
-func (r ObservationRoutes) verifyInstance(ctx context.Context, agentID, name, uid string) error {
-	var node corev1.Node
-	status, err := r.ReadMemberObject(ctx, agentID, "/api/v1/nodes/"+url.PathEscape(name), &node)
-	if status == http.StatusNotFound {
-		return refuse(status, NotFound, "Node is absent from the member cluster")
-	}
-	if err != nil {
-		return err
-	}
-	if node.Name != name || string(node.UID) != uid {
-		return refuse(http.StatusConflict, Conflict, "Member node identity does not match the site node record")
-	}
-	return nil
+	return metav1.ObjectMeta{}, false
 }
 
 // nodeImages lists, page by page, the images of the running containers of the node's Pods that have not ended.
@@ -112,18 +103,11 @@ func (r ObservationRoutes) nodeImages(ctx context.Context, agentID, name string)
 	images := []stationRunningImage{}
 	for {
 		var page corev1.PodList
-		if _, err := r.ReadMemberObject(ctx, agentID, "/api/v1/pods?"+query.Encode(), &page); err != nil {
+		if _, err := r.ReadMember.readObject(ctx, agentID, "/api/v1/pods?"+query.Encode(), noReadLimit, &page); err != nil {
 			return nil, err
 		}
 		for _, pod := range page.Items {
-			if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
-				continue
-			}
-			for _, status := range slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses, pod.Status.EphemeralContainerStatuses) {
-				if status.State.Running != nil {
-					images = append(images, stationRunningImage{pod.Namespace, pod.Name, status.Name, status.Image, status.ImageID})
-				}
-			}
+			images = append(images, runningContainers(&pod)...)
 		}
 		if page.Continue == "" {
 			break
@@ -134,6 +118,21 @@ func (r ObservationRoutes) nodeImages(ctx context.Context, agentID, name string)
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Pod, b.Pod), cmp.Compare(a.Container, b.Container))
 	})
 	return images, nil
+}
+
+// runningContainers are the images of the Pod's running containers; a Pod that ended has none.
+func runningContainers(pod *corev1.Pod) []stationRunningImage {
+	if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		return nil
+	}
+	var images []stationRunningImage
+	statuses := slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses, pod.Status.EphemeralContainerStatuses)
+	for _, status := range statuses {
+		if status.State.Running != nil {
+			images = append(images, stationRunningImage{pod.Namespace, pod.Name, status.Name, status.Image, status.ImageID})
+		}
+	}
+	return images
 }
 
 // ResolveStation verifies the management namespace and the enrollment for an observed node instance.
@@ -169,9 +168,4 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 		return "", false
 	}
 	return agentID, true
-}
-
-// ReadMemberObject decodes the member's object or list at path; the status is 0 when no answer came.
-func (r ObservationRoutes) ReadMemberObject(ctx context.Context, agentID, path string, object any) (int, error) {
-	return r.ReadMember.readObject(ctx, agentID, path, noReadLimit, object)
 }

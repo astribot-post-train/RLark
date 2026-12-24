@@ -69,7 +69,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
-		r.RespondError(c, refused.status, refused.kind, refused.message)
+		r.RespondError.refusal(c, refused)
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
