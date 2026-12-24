@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/sitenetwork"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -31,11 +32,7 @@ const siteNetworkChanged = "the SiteNetwork changed meanwhile; reload and try ag
 
 // siteNetwork reads the one SiteNetwork, as it is stored and as its type.
 func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, *stationv1alpha1.SiteNetwork, *refuse.Refusal) {
-	stored, err := g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
-	if err != nil {
-		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
-	}
-	network, err := typedobject.Decode[stationv1alpha1.SiteNetwork](stored)
+	stored, network, err := stationidentity.StoredSiteNetwork(ctx, g.siteNetworks())
 	if err != nil {
 		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
 	}

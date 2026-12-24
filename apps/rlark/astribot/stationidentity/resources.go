@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -42,10 +43,22 @@ func Timestamp(t *metav1.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// SiteNetworkName is the one SiteNetwork's, in the station namespace.
+const SiteNetworkName = "default"
+
+// StoredSiteNetwork reads the SiteNetwork, as it is stored and as its type.
+func StoredSiteNetwork(ctx context.Context, siteNetworks dynamic.ResourceInterface) (*unstructured.Unstructured, v1alpha1.SiteNetwork, error) {
+	stored, err := siteNetworks.Get(ctx, SiteNetworkName, metav1.GetOptions{})
+	if err != nil {
+		return nil, v1alpha1.SiteNetwork{}, err
+	}
+	network, err := typedobject.Decode[v1alpha1.SiteNetwork](stored)
+	return stored, network, err
+}
+
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
 func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
-	siteNetworks := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)
-	network, err := typedobject.Get[v1alpha1.SiteNetwork](ctx, siteNetworks, "default")
+	_, network, err := StoredSiteNetwork(ctx, station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}

@@ -37,5 +37,5 @@ func Addons(ctx context.Context, management dynamic.Interface, namespace string)
 
 // ReadSiteNetwork is the site's one SiteNetwork.
 func ReadSiteNetwork(ctx context.Context, management dynamic.Interface) (stationv1alpha1.SiteNetwork, error) {
-	return typedobject.Get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace), "default")
+	return typedobject.Get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace), stationidentity.SiteNetworkName)
 }

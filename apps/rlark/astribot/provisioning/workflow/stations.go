@@ -36,7 +36,7 @@ var errNoSiteNetwork = errors.New("there is no SiteNetwork (station-system/defau
 
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
+	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), stationidentity.SiteNetworkName)
 	if apierrors.IsNotFound(err) {
 		return nil, errNoSiteNetwork
 	}
@@ -60,7 +60,7 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 		generation = written.Generation
 		return &written, err
 	}
-	err := changeObject(ctx, "default", read, write, change)
+	err := changeObject(ctx, stationidentity.SiteNetworkName, read, write, change)
 	return generation, err
 }
 
