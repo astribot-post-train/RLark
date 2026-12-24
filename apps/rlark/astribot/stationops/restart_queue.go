@@ -61,8 +61,7 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 		return err
 	}
 	var previous restartReservation
-	if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil ||
-		previous.At.IsZero() || previous.Command.Target != command.Target || !previous.Command.Request.valid() {
+	if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil {
 		return ErrConflict
 	}
 	if previous.Command == command {

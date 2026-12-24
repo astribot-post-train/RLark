@@ -52,7 +52,7 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 			record = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 				Name: name, Labels: map[string]string{"station.rlark.io/robot-hold": "true"},
 			}}
-		} else if json.Unmarshal([]byte(record.Data["hold"]), &current) != nil || current.Target != request.Target {
+		} else if json.Unmarshal([]byte(record.Data["hold"]), &current) != nil {
 			return ErrConflict
 		}
 		next, err := current.after(request, actor, action, now)

@@ -3,7 +3,6 @@ package stationops
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -78,17 +77,11 @@ func (j KubernetesExecutionJournal) Forget(ctx context.Context, command string) 
 	return err
 }
 
+// readExecution is the state of the request a record is of; a request ID used for another robot's name is a conflict.
 func readExecution(result *corev1.ConfigMap, request Request) (ExecutionState, error) {
 	var stored Request
-	if result.Labels["station.rlark.io/robot-execution"] != "true" ||
-		json.Unmarshal([]byte(result.Data["request.json"]), &stored) != nil || stored != request {
+	if json.Unmarshal([]byte(result.Data["request.json"]), &stored) != nil || stored != request {
 		return "", ErrConflict
 	}
-	state := ExecutionState(result.Data[stateKey])
-	switch state {
-	case ExecutionExecuting, ExecutionSucceeded, ExecutionRefused:
-		return state, nil
-	default:
-		return "", errors.New("invalid stored station execution state")
-	}
+	return ExecutionState(result.Data[stateKey]), nil
 }

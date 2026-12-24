@@ -90,7 +90,8 @@ func eachRecord(ctx context.Context, records coreclient.ConfigMapInterface, sele
 	}
 }
 
-// deliverable reads a command record, and says whether the command may still be sent. Holds have a delivery of their own.
+// deliverable reads a command record, and says whether the command may still be sent. The gateway wrote it under another
+// identity, which may not reach a robot: what the dispatcher acts on is checked here. Holds have a delivery of their own.
 func deliverable(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
 	created := record.CreationTimestamp.Time
 	if record.DeletionTimestamp != nil || time.Since(created) > deliveryWindow {
