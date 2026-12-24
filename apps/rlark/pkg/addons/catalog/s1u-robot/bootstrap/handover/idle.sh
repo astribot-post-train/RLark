@@ -43,11 +43,14 @@ remove_cpu_shield() {
   if [ -d $shield ] && command -v cset >/dev/null; then cset shield --reset >/dev/null 2>&1 || true; fi
   if [ -d $shield ]; then busy "厂商遥操作独占的 CPU 分组还在（cset shield）"; fi
 }
+# Kept whole or not at all: a kept part would pass for the vendor's network at every later takeover.
 keep_network() {
-  keep=/var/lib/rlark/handover/system-connections
-  if [ -d $keep ] || [ ! -d /etc/NetworkManager/system-connections ]; then return 0; fi
-  install -d -m 700 $keep
-  cp -p /etc/NetworkManager/system-connections/* $keep/ 2>/dev/null || true
+  from=/etc/NetworkManager/system-connections keep=/var/lib/rlark/handover/system-connections
+  if [ -d $keep ] || [ ! -d $from ]; then return 0; fi
+  rm -rf $keep.new
+  install -d -m 700 $keep.new
+  find $from -maxdepth 1 -xtype f ! -name '.*' -exec cp -p -t $keep.new {} + || busy "厂商的网络配置没能完整备份"
+  mv $keep.new $keep
 }
 
 # A return that still starts what ran before the last takeover stops here.
