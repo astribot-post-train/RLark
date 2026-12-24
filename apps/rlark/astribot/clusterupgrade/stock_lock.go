@@ -23,18 +23,10 @@ func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) 
 	return s.member.CoreV1().ConfigMaps(Namespace).Get(ctx, StockStateName, metav1.GetOptions{})
 }
 
-// HoldStockInCluster acquires the same member Lease as rlarkctl release.
+// HoldStock acquires the same member Lease as rlarkctl release.
 // The old upstream image cannot opt itself in: the member policy pins the
 // actual executor digest, and the stock Job and Pod identities are verified.
-func HoldStockInCluster(ctx context.Context, identity ExecutorIdentity) (*LockedStock, error) {
-	member, reader, err := inClusterClients()
-	if err != nil {
-		return nil, err
-	}
-	return holdStock(ctx, member, reader, identity)
-}
-
-func holdStock(ctx context.Context, member kubernetes.Interface, reader client.Reader, identity ExecutorIdentity) (*LockedStock, error) {
+func HoldStock(ctx context.Context, member kubernetes.Interface, reader client.Reader, identity ExecutorIdentity) (*LockedStock, error) {
 	policy, err := readMemberAPI(ctx, func(call context.Context) (*JobPolicy, error) { return ResolveJobPolicy(call, reader) })
 	if err != nil {
 		return nil, executorInterrupted(ctx, err)

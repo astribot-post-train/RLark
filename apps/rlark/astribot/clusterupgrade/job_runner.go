@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -18,30 +17,8 @@ type JobRequest struct {
 	HealthTimeout             time.Duration
 }
 
-// RunInCluster executes the mode approved by the member policy.
-func RunInCluster(ctx context.Context, request JobRequest) error {
-	member, reader, err := inClusterClients()
-	if err != nil {
-		return err
-	}
-	return runImageJob(ctx, member, reader, request)
-}
-
-func inClusterClients() (kubernetes.Interface, client.Reader, error) {
-	config, err := rest.InClusterConfig()
-	if err != nil {
-		return nil, nil, err
-	}
-	config.Timeout = 15 * time.Second
-	member, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, nil, err
-	}
-	reader, err := client.New(config, client.Options{})
-	return member, reader, err
-}
-
-func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
+// RunImageJob executes the mode approved by the member policy.
+func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
 	if request.HealthTimeout <= 0 {
 		return errors.New("invalid image-only upgrade executor timeout")
 	}

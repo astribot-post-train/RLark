@@ -43,6 +43,13 @@ type StockOperations interface {
 	Rollback(context.Context) error
 }
 
+// StockRequest is what the Job asks of the attempt. ConfigFromState reinstalls
+// the recorded DeployConfig.
+type StockRequest struct {
+	DeployConfig                  string
+	ConfigFromState, AutoRollback bool
+}
+
 // stockBaseline is the installed release that the state records. It is empty
 // before the first upgrade.
 type stockBaseline struct{ image, config string }
@@ -57,7 +64,7 @@ func stockHash(values ...string) string {
 // Run persists the direction before invoking the native installer. A different
 // Pod under the same Job restores the original baseline after interruption.
 // It never infers a rollback configuration from partially upgraded objects.
-func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepare func(string, string) (StockOperations, error)) error {
+func (s *LockedStock) Run(request StockRequest, prepare func(effective, baseline string) (StockOperations, error)) error {
 	ctx := s.work
 	state, err := readMemberAPI(ctx, s.readState)
 	if apierrors.IsNotFound(err) {
@@ -67,51 +74,48 @@ func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepar
 		return executorInterrupted(ctx, err)
 	}
 	baseline := stockBaseline{image: state.Data["image"], config: state.Data["deploy-config"]}
-	effective := requested
-	if fromState {
+	effective := request.DeployConfig
+	if request.ConfigFromState {
 		effective = baseline.config
 	}
 	checkpoint := stockCheckpoint{
 		StateUID: string(state.UID), ChildUID: s.childUID, JobUID: string(s.job.UID), PodUID: s.podUID, Image: s.image,
 		TargetHash: stockHash(effective), BaselineHash: stockHash(baseline.image, baseline.config),
-		Rollback: autoRollback && baseline.restorable(), Phase: stockApplying,
+		Rollback: request.AutoRollback && baseline.restorable(),
 	}
-	saved, err := s.savedCheckpoint(state)
-	if err != nil {
+	checkpoint, err = s.admit(ctx, state, baseline, checkpoint)
+	if err != nil || checkpoint.Phase == stockCompleted {
 		return err
-	}
-	resuming := saved != nil && saved.ChildUID == s.childUID
-	if resuming {
-		if finished, err := verifyOwnAttempt(state, baseline, *saved, checkpoint); finished || err != nil {
-			return err
-		}
-		checkpoint = *saved
-	} else if saved != nil {
-		if err := s.verifySuccession(ctx, baseline, *saved, checkpoint); err != nil {
-			return err
-		}
 	}
 	runner, err := prepare(effective, baseline.config)
 	if err != nil {
 		return err
 	}
 	attempt := &stockAttempt{LockedStock: s, current: state, saved: checkpoint, effective: effective}
-	if resuming {
-		return attempt.rollBack(ctx, runner, nil)
+	if checkpoint.Phase == "" {
+		return attempt.upgrade(ctx, runner)
 	}
-	return attempt.upgrade(ctx, runner)
+	return attempt.rollBack(ctx, runner, nil)
 }
 
-// verifyOwnAttempt checks the attempt that an earlier Pod of this child
-// recorded. A finished one leaves nothing to do, any other has to roll back.
-func verifyOwnAttempt(state *corev1.ConfigMap, baseline stockBaseline, saved, requested stockCheckpoint) (finished bool, err error) {
+// admit returns requested, still without a phase, for a new attempt. For one that
+// an earlier Pod of this child recorded it returns that record: a completed
+// attempt leaves nothing to do, any other has to roll back.
+func (s *LockedStock) admit(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (stockCheckpoint, error) {
+	saved, err := s.savedCheckpoint(state)
+	if err != nil || saved == nil {
+		return requested, err
+	}
+	if saved.ChildUID != requested.ChildUID {
+		return requested, s.verifySuccession(ctx, baseline, *saved, requested)
+	}
 	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
-		return false, ErrStockRecoveryUnverified
+		return *saved, ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockCompleted {
-		return true, verifyStockCompletion(state.Data[StockAttemptKey], baseline, saved)
+		return *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
 	}
-	return false, verifyStockResume(saved, requested)
+	return *saved, verifyStockResume(*saved, requested)
 }
 
 // savedCheckpoint decodes the last recorded attempt, nil when there was none.
