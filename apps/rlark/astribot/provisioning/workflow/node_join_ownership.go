@@ -22,29 +22,12 @@ const nodeJoinNodeUID = "rlark.io/ssh-join-node-uid"
 
 // recordJoinedNodeUID records on the join the Node UID its installer wrote into output, once the member's API confirms it.
 func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, output string) error {
-	var uid string
-	var currentAttempt bool
-	for _, raw := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(raw)
-		if owner, ok := strings.CutPrefix(line, joinAttemptLogPrefix); ok {
-			currentAttempt = owner == string(j.UID)
-			continue
-		}
-		if !currentAttempt {
-			continue
-		}
-		if found, ok := strings.CutPrefix(line, joinNodeUIDLogPrefix+j.Spec.NodeName+" "); ok {
-			if len(validation.IsDNS1123Label(found)) != 0 || uid != "" && uid != found {
-				return fmt.Errorf("conflicting or invalid native Node UID receipt")
-			}
-			uid = found
-		}
-	}
-	if uid == "" {
-		return nil
+	uid, err := reportedNodeUID(j, output)
+	if err != nil || uid == "" {
+		return err
 	}
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := client.Get(ctx, j.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
@@ -71,6 +54,28 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 	return err
 }
 
+// reportedNodeUID is the Node UID the installer of this very attempt wrote into output, if it has.
+func reportedNodeUID(j *rlarkv1alpha1.NodeJoin, output string) (string, error) {
+	uid, currentAttempt := "", false
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if owner, ok := strings.CutPrefix(line, joinAttemptLogPrefix); ok {
+			currentAttempt = owner == string(j.UID)
+			continue
+		}
+		found, ok := strings.CutPrefix(line, joinNodeUIDLogPrefix+j.Spec.NodeName+" ")
+		if !ok || !currentAttempt {
+			continue
+		}
+		if len(validation.IsDNS1123Label(found)) != 0 || uid != "" && uid != found {
+			return "", fmt.Errorf("conflicting or invalid native Node UID receipt")
+		}
+		uid = found
+	}
+	return uid, nil
+}
+
+// verifyNativeJoinUID asks the member's own API whether the join's Node has the UID, over answers that pass.
 func (g *Service) verifyNativeJoinUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, uid string) error {
 	var transient error
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 20*time.Second, true, func(call context.Context) (bool, error) {

@@ -940,6 +940,39 @@ func TestPartialProvisionRollbackRequiresOriginalInstallJournal(t *testing.T) {
 	}
 }
 
+// The installer's directory names the making before the installer starts, and the UID of a cluster it completed is
+// recorded also when it then fails: the clear takes the control plane for the making's own by them.
+func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
+	saved := joinWaitStep
+	joinWaitStep = time.Millisecond
+	t.Cleanup(func() { joinWaitStep = saved })
+	g := provisionGateway(t, provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "gpu-1", "config": boxDocument}))
+	g.stationBootstrap = &fakeStationBootstrap{}
+	var ran []string
+	box := &joinBox{answer: func(script string) (string, error) {
+		if strings.Contains(script, "\n./station-bootstrap control-plane 2>&1\n") {
+			ran = append(ran, "installer")
+			return "", errors.New("the manifests were not applied")
+		}
+		if strings.Contains(script, "--status") {
+			return "status={}\nreached=yes\n", nil
+		}
+		lines := strings.Split(strings.TrimSpace(script), "\n")
+		ran = append(ran, lines[len(lines)-1])
+		return "", nil
+	}}
+	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "making"},
+		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
+		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6"}}}
+	_, err := testProvisionRun(g, box).controlPlane(t.Context(), p)
+	if err == nil || !strings.Contains(err.Error(), "the manifests were not applied") {
+		t.Fatalf("err = %v", err)
+	}
+	if want := []string{"claim_host", "start_tunnel", "bind_installer", "installer", "record_host_cluster"}; !slices.Equal(ran, want) {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+}
+
 func TestClearKeepsProvisionWhenSiteNetworkReceiptLacksPersistedFacts(t *testing.T) {
 	const name = "rlark-baidu-gpu"
 	network := provisionTestNetwork()
