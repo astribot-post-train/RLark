@@ -10,18 +10,12 @@ set -euo pipefail
 entry=${ENTRY:-5090}
 cd "$(dirname "$0")/../.."
 
-# The console's camera options: without WHEP no node is named, with it at least one.
-VITE_STATION_WHEP=${VITE_STATION_WHEP:-0}
-label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
-node="$label(\.$label)*"
-case $VITE_STATION_WHEP in
-  0) VITE_STATION_WHEP_NODES= ;;
-  1) [[ ${VITE_STATION_WHEP_NODES:-} =~ ^$node(,$node)*$ ]] || {
-    echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
-    exit 1
-  } ;;
-  *) echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1 ;;
-esac
+# The console's camera options: the nodes WHEP is for are named with it, as the console would take none for all.
+VITE_STATION_WHEP=${VITE_STATION_WHEP:-0} VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
+if [[ $VITE_STATION_WHEP == 1 && -z $VITE_STATION_WHEP_NODES ]]; then
+  echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
+  exit 1
+fi
 
 if [[ $1 == base ]]; then
   rlark=$(git rev-parse --verify "${2:?the RLark commit}^{commit}")
