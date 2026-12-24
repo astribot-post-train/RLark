@@ -39,7 +39,6 @@ type Client struct {
 // Request carries the proof of the node's key: it embeds nodeapi.KeyProof.
 type Request interface{ SetKeyProof(nodeapi.KeyProof) }
 
-// Answer is what Station API at URL answered.
 type Answer struct {
 	URL    string
 	Status int
@@ -60,15 +59,15 @@ func (c *Client) Ask(path string, request Request) (Answer, error) {
 // AskAsHub is Ask for what only a hub asks. A hub whose tunnel a pod runs has
 // no station-api.json: its pod is given the address and mounts the CA.
 func (c *Client) AskAsHub(path string, request Request) (Answer, error) {
-	url, ca, err := read(c.Directory)
-	if errors.Is(err, ErrNoFile) && c.HubURL != "" {
-		url = c.HubURL
-		ca, err = os.ReadFile(c.HubCAFile)
+	answer, err := c.Ask(path, request)
+	if !errors.Is(err, ErrNoFile) || c.HubURL == "" {
+		return answer, err
 	}
+	ca, err := os.ReadFile(c.HubCAFile)
 	if err != nil {
 		return Answer{}, err
 	}
-	return c.post(url, ca, path, request)
+	return c.post(c.HubURL, ca, path, request)
 }
 
 // post sends the request: the first answer is a challenge, the second, to the

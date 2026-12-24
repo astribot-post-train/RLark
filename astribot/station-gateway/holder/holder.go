@@ -10,7 +10,6 @@ import (
 // vendorMark is there while the vendor holds the machine.
 const vendorMark = "/run/rlark/in-use/vendor"
 
-// Vendor is whether the vendor holds the machine.
 func Vendor() bool {
 	_, err := os.Stat(vendorMark)
 	return err == nil

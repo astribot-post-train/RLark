@@ -145,12 +145,6 @@ func copyProgram(from, to string) error {
 	return nodefile.Replace(to, program, 0755)
 }
 
-// reconciling reports whether the service has written its observation lately.
-func (k *Keeper) reconciling() bool {
-	observed, err := os.Stat(k.observation)
-	return err == nil && k.now().Sub(observed.ModTime()) < time.Minute
-}
-
 // Readiness is what the pod's readiness says: no trial stands, this
 // version was not rejected, and a machine that has this version runs it.
 func (k *Keeper) Readiness() error {

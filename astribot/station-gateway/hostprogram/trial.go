@@ -117,7 +117,9 @@ func (k *Keeper) begin(own string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	judged := len(processes) > 0 && k.reconciling()
+	observed, err := os.Stat(k.observation)
+	reconciling := err == nil && k.now().Sub(observed.ModTime()) < time.Minute
+	judged := len(processes) > 0 && reconciling
 	if err := copyProgram(k.target, k.target+previousProgram); err != nil {
 		return false, err
 	}
