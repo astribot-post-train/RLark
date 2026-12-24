@@ -1,5 +1,4 @@
-backup=$config.nvidia-gpu.$(date -u +%Y%m%dT%H%M%SZ)
-cp -p "$config" "$backup"
+back_up_config nvidia-gpu
 # containerd's default config imports the host's own containerd's drop-ins, which override this one's.
 sed -i "s#/etc/containerd/conf.d#/etc/$runtime/conf.d#" "$config"
 # The toolkit into the host's /usr/local/nvidia (mounted at the same path, so the runtime's
@@ -17,8 +16,6 @@ if cmp -s "$config" "$backup"; then
   rm "$backup"
   echo "$runtime already runs the NVIDIA runtime by default"
 else
-  # One that does not start on its changed config gets the one it had back.
-  nsenter -t 1 -m -u -i -n -p -- systemctl restart "$runtime" ||
-    { cp -p "$backup" "$config"; echo "cannot restart $runtime; its config is restored"; exit 1; }
+  restart_runtime
   echo "$runtime restarted with the NVIDIA runtime by default; was ${backup#/host}"
 fi

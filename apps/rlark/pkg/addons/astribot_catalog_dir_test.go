@@ -410,42 +410,52 @@ func TestRDMADevicePluginRendersItsConfig(t *testing.T) {
 	}
 }
 
-// registry-trust on a stubbed node: every registry's files are in the directory the kubelet's runtime reads, the first
-// where its config_path lists several, and the runtime's config is left as it is.
-func TestRegistryTrustWritesWhereTheRuntimeReads(t *testing.T) {
+// registry-trust on stubbed nodes: a config_path that is a list becomes its first directory and the runtime restarts
+// once; it does not on a node that has one directory already, nor on a robot, which is annotated as deferred.
+func TestRegistryTrustRestartsOnlyARuntimeWithAListOfDirectories(t *testing.T) {
+	const list, single = "/etc/containerd/certs.d:/etc/docker/certs.d", "/etc/containerd/certs.d"
+	scripts := map[string]string{}
 	values := map[string]string{"hosts": "a.internal:5443,b:1", "mirrors": "http://127.0.0.1:5444", "caCert": "CA", "image": "busybox", "kubectlImage": "kubectl"}
-	var install string
 	for _, object := range render(t, "registry-trust", values) {
-		if daemonSet, ok := object.(*appsv1.DaemonSet); ok {
-			install = daemonSet.Spec.Template.Spec.InitContainers[0].Command[2]
+		if object, ok := object.(*appsv1.DaemonSet); ok {
+			scripts[object.Name] = object.Spec.Template.Spec.InitContainers[0].Command[2]
 		}
 	}
-	for _, path := range []string{"/etc/containerd/certs.d", "/etc/containerd/certs.d:/etc/docker/certs.d"} {
+	for _, test := range []struct {
+		daemonSet, robot, path, wantPath, wantState string
+		restarts                                    int
+	}{
+		{"registry-trust", "false", list, single, "applied ", 1},
+		{"registry-trust", "false", single, single, "applied ", 0},
+		{"registry-trust-robot", "true", list, list, "deferred ", 0},
+	} {
 		dir := t.TempDir()
 		os.MkdirAll(filepath.Join(dir, "host/etc/containerd-fleet"), 0o755)
 		os.MkdirAll(filepath.Join(dir, "host/var/lib/kubelet"), 0o755)
 		os.WriteFile(filepath.Join(dir, "host/var/lib/kubelet/config.yaml"), []byte("containerRuntimeEndpoint: \"unix:///run/containerd-fleet/containerd.sock\"\n"), 0o644)
 		config := filepath.Join(dir, "host/etc/containerd-fleet/config.toml")
-		written := "config_path = '" + path + "'\n"
-		os.WriteFile(config, []byte(written), 0o644)
-		script := strings.NewReplacer("/host/", dir+"/host/", "/host$", dir+"/host$", "/shared/", dir+"/").Replace(install)
+		os.WriteFile(config, []byte("config_path = '"+test.path+"'\nuse_local_image_pull = false\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+dir+"/asked\n"), 0o755)
+		script := strings.NewReplacer("/host/", dir+"/host/", "/host$", dir+"/host$", "/shared/", dir+"/").Replace(scripts[test.daemonSet])
 		command := exec.Command("sh", "-ec", script)
-		command.Env = append(os.Environ(), "HOSTS="+values["hosts"], "MIRRORS="+values["mirrors"], "CA_CERT=CA")
+		command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ROBOT="+test.robot, "HOSTS="+values["hosts"], "MIRRORS="+values["mirrors"], "CA_CERT=CA")
 		if out, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v %s", path, err, out)
+			t.Fatalf("%v: %v %s", test, err, out)
 		}
 		var patch struct {
 			Metadata struct{ Annotations map[string]string }
 		}
 		raw, _ := os.ReadFile(filepath.Join(dir, "node.json"))
 		if err := json.Unmarshal(raw, &patch); err != nil {
-			t.Fatalf("%s: %v %s", path, err, raw)
+			t.Fatalf("%v: %v %s", test, err, raw)
 		}
 		notes := patch.Metadata.Annotations
+		asked, _ := os.ReadFile(filepath.Join(dir, "asked"))
 		left, _ := os.ReadFile(config)
-		if string(left) != written || notes["rlark.io/registry-trust.spec"] == "" ||
-			notes["rlark.io/registry-trust.state"] != "applied "+notes["rlark.io/registry-trust.spec"] {
-			t.Fatalf("%s: config %q, annotations %v", path, left, notes)
+		if strings.Count(string(asked), "systemctl restart containerd-fleet") != test.restarts || !strings.Contains(string(left), "'"+test.wantPath+"'") ||
+			!strings.HasPrefix(notes["rlark.io/registry-trust.state"], test.wantState+notes["rlark.io/registry-trust.spec"]) ||
+			(notes["rlark.io/registry-trust-containerd"] != "") != (test.path == list) {
+			t.Fatalf("%v: asked %q, config %q, annotations %v", test, asked, left, notes)
 		}
 		hosts, _ := os.ReadFile(filepath.Join(dir, "host/etc/containerd/certs.d/b:1/hosts.toml"))
 		if want := "server = \"https://b:1\"\n\n[host.\"http://127.0.0.1:5444\"]\n  capabilities = [\"pull\", \"resolve\"]\n\n[host.\"https://b:1\"]\n  capabilities = [\"pull\", \"resolve\"]\n  ca = \"ca.crt\"\n"; string(hosts) != want {
