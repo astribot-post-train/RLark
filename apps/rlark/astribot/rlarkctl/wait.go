@@ -12,6 +12,8 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	jobs "github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/job"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -122,8 +124,6 @@ func writtenSince(_ context.Context, _ *client, answered record, answer any) (bo
 	return now.ResourceVersion != answered.ResourceVersion, err
 }
 
-const restartedAt = "rlark.io/restarted-at"
-
 // ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
 // running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
 func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, error) {
@@ -138,8 +138,8 @@ func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, erro
 	for _, role := range job.Status.Tasks {
 		reporting := 0
 		for _, task := range tasks {
-			restarted := task.Annotations[restartedAt] == job.Annotations[restartedAt]
-			if restarted && task.Name == job.Name+"-"+role.Name && task.Status.Phase == role.Phase {
+			restarted := task.Annotations[jobs.RestartedAtAnnotation] == job.Annotations[jobs.RestartedAtAnnotation]
+			if restarted && task.Name == utils.ChildName(job.Name, role.Name) && task.Status.Phase == role.Phase {
 				reporting++
 			}
 		}

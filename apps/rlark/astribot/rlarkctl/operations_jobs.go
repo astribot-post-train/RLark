@@ -3,6 +3,8 @@ package rlarkctl
 import (
 	"net/http"
 	"time"
+
+	jobs "github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/job"
 )
 
 // jobSettled ends a wait at a Job that runs; the other waits of Jobs are its variants.
@@ -24,7 +26,7 @@ func suspended(yes bool) object { return object{"spec": object{"suspended": yes}
 // restartedNow starts a stopped Job too.
 func restartedNow([]string) object {
 	now := time.Now().UTC().Format(time.RFC3339)
-	return merge(suspended(false), object{"metadata": object{"annotations": object{restartedAt: now}}})
+	return merge(suspended(false), object{"metadata": object{"annotations": object{jobs.RestartedAtAnnotation: now}}})
 }
 
 var (
