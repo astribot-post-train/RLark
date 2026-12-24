@@ -6,8 +6,9 @@ import ts from "typescript";
 import { ApiError } from "../dist/test/api.js";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import { robotReasonLabel } from "../dist/test/astribot/lib/robotReasons.js";
 
-const { homeBlocked, poseView, robotPoseView, robotReasonLabel } = robotPose;
+const { homeBlocked, poseView, robotPoseView } = robotPose;
 const NOW = 1_000_000;
 const report = (phase, reason = "", at = NOW / 1000 - 1) => ({ phase, reason, at });
 const home = (status, reason = "") => ({ action: "home", status, reason, moving: false, at: NOW - 1000 });

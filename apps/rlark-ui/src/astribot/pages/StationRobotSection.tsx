@@ -7,13 +7,15 @@ import type { CameraView } from "../lib/cameras";
 import {
   robotMaintenanceLabel,
   robotMaintenanceState,
+  robotSelfCheckLabel,
+  robotSelfCheckState,
+} from "../lib/robotHealth";
+import {
   robotPowerActions,
   robotPowerDesired,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
-  robotSelfCheckLabel,
-  robotSelfCheckState,
   type RobotPowerAction,
 } from "../lib/robotPower.js";
 import { robotRepair, robotRepairStepLabel } from "../lib/robotRepair";

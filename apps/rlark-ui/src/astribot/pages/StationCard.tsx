@@ -10,8 +10,8 @@ import {
 } from "../lib/cameras";
 import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
+import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotHealth";
 import { desiredPoseView } from "../lib/robotPose";
-import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
 import { robotVersions } from "../lib/robotVersions";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { stationRecoveryHint } from "../lib/stationDisplay";

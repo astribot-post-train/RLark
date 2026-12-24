@@ -40,31 +40,44 @@ export function isRobotNode(labels?: Record<string, string>): boolean {
   return !!labels?.["rlark.io/robot-model"] && !vendorHolds(labels);
 }
 
-const powerStates: Record<RobotPowerState, ZhEn> = {
-  off: ["未上电", "Off"],
-  powered: ["已上电，驱动未启动", "Powered, driver stopped"],
-  ready: ["已上电，驱动在跑", "Powered, driver running"],
-  estop: ["急停已按下", "Emergency stop pressed"],
-  fault: ["硬件报错", "Hardware error"],
-  unknown: ["读不到（厂商监控没有应答）", "Unknown (the vendor's monitor does not answer)"],
+interface PowerStateView {
+  label: ZhEn;
+  // Two or three words for dense surfaces: station cards and the fleet table.
+  short: ZhEn;
+  statusClass: string;
+}
+
+const powerStates: Record<RobotPowerState, PowerStateView> = {
+  off: { label: ["未上电", "Off"], short: ["未上电", "Off"], statusClass: "status-offline" },
+  powered: {
+    label: ["已上电，驱动未启动", "Powered, driver stopped"],
+    short: ["已上电", "Powered"],
+    statusClass: "status-pending",
+  },
+  ready: {
+    label: ["已上电，驱动在跑", "Powered, driver running"],
+    short: ["运行中", "Running"],
+    statusClass: "status-online",
+  },
+  estop: { label: ["急停已按下", "Emergency stop pressed"], short: ["急停", "E-stop"], statusClass: "status-error" },
+  fault: { label: ["硬件报错", "Hardware error"], short: ["硬件报错", "Hardware error"], statusClass: "status-error" },
+  unknown: {
+    label: ["读不到（厂商监控没有应答）", "Unknown (the vendor's monitor does not answer)"],
+    short: ["读不到", "Unreadable"],
+    statusClass: "status-pending",
+  },
 };
 
 export function robotPowerStateLabel(state: RobotPowerState, zh: boolean): string {
-  return powerStates[state][zh ? 0 : 1];
+  return bilingual(zh)(...powerStates[state].label);
 }
 
-// Short 2-3 word power-state labels for dense surfaces (station cards and fleet table).
-export const robotPowerShortLabels: Record<RobotPowerState, ZhEn> = {
-  ready: ["运行中", "Running"],
-  powered: ["已上电", "Powered"],
-  off: ["未上电", "Off"],
-  estop: ["急停", "E-stop"],
-  fault: ["硬件报错", "Hardware error"],
-  unknown: ["读不到", "Unreadable"],
-};
-
 export function robotPowerShortLabel(state: RobotPowerState | "", zh: boolean): string {
-  return state ? robotPowerShortLabels[state][zh ? 0 : 1] : "";
+  return state && bilingual(zh)(...powerStates[state].short);
+}
+
+export function robotPowerStateClass(state: RobotPowerState): string {
+  return powerStates[state].statusClass;
 }
 
 export interface RobotPowerActionItem {
@@ -80,19 +93,6 @@ export const robotPowerActions: readonly RobotPowerActionItem[] = [
   { action: "driver_on", group: "driver", zh: "启动驱动", en: "Start driver" },
   { action: "driver_off", group: "driver", zh: "关闭驱动", en: "Stop driver" },
 ];
-
-export function robotPowerStateClass(state: RobotPowerState): string {
-  return (
-    {
-      off: "status-offline",
-      powered: "status-pending",
-      ready: "status-online",
-      estop: "status-error",
-      fault: "status-error",
-      unknown: "status-pending",
-    } as const
-  )[state];
-}
 
 // What each of the page's four buttons makes the desired state: powering on leaves a driver that is wanted running
 // wanted, stopping the driver leaves the motors on.
@@ -111,14 +111,14 @@ export function robotPowerAfter(
 }
 
 // What keeps every action but power-off from acting in an alarm state, and the driver actions before power is reported.
-const powerAlerts: Record<string, ZhEn> = {
+const powerAlerts: Partial<Record<RobotPowerState | "", ZhEn>> = {
   estop: ["急停已按下，先解除急停", "The emergency stop is pressed; release it first"],
   fault: ["电源状态为硬件报错", "The power reports a hardware error"],
   unknown: ["读不到电源状态，电源服务会拒绝", "The power state is unreadable; the power service will refuse"],
   "": ["电源状态未上报", "The power state has not been reported"],
 };
 // Per action, the states with their own answer: what is in the way, or null where the action can be used.
-const powerActionBlocks: Record<RobotPowerAction, Record<string, ZhEn | null>> = {
+const powerActionBlocks: Record<RobotPowerAction, Partial<Record<RobotPowerState | "", ZhEn | null>>> = {
   power_on: { powered: ["已上电", "Already powered"], ready: ["已上电，驱动在跑", "Powered; the driver is running"], off: null, "": null },
   power_off: { off: ["已下电", "Already off"], powered: null, ready: null, estop: null, fault: null, "": null },
   driver_on: { off: ["先上电", "Power it on first"], ready: ["驱动已在跑", "The driver is already running"], powered: null },
@@ -131,7 +131,7 @@ const powerActionBlocks: Record<RobotPowerAction, Record<string, ZhEn | null>> =
 export function robotPowerActionBlocked(action: RobotPowerAction, state: RobotPowerState | "", zh: boolean): string {
   const own = powerActionBlocks[action][state];
   const said = own === undefined ? powerAlerts[state] : own;
-  return said ? said[zh ? 0 : 1] : "";
+  return said ? bilingual(zh)(...said) : "";
 }
 
 const powerActionTimings: Record<RobotPowerAction, ZhEn> = {
@@ -143,7 +143,7 @@ const powerActionTimings: Record<RobotPowerAction, ZhEn> = {
 
 // Roughly how long the device takes for this action: a hint for the accepted-but-not-observed state, not a timeout.
 export function robotPowerActionTiming(action: RobotPowerAction, zh: boolean): string {
-  return powerActionTimings[action][zh ? 0 : 1];
+  return bilingual(zh)(...powerActionTimings[action]);
 }
 
 // The long-form caveat shown in a tooltip: powering on again waits about ten seconds after a power-off.
@@ -159,7 +159,7 @@ export function robotPowerActionWait(
   );
 }
 
-const powerStateNotes: Record<string, ZhEn> = {
+const powerStateNotes: Partial<Record<RobotPowerState | "", ZhEn>> = {
   off: ["未上电：启动驱动与回位需先上电", "Power is off: start the driver and home need power first"],
   estop: [
     "急停已按下：上电与启动驱动不可用，下电仍可下发",
@@ -176,7 +176,8 @@ const powerStateNotes: Record<string, ZhEn> = {
 // The visible line under a tile's controls: what in the current state makes one of them unavailable. Empty while
 // the robot reports a state in which the relevant control can act.
 export function robotPowerStateNote(state: RobotPowerState | "", zh: boolean): string {
-  return powerStateNotes[state]?.[zh ? 0 : 1] ?? "";
+  const note = powerStateNotes[state];
+  return note ? bilingual(zh)(...note) : "";
 }
 
 // The last home movement as the robot's power service reports it; at is when the phase began, by the robot's clock.
@@ -212,43 +213,6 @@ export function robotPowerCodes(annotation?: string): string {
   return power.errors?.length
     ? power.errors.join(",")
     : (power.waiting?.match(/last error codes ([\d,]+)/)?.[1] ?? "");
-}
-
-// Where the robot is with a maintenance its Addon does by itself while nobody uses it (a restart its node profile
-// needs or a person asked for, the Orin's switch of a payload): waiting | queued | lowering | acting | failed; ""
-// where there is none. What it is and why it waits is the Node's annotation rlark.io/maintenance.
-export function robotMaintenanceState(labels?: Record<string, string>): string {
-  const state = labels?.["rlark.io/maintenance-state"] ?? "";
-  return state === "none" ? "" : state;
-}
-
-const maintenanceStates: Record<string, ZhEn> = {
-  waiting: ["要做，在等（有人在用、没轮到或急停）", "Due, waiting (in use, not its turn, or stopped)"],
-  queued: ["排队中", "Queued"],
-  lowering: ["正在降下来（停驱动、下电）", "Coming down (driver, motors)"],
-  acting: ["进行中", "Under way"],
-  failed: ["失败，已恢复原期望", "Failed, back at its desired state"],
-};
-
-export function robotMaintenanceLabel(state: string, zh: boolean): string {
-  return maintenanceStates[state]?.[zh ? 0 : 1] ?? state;
-}
-
-// ok | failed | pending (none yet); "" where the node's Addon does not report one.
-export function robotSelfCheckState(labels?: Record<string, string>): string {
-  return labels?.["rlark.io/self-check-state"] ?? "";
-}
-
-// What the robot's last self-check failed on, "相机 head 没有帧" each (the annotation rlark.io/self-check).
-export function robotSelfCheckFailures(annotation?: string): string[] {
-  const report = parseAnnotation<{ failed: { name: string; detail: string }[] }>(annotation, { failed: [] });
-  return report.failed.map((item) => `${item.name} ${item.detail}`);
-}
-
-const selfCheckStates: Record<string, string> = { ok: "通过", failed: "没过", pending: "还没有结果" };
-
-export function robotSelfCheckLabel(state: string, zh: boolean): string {
-  return (zh && selfCheckStates[state]) || state;
 }
 
 // A robot the controls act on: its RLark Node and the labels its power service reports on it.

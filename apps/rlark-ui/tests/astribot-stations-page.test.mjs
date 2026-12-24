@@ -231,7 +231,7 @@ test("a power request reports sending, acceptance and the robot's own observatio
 });
 
 test("a faulted power state and the Node's power note are visible", () => {
-  assert.match(robotPowerLib, /fault:\s*\["硬件报错"/);
+  assert.match(robotPowerLib, /fault:\s*\{ label:\s*\["硬件报错"/);
   assert.match(card, /robotPowerShortLabel\(powerNow, zh\)/);
   assert.match(controls, /回位不可用/);
   assert.match(panel, /powerNote/);

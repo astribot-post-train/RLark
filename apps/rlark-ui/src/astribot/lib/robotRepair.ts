@@ -44,7 +44,8 @@ const repairSteps: Record<string, ZhEn> = {
 };
 
 export function robotRepairStepLabel(step: string, zh: boolean): string {
-  return repairSteps[step]?.[zh ? 0 : 1] ?? step;
+  const label = repairSteps[step];
+  return label ? bilingual(zh)(...label) : step;
 }
 
 const repairTags: Record<string, { text: ZhEn; tone: "warning" | "alert"; showsStep?: boolean }> = {

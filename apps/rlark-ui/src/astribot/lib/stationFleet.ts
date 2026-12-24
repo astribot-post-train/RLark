@@ -2,12 +2,10 @@ import type { StationItem } from "../api";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 import { machineModel, type SiteNode } from "./siteNodeDisplay.js";
+import { robotMaintenanceState, robotSelfCheckFailures, robotSelfCheckState } from "./robotHealth.js";
 import {
-  robotSelfCheckState,
-  robotSelfCheckFailures,
   robotPowerCodes,
   robotPowerState,
-  robotMaintenanceState,
   vendorHolds,
   type RobotPowerState,
 } from "./robotPower.js";

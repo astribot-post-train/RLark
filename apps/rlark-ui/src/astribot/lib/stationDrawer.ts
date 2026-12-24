@@ -14,7 +14,8 @@ const conditionNames: Record<string, ZhEn> = {
 };
 
 export function conditionLabel(type: string, zh: boolean): string {
-  return conditionNames[type]?.[zh ? 0 : 1] ?? type;
+  const label = conditionNames[type];
+  return label ? bilingual(zh)(...label) : type;
 }
 
 export function conditionStatusClass(status: string): string {

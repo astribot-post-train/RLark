@@ -33,9 +33,8 @@ import {
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
-  robotSelfCheckLabel,
-  robotSelfCheckState,
 } from "../dist/test/astribot/lib/robotPower.js";
+import { robotSelfCheckLabel, robotSelfCheckState } from "../dist/test/astribot/lib/robotHealth.js";
 
 test("a WireGuard key shows as the beginning wg show prints", () => {
   assert.equal(keyFingerprint("hG3m0e1yZr0u8m5h2a+4yR8Hn0Lz3pQkV2c7xW9eJ1s="), "hG3m0e1yZr…");
