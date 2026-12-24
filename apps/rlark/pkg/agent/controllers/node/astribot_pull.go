@@ -4,12 +4,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
 // downwardNodeAnnotations are the management Node's annotations the node itself acts on: the manual locate call,
-// the restart its claim holder asked for (run by the robot's power service) and its Station's mark. All are the
-// management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
-var downwardNodeAnnotations = []string{"rlark.io/robot-call", "rlark.io/robot-restart", stationMarkSetAnnotation}
+// the restart its claim holder asked for (run by the robot's power service) and its Station's mark (which that service
+// serves to the device layer for the lamp). All are the management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
+var downwardNodeAnnotations = []string{stations.RobotCallAnnotation, stations.RobotRestartAnnotation, stations.StationMarkAnnotation}
 
 // pullManagementLabels puts the labels that are the management plane's on the local Node, takes off those the
 // management Node does not declare, and answers whether it changed anything. A category is an annotation of the

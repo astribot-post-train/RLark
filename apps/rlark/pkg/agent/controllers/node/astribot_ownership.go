@@ -6,26 +6,23 @@ import (
 	"strings"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
 // nodeRobotLabelPrefix: a robot's identity (rlark.io/robot-model, -body, -id) and what people ask of it (call-mute, pose).
 const nodeRobotLabelPrefix = "rlark.io/robot-"
-
-// stationMarkSetAnnotation is a Station's mark of a node with its reason, which the robot's power service serves
-// to its device layer for its lamp.
-const stationMarkSetAnnotation = "rlark.io/station-mark-set"
 
 // managementNodeLabels are declared on the management Node besides the robot-* ones: a node's place in a rolling
 // change of its machine and a request that the whole machine restart, its accelerator (the nvidia-gpu Addon selects
 // by it), the robot Station it stands at and that Station's mark of it.
 var managementNodeLabels = map[string]bool{
 	"rlark.io/rollout-wave": true, "rlark.io/restart-request": true, "rlark.io/accelerator": true,
-	"rlark.io/station": true, "rlark.io/station-mark": true,
+	stations.StationLabel: true, stations.StationMarkLabel: true,
 }
 
 // managementNodeAnnotations are declared on the management Node besides the category and robot-* ones: a Station's mark
 // and the node's link record, which Station API writes from what the node's station-gateway reports.
-var managementNodeAnnotations = map[string]bool{stationMarkSetAnnotation: true, rlarkv1alpha1.NodeLinkAnnotation: true}
+var managementNodeAnnotations = map[string]bool{stations.StationMarkAnnotation: true, rlarkv1alpha1.NodeLinkAnnotation: true}
 
 func isManagementOwnedNodeLabel(key string) bool {
 	return rlarkv1alpha1.IsNodeCategoryKey(key) || isSiteOwnedNodeLabel(key)
