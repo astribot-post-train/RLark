@@ -3,6 +3,7 @@ package stationapi
 import (
 	"net/http"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
@@ -14,13 +15,8 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 	if !decodeBody(w, r, &request) || !d.proven(w, r, request.KeyProof) {
 		return
 	}
-	holder, err := d.holder(r.Context(), request.PublicKey)
-	if err != nil {
-		unavailable(w, r, "network propagation", err, "network document storage unavailable")
-		return
-	}
+	holder := d.requestHolder(w, r, request.PublicKey, "network propagation")
 	if holder == nil {
-		writeError(w, r, http.StatusNotFound, "no document for this key")
 		return
 	}
 	peers, keepalive, err := stationidentity.Propagation(r.Context(), d.Client, d.Enrolled, holder.Member(), holder.Config)
@@ -41,5 +37,5 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 	if verdict != nil {
 		answer.Failure = verdict.Error()
 	}
-	writeJSON(w, http.StatusOK, answer)
+	httpjson.Write(w, http.StatusOK, answer)
 }

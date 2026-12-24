@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -32,7 +33,7 @@ func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		unavailable(w, r, "bootstrap control plane", err, "bootstrap storage unavailable")
 	default:
-		writeJSON(w, http.StatusOK, map[string]string{"state": "ready"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"state": "ready"})
 	}
 }
 

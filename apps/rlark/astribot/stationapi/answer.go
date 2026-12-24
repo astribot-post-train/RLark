@@ -1,7 +1,6 @@
 package stationapi
 
 import (
-	"encoding/json"
 	"log"
 	"mime"
 	"net/http"
@@ -37,11 +36,5 @@ var joinCodePath = regexp.MustCompile(`^/b/[^/]+`)
 func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	path := joinCodePath.ReplaceAllString(r.URL.Path, "/b/***")
 	log.Printf("%s %s from %s: %d %s", r.Method, path, r.RemoteAddr, status, message)
-	writeJSON(w, status, map[string]string{"error": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpjson.Write(w, status, map[string]string{"error": message})
 }

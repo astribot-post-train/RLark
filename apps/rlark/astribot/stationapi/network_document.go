@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -42,13 +43,8 @@ func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request)
 	if !decodeBody(w, r, &request) || !d.proven(w, r, request) {
 		return
 	}
-	holder, err := d.holder(r.Context(), request.PublicKey)
-	if err != nil {
-		unavailable(w, r, "network document", err, "network document storage unavailable")
-		return
-	}
+	holder := d.requestHolder(w, r, request.PublicKey, "network document")
 	if holder == nil {
-		writeError(w, r, http.StatusNotFound, "no document for this key")
 		return
 	}
 	config, hash, err := documentWithRelayToken(r.Context(), d.Client, holder)
@@ -56,7 +52,7 @@ func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request)
 		unavailable(w, r, "network document", err, "network document storage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, nodeapi.Document{Config: json.RawMessage(config), ConfigHash: hash})
+	httpjson.Write(w, http.StatusOK, nodeapi.Document{Config: json.RawMessage(config), ConfigHash: hash})
 }
 
 // documentWithRelayToken is the holder's document and its hash, with the relay token of its site, which is kept outside

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -79,7 +80,7 @@ func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, nodeapi.DiscoveryScan{ID: scan.ID, Deadline: scan.deadline()})
+	httpjson.Write(w, http.StatusOK, nodeapi.DiscoveryScan{ID: scan.ID, Deadline: scan.deadline()})
 }
 
 var errDiscoveryHubChanged = errors.New("the discovery Hub enrollment changed")

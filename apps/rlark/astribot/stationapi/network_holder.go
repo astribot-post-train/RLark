@@ -2,12 +2,28 @@ package stationapi
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
+
+// requestHolder is the holder of the document of a request's proven key; nil when it has answered the request, which is
+// for what.
+func (d *NetworkDocuments) requestHolder(w http.ResponseWriter, r *http.Request, key, what string) *stationidentity.KeyHolder {
+	holder, err := d.holder(r.Context(), key)
+	switch {
+	case err != nil:
+		unavailable(w, r, what, err, "network document storage unavailable")
+	case holder == nil:
+		writeError(w, r, http.StatusNotFound, "no document for this key")
+	default:
+		return holder
+	}
+	return nil
+}
 
 // holder is what holds the document of the node with the key: its enrollment, or else the admission the machine
 // redeemed and has not yet enrolled from; nil, none.

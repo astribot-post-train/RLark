@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
@@ -204,7 +205,7 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 		if rejection == errUnknownCode {
 			b.countWrongCode()
 		}
-		writeJSON(w, rejectionStatus(rejection), nodeapi.RedeemAnswer{State: nodeapi.RedeemRejected, Reason: rejection.Reason})
+		httpjson.Write(w, rejectionStatus(rejection), nodeapi.RedeemAnswer{State: nodeapi.RedeemRejected, Reason: rejection.Reason})
 	case errors.As(err, &refusal):
 		// What the machine's cluster refuses is said as it is: an administrator fixes it and the machine runs its
 		// command again.
@@ -212,8 +213,8 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		unavailable(w, r, "bootstrap redeem", err, "bootstrap storage unavailable")
 	case answer.State == nodeapi.RedeemPending:
-		writeJSON(w, http.StatusAccepted, answer)
+		httpjson.Write(w, http.StatusAccepted, answer)
 	default:
-		writeJSON(w, http.StatusOK, answer)
+		httpjson.Write(w, http.StatusOK, answer)
 	}
 }

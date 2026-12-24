@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -43,7 +44,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusTooManyRequests, "the site has reached its unclassified Machine limit")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
+	httpjson.Write(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
 }
 
 // takeScanResult keeps the hosts of one part of the scan's result, within the time the scan has left, and ends the

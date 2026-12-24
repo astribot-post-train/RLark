@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
@@ -50,7 +51,7 @@ type API struct {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", a.readiness)
 	bootstrap := a.Bootstrap.Handler()
@@ -100,7 +101,7 @@ func (a *API) readiness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "station API dependencies are unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	httpjson.Write(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {
@@ -115,10 +116,7 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 		writeError(w, r, http.StatusUnauthorized, "invalid service credential")
 		return
 	}
-	var request struct {
-		ClusterID string `json:"cluster_id"`
-		NodeName  string `json:"node_name"`
-	}
+	var request stationidentity.NodeNetworkRequest
 	if !decodeBody(w, r, &request) {
 		return
 	}
@@ -131,7 +129,7 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 		writeError(w, r, http.StatusServiceUnavailable, "network summary is unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, summary)
+	httpjson.Write(w, http.StatusOK, summary)
 }
 
 // identified authenticates the caller of the cluster it names by its token; if it cannot, it has answered the request.
@@ -195,5 +193,5 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		unavailable(w, r, "observation of "+req.ClusterID+"/"+e.NodeName, err, "observation storage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC()})
+	httpjson.Write(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC()})
 }

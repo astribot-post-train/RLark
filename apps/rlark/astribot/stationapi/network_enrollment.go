@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -49,7 +50,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		unavailable(w, r, "network enrollment of "+req.ClusterID+"/"+e.NodeName, err, "network enrollment storage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, answer)
+	httpjson.Write(w, http.StatusOK, answer)
 }
 
 // ErrNodeNotRecorded says the node's NetworkEnrollment is not there yet (its first report creates it), is of another Node

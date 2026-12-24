@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
@@ -46,7 +47,7 @@ func (d *NetworkDocuments) proven(w http.ResponseWriter, r *http.Request, reques
 	challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
 	challenge = append(challenge, make([]byte, 16)...)
 	_, _ = rand.Read(challenge[8:])
-	writeJSON(w, http.StatusUnauthorized, nodeapi.Challenge{
+	httpjson.Write(w, http.StatusUnauthorized, nodeapi.Challenge{
 		Challenge: base64.StdEncoding.EncodeToString(challenge),
 		ServerKey: base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
 	})
