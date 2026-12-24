@@ -47,8 +47,7 @@ const (
 func (r RobotRoutes) pose(c *gin.Context) {
 	var request robotbatch.Pose
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"a supported pose action and a list of robots are required"))
+		r.RespondRefusal(c, refuse.Malformed("a supported pose action and a list of robots are required"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -81,15 +80,7 @@ func (r RobotRoutes) pressPose(c *gin.Context, caller robotCaller, action poseAc
 func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRef) robotOutcome {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
-	node, refused := r.robotNode(ctx, caller, robot)
-	if refused == nil {
-		refused = undriven(node)
-	}
-	if refused != nil && refused.Status != http.StatusNotFound && refused.Status != http.StatusConflict {
-		// Not the management API's own status: its 504 would say that the robot may move.
-		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.Message}
-	}
-	if refused != nil {
+	if refused := r.homeRefused(ctx, caller, robot); refused != nil {
 		return refusedOutcome(refused)
 	}
 	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
@@ -105,6 +96,19 @@ func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRe
 	}
 	// The robot may have taken the start although its answer did not come back.
 	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + start.failure}
+}
+
+// homeRefused says why the robot may not be sent home, by its Node alone.
+func (r RobotRoutes) homeRefused(ctx context.Context, caller robotCaller, robot robotRef) *refuse.Refusal {
+	node, refused := r.robotNode(ctx, caller, robot)
+	switch {
+	case refused == nil:
+		return undriven(node)
+	case refused.Status == http.StatusNotFound:
+		return refused
+	}
+	// Not the management API's own status: its 504 would say that the robot may move.
+	return refuse.Unavailable("not_started: " + refused.Message)
 }
 
 // stop tells the robot until it says it took it. It reads no Node for a caller whom every robot is open to, so that it

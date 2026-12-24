@@ -3,7 +3,6 @@ package stations
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -36,62 +34,56 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		Station string `json:"station"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || !stationNamePattern.MatchString(request.Station) {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, stationNameDescriptor))
+		r.fail(c, refuse.Malformed(stationNameDescriptor))
 		return
 	}
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
-	existing, err := r.GetNode(ctx, namespace, name)
+	was, err := r.keepStation(ctx, namespace, name, request.Station)
 	if err != nil {
-		r.fail(c, err)
-		return
-	}
-	if refused := notRobot(existing); refused != nil {
-		r.fail(c, refused)
-		return
-	}
-	if err := r.keepStation(ctx, namespace, name, request.Station); err != nil {
 		r.fail(c, err)
 		return
 	}
 	labels := map[string]string{stationv1alpha1.StationLabel: request.Station}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
-	result, err := r.PatchNode(ctx, namespace, name, patch)
-	log.FromContext(ctx).WithName("audit").Info("robot station", "actor", r.Actor(c), "namespace", namespace, "node", name,
-		"was", existing.Labels[stationv1alpha1.StationLabel], "now", request.Station, "set", err == nil)
-	if err != nil {
-		r.RespondWriteError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, result)
+	node, err := r.PatchNode(ctx, namespace, name, patch)
+	r.answerWrite(c, "robot station", nodeWrite{audit: []any{"was", was, "now", request.Station}}, node, err)
 }
 
-// keepStation writes station as the robot's NodeAdmission's own label, unless another Node or NodeAdmission has it.
-func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station string) error {
+// keepStation writes station as the robot's NodeAdmission's own label, unless another Node or NodeAdmission has it, and
+// returns the one the robot's Node still has.
+func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station string) (was string, err error) {
+	node, err := r.GetNode(ctx, namespace, name)
+	if err != nil {
+		return "", err
+	}
+	if refused := notRobot(node); refused != nil {
+		return "", refused
+	}
 	others, err := r.ListNodes(ctx, namespace, metav1.ListOptions{LabelSelector: stationv1alpha1.StationLabel + "=" + station})
 	if err != nil {
-		return err
+		return "", err
 	}
 	admissions := r.Admissions(namespace)
 	list, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
 	if err != nil {
-		return refuse.Unavailable("NodeAdmission request failed")
+		return "", refuse.Unavailable("NodeAdmission request failed")
 	}
 	if holder := stationHolder(name, station, others.Items, list); holder != "" {
-		return refuse.Conflict(station + " is the Station of " + holder)
+		return "", refuse.Conflict(station + " is the Station of " + holder)
 	}
 	index := slices.IndexFunc(list, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
 	if index < 0 {
 		// The admissions are where the station-controller sees which Stations are taken.
-		return refuse.Conflict(name + " has no NodeAdmission to keep its Station")
+		return "", refuse.Conflict(name + " has no NodeAdmission to keep its Station")
 	}
 	_, err = admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list[index], station), metav1.PatchOptions{})
 	if apierrors.IsConflict(err) {
-		return refuse.Conflict("the admission changed meanwhile; try again")
+		return "", refuse.Conflict("the admission changed meanwhile; try again")
 	}
 	if err != nil {
-		return refuse.Unavailable("NodeAdmission request failed")
+		return "", refuse.Unavailable("NodeAdmission request failed")
 	}
-	return nil
+	return node.Labels[stationv1alpha1.StationLabel], nil
 }
 
 // stationAdmissionPatch makes station one of the admission's own labels, at the version that was read.

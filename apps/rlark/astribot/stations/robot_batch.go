@@ -79,13 +79,18 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 // robotNode reads a robot's Node, or says why the caller may not act on it.
 func (r RobotRoutes) robotNode(ctx context.Context, caller robotCaller, robot robotRef) (*rlarkv1alpha1.Node, *refuse.Refusal) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
+	return node, caller.refused(node, err)
+}
+
+// refused says why the caller may not act on a Node it was to read: a Node that is not the caller's is not found either.
+func (caller robotCaller) refused(node *rlarkv1alpha1.Node, err error) *refuse.Refusal {
 	if apierrors.IsNotFound(err) || err == nil && caller.allows != nil && !caller.allows(node) {
-		return nil, refuse.New(http.StatusNotFound, "", "not_found")
+		return refuse.New(http.StatusNotFound, "", "not_found")
 	}
 	if err != nil {
-		return nil, kubeFailure(err)
+		return kubeFailure(err)
 	}
-	return node, nil
+	return nil
 }
 
 // undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.
@@ -99,8 +104,11 @@ func undriven(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	return nil
 }
 
-// kubeFailure is a Kubernetes API's error with the status it answered, or 502 when none came.
+// kubeFailure is a refusal as it is, or a Kubernetes API's error with the status it answered, 502 when none came.
 func kubeFailure(err error) *refuse.Refusal {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		return refused
+	}
 	var answered apierrors.APIStatus
 	if errors.As(err, &answered) {
 		return refuse.New(int(answered.Status().Code), "", err.Error())
