@@ -516,7 +516,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
     "../lib/machine.js": machine,
     "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },
   });
-  const view = { sites: [{ name: "lab", clusters: ["one"] }] };
+  let view = { sites: [{ name: "lab", clusters: ["one"] }] };
   const insights = () => render(() => useSiteInsights(view, new Map(), [], false));
   await insights().loadInsights(view);
   assert.deepEqual([insights().machinesRead, insights().nodesRead], [false, false]);
@@ -529,6 +529,10 @@ test("the site insights keep what was read and name what cannot be", async () =>
   assert.deepEqual([insights().machinesRead, insights().robotsOnline], [true, 1]);
   assert.match(insights().error, /502/);
   assert.deepEqual(plain(insights().cameraStats), { ok: 0, total: 0 });
+  view = { sites: [{ name: "lab", clusters: ["two"] }] };
+  await insights().loadInsights(view);
+  assert.equal(insights().nodesRead, false, "a cluster that left the sites does not count as read");
+  assert.match(insights().error, /site nodes of two: 502/);
 });
 
 test("the storage list keeps its rows and tells a failed refresh or delete", async () => {

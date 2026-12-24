@@ -132,7 +132,7 @@ export function useSiteInsights(
   return {
     ...readings,
     machinesRead: Boolean(readMachines),
-    nodesRead: Object.keys(nodesByCluster).length > 0,
+    nodesRead: siteOnline.length > 0,
     now,
     siteLoad,
     maxLoad: Math.max(1, ...siteLoad.map((item) => item.count)),
