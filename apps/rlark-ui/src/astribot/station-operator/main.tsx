@@ -7,8 +7,10 @@ import "../pages/Stations.css";
 import "../pages/StationsSelection.css";
 import "../pages/StationsCards.css";
 import { withWebBase } from "../lib/webBase";
-import { guestFetch, loadStations, readJSON, statusText, type RobotStation, type Session } from "./client";
+import { guestFetch, loadStations, readJSON, type Session } from "./client";
+import type { RobotStation } from "./guestStation";
 import { GuestStationsPage } from "./GuestStationsPage";
+import { statusText } from "./operatorActions";
 import { useOperatorCommands } from "./useOperatorCommands";
 
 const STATION_POLL_MS = 5000;

@@ -1,29 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import { FleetPagination } from "../components/FleetPagination";
-import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
-import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
+import { DEFAULT_CAMERA_FPS } from "../lib/cameras";
 import { stationPhase } from "../lib/stationDisplay";
-import type { FleetStation, FleetViewMode } from "../lib/stationFleet";
+import type { FleetViewMode } from "../lib/stationFleet";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
 import { CameraWallView } from "../pages/CameraWallView";
-import { StationCard } from "../pages/StationCard";
 import { StationDetailDialog } from "../pages/StationDetailDialog";
-import { CardGrid, StationGroup, StationsSharedView, type StationsFilterControl } from "../pages/StationsSharedView";
-import {
-  actionLabels,
-  guestCameraMedia,
-  guestHeadWallCells,
-  guestHoldReady,
-  guestPictureCells,
-  guestRestartReady,
-  guestSelectable,
-  guestStationKey,
-  type Action,
-  type GuestStation,
-  type RobotStation,
-} from "./client";
-import { useGuestFleet } from "./useGuestFleet";
+import { StationsSharedView, type StationsFilterControl } from "../pages/StationsSharedView";
+import { guestCameraMedia } from "./client";
+import { guestHeadWallCells, guestSelectable, guestStationKey, type GuestStation, type RobotStation } from "./guestStation";
+import { GuestStationGroups, type GuestRobotControls, type GuestZoom } from "./GuestStationCards";
+import { actionLabels, type Action } from "./operatorActions";
+import { useGuestFleet, type GuestFleet } from "./useGuestFleet";
 
 const phaseTabs = [
   { value: "", label: "全部" },
@@ -33,107 +22,15 @@ const phaseTabs = [
 ];
 const modes: [FleetViewMode, string][] = [["cards", "卡片"], ["wall", "监控墙"]];
 
-export interface GuestStationsPageProps {
+export interface GuestStationsPageProps extends GuestRobotControls {
   stations: RobotStation[];
   userName?: string;
   onLogout: () => void;
   message: string;
   onRefresh: () => void;
-  busy: boolean;
-  holdKey: string;
-  onHoldStart: (station: RobotStation) => void;
-  onHoldEnd: () => void;
-  onOperate: (action: Action, targets: RobotStation[]) => void;
-  detail?: RobotStation;
-  onOpenDetail: (station: RobotStation) => void;
   onCloseDetail: () => void;
   detailBody: ReactNode;
   operations: { id: string; name: string; action: string; state: string }[];
-}
-
-type GuestFleet = ReturnType<typeof useGuestFleet>;
-
-// What a robot's card shows of the page's state and does to it.
-type GuestCardControls = Pick<GuestStationsPageProps,
-  "detail" | "busy" | "holdKey" | "onHoldStart" | "onHoldEnd" | "onOperate" | "onOpenDetail"
-> & {
-  selected: string[];
-  onToggleSelect: (key: string, checked: boolean) => void;
-  onZoom: (zoom: GuestZoom) => void;
-};
-
-interface GuestZoom {
-  station: FleetStation;
-  view: CameraView;
-  cell?: CameraCell;
-}
-
-// The hold button reports press and release for pointer, Space and Enter; restart is one press.
-function GuestRobotActions({ station, controls }: { station: RobotStation; controls: GuestCardControls }) {
-  const { busy, holdKey, onHoldStart, onHoldEnd, onOperate } = controls;
-  const key = guestStationKey(station);
-  const heldElsewhere = holdKey !== "" && holdKey !== key;
-  const holdKeys = (event: { key: string }) => event.key === " " || event.key === "Enter";
-  return <>
-    <div className="station-tile-action-group is-pose" role="group" aria-label="回位">
-      <button type="button" className="station-tile-action station-operator-hold"
-        disabled={!guestHoldReady(station) || busy || heldElsewhere}
-        aria-pressed={holdKey === key} aria-describedby="hold-instructions"
-        onPointerDown={(event) => {
-          if (event.button !== 0 || !event.isPrimary) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          onHoldStart(station);
-        }}
-        onLostPointerCapture={onHoldEnd} onPointerCancel={onHoldEnd}
-        onKeyDown={(event) => {
-          if (!holdKeys(event) || event.repeat) return;
-          event.preventDefault();
-          onHoldStart(station);
-        }}
-        onKeyUp={(event) => { if (holdKeys(event)) onHoldEnd(); }}
-        onBlur={onHoldEnd}>按住回位</button>
-    </div>
-    <div className="station-tile-action-group is-restart" role="group" aria-label="整机">
-      <button type="button" className="station-tile-action is-restart" disabled={!guestRestartReady(station) || busy}
-        onClick={() => onOperate("restart", [station])}>整机重启</button>
-    </div>
-  </>;
-}
-
-function GuestStationCard({ station, controls }: { station: GuestStation; controls: GuestCardControls }) {
-  const { detail, busy, selected, onOperate, onToggleSelect, onZoom } = controls;
-  const key = guestStationKey(station);
-  return <StationCard surface="guest" variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
-    nodeUID={station.spec.nodeUID} labels={station.labels} siteDataState="unavailable"
-    mediaClient={guestCameraMedia} mediaActive liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
-    expanded={detail !== undefined && guestStationKey(detail) === key}
-    chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
-    power={{ pending: busy, press: (action) => onOperate(robotPowerAfter(action, robotPowerDesired(station.labels)), [station]) }}
-    onToggle={() => controls.onOpenDetail(station)}
-    onChoose={(checked) => onToggleSelect(key, checked)}
-    onZoom={(view) => onZoom({ station, view, cell: guestPictureCells(station).find((cell) => cell.view === view) })}
-    guestActions={<GuestRobotActions station={station} controls={controls} />} />;
-}
-
-function GuestStationGroups({ fleet, collapsed, onToggleGroup, controls }: {
-  fleet: GuestFleet;
-  collapsed: Set<string>;
-  onToggleGroup: (id: string) => void;
-  controls: GuestCardControls;
-}) {
-  return <>
-    {[...fleet.groups].map(([id, items]) => (
-      <StationGroup
-        key={id} name={id} zh
-        online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
-        alerts={items.filter((item) => fleet.metaOf(item).alertSeverity > 0).length}
-        collapsed={collapsed.has(id)} onToggle={() => onToggleGroup(id)}
-      >
-        <CardGrid items={items} className="is-robot-grid"
-          renderCard={(station) => <GuestStationCard station={station} controls={controls} />} />
-      </StationGroup>
-    ))}
-  </>;
 }
 
 function GuestSelectionBar({ visible, selectedCount, selectedStations, busy, onSelectVisible, onClear, onOperate }: {
@@ -216,14 +113,9 @@ export function GuestStationsPage({
   const { detail, busy, onOperate } = robotControls;
   const fleet = useGuestFleet(stations);
   const selection = useGuestSelection(stations);
-  const [collapsed, setCollapsed] = useState(new Set<string>());
   const [zoom, setZoom] = useState<GuestZoom>();
   const { visible, filters, filter } = fleet;
 
-  const toggleGroup = (id: string) => {
-    setCollapsed((current) => (current.has(id) ? new Set([...current].filter((other) => other !== id)) : new Set([...current, id])));
-    fleet.cards.setPage(1);
-  };
   const listing = () => {
     if (fleet.view === "wall") return <CameraWallView items={visible} metaByKey={fleet.metaByKey} zh
       fps={DEFAULT_CAMERA_FPS} page={fleet.wall.page} allowWhep={false} liveEnabled={false}
@@ -231,7 +123,7 @@ export function GuestStationsPage({
       onPreview={(station, view) =>
         setZoom({ station, view, cell: guestHeadWallCells(station).find((cell) => cell.view === view) })} />;
     if (visible.length === 0) return <div className="stations-state muted">没有匹配的场站节点</div>;
-    return <GuestStationGroups fleet={fleet} collapsed={collapsed} onToggleGroup={toggleGroup}
+    return <GuestStationGroups fleet={fleet}
       controls={{ ...robotControls, selected: selection.selected, onToggleSelect: selection.toggle, onZoom: setZoom }} />;
   };
 

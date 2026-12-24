@@ -156,7 +156,8 @@
 #root .modal-body select,
 #root .modal-body textarea,
 #root .placement-field input,
-#root .placement-field select {
+#root .placement-field select,
+#root .admin-login-field input {
   background: var(--sunken);
   border: 1px solid var(--line-strong);
   border-radius: 10px;
@@ -189,7 +190,8 @@
 #root .storage-create-form select:focus,
 #root .search-field:focus-within,
 #root .modal-body input:focus,
-#root .modal-body select:focus {
+#root .modal-body select:focus,
+#root .admin-login-field input:focus {
   border-color: var(--blue);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
@@ -267,17 +269,7 @@
 }
 
 #root .admin-login-field input {
-  background: var(--sunken);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  color: var(--ink);
   font-size: 15px;
-}
-
-#root .admin-login-field input:focus {
-  background: var(--sunken);
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 15%, transparent);
 }
 
 /* ---------- dark surfaces that differ by more than a token ---------- */
@@ -324,22 +316,19 @@
   box-shadow: none;
 }
 
-#root .theme-dark .admin-action-grid button {
-  background: var(--panel-2);
-  border-color: var(--line);
-}
-
-#root .theme-dark .admin-action-grid button:hover {
-  background: color-mix(in srgb, var(--panel-2) 78%, var(--canvas));
-}
-
+#root .theme-dark .admin-action-grid button,
 #root .theme-dark .overview-map-stats button,
 #root .theme-dark .overview-city-summary button {
   background: var(--panel-2);
   border-color: var(--line);
+}
+
+#root .theme-dark .overview-map-stats button,
+#root .theme-dark .overview-city-summary button {
   color: var(--ink-2);
 }
 
+#root .theme-dark .admin-action-grid button:hover,
 #root .theme-dark .overview-map-stats button:hover,
 #root .theme-dark .overview-city-summary button:hover {
   background: color-mix(in srgb, var(--panel-2) 78%, var(--canvas));

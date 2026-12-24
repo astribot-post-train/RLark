@@ -1,3 +1,6 @@
+@import "./path-table.css";
+@import "./path-detail.css";
+
 .network-observability-page {
   display: flex;
   flex-direction: column;
@@ -320,77 +323,6 @@
   min-width: 200px;
 }
 
-.network-observability-page .netobs-table-scroll {
-  overflow-x: auto;
-}
-
-.network-observability-page .netobs-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.network-observability-page .netobs-table th,
-.network-observability-page .netobs-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.network-observability-page .netobs-table th {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.network-observability-page .netobs-table tbody tr {
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.network-observability-page .netobs-table tbody tr:hover {
-  background: var(--hover);
-}
-
-.network-observability-page .netobs-table tbody tr.selected {
-  background: var(--blue-bg);
-}
-
-.network-observability-page .netobs-sort-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: inherit;
-  font-weight: inherit;
-}
-
-.network-observability-page .netobs-path-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.network-observability-page .netobs-path-cell small {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.network-observability-page .netobs-path-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: inherit;
-  font-weight: 700;
-  text-align: left;
-  cursor: pointer;
-}
-
 .network-observability-page .netobs-chip {
   display: inline-flex;
   align-items: center;
@@ -428,122 +360,6 @@
   gap: 8px;
 }
 
-.network-observability-page .netobs-detail-meta {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.network-observability-page .netobs-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.network-observability-page .netobs-source-card {
-  padding: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--canvas);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.network-observability-page .netobs-source-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.network-observability-page .netobs-source-head h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.network-observability-page .netobs-kv-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.network-observability-page .netobs-kv {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 12px;
-}
-
-.network-observability-page .netobs-kv span {
-  color: var(--muted);
-}
-
-.network-observability-page .netobs-kv b {
-  color: var(--ink);
-  font-weight: 500;
-  text-align: right;
-}
-
-.network-observability-page .netobs-trend-wrap {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--canvas);
-  padding: 8px 12px;
-  min-height: 180px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.network-observability-page .netobs-trend-svg {
-  width: 100%;
-  height: 176px;
-  display: block;
-}
-
-.network-observability-page .netobs-trend-grid {
-  stroke: var(--line-strong);
-  stroke-width: 1;
-}
-
-.network-observability-page .netobs-trend-label {
-  fill: var(--muted);
-  font-size: 11px;
-  font-family: "JetBrains Mono", ui-monospace, monospace;
-}
-
-.network-observability-page .netobs-trend-line {
-  fill: none;
-  stroke: var(--blue);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.network-observability-page .netobs-trend-line.stale {
-  stroke-dasharray: 5 4;
-  stroke: var(--muted);
-}
-
-.network-observability-page .netobs-trend-point {
-  fill: #5575a8;
-  stroke: #fff;
-  stroke-width: 1.5px;
-}
-
-.network-observability-page .netobs-trend-point.stale {
-  fill: var(--muted);
-}
-
-.network-observability-page .netobs-trend-tick {
-  stroke: var(--muted);
-  stroke-width: 1px;
-}
-
 .network-observability-page .netobs-empty-state {
   padding: 28px 16px;
   text-align: center;
@@ -569,8 +385,5 @@
 @media (max-width: 1120px) {
   .network-observability-page .netobs-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .network-observability-page .netobs-detail-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
