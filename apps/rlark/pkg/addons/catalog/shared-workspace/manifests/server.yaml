@@ -45,16 +45,7 @@ spec:
           command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
           args:
             - |
-              group=$1 size=$2 path=/var/lib/rlark/shared_workspace
-              device=/dev/$group/shared_workspace unit=var-lib-rlark-shared_workspace.mount
-              [ -e "$device" ] || lvcreate -y -L "$size" -n shared_workspace "$group"
-              blkid "$device" > /dev/null || mkfs.ext4 -q -m 0 -L shared_ws "$device"
-              printf '[Unit]\nDescription=RLark shared workspace\n\n[Mount]\nWhat=%s\nWhere=%s\nType=ext4\nOptions=nosuid,nodev\n\n[Install]\nWantedBy=local-fs.target\n' "$device" "$path" > "/etc/systemd/system/$unit"
-              systemctl daemon-reload
-              systemctl enable -q "$unit"
-              install -d "$path"
-              systemctl start "$unit"
-              chown 1000:1000 "$path"
+              @shared shared-workspace-volume.sh
             - make-volume
             - {{ .Values.volumeGroup | printf "%q" }}
             - {{ .Values.volumeSize | printf "%q" }}
