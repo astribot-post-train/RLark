@@ -12,7 +12,7 @@ import {
   formatRttMs,
   formatUtcClock,
 } from "../lib/networkObservability";
-import { recordedTransportLabel } from "../pages/network-observability/model";
+import { recordedTransportLabel } from "./podPaths";
 
 interface PathTableProps {
   items: NetworkPathSummary[];

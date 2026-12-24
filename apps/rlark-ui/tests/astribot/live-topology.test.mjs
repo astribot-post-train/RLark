@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import {
-  fitLabel,
-  shouldShowRegistryFallback,
-  textWidth,
-} from "../../dist/test/astribot/pages/network-observability/model.js";
+import { shouldShowRegistryFallback } from "../../dist/test/astribot/network-observability/podPaths.js";
+import { fitLabel, textWidth } from "../../dist/test/astribot/pages/network-observability/fitLabel.js";
 
 test("registry fallback follows disabled 404 and ignores 401 and 403", () => {
   assert.equal(

@@ -3,7 +3,7 @@ import { Server } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates } from "../../lib/stationTelemetry";
 import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistory";
-import { fitLabel } from "./model";
+import { fitLabel } from "./fitLabel";
 import {
   formatByteRate,
   formatRttMs,

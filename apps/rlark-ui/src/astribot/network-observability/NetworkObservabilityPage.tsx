@@ -21,7 +21,7 @@ import {
 } from "./scope";
 import { withWebBase } from "../lib/webBase";
 import { StationTelemetry } from "../pages/network-observability/StationTelemetry";
-import { shouldShowRegistryFallback } from "../pages/network-observability/model";
+import { shouldShowRegistryFallback } from "./podPaths";
 import { KpiTiles } from "./KpiTiles";
 import { PageHeader, PathFilters, ScopeBar } from "./NetworkObservabilityViews";
 import { PathDetail } from "./PathDetail";

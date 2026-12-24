@@ -15,7 +15,7 @@ import {
   type NetworkTrendMetric,
   type OverlayLayers,
 } from "../lib/networkObservability";
-import { recordedTransportLabel } from "../pages/network-observability/model";
+import { recordedTransportLabel } from "./podPaths";
 import { TrendChart } from "./TrendChart";
 
 interface PathDetailProps {
