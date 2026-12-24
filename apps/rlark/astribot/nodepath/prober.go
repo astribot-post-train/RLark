@@ -2,14 +2,9 @@ package nodepath
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -35,69 +30,6 @@ const (
 
 // NodeLabel is the node label of a storage.
 func NodeLabel(storageID string) string { return NodeLabelPrefix + storageID }
-
-// Published is a target the node plugin bound, and what it bound.
-type Published struct {
-	Target       string `json:"target"`
-	Root         string `json:"root"`
-	FSType       string `json:"fsType,omitempty"`
-	Device       string `json:"device"`
-	PodNamespace string `json:"podNamespace,omitempty"`
-	PodName      string `json:"podName,omitempty"`
-	// Reported is set once the Pod was told its mount went stale.
-	Reported bool `json:"reported,omitempty"`
-}
-
-// PublishedStore keeps the records in a directory that outlives the plugin
-// (the plugin's directory on the node), one file per target.
-type PublishedStore struct{ Dir string }
-
-func (s *PublishedStore) file(target string) string {
-	sum := sha256.Sum256([]byte(target))
-	return filepath.Join(s.Dir, hex.EncodeToString(sum[:12])+".json")
-}
-
-func (s *PublishedStore) Put(record Published) error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	temporary := s.file(record.Target) + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, s.file(record.Target))
-}
-
-func (s *PublishedStore) Delete(target string) error {
-	if err := os.Remove(s.file(target)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-func (s *PublishedStore) List() ([]Published, error) {
-	paths, err := filepath.Glob(filepath.Join(s.Dir, "*.json"))
-	if err != nil {
-		return nil, err
-	}
-	records := make([]Published, 0, len(paths))
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		var record Published
-		if err := json.Unmarshal(data, &record); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", path, err)
-		}
-		records = append(records, record)
-	}
-	return records, nil
-}
 
 // Prober is the node plugin's report of the node's storages. Every interval
 // it checks each host-path storage that has a StorageClass of this driver the
@@ -135,18 +67,14 @@ func (p *Prober) Run(ctx context.Context, interval time.Duration, logf func(stri
 	}
 }
 
+// storage is what a StorageClass of this driver says about its storage.
+type storage struct{ root, fsType string }
+
 // Probe checks the storages once.
 func (p *Prober) Probe(ctx context.Context) error {
-	classes, err := p.Client.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{LabelSelector: StorageIDLabel})
+	storages, err := p.storages(ctx)
 	if err != nil {
-		return fmt.Errorf("list StorageClasses: %w", err)
-	}
-	storages := map[string]struct{ root, fsType string }{}
-	for _, class := range classes.Items {
-		if class.Provisioner != Name {
-			continue
-		}
-		storages[class.Labels[StorageIDLabel]] = struct{ root, fsType string }{class.Parameters[ParameterRoot], class.Parameters[ParameterFSType]}
+		return err
 	}
 	mounts, err := p.Mounts()
 	if err != nil {
@@ -162,23 +90,42 @@ func (p *Prober) Probe(ctx context.Context) error {
 	if err := p.label(ctx, findings); err != nil {
 		return err
 	}
-	if p.last == nil {
-		p.last = map[string]string{}
+	p.reportChanges(ctx, storages, findings)
+	p.last = findings
+	return p.reportStale(ctx, mounts)
+}
+
+// storages are the host-path storages with a StorageClass in the cluster, by id.
+func (p *Prober) storages(ctx context.Context) (map[string]storage, error) {
+	classes, err := p.Client.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{LabelSelector: StorageIDLabel})
+	if err != nil {
+		return nil, fmt.Errorf("list StorageClasses: %w", err)
 	}
+	storages := map[string]storage{}
+	for _, class := range classes.Items {
+		if class.Provisioner == Name {
+			parameters := class.Parameters
+			storages[class.Labels[StorageIDLabel]] = storage{root: parameters[ParameterRoot], fsType: parameters[ParameterFSType]}
+		}
+	}
+	return storages, nil
+}
+
+// reportChanges records each finding that differs from the previous probe's. A
+// storage that was not known before counts as available.
+func (p *Prober) reportChanges(ctx context.Context, storages map[string]storage, findings map[string]string) {
 	for _, id := range slices.Sorted(maps.Keys(findings)) {
-		previous, seen := p.last[id]
 		finding := findings[id]
-		if seen && previous == finding || !seen && finding == "" {
+		if p.last[id] == finding {
 			continue
 		}
 		if finding == "" {
-			p.event(ctx, p.nodeRef(), corev1.EventTypeNormal, reasonAvailable, fmt.Sprintf("storage %s (%s) is available on node %s", id, storages[id].root, p.Node))
+			p.event(ctx, p.nodeRef(), corev1.EventTypeNormal, reasonAvailable,
+				fmt.Sprintf("storage %s (%s) is available on node %s", id, storages[id].root, p.Node))
 		} else {
 			p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonUnavailable, fmt.Sprintf("storage %s: %s", id, finding))
 		}
 	}
-	p.last = findings
-	return p.reportStale(ctx, mounts)
 }
 
 // label sets the node's storage labels to the findings.
@@ -230,17 +177,17 @@ func (p *Prober) reportStale(ctx context.Context, mounts []Mount) error {
 		if err == nil && current.Device == record.Device {
 			continue
 		}
-		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now ", record.Root, record.Device)
+		now := "device " + current.Device
 		if err != nil {
-			reason += "not mounted: " + err.Error()
-		} else {
-			reason += "device " + current.Device
+			now = "not mounted: " + err.Error()
 		}
-		reason += "); the Pod still sees the old mount: restart the Pod"
-		if record.PodName != "" {
-			p.event(ctx, corev1.ObjectReference{Kind: "Pod", APIVersion: "v1", Namespace: record.PodNamespace, Name: record.PodName}, corev1.EventTypeWarning, reasonRemounted, reason)
-		}
-		p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonRemounted, fmt.Sprintf("pod %s/%s: %s", record.PodNamespace, record.PodName, reason))
+		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now %s); "+
+			"the Pod still sees the old mount: restart the Pod",
+			record.Root, record.Device, now)
+		pod := corev1.ObjectReference{Kind: "Pod", APIVersion: "v1", Namespace: record.PodNamespace, Name: record.PodName}
+		p.event(ctx, pod, corev1.EventTypeWarning, reasonRemounted, reason)
+		p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonRemounted,
+			fmt.Sprintf("pod %s/%s: %s", record.PodNamespace, record.PodName, reason))
 		record.Reported = true
 		if err := p.Published.Put(record); err != nil {
 			return err

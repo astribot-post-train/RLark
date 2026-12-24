@@ -68,7 +68,7 @@ The same works for a node that has enrolled already: the key in its SiteNetwork 
 - **Pods:**
   - **Containers:** init containers, then containers; image `ENTRYPOINT`/`CMD`/`Env`/`WorkingDir`/`User` (a name is looked up in the image's `/etc/passwd` and `/etc/group`); `$(VAR)` expansion; env from values, fields, Secrets and ConfigMaps; `envFrom`.
   - **Volumes:** emptyDir (Memory in `memoryDirectory`); secret, configMap, downwardAPI and projected (including bound service account tokens, renewed at 80 % of their life), written atomically and refreshed every 60 s; hostPath (an untyped one whose source is missing becomes a directory, as with containerd); PVC and ephemeral volumes through `storageClasses`; subPath.
-  - **Lifecycle:** restart policies with CrashLoopBackOff (10 s doubling to 5 min, reset after 10 min of running); startup, liveness and readiness probes (exec, httpGet, tcpSocket; a timed-out exec probe or preStop is killed with its whole process group); preStop; grace periods; the standard container reasons, pod conditions and phase; events.
+  - **Lifecycle:** restart policies with CrashLoopBackOff (10 s doubling to 5 min, reset after 10 min of running); startup, liveness and readiness probes (exec, httpGet, tcpSocket; an exec probe or preStop is over when its command is, and what the command left behind ends with it; a timed-out one is killed with its whole process group); preStop; grace periods; the standard container reasons, pod conditions and phase; events.
   - **Deletion:** the pod is stopped and cleaned up, its final status is written (Succeeded if every container exited 0, otherwise Failed, with Terminated container states), and it is deleted with grace 0 and a UID precondition, as the kubelet does. A Job with a podFailurePolicy releases its pod only once the phase is final.
 - **Mount points:** each bind's mount point is made in the container's root before it starts, following the image's symlinks inside the root, as runc does. The root is also bound at its own host path inside the container: proot does not translate `/proc/self/maps`, whose library paths programs open again (vLLM finds `libcudart` so).
 - **Images:** pulled from the registry with `imagePullSecrets` and the registry CAs, linux/amd64 from an index, verified by digest, cached per digest under `<work>/images`. Pods that need the same image share one download, which goes on when the pod that started it is deleted.
@@ -91,6 +91,7 @@ The same works for a node that has enrolled already: the key in its SiteNetwork 
   - readiness gates, qosClass;
   - per-pod stats in `/stats/summary`;
   - WebSocket exec, attach and port-forward.
+- **An exec session waits for what its command left behind.** proot goes on until every process it traces has ended, so `kubectl exec <pod> -- sh -c "server & exit 3"` returns only when `server` ends, with the status of the last process.
 - **The image cache makes room as the kubelet's does.** When the disk is 85% full, images no container of the node is of go, the longest unused first, until it is 80% full; it is looked at every five minutes.
 - **The agent is not a child subreaper.** Processes orphaned inside containers are reaped by the machine's PID 1. If `container-node` itself is PID 1, run it under an init such as `tini`.
 

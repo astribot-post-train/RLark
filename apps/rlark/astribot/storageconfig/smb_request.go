@@ -1,39 +1,12 @@
 package storageconfig
 
 import (
-	"context"
 	"fmt"
-	"net"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
-
-// validateSMBReachable only proves the SMB port accepts connections; the
-// gateway has no SMB client, so credentials are checked when the CSI driver
-// mounts the share.
-func validateSMBReachable(ctx context.Context, host, port string) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
-	if err != nil {
-		return fmt.Errorf("connect smb server: %w", err)
-	}
-	return conn.Close()
-}
-
-// NormalizeType maps an omitted type to s3: requests may omit it, and records
-// stored before storages had types carry none.
-func NormalizeType(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
-		return storageref.TypeS3
-	}
-	return value
-}
 
 var smbHostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 

@@ -44,17 +44,16 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 			response = performJSONRequest(t, router, http.MethodPut, "/storage/cloud", payload)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		}
-		secret, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "cloud")
+		class, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "cloud")
 		require.NoError(t, err)
-		_, stored, err := storageconfig.ClassFromSecret(secret)
-		require.NoError(t, err)
+		stored := class.Stored
 		assert.Equal(t, mount, stored.MountEndpoint)
 		assert.Equal(t, "ks3-regular", stored.Prefix)
 		assert.Equal(t, "off", stored.VFSCacheMode)
 		assert.Equal(t, "archive", stored.MountProfile)
 		assert.Equal(t, []string{"s3-chunk-size=32Mi", "s3-upload-concurrency=4"}, stored.MountOptions)
-		assert.Equal(t, "secret", stored.AccessKey)
-		replication, err := distribution.Parse(secret.Data)
+		assert.Equal(t, "secret", stored.AccessKeySecret)
+		replication, err := distribution.Parse(class.Secret.Data)
 		require.NoError(t, err)
 		data := nestedData(t, replication.Objects[0])
 		delivery, err := distribution.Parse(map[string][]byte{"config": decodeStorageManifestData(t, data["config"]), "manifests": decodeStorageManifestData(t, data["manifests"])})
@@ -94,9 +93,12 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 
 func TestNormalizeMountEndpointRejectsInvalidAndSMB(t *testing.T) {
 	for _, endpoint := range []string{"ftp://internal.example.com", "https://", "https://internal.example.com\nkey=value"} {
-		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket", MountEndpoint: endpoint})
+		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket"}, MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
 		require.ErrorContains(t, err, "mount_endpoint")
 	}
-	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "nas", Clusters: []string{"cloud"}, Type: "smb", Host: "nas.example.com", Share: "share", Username: "user", Password: "password", MountEndpoint: "https://internal.example.com"})
+	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+		Name: "nas", Clusters: []string{"cloud"}, Type: "smb", Password: "password",
+		MountSettings: storageconfig.MountSettings{Host: "nas.example.com", Share: "share", Username: "user", MountEndpoint: "https://internal.example.com"},
+	})
 	require.ErrorContains(t, err, "mount_endpoint is only supported for S3")
 }

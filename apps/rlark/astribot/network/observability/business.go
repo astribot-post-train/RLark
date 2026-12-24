@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -86,18 +85,22 @@ func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe fun
 			result := probe(ctx)
 			if ctx.Err() == nil {
 				c.mu.Lock()
-				path.probe.Outcomes = append(path.probe.Outcomes, result.Outcome)
-				switch result.Outcome {
-				case ProbeSucceeded:
-					path.probe.RTTMicroseconds = append(path.probe.RTTMicroseconds, result.RTT.Microseconds())
-					path.probe.ConnectMicroseconds = append(path.probe.ConnectMicroseconds, result.Connect.Microseconds())
-				case ProbeTimedOut:
-					path.probe.TimeoutCount++
-				}
+				path.probe.add(result)
 				c.mu.Unlock()
 			}
 			timer.Reset(max(0, 10*time.Second-time.Since(start)) + rand.N(time.Second))
 		}
+	}
+}
+
+func (p *ProbeWindow) add(result ProbeResult) {
+	p.Outcomes = append(p.Outcomes, result.Outcome)
+	switch result.Outcome {
+	case ProbeSucceeded:
+		p.RTTMicroseconds = append(p.RTTMicroseconds, result.RTT.Microseconds())
+		p.ConnectMicroseconds = append(p.ConnectMicroseconds, result.Connect.Microseconds())
+	case ProbeTimedOut:
+		p.TimeoutCount++
 	}
 }
 
@@ -119,11 +122,16 @@ func (c *BusinessCollector) window(route Route, path *businessPath, start, end t
 	}
 }
 
+// nextBatch starts the batch of the next sequence, without its windows yet.
+func (c *BusinessCollector) nextBatch() Batch {
+	c.sequence++
+	return Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+}
+
 func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sequence++
-	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+	batch := c.nextBatch()
 	for route, path := range c.paths {
 		batch.Windows = append(batch.Windows, c.window(route, path, now.Add(-time.Microsecond), now))
 	}
@@ -133,10 +141,9 @@ func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
 func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sequence++
-	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+	batch := c.nextBatch()
 	for route, path := range c.paths {
-		if duration := now.Sub(c.start); duration > 0 && duration <= time.Minute {
+		if duration := now.Sub(c.start); duration > 0 && duration <= maxWindowDuration {
 			window := c.window(route, path, c.start.UTC(), now.UTC())
 			if path.businessConfigured {
 				sample := path.bytes
@@ -155,20 +162,22 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	return batch
 }
 
-// Run rotates windows independently of forwarding and keeps the last six
+// Run rotates windows independently of forwarding and keeps the last
 // unsent batches. Retries send the original epoch, sequence and byte counts.
-func (c *BusinessCollector) Run(ctx context.Context, send func(context.Context, Batch) (time.Duration, error), onError func(error), onDrop func()) {
-	const maxPending = 6
+func (c *BusinessCollector) Run(
+	ctx context.Context,
+	send func(context.Context, Batch) (time.Duration, error),
+	onError func(error),
+	onDrop func(),
+) {
 	ticker := time.NewTimer(businessWindowInterval + rand.N(500*time.Millisecond))
 	defer ticker.Stop()
 	retry := time.NewTicker(2 * time.Second)
 	defer retry.Stop()
-	pending := make([]Batch, 0, maxPending)
+	unsent := outbox{backoff: minSendBackoff}
 	if announcement := c.announceRoutes(time.Now().UTC()); len(announcement.Windows) > 0 {
-		pending = append(pending, announcement)
+		unsent.push(announcement)
 	}
-	var retryAt time.Time
-	backoff := 2 * time.Second
 	for {
 		select {
 		case <-ctx.Done():
@@ -176,33 +185,13 @@ func (c *BusinessCollector) Run(ctx context.Context, send func(context.Context, 
 		case <-ticker.C:
 			ticker.Reset(businessWindowInterval)
 			batch := c.closeWindow(time.Now())
-			if len(batch.Windows) == 0 {
-				continue
-			}
-			if len(pending) == maxPending {
-				pending[0] = Batch{}
-				pending = pending[1:]
+			if len(batch.Windows) > 0 && unsent.push(batch) {
 				onDrop()
 			}
-			pending = append(pending, batch)
 		case now := <-retry.C:
-			if len(pending) == 0 || now.Before(retryAt) {
-				continue
+			if err := unsent.trySend(ctx, now, send); err != nil && ctx.Err() == nil {
+				onError(err)
 			}
-			retryAfter, err := send(ctx, pending[0])
-			if err != nil {
-				if ctx.Err() == nil {
-					onError(err)
-				}
-				if !errors.Is(err, ErrBatchRejected) {
-					retryAt = time.Now().Add(max(backoff, retryAfter) + rand.N(500*time.Millisecond))
-					backoff = min(backoff*2, 30*time.Second)
-					continue
-				}
-			}
-			backoff = 2 * time.Second
-			pending[0] = Batch{}
-			pending = pending[1:]
 		}
 	}
 }

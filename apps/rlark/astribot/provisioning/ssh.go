@@ -9,6 +9,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -96,7 +97,7 @@ func (m *provisionSSH) Run(ctx context.Context, script string, stdin io.Reader, 
 	input := nodessh.SudoInput(m.sudoPassword)
 	defer clear(input)
 	var out strings.Builder
-	command := nodessh.Sudo(m.user) + "sh -c " + nodessh.Quote(script) + " 2>&1"
+	command := nodessh.Sudo(m.user) + "sh -c " + sshlogin.Quote(script) + " 2>&1"
 	err := nodessh.Follow(ctx, m.client, command, nodessh.SudoStdin(m.user, input, stdin), func(text string) {
 		out.WriteString(text + "\n")
 		if line != nil {

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationapi"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
@@ -49,13 +50,20 @@ func main() {
 	}
 	o.kubeConfig.SetupFlags(cmd.Flags())
 	cmd.Flags().StringVar(&o.address, "addr", ":8443", "HTTPS listener address")
-	cmd.Flags().StringVar(&o.credentialsNamespace, "member-credentials-namespace", "station-member-credentials", "namespace containing registered member kubeconfig Secrets")
-	cmd.Flags().StringVar(&o.certFile, "tls-cert-file", os.Getenv("STATION_API_TLS_CERT_FILE"), "TLS certificate path mounted into the container")
-	cmd.Flags().StringVar(&o.keyFile, "tls-key-file", os.Getenv("STATION_API_TLS_KEY_FILE"), "TLS private key path mounted into the container")
-	cmd.Flags().StringVar(&o.gatewayCredentialFile, "gateway-credential-file", "", "Dedicated Gateway network-summary credential file")
-	cmd.Flags().StringVar(&o.caFile, "bootstrap-ca-file", "", "CA certificate machines verify this API with, for node admission by one-time code")
-	cmd.Flags().StringVar(&o.bundleFile, "bootstrap-bundle-file", "", "Installer served to admitted machines, as the tar it is unpacked from on the machine")
-	cmd.Flags().StringVar(&o.addonsDir, "bootstrap-addons-dir", "/var/lib/rlark/addons", "Directory of what the addons publish; a NodeClass's uplink.setup names a file in it")
+	cmd.Flags().StringVar(&o.credentialsNamespace, "member-credentials-namespace", "station-member-credentials",
+		"namespace containing registered member kubeconfig Secrets")
+	cmd.Flags().StringVar(&o.certFile, "tls-cert-file", os.Getenv("STATION_API_TLS_CERT_FILE"),
+		"TLS certificate path mounted into the container")
+	cmd.Flags().StringVar(&o.keyFile, "tls-key-file", os.Getenv("STATION_API_TLS_KEY_FILE"),
+		"TLS private key path mounted into the container")
+	cmd.Flags().StringVar(&o.gatewayCredentialFile, "gateway-credential-file", "",
+		"Dedicated Gateway network-summary credential file")
+	cmd.Flags().StringVar(&o.caFile, "bootstrap-ca-file", "",
+		"CA certificate machines verify this API with, for node admission by one-time code")
+	cmd.Flags().StringVar(&o.bundleFile, "bootstrap-bundle-file", "",
+		"Installer served to admitted machines, as the tar it is unpacked from on the machine")
+	cmd.Flags().StringVar(&o.addonsDir, "bootstrap-addons-dir", "/var/lib/rlark/addons",
+		"Directory of what the addons publish; a NodeClass's uplink.setup names a file in it")
 	for _, flag := range []string{"gateway-credential-file", "bootstrap-ca-file", "bootstrap-bundle-file"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
@@ -121,18 +129,5 @@ func serve(ctx context.Context, o options, api http.Handler) error {
 		MaxHeaderBytes:    32 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
-	}()
-	if err := server.ListenAndServeTLS(o.certFile, o.keyFile); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	// Serve returns as soon as Shutdown starts; requests in flight have until it ends.
-	<-drained
-	return nil
+	return httpdrain.Serve(ctx, server, 10*time.Second, func() error { return server.ListenAndServeTLS(o.certFile, o.keyFile) })
 }

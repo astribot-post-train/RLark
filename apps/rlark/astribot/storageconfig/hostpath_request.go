@@ -11,11 +11,9 @@ package storageconfig
 
 import (
 	"fmt"
-	"maps"
 	"net/url"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -26,7 +24,8 @@ var fsTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 func normalizeHostPathStorage(req ClassRequest, stored StoredClass) (StoredClass, error) {
 	directory := strings.TrimSpace(req.Path)
-	if !path.IsAbs(directory) || path.Clean(directory) != directory || directory == "/" || strings.IndexFunc(directory, unicode.IsControl) >= 0 {
+	clean := path.IsAbs(directory) && path.Clean(directory) == directory && strings.IndexFunc(directory, unicode.IsControl) < 0
+	if !clean || directory == "/" {
 		return StoredClass{}, fmt.Errorf("path must be a clean absolute directory other than /")
 	}
 	fsType := strings.TrimSpace(req.FSType)
@@ -34,13 +33,10 @@ func normalizeHostPathStorage(req ClassRequest, stored StoredClass) (StoredClass
 		return StoredClass{}, fmt.Errorf("fs_type must be a file system type as /proc/mounts lists it, such as kingstorage")
 	}
 	stored.Type, stored.Path, stored.FSType = storageref.TypeHostPath, directory, fsType
-	if req.ClusterMountEndpoints == nil || len(*req.ClusterMountEndpoints) == 0 {
+	if len(stored.ClusterMountEndpoints) == 0 {
 		return stored, nil
 	}
-	for cluster, endpoint := range *req.ClusterMountEndpoints {
-		if !slices.Contains(stored.Clusters, cluster) {
-			return StoredClass{}, fmt.Errorf("cluster_mount_endpoints names cluster %q, which is not one of the storage's clusters", cluster)
-		}
+	for cluster, endpoint := range stored.ClusterMountEndpoints {
 		if _, _, err := relayShare(endpoint); err != nil {
 			return StoredClass{}, fmt.Errorf("cluster_mount_endpoints[%s]: %w", cluster, err)
 		}
@@ -48,7 +44,6 @@ func normalizeHostPathStorage(req ClassRequest, stored StoredClass) (StoredClass
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		return StoredClass{}, fmt.Errorf("a relayed host-path storage needs the relay share's username and password")
 	}
-	stored.ClusterMountEndpoints = maps.Clone(*req.ClusterMountEndpoints)
 	stored.Username, stored.Password = strings.TrimSpace(req.Username), req.Password
 	return stored, nil
 }

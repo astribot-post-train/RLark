@@ -16,6 +16,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -325,8 +326,8 @@ func (d *InstallerJoinDriver) startInstaller(ctx context.Context, op *stationv1a
 	}
 	// The code reaches the machine inside this script, on the connection's
 	// stdin: it is in no command line and no log.
-	start := fmt.Sprintf("OPERATION=%s\nRLARK_SERVER=%s\nRLARK_CODE=%s\nRLARK_HOLDER=%s\nSTATION_API_CA=%s\n", shellQuote(string(op.UID)), shellQuote(d.StationAPI),
-		shellQuote(code), shellQuote(op.Spec.Holder), shellQuote(strings.TrimRight(string(ca), "\n"))) + startInstallerScript
+	start := fmt.Sprintf("OPERATION=%s\nRLARK_SERVER=%s\nRLARK_CODE=%s\nRLARK_HOLDER=%s\nSTATION_API_CA=%s\n", sshlogin.Quote(string(op.UID)), sshlogin.Quote(d.StationAPI),
+		sshlogin.Quote(code), sshlogin.Quote(op.Spec.Holder), sshlogin.Quote(strings.TrimRight(string(ca), "\n"))) + startInstallerScript
 	if _, err := RunNodeSudoScript(ctx, node, start, sudo); err != nil {
 		return fmt.Errorf("start the installer: %w", err)
 	}

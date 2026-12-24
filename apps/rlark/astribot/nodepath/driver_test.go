@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/moby/sys/mountinfo"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -83,13 +84,6 @@ func TestCreateVolumeCarriesTheRoot(t *testing.T) {
 	volumeContext := response.Volume.VolumeContext
 	if response.Volume.VolumeId != "pvc-1" || volumeContext[ParameterRoot] != "/mnt/xc_kpfs/regular" || volumeContext[ParameterReadOnly] != "true" || volumeContext[ParameterFSType] != "kingstorage" {
 		t.Fatalf("volume = %+v", response.Volume)
-	}
-	for _, parameters := range []map[string]string{
-		{ParameterRoot: "relative"}, {ParameterRoot: "/"}, {ParameterRoot: "/a/../b"}, {ParameterRoot: "/a", "other": "x"}, {ParameterRoot: "/a", ParameterReadOnly: "yes"},
-	} {
-		if _, err := d.CreateVolume(context.Background(), &csi.CreateVolumeRequest{Name: "pvc", Parameters: parameters}); status.Code(err) != codes.InvalidArgument {
-			t.Fatalf("parameters %v: err = %v, want InvalidArgument", parameters, err)
-		}
 	}
 }
 
@@ -200,7 +194,9 @@ func TestPublishRefusesARootThatIsNotMounted(t *testing.T) {
 		mounts       func(host string) []Mount
 		want         string
 	}{
-		"no directory": {"/mnt/st3-does-not-exist", "", nil, "node node-a has no directory /mnt/st3-does-not-exist"},
+		"the node's root":      {"/", "", nil, "node node-a: / is not on a mounted file system (it is on the node's root file system)"},
+		"a class without root": {"", "", nil, "node node-a:  is not on a mounted file system (it is on the node's root file system)"},
+		"no directory":         {"/mnt/st3-does-not-exist", "", nil, "node node-a has no directory /mnt/st3-does-not-exist"},
 		// KPFS did not mount: the directory is there, on the node's own disk.
 		"directory on the node's disk": {"/mnt/xc_kpfs/regular", "kingstorage", func(host string) []Mount {
 			return []Mount{{Device: "253:0", MountPoint: host, FSType: "ext4"}}
@@ -223,11 +219,15 @@ func TestPublishRefusesARootThatIsNotMounted(t *testing.T) {
 	}
 }
 
-func TestParseMountInfo(t *testing.T) {
-	mounts := ParseMountInfo(`4250 4234 0:45 /regular /mnt/xc_kpfs/regular ro,noatime master:298 - kingstorage NAS-NXLT01-ROCE-PUBLIC01_xc_kpfs rw
+func TestMountsOfAMountInfoTable(t *testing.T) {
+	table, err := mountinfo.GetMountsFromReader(strings.NewReader(`4250 4234 0:45 /regular /mnt/xc_kpfs/regular ro,noatime master:298 - kingstorage NAS-NXLT01-ROCE-PUBLIC01_xc_kpfs rw
 22 1 253:0 / /host rw,relatime shared:1 - ext4 /dev/vda1 rw
 30 22 0:60 / /host/mnt/with\040space rw - tmpfs tmpfs rw
-`)
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := mountsOf(table)
 	if len(mounts) != 3 || mounts[0] != (Mount{Device: "0:45", MountPoint: "/mnt/xc_kpfs/regular", FSType: "kingstorage"}) || mounts[2].MountPoint != "/host/mnt/with space" {
 		t.Fatalf("mounts = %+v", mounts)
 	}

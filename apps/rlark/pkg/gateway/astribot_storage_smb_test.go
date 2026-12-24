@@ -24,7 +24,8 @@ import (
 func smbTestRequest() CreateStorageClassRequest {
 	return CreateStorageClassRequest{
 		Name: "nas-post-train", Description: "local nas", Clusters: []string{"rlark-cluster-a"},
-		Type: "smb", Host: "10.11.5.12", Share: "post-train_group", SubPath: "/RL/", Username: "user", Password: "p@ss=word", Domain: "ad.example.com",
+		Type: "smb", SubPath: "/RL/", Password: "p@ss=word",
+		MountSettings: storageconfig.MountSettings{Host: "10.11.5.12", Share: "post-train_group", Username: "user", Domain: "ad.example.com"},
 	}
 }
 
@@ -210,10 +211,9 @@ func TestCreateSMBStorageClass(t *testing.T) {
 	assert.Equal(t, storageref.TypeSMB, validated.Type)
 	assert.Equal(t, "10.11.5.12", validated.Host)
 
-	secret, err := storageconfig.ClassSecretByName(context.Background(), gateway.rawClient, "management", "nas-post-train")
+	class, err := storageconfig.ClassByName(context.Background(), gateway.rawClient, "management", "nas-post-train")
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "secret", stored.Password)
 }
 
@@ -236,8 +236,9 @@ func TestUpdateSMBStorageClassRetainsStoredPassword(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "updated", stored.Description)
 	assert.Equal(t, "RL/user", stored.SubPath)
 	assert.Equal(t, "p@ss=word", stored.Password)
@@ -273,25 +274,4 @@ func TestSMBStorageClassFileBrowsingIsUnsupported(t *testing.T) {
 	response := performJSONRequest(t, router, http.MethodGet, "/storage/nas-post-train/list", nil)
 	assert.Equal(t, http.StatusBadRequest, response.Code)
 	assert.Contains(t, response.Body.String(), "does not support file browsing")
-}
-
-func TestStorageClassFromSecretDefaultsLegacyRecordsToS3(t *testing.T) {
-	legacy := storedStorageClass{
-		Version: storageconfig.DeclarationVersion, Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
-		Provider: "Minio", Endpoint: "https://minio.example.com", Bucket: "bucket",
-	}
-	storedJSON, err := json.Marshal(legacy)
-	require.NoError(t, err)
-	assert.NotContains(t, string(storedJSON), `"type"`)
-	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: storageconfig.ReplicationName("sc-0123456789abcdef"), Namespace: "management",
-			Labels: map[string]string{storageconfig.ReplicationLabel: "true"},
-		},
-		Type: distribution.ReplicationSecretType,
-		Data: map[string][]byte{"storageclass": storedJSON},
-	}
-	_, decoded, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
-	assert.Equal(t, storageref.TypeS3, decoded.Type)
 }

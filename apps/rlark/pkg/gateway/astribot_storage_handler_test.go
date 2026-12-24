@@ -18,13 +18,14 @@ import (
 
 func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	object, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	share, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
 		Name: "share", Clusters: []string{"rlark-cluster-a"},
-		Type: "smb", Host: "nas.example.com", Share: "group", Username: "user", Password: "stored-password",
+		Type: "smb", Password: "stored-password",
+		MountSettings: storageconfig.MountSettings{Host: "nas.example.com", Share: "group", Username: "user"},
 	})
 	require.NoError(t, err)
 	stale, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", object)
@@ -66,7 +67,8 @@ func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	require.NoError(t, json.Unmarshal(manifests, &objects))
 	require.NoError(t, json.Unmarshal(objects[0], &delivery))
 	assert.NotContains(t, string(delivery.Data["manifests"]), "reclaimPolicy: Retain")
-	_, stored, err := storageconfig.ClassFromSecret(rewritten)
+	class, err := storageconfig.ClassFromSecret(rewritten)
 	require.NoError(t, err)
-	assert.Equal(t, "stored-secret", stored.AccessKey)
+	stored := class.Stored
+	assert.Equal(t, "stored-secret", stored.AccessKeySecret)
 }

@@ -3,13 +3,13 @@ package clusterupgrade
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -44,20 +44,7 @@ func ServeNodeImageBroker(ctx context.Context, configFile string) error {
 		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	stopped := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		defer close(stopped)
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdown)
-	})
-	defer stop()
-	err = server.ListenAndServeTLS(config.TLSCert, config.TLSKey)
-	if errors.Is(err, http.ErrServerClosed) {
-		<-stopped
-		return nil
-	}
-	return err
+	return httpdrain.Serve(ctx, server, 5*time.Second, func() error { return server.ListenAndServeTLS(config.TLSCert, config.TLSKey) })
 }
 
 // newNodeImageBroker binds the management client and the explicit member

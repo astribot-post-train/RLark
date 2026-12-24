@@ -12,6 +12,7 @@ import (
 	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
@@ -64,19 +65,21 @@ func (p *PriorityClass) ensure(ctx context.Context) error {
 		return err
 	}
 	desired := Desired()
-	if existing.Value != desired.Value || existing.PreemptionPolicy == nil || *existing.PreemptionPolicy != *desired.PreemptionPolicy {
-		return fmt.Errorf("PriorityClass %s exists with value %d, not %d and never preempting; delete it to have RLark's", PriorityClassName, existing.Value, desired.Value)
+	if existing.Value != desired.Value || !ptr.Equal(existing.PreemptionPolicy, desired.PreemptionPolicy) {
+		return fmt.Errorf("PriorityClass %s exists with value %d, not %d and never preempting; delete it to have RLark's",
+			PriorityClassName, existing.Value, desired.Value)
 	}
 	return nil
 }
 
 // Desired is the class as RLark makes it.
 func Desired() *schedulingv1.PriorityClass {
-	never := corev1.PreemptNever
 	return &schedulingv1.PriorityClass{
-		ObjectMeta:       metav1.ObjectMeta{Name: PriorityClassName, Labels: map[string]string{nodeagent.ManagedByLabel: nodeagent.ManagedBy}},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: PriorityClassName, Labels: map[string]string{nodeagent.ManagedByLabel: nodeagent.ManagedBy},
+		},
 		Value:            PriorityValue,
-		PreemptionPolicy: &never,
+		PreemptionPolicy: ptr.To(corev1.PreemptNever),
 		Description:      "RLark per-node resident workloads: kept on a node under pressure before Pods without a class, never preempting.",
 	}
 }

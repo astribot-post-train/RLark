@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // bodySerialPattern is an SN that ends in the three digits that number a machine.
@@ -42,7 +44,7 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 	if err != nil {
 		return MachineInspection{}, err
 	}
-	serial, err := RunNodeSSHStream(ctx, entry, "tr -d '\\000' < "+shellQuote(class.Spec.Access.Entry.SerialFile), nil)
+	serial, err := RunNodeSSHStream(ctx, entry, "tr -d '\\000' < "+sshlogin.Quote(class.Spec.Access.Entry.SerialFile), nil)
 	_ = entry.Close()
 	if err != nil {
 		return MachineInspection{}, fmt.Errorf("read the machine's serial on its entry device: %w", err)
@@ -62,7 +64,7 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 	}
 	seen.NodeHostKey, seen.NodeName = hostKey, parseInstallObservation(output).Node
 	if naming := class.Spec.Naming; naming != nil && naming.BodySerial != nil {
-		line, err := RunNodeSSHStream(ctx, node, "sed -n "+shellQuote("s/^"+naming.BodySerial.Key+": *//p")+" "+shellQuote(naming.BodySerial.File)+" || true", nil)
+		line, err := RunNodeSSHStream(ctx, node, "sed -n "+sshlogin.Quote("s/^"+naming.BodySerial.Key+": *//p")+" "+sshlogin.Quote(naming.BodySerial.File)+" || true", nil)
 		if err != nil {
 			return seen, fmt.Errorf("read the SN of the machine's body: %w", err)
 		}

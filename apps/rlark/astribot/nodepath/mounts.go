@@ -5,6 +5,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/moby/sys/mountinfo"
 )
 
 // Mount is one line of a mountinfo table.
@@ -18,40 +20,19 @@ type Mount struct {
 // MountTable reads the mounts this process sees.
 type MountTable func() ([]Mount, error)
 
-// ReadMountInfo reads /proc/self/mountinfo.
+// ReadMountInfo reads this process's mountinfo table.
 func ReadMountInfo() ([]Mount, error) {
-	data, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		return nil, err
-	}
-	return ParseMountInfo(string(data)), nil
+	table, err := mountinfo.GetMounts(nil)
+	return mountsOf(table), err
 }
 
-// ParseMountInfo parses mountinfo lines: "id parent major:minor root
-// mountpoint options [optional...] - fstype source superoptions".
-func ParseMountInfo(data string) []Mount {
-	var mounts []Mount
-	for _, line := range strings.Split(data, "\n") {
-		fields := strings.Fields(line)
-		separator := -1
-		for i, field := range fields {
-			if field == "-" {
-				separator = i
-				break
-			}
-		}
-		if len(fields) < 5 || separator < 0 || separator+1 >= len(fields) {
-			continue
-		}
-		mounts = append(mounts, Mount{Device: fields[2], MountPoint: unescapeMountPath(fields[4]), FSType: fields[separator+1]})
+func mountsOf(table []*mountinfo.Info) []Mount {
+	mounts := make([]Mount, 0, len(table))
+	for _, line := range table {
+		device := fmt.Sprintf("%d:%d", line.Major, line.Minor)
+		mounts = append(mounts, Mount{Device: device, MountPoint: line.Mountpoint, FSType: line.FSType})
 	}
 	return mounts
-}
-
-// unescapeMountPath undoes mountinfo's octal escapes of space, tab, newline
-// and backslash.
-func unescapeMountPath(value string) string {
-	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(value)
 }
 
 // covering is the mount the path lies on: the longest mount point that is
@@ -90,7 +71,8 @@ func CheckRoot(mounts []Mount, hostRoot, node, root, fsType string) (Mount, erro
 		if fsType != "" {
 			expected = ", expected " + fsType
 		}
-		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s", node, root, expected)
+		return Mount{}, fmt.Errorf("node %s: %s is not on a mounted file system (it is on the node's root file system)%s",
+			node, root, expected)
 	}
 	point := "/" + strings.TrimPrefix(strings.TrimPrefix(mount.MountPoint, nodeRoot), "/")
 	if fsType != "" && mount.FSType != fsType {

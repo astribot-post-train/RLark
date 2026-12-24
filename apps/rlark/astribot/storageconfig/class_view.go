@@ -1,6 +1,7 @@
 package storageconfig
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
@@ -8,22 +9,13 @@ import (
 
 // ClassView is the public projection of a storage's mount settings and profiles.
 type ClassView struct {
-	Type                    string            `json:"type"`
-	MountEndpoint           string            `json:"mount_endpoint,omitempty"`
+	Type string `json:"type"`
+	MountSettings
 	ClusterMountEndpoints   map[string]string `json:"cluster_mount_endpoints,omitempty"`
-	Prefix                  string            `json:"prefix,omitempty"`
-	VFSCacheMode            string            `json:"vfs_cache_mode,omitempty"`
-	MountProfile            string            `json:"mount_profile,omitempty"`
 	MountOptions            []string          `json:"mount_options"`
 	EffectiveMountOptions   []string          `json:"effective_mount_options"`
 	EffectiveBackendOptions map[string]string `json:"effective_backend_options,omitempty"`
-	Host                    string            `json:"host,omitempty"`
-	Share                   string            `json:"share,omitempty"`
 	SubPath                 string            `json:"subPath,omitempty"`
-	Username                string            `json:"username,omitempty"`
-	Domain                  string            `json:"domain,omitempty"`
-	Path                    string            `json:"path,omitempty"`
-	FSType                  string            `json:"fs_type,omitempty"`
 	// Profiles maps each mount profile a volume can choose to the
 	// StorageClass it gets; the storage's own profile keeps storageClassName.
 	Profiles       map[string]string `json:"profiles,omitempty"`
@@ -31,27 +23,29 @@ type ClassView struct {
 }
 
 func DescribeClass(id string, stored StoredClass) (ClassView, error) {
-	var entry ClassView
-	entry.Type, entry.MountEndpoint, entry.Prefix, entry.VFSCacheMode = stored.Type, stored.MountEndpoint, stored.Prefix, EffectiveVFSCacheMode(stored.VFSCacheMode)
-	entry.Host, entry.Share, entry.SubPath, entry.Username, entry.Domain = stored.Host, stored.Share, stored.SubPath, stored.Username, stored.Domain
-	entry.Path, entry.FSType, entry.ClusterMountEndpoints = stored.Path, stored.FSType, stored.ClusterMountEndpoints
 	view, err := View(id, stored)
 	if err != nil {
 		return ClassView{}, err
 	}
-	entry.Profiles, entry.DefaultProfile = view.StorageClasses, view.DefaultProfile
+	entry := ClassView{
+		Type:                  stored.Type,
+		MountSettings:         stored.MountSettings,
+		ClusterMountEndpoints: stored.ClusterMountEndpoints,
+		SubPath:               stored.SubPath,
+		Profiles:              view.StorageClasses,
+		DefaultProfile:        view.DefaultProfile,
+	}
+	// Only an S3 storage chooses its cache mode; the others are listed with the usual one.
+	entry.VFSCacheMode = cmp.Or(stored.VFSCacheMode, "writes")
 	if stored.Type != storageref.TypeS3 {
 		return entry, nil
 	}
-	entry.MountProfile = stored.MountProfile
-	if entry.MountProfile == "" {
-		entry.MountProfile = storageref.ProfileDefault
-	}
 	entry.MountOptions = append([]string{}, stored.MountOptions...)
-	entry.EffectiveMountOptions, entry.EffectiveBackendOptions, _, err = ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)
+	mount, err := ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)
 	if err != nil {
 		return ClassView{}, err
 	}
+	entry.EffectiveMountOptions, entry.EffectiveBackendOptions = mount.Options, mount.Backend
 	return entry, nil
 }
 

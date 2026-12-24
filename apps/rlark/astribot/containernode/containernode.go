@@ -19,6 +19,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"sigs.k8s.io/yaml"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 )
 
 // Config is the node's one file, kept beside its state on shared storage.
@@ -101,16 +103,9 @@ func localProot(cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// A new file renamed over the old one: a proot still running keeps its own.
+	// A new file in the old one's place: a proot still running keeps its own.
 	local := filepath.Join(cfg.WorkDirectory, "proot")
-	if err := os.WriteFile(local+".new", data, 0o755); err != nil {
-		return "", err
-	}
-	// The umask or a leftover .new file can keep WriteFile's mode from applying.
-	if err := os.Chmod(local+".new", 0o755); err != nil {
-		return "", err
-	}
-	return local, os.Rename(local+".new", local)
+	return local, atomicfile.Write(local, data, 0o755)
 }
 
 // Run joins the machine and serves the node until ctx ends.

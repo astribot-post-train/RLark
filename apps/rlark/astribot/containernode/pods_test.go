@@ -2,20 +2,15 @@ package containernode
 
 import (
 	"context"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
@@ -39,8 +34,8 @@ func testPods(t *testing.T, cfg Config, pod *corev1.Pod) (*pods, *fake.Clientset
 
 func testPod(containers ...string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod", UID: "uid-1", CreationTimestamp: metav1.Unix(1000, 0)},
-		Spec:       corev1.PodSpec{NodeName: "node-a", RestartPolicy: corev1.RestartPolicyAlways, SecurityContext: &corev1.PodSecurityContext{}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod", UID: testUID, CreationTimestamp: metav1.Unix(1000, 0)},
+		Spec:       corev1.PodSpec{NodeName: "node-a", RestartPolicy: corev1.RestartPolicyAlways, SecurityContext: &corev1.PodSecurityContext{}, TerminationGracePeriodSeconds: ptr.To[int64](30)},
 	}
 	for _, name := range containers {
 		pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: name, Image: "registry/" + name})
@@ -77,7 +72,7 @@ func TestProvidedDaemonSetPodIsReportedRunningOnce(t *testing.T) {
 		t.Fatalf("status = %s %s %s", s.Phase, s.PodIP, s.HostIP)
 	}
 	main := s.ContainerStatuses[0]
-	if main.State.Running == nil || !main.Ready || main.ContainerID != "provided://uid-1/plugin" {
+	if main.State.Running == nil || !main.Ready || main.ContainerID != "provided://"+testUID+"/plugin" {
 		t.Fatalf("container status = %+v", main)
 	}
 	if s.InitContainerStatuses[0].State.Terminated == nil || s.InitContainerStatuses[0].State.Terminated.Reason != "Completed" {
@@ -193,6 +188,26 @@ func TestInitContainersRunAgainOnAReplacedMachine(t *testing.T) {
 		if tools := newWorker(context.Background(), p, pod).containers["tools"]; (tools.state.Waiting != nil) != tc.again {
 			t.Fatalf("%s: init container %+v, want it to run again: %t", tc.name, tools.state, tc.again)
 		}
+	}
+}
+
+func TestDirectoriesOfGonePodsAreRemoved(t *testing.T) {
+	p, _ := testPods(t, Config{}, testPod("main"))
+	directory := func(name string) string { return filepath.Join(p.cfg.WorkDirectory, "pods", name) }
+	gone := []string{"0b7c5f7e-52c4-4f0e-8d53-0d0f3a1b2c4d", "tmp"} // whatever is there, also what is no UID
+	for _, name := range append(gone, testUID) {
+		if err := os.MkdirAll(directory(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.removeGone()
+	for _, name := range gone {
+		if _, err := os.Stat(directory(name)); !os.IsNotExist(err) {
+			t.Errorf("%s is left: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(directory(testUID)); err != nil {
+		t.Errorf("the directory of a pod that is there: %v", err)
 	}
 }
 
@@ -368,84 +383,4 @@ func TestDeletingAProvidedPodWritesItsEndAndDeletes(t *testing.T) {
 		}
 	}
 	t.Fatal("no final status before the delete")
-}
-
-func TestProbeActions(t *testing.T) {
-	healthy := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !healthy || r.URL.Path != "/healthz" || r.Header.Get("X-Probe") != "yes" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	}))
-	defer server.Close()
-	_, portText, _ := net.SplitHostPort(server.Listener.Addr().String())
-	port, _ := strconv.Atoi(portText)
-
-	pod := testPod("main")
-	p, _ := testPods(t, Config{}, pod)
-	w := newWorker(context.Background(), p, pod)
-	c := &corev1.Container{Name: "main", Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: int32(port)}}}
-	httpGet := corev1.LifecycleHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/healthz", Port: intstr.FromString("http"),
-		HTTPHeaders: []corev1.HTTPHeader{{Name: "X-Probe", Value: "yes"}}}}
-	tcp := corev1.LifecycleHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(int32(port))}}
-	ctx := context.Background()
-
-	if err := w.action(ctx, c, containerSpec{}, httpGet); err != nil {
-		t.Fatalf("httpGet on a healthy server: %v", err)
-	}
-	if err := w.action(ctx, c, containerSpec{}, tcp); err != nil {
-		t.Fatalf("tcpSocket: %v", err)
-	}
-	healthy = false
-	if err := w.action(ctx, c, containerSpec{}, httpGet); err == nil {
-		t.Fatal("httpGet passed on 503")
-	}
-	server.Close()
-	if err := w.action(ctx, c, containerSpec{}, tcp); err == nil {
-		t.Fatal("tcpSocket passed on a closed port")
-	}
-}
-
-func TestExecProbeTimeoutEndsTheWholeCommand(t *testing.T) {
-	// A stand-in for proot whose child outlives it and holds the output pipe.
-	proot := filepath.Join(t.TempDir(), "proot")
-	if err := os.WriteFile(proot, []byte("#!/bin/sh\nsleep 60 &\nexec sleep 60\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	pod := testPod("main")
-	p, _ := testPods(t, Config{Proot: proot}, pod)
-	w := newWorker(context.Background(), p, pod)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	began := time.Now()
-	spec := containerSpec{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Log: filepath.Join(t.TempDir(), "0.log")}
-	if err := w.action(ctx, &corev1.Container{}, spec, corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}); err == nil {
-		t.Fatal("a timed-out exec probe passed")
-	}
-	if took := time.Since(began); took > 5*time.Second {
-		t.Fatalf("the probe took %s after its timeout", took)
-	}
-}
-
-func TestImageUserByNameOrNumber(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "etc/passwd"), []byte("root:x:0:0::/root:/bin/sh\nmodel:x:1000:1001::/home/model:/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "etc/group"), []byte("root:x:0:\nvideo:x:44:\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for spec, want := range map[string][2]int64{"": {0, 0}, "65532": {65532, 0}, "65532:65532": {65532, 65532},
-		"model": {1000, 1001}, "model:video": {1000, 44}, "12:video": {12, 44}} {
-		uid, gid, err := imageUser(root, spec)
-		if err != nil || [2]int64{uid, gid} != want {
-			t.Errorf("imageUser(%q) = %d, %d, %v; want %v", spec, uid, gid, err, want)
-		}
-	}
-	if _, _, err := imageUser(root, "nobody"); err == nil {
-		t.Error("a user the image does not have was accepted")
-	}
 }

@@ -2,15 +2,11 @@ package containernode
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,15 +18,12 @@ import (
 
 	"github.com/containerd/containerd/archive"
 	"github.com/containerd/containerd/archive/compression"
-	containerdimages "github.com/containerd/containerd/images"
 	"github.com/containerd/containerd/remotes"
-	"github.com/containerd/containerd/remotes/docker"
 	"github.com/distribution/reference"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"golang.org/x/sync/singleflight"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -55,11 +48,6 @@ type images struct {
 // The kubelet's defaults: when the disk is pruneAbove percent full, images go
 // until it is pruneBelow percent full.
 const pruneAbove, pruneBelow = 85, 80
-
-// pullIdle is how long a registry may stay silent in a pull. A connection that
-// stays open without a byte would otherwise hold every pod of the image, which
-// all wait for the one download; the pods' back-off tries again.
-var pullIdle = 3 * time.Minute
 
 func newImages(cfg Config, c *cluster) *images {
 	// What an earlier agent was unpacking or removing when it ended.
@@ -174,33 +162,18 @@ func (i *images) prune(inUse map[string]bool, diskUsed func() (int, error)) erro
 	return nil
 }
 
-// unpack applies the layers of the linux/amd64 manifest in order into a
-// partial directory and renames it into place, so a cached image is always
-// complete; a crash leaves only the partial directory, removed on the next try.
+// unpack applies the image's layers in order into a partial directory and
+// renames it into place, so a cached image is always complete; a crash leaves
+// only the partial directory, removed on the next try.
 func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocispec.Descriptor) (image, error) {
-	manifestDesc := desc
-	if containerdimages.IsIndexType(desc.MediaType) {
-		var index ocispec.Index
-		if err := fetchJSON(ctx, fetcher, desc, &index); err != nil {
-			return image{}, err
-		}
-		n := slices.IndexFunc(index.Manifests, func(m ocispec.Descriptor) bool {
-			return m.Platform != nil && m.Platform.OS == "linux" && m.Platform.Architecture == "amd64"
-		})
-		if n < 0 {
-			return image{}, fmt.Errorf("%s has no linux/amd64 image", desc.Digest)
-		}
-		manifestDesc = index.Manifests[n]
-	}
-	var manifest ocispec.Manifest
-	if err := fetchJSON(ctx, fetcher, manifestDesc, &manifest); err != nil {
+	manifest, err := fetchManifest(ctx, fetcher, desc)
+	if err != nil {
 		return image{}, err
 	}
 	var config ocispec.Image
 	if err := fetchJSON(ctx, fetcher, manifest.Config, &config); err != nil {
 		return image{}, err
 	}
-
 	dir := filepath.Join(i.cfg.WorkDirectory, "images", desc.Digest.Encoded())
 	partial := dir + ".partial"
 	root := filepath.Join(partial, "rootfs")
@@ -210,36 +183,9 @@ func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocisp
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return image{}, err
 	}
-	// Like tar, keep the layer's owners only when running as root (always in
-	// production); otherwise every chown would fail.
-	var options []archive.ApplyOpt
-	if os.Geteuid() != 0 {
-		options = append(options, archive.WithNoSameOwner())
-	}
 	for _, layer := range manifest.Layers {
-		blob, err := fetchBlob(ctx, fetcher, layer)
-		if err != nil {
+		if err := applyLayer(ctx, fetcher, layer, root); err != nil {
 			return image{}, err
-		}
-		verifier := layer.Digest.Verifier()
-		compressed := io.TeeReader(blob, verifier)
-		stream, err := compression.DecompressStream(compressed)
-		if err == nil {
-			_, err = archive.Apply(ctx, root, stream, options...)
-			stream.Close()
-		}
-		if err == nil {
-			_, err = io.Copy(io.Discard, compressed) // the verifier needs every byte
-		}
-		if blob.ctx.Err() != nil {
-			err = context.Cause(blob.ctx) // not what the decompressor made of the end
-		}
-		blob.Close()
-		if err != nil {
-			return image{}, fmt.Errorf("layer %s: %w", layer.Digest, err)
-		}
-		if !verifier.Verified() {
-			return image{}, fmt.Errorf("layer %s: digest mismatch", layer.Digest)
 		}
 	}
 	data, err := json.Marshal(config.Config)
@@ -255,102 +201,46 @@ func (i *images) unpack(ctx context.Context, fetcher remotes.Fetcher, desc ocisp
 	return i.cached(desc.Digest)
 }
 
-// download is a blob whose Read fails when no byte arrives for pullIdle.
-type download struct {
-	io.ReadCloser
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-}
-
-func fetchBlob(ctx context.Context, fetcher remotes.Fetcher, desc ocispec.Descriptor) (download, error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	body, err := fetcher.Fetch(ctx, desc)
-	if err != nil {
-		cancel(nil)
-		return download{}, err
-	}
-	return download{body, ctx, cancel}, nil
-}
-
-func (d download) Read(p []byte) (int, error) {
-	idle := time.AfterFunc(pullIdle, func() { d.cancel(fmt.Errorf("the registry sent nothing for %s", pullIdle)) })
-	defer idle.Stop()
-	n, err := d.ReadCloser.Read(p)
-	if d.ctx.Err() != nil {
-		err = context.Cause(d.ctx)
-	}
-	return n, err
-}
-
-func (d download) Close() error {
-	defer d.cancel(nil)
-	return d.ReadCloser.Close()
-}
-
-func fetchJSON(ctx context.Context, fetcher remotes.Fetcher, desc ocispec.Descriptor, v any) error {
-	blob, err := fetchBlob(ctx, fetcher, desc)
+// applyLayer downloads one layer into root and checks its digest.
+func applyLayer(ctx context.Context, fetcher remotes.Fetcher, layer ocispec.Descriptor, root string) error {
+	blob, err := fetchBlob(ctx, fetcher, layer)
 	if err != nil {
 		return err
 	}
 	defer blob.Close()
-	data, err := io.ReadAll(blob)
+	verifier := layer.Digest.Verifier()
+	err = extract(ctx, io.TeeReader(blob, verifier), root)
+	if blob.ctx.Err() != nil {
+		err = context.Cause(blob.ctx) // not what the decompressor made of the end
+	}
+	if err != nil {
+		return fmt.Errorf("layer %s: %w", layer.Digest, err)
+	}
+	if !verifier.Verified() {
+		return fmt.Errorf("layer %s: digest mismatch", layer.Digest)
+	}
+	return nil
+}
+
+// extract applies a layer to root and reads it to its last byte, all of which its digest covers.
+func extract(ctx context.Context, compressed io.Reader, root string) error {
+	stream, err := compression.DecompressStream(compressed)
 	if err != nil {
 		return err
 	}
-	if desc.Digest.Algorithm().FromBytes(data) != desc.Digest {
-		return fmt.Errorf("%s: digest mismatch", desc.Digest)
+	// Like tar, keep the layer's owners only when running as root (always in
+	// production); otherwise every chown would fail.
+	var options []archive.ApplyOpt
+	if os.Geteuid() != 0 {
+		options = append(options, archive.WithNoSameOwner())
 	}
-	return json.Unmarshal(data, v)
-}
-
-// resolver talks to each registry with the pod's imagePullSecrets
-// (kubernetes.io/dockerconfigjson) and trusts the system CAs plus the CA
-// Config.RegistryCAs names for that registry (site registries use their own CA).
-func (i *images) resolver(ctx context.Context, pod *corev1.Pod) (remotes.Resolver, error) {
-	auths := map[string][2]string{} // registry host:port -> username, password
-	for _, ref := range pod.Spec.ImagePullSecrets {
-		secret, err := i.client.CoreV1().Secrets(pod.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("image pull secret %s: %w", ref.Name, err)
-		}
-		var config struct {
-			Auths map[string]struct{ Username, Password, Auth string } `json:"auths"`
-		}
-		if err := json.Unmarshal(secret.Data[corev1.DockerConfigJsonKey], &config); err != nil {
-			return nil, fmt.Errorf("image pull secret %s: %w", ref.Name, err)
-		}
-		for key, auth := range config.Auths {
-			if decoded, err := base64.StdEncoding.DecodeString(auth.Auth); err == nil && auth.Auth != "" {
-				auth.Username, auth.Password, _ = strings.Cut(string(decoded), ":")
-			}
-			host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(key, "https://"), "http://"), "/")
-			auths[host] = [2]string{auth.Username, auth.Password}
-		}
+	_, err = archive.Apply(ctx, root, stream, options...)
+	stream.Close() // before the rest is read here: the decompressor may be reading too
+	if err != nil {
+		return err
 	}
-	hosts := func(host string) ([]docker.RegistryHost, error) {
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, err
-		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		if file := i.cfg.RegistryCAs[host]; file != "" {
-			pem, err := os.ReadFile(file)
-			if err != nil {
-				return nil, err
-			}
-			pool.AppendCertsFromPEM(pem)
-			// A site registry is the cluster's own and is reached directly, as
-			// its nodes' runtime does; the host platform's proxy cannot reach it.
-			transport.Proxy = nil
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
-		transport.ResponseHeaderTimeout = pullIdle
-		client := &http.Client{Transport: transport}
-		creds := func(host string) (string, string, error) { return auths[host][0], auths[host][1], nil }
-		authorizer := docker.NewDockerAuthorizer(docker.WithAuthClient(client), docker.WithAuthCreds(creds))
-		return docker.ConfigureDefaultRegistries(docker.WithClient(client), docker.WithAuthorizer(authorizer))(host)
-	}
-	return docker.NewResolver(docker.ResolverOptions{Hosts: hosts}), nil
+	_, err = io.Copy(io.Discard, compressed)
+	return err
 }
 
 // copyRoot gives a container a fresh writable root, as a new container gets a

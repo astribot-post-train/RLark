@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"time"
@@ -57,6 +58,7 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 		Local:       local,
 		Namespace:   os.Getenv("POD_NAMESPACE"),
 		PodName:     os.Getenv("POD_NAME"),
+		LookupHost:  net.LookupHost,
 		Connection: nodeagent.Connection{
 			AgentType:             agentType,
 			ServerAddress:         c.a.config.ClientConfig.ServerAddress,

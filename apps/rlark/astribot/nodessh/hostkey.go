@@ -7,8 +7,8 @@ import (
 	"net"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -71,9 +71,6 @@ func (l login) handshake(ctx context.Context, asked []string) (*ssh.Client, ssh.
 	if unconnected != nil {
 		return nil, nil, unconnected
 	}
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopCancel()
-	setHandshakeDeadline(ctx, conn)
 	var shown ssh.PublicKey
 	config := &ssh.ClientConfig{
 		User:              l.User,
@@ -87,13 +84,11 @@ func (l login) handshake(ctx context.Context, asked []string) (*ssh.Client, ssh.
 			return nil
 		},
 	}
-	connection, channels, requests, err := ssh.NewClientConn(conn, l.target(), config)
+	client, err := sshlogin.Handshake(ctx, conn, l.target(), handshakeTimeout, config)
 	if err != nil {
-		conn.Close()
 		return nil, shown, l.failure(err, shown, asked)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(connection, channels, requests), shown, nil
+	return client, shown, nil
 }
 
 // signatureAlgorithms are what SSH negotiates for the host key types: an RSA

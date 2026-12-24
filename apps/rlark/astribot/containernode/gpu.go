@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 )
 
 // gpuDevice is a GPU's device file; N in /dev/nvidiaN is the GPU's index here.
@@ -56,13 +58,20 @@ func newGPUs(cfg Config) (*gpus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ldconfig -p: %w", err)
 	}
-	g := &gpus{cfg: cfg, dev: "/dev", proc: "/proc/driver/nvidia/gpus", file: filepath.Join(cfg.StateDirectory, "gpus.json"), driver: driverFiles(ldconfig)}
+	g := &gpus{
+		cfg:    cfg,
+		dev:    "/dev",
+		proc:   "/proc/driver/nvidia/gpus",
+		file:   filepath.Join(cfg.StateDirectory, "gpus.json"),
+		driver: driverFiles(ldconfig),
+	}
 	return g, g.load()
 }
 
 // driverFiles is what the NVIDIA container runtime would inject: the driver's
 // user-space libraries (from the machine's linker cache) and its tools.
 func driverFiles(ldconfig []byte) []string {
+	tools := []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"}
 	var files []string
 	for _, line := range strings.Split(string(ldconfig), "\n") {
 		name, path, _ := strings.Cut(strings.TrimSpace(line), " => ")
@@ -75,7 +84,7 @@ func driverFiles(ldconfig []byte) []string {
 	// Every copy on PATH: a platform may put a wrapper first that runs the
 	// driver's own tool by its path.
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		for _, tool := range []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"} {
+		for _, tool := range tools {
 			path := filepath.Join(dir, tool)
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && !slices.Contains(files, path) {
 				files = append(files, path)
@@ -108,8 +117,6 @@ func (g *gpus) load() error {
 	return json.Unmarshal(data, &g.held)
 }
 
-func (g *gpus) count() int { return len(g.all) }
-
 // free lists the GPUs no container holds; g.mu is held.
 func (g *gpus) free() []int {
 	return slices.DeleteFunc(slices.Clone(g.all), func(index int) bool {
@@ -129,10 +136,7 @@ func (g *gpus) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(g.file+".tmp", data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(g.file+".tmp", g.file)
+	return atomicfile.Write(g.file, data, 0o644)
 }
 
 // assign gives a container n GPUs, or the ones it already holds, and returns
@@ -198,32 +202,9 @@ func (g *gpus) keepalive(ctx context.Context) error {
 	for {
 		g.mu.Lock()
 		for _, index := range g.free() {
-			if g.keepers[index] != nil {
-				continue
+			if g.keepers[index] == nil {
+				g.startKeeper(index)
 			}
-			args := make([]string, len(g.cfg.Keepalive))
-			for i, arg := range g.cfg.Keepalive {
-				args[i] = strings.ReplaceAll(arg, "{gpu}", strconv.Itoa(index))
-			}
-			cmd := exec.Command(args[0], args[1:]...)
-			// Its own process group so stop reaches its children; the marker lets
-			// a restarted agent find and kill keepers it left behind.
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			cmd.Env = append(os.Environ(), markerVariable+"=keepalive/"+strconv.Itoa(index))
-			if err := cmd.Start(); err != nil {
-				slog.Warn("start GPU keepalive", "gpu", index, "err", err)
-				continue
-			}
-			k := &keeper{cmd: cmd, done: make(chan struct{})}
-			g.keepers[index] = k
-			go func() {
-				err := cmd.Wait()
-				slog.Info("GPU keepalive exited", "gpu", index, "err", err)
-				close(k.done)
-				g.mu.Lock()
-				delete(g.keepers, index)
-				g.mu.Unlock()
-			}()
 		}
 		g.mu.Unlock()
 		select {
@@ -238,6 +219,33 @@ func (g *gpus) keepalive(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// startKeeper starts the keepalive process of one GPU; g.mu is held.
+func (g *gpus) startKeeper(index int) {
+	args := make([]string, len(g.cfg.Keepalive))
+	for i, arg := range g.cfg.Keepalive {
+		args[i] = strings.ReplaceAll(arg, "{gpu}", strconv.Itoa(index))
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	// Its own process group so stop reaches its children; the marker lets
+	// a restarted agent find and kill keepers it left behind.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), markerVariable+"=keepalive/"+strconv.Itoa(index))
+	if err := cmd.Start(); err != nil {
+		slog.Warn("start GPU keepalive", "gpu", index, "err", err)
+		return
+	}
+	k := &keeper{cmd: cmd, done: make(chan struct{})}
+	g.keepers[index] = k
+	go func() {
+		err := cmd.Wait()
+		slog.Info("GPU keepalive exited", "gpu", index, "err", err)
+		close(k.done)
+		g.mu.Lock()
+		delete(g.keepers, index)
+		g.mu.Unlock()
+	}()
 }
 
 func (k *keeper) stop() {

@@ -25,10 +25,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"golang.org/x/sys/unix"
@@ -76,9 +74,10 @@ func (d *Driver) GetPluginInfo(context.Context, *csi.GetPluginInfoRequest) (*csi
 }
 
 func (d *Driver) GetPluginCapabilities(context.Context, *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
-	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{{
-		Type: &csi.PluginCapability_Service_{Service: &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}},
-	}}}, nil
+	controller := &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_CONTROLLER_SERVICE}
+	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{
+		{Type: &csi.PluginCapability_Service_{Service: controller}},
+	}}, nil
 }
 
 func (d *Driver) Probe(context.Context, *csi.ProbeRequest) (*csi.ProbeResponse, error) {
@@ -86,49 +85,27 @@ func (d *Driver) Probe(context.Context, *csi.ProbeRequest) (*csi.ProbeResponse, 
 }
 
 func (d *Driver) ControllerGetCapabilities(context.Context, *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
-	return &csi.ControllerGetCapabilitiesResponse{Capabilities: []*csi.ControllerServiceCapability{{
-		Type: &csi.ControllerServiceCapability_Rpc{Rpc: &csi.ControllerServiceCapability_RPC{Type: csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME}},
-	}}}, nil
+	createDelete := &csi.ControllerServiceCapability_RPC{Type: csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME}
+	return &csi.ControllerGetCapabilitiesResponse{Capabilities: []*csi.ControllerServiceCapability{
+		{Type: &csi.ControllerServiceCapability_Rpc{Rpc: createDelete}},
+	}}, nil
 }
 
-// cleanRoot validates a StorageClass's root directory.
-func cleanRoot(root string) (string, error) {
-	if !path.IsAbs(root) || path.Clean(root) != root || root == "/" {
-		return "", status.Errorf(codes.InvalidArgument, "parameter %s must be a clean absolute directory other than /, got %q", ParameterRoot, root)
-	}
-	return root, nil
-}
-
-// CreateVolume names a volume of the root: the claim's PersistentVolume.
+// CreateVolume names a volume of the root: the claim's PersistentVolume. The
+// Gateway checked the directory when the storage was declared.
 func (d *Driver) CreateVolume(_ context.Context, request *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
-	if request.GetName() == "" {
-		return nil, status.Error(codes.InvalidArgument, "volume name is required")
-	}
-	root, err := cleanRoot(request.GetParameters()[ParameterRoot])
-	if err != nil {
-		return nil, err
-	}
-	readOnly := request.GetParameters()[ParameterReadOnly]
-	if readOnly != "" && readOnly != "true" && readOnly != "false" {
-		return nil, status.Errorf(codes.InvalidArgument, "parameter %s must be true or false", ParameterReadOnly)
-	}
-	for key := range request.GetParameters() {
-		if key != ParameterRoot && key != ParameterReadOnly && key != ParameterFSType && !strings.HasPrefix(key, "csi.storage.k8s.io/") {
-			return nil, status.Errorf(codes.InvalidArgument, "unknown parameter %q", key)
-		}
-	}
+	class := request.GetParameters()
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId:      request.GetName(),
 		CapacityBytes: request.GetCapacityRange().GetRequiredBytes(),
-		VolumeContext: map[string]string{ParameterRoot: root, ParameterReadOnly: readOnly, ParameterFSType: request.GetParameters()[ParameterFSType]},
+		VolumeContext: map[string]string{
+			ParameterRoot: class[ParameterRoot], ParameterReadOnly: class[ParameterReadOnly], ParameterFSType: class[ParameterFSType],
+		},
 	}}, nil
 }
 
 // DeleteVolume leaves the directory: it is the storage's.
-func (d *Driver) DeleteVolume(_ context.Context, request *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
-	if request.GetVolumeId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "volume id is required")
-	}
+func (d *Driver) DeleteVolume(context.Context, *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
 	return &csi.DeleteVolumeResponse{}, nil
 }
 
@@ -141,19 +118,13 @@ func (d *Driver) NodeGetCapabilities(context.Context, *csi.NodeGetCapabilitiesRe
 }
 
 // NodePublishVolume bind-mounts the node's directory at the Pod's target.
-// Publishing again an already published target succeeds.
+// Publishing again an already published target succeeds. The volume's context is
+// what CreateVolume made of the StorageClass: the driver has no inline volumes.
 func (d *Driver) NodePublishVolume(_ context.Context, request *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
-	target := request.GetTargetPath()
-	if target == "" || request.GetVolumeId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "volume id and target path are required")
-	}
 	if request.GetVolumeCapability().GetBlock() != nil {
 		return nil, status.Error(codes.InvalidArgument, "block volumes are not supported")
 	}
-	root, err := cleanRoot(request.GetVolumeContext()[ParameterRoot])
-	if err != nil {
-		return nil, err
-	}
+	target, volume := request.GetTargetPath(), request.GetVolumeContext()
 	mounts, err := d.Mounts()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read mount table: %v", err)
@@ -161,18 +132,18 @@ func (d *Driver) NodePublishVolume(_ context.Context, request *csi.NodePublishVo
 	if mountedAt(mounts, target) {
 		return &csi.NodePublishVolumeResponse{}, nil
 	}
-	fsType := request.GetVolumeContext()[ParameterFSType]
+	root, fsType := volume[ParameterRoot], volume[ParameterFSType]
 	mount, err := CheckRoot(mounts, d.HostRoot, d.NodeID, root, fsType)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error()+": the host-path storage is not mounted on this node")
 	}
-	readOnly := request.GetReadonly() || request.GetVolumeContext()[ParameterReadOnly] == "true"
+	readOnly := request.GetReadonly() || volume[ParameterReadOnly] == "true"
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return nil, status.Errorf(codes.Internal, "create target %s: %v", target, err)
 	}
 	// The record goes first: a retry that finds the target mounted returns at once and would not write it.
 	if err := d.Published.Put(Published{Target: target, Root: root, FSType: fsType, Device: mount.Device,
-		PodNamespace: request.GetVolumeContext()[podNamespaceKey], PodName: request.GetVolumeContext()[podNameKey]}); err != nil {
+		PodNamespace: volume[podNamespaceKey], PodName: volume[podNameKey]}); err != nil {
 		return nil, status.Errorf(codes.Internal, "record %s: %v", target, err)
 	}
 	if err := d.Mounter.BindMount(filepath.Join(d.HostRoot, root), target, readOnly); err != nil {
@@ -184,9 +155,6 @@ func (d *Driver) NodePublishVolume(_ context.Context, request *csi.NodePublishVo
 // NodeUnpublishVolume unmounts the target; an absent target is unpublished.
 func (d *Driver) NodeUnpublishVolume(_ context.Context, request *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
 	target := request.GetTargetPath()
-	if target == "" || request.GetVolumeId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "volume id and target path are required")
-	}
 	mounts, err := d.Mounts()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read mount table: %v", err)

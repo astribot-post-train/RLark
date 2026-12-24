@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -15,15 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/admission"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
-
-// admission is what a code is redeemed for.
-type admission struct {
-	nodeapi.RedeemAnswer
-	// Volumes are the node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
-	Volumes string `json:"volumes"`
-}
 
 // join redeems the code at Station API and makes the machine a worker of its
 // cluster (install.sh) or the control plane of a new one (control-plane.sh).
@@ -56,9 +48,10 @@ func join() {
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
+	// NODE_VOLUMES is empty, whatever this program was started with: a join makes no volumes of the node's.
 	settings = append(settings, "TUNNEL_ADDRESS="+granted.TunnelAddress, "TUNNEL_INTERFACE="+tunnel,
 		"JOIN_API_SERVER="+granted.Join.APIServer, "JOIN_TOKEN="+granted.Join.Token, "JOIN_CA_HASH="+granted.Join.CACertHash,
-		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES="+granted.Volumes)
+		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES=")
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
 		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"}, "RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")
@@ -80,27 +73,18 @@ func tunnelInterface(config json.RawMessage) string {
 	return tunnel.Interface
 }
 
-// storeDocument leaves on the machine the document it was admitted with, and
-// where the tunnel service asks for the one of now, with the machine's key and
-// before any pod of it runs (station-gateway, document.go). The keeper in the
-// node's pod keeps the same two files.
+// storeDocument leaves on the machine the document it was admitted with, before
+// any pod of it runs. The keeper in the node's pod keeps the same files.
 func storeDocument(server string, ca, document []byte) {
-	pointer, _ := json.Marshal(struct {
-		URL string `json:"url"`
-		CA  string `json:"ca"`
-	}{server, "ca.crt"})
-	if err := os.MkdirAll("/etc/rlark/station", 0755); err != nil {
+	const directory = "/etc/rlark/station"
+	if err := os.MkdirAll(directory, 0755); err != nil {
 		log.Fatal(err)
 	}
-	for name, data := range map[string][]byte{
-		stage + "/ca.crt":                     ca,
-		"/etc/rlark/station/bootstrap.json":   document,
-		"/etc/rlark/station/ca.crt":           ca,
-		"/etc/rlark/station/station-api.json": append(pointer, '\n'),
-	} {
-		if err := os.WriteFile(name, data, 0644); err != nil {
-			log.Fatal(err)
-		}
+	if err := os.WriteFile(stage+"/ca.crt", ca, 0644); err != nil {
+		log.Fatal(err)
+	}
+	if err := admission.WriteDocument(directory, server, ca, document); err != nil {
+		log.Fatal(err)
 	}
 }
 
@@ -148,44 +132,29 @@ func checkClock(client *http.Client, server string) {
 	}
 }
 
-// redeem spends the code for the machine's admission. Station API says what
-// the machine waits for (the controller; the site's registry cache being
-// filled, which takes its time on a new site), and the machine waits as long
-// as it is told, up to an hour. A 503 (the management plane, or the machine's
-// cluster, does not answer) or 429 (too many wrong codes) is borne for two
-// minutes, like no answer at all.
-func redeem(client *http.Client, server, code, publicKey string) admission {
-	request, _ := json.Marshal(nodeapi.RedeemRequest{Code: code, PublicKey: publicKey})
-	var granted admission
-	for began, heard, said := time.Now(), time.Now(), ""; ; time.Sleep(2 * time.Second) {
-		response, err := client.Post(server+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
-		if err == nil {
-			body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-			response.Body.Close()
-			_ = json.Unmarshal(body, &granted)
-			if granted.State == nodeapi.RedeemReady {
-				return granted
-			}
-			reason := granted.Reason
-			switch response.StatusCode {
-			case http.StatusAccepted:
-				heard = time.Now()
-			case http.StatusServiceUnavailable, http.StatusTooManyRequests:
-				reason = fmt.Sprintf("Station API answers %d: %s", response.StatusCode, bytes.TrimSpace(body))
-				err = errors.New(reason)
-			default:
-				log.Fatalf("the code was refused (%d): %s", response.StatusCode, body)
-			}
-			if reason != said {
-				said = reason
-				log.Printf("waiting: %s", said)
-			}
+// redeem spends the code for the machine's admission. The machine waits as long
+// as Station API tells it to (a new site's registry cache takes its time to
+// fill), up to an hour, and bears a Station API that cannot answer for two minutes.
+func redeem(client *http.Client, server, code, publicKey string) nodeapi.RedeemAnswer {
+	began, heard, said := time.Now(), time.Now(), ""
+	granted, err := admission.Redeem(context.Background(), client, server, code, publicKey, func(reason string, unanswered error) error {
+		if unanswered == nil {
+			heard = time.Now()
+		}
+		if reason != "" && reason != said {
+			said = reason
+			log.Printf("waiting: %s", said)
 		}
 		if time.Since(heard) > 2*time.Minute {
-			log.Fatalf("Station API has not been able to answer for two minutes: %v", err)
+			return fmt.Errorf("Station API has not been able to answer for two minutes: %w", unanswered)
 		}
 		if time.Since(began) > time.Hour {
-			log.Fatalf("not admitted after an hour: %s", granted.Reason)
+			return fmt.Errorf("not admitted after an hour: %s", said)
 		}
+		return nil
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
+	return granted
 }

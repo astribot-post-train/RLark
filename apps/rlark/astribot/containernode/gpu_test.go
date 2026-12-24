@@ -54,8 +54,8 @@ func testGPUs(t *testing.T, cfg Config, count int) *gpus {
 
 func TestGPUAssignmentIsIdempotentPersistedAndReleased(t *testing.T) {
 	g := testGPUs(t, Config{}, 4)
-	if g.count() != 4 {
-		t.Fatalf("count = %d", g.count())
+	if len(g.all) != 4 {
+		t.Fatalf("GPUs = %v", g.all)
 	}
 	first, err := g.assign("pod-a", "main", 2)
 	if err != nil || !slices.Equal(first, []int{0, 1}) {

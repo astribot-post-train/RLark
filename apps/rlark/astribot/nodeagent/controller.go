@@ -9,10 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
-	"slices"
-	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -36,11 +32,6 @@ const (
 	// Name names the DaemonSet, its ServiceAccount, ClusterRole and ClusterRoleBinding. It is the name
 	// rlarkadm gives its node Agent DaemonSet, so both describe the same workload.
 	Name = "rlark-agent-node"
-	// HostRun is where a node Agent sees the host's /run. Every runtime socket kubeadm records on a Node
-	// lies under /run (containerd, containerd-fleet, containerd-robot, k3s), so one DaemonSet serves all.
-	HostRun = "/host/run"
-	// CRISocketAnnotation is the runtime socket kubeadm records on each Node it joins.
-	CRISocketAnnotation = "kubeadm.alpha.kubernetes.io/cri-socket"
 
 	// ManagedByLabel marks the objects this controller owns. An object of the same name without it was
 	// made by someone else (rlarkadm, an operator) and is never changed or deleted here; labelling it hands
@@ -78,7 +69,7 @@ type Reconciler struct {
 	// are what the node Agents need to reach the Server as it does.
 	PodName    string
 	Connection Connection
-	// LookupHost resolves a name as the cluster Agent does (net.LookupHost; tests replace it).
+	// LookupHost resolves a name as the cluster Agent does (net.LookupHost).
 	LookupHost func(host string) ([]string, error)
 }
 
@@ -130,11 +121,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	if err := r.applyRBAC(ctx); err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.Result{}, r.applyDaemonSet(ctx, daemonSet)
+}
 
+// applyRBAC gives the node Agents their identity and what it may do.
+func (r *Reconciler) applyRBAC(ctx context.Context) error {
 	managed := labels.Set{ManagedByLabel: ManagedBy}
 	serviceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
 	if err := r.apply(ctx, serviceAccount, func() { serviceAccount.Labels = labels.Merge(serviceAccount.Labels, managed) }); err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	clusterRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: Name}}
 	if err := r.apply(ctx, clusterRole, func() {
@@ -146,32 +144,34 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 			{APIGroups: []string{""}, Resources: []string{"events"}, Verbs: []string{"list", "watch"}},
 		}
 	}); err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: Name}}
-	if err := r.apply(ctx, binding, func() {
+	return r.apply(ctx, binding, func() {
 		binding.Labels = labels.Merge(binding.Labels, managed)
 		binding.Subjects = []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: Name, Namespace: r.Namespace}}
 		binding.RoleRef = rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: Name}
-	}); err != nil {
-		return reconcile.Result{}, err
-	}
+	})
+}
+
+func (r *Reconciler) applyDaemonSet(ctx context.Context, daemonSet *appsv1.DaemonSet) error {
 	rendered, err := json.Marshal(daemonSet.Spec)
 	if err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(rendered))
 	existing := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
-	return reconcile.Result{}, r.apply(ctx, existing, func() {
+	return r.apply(ctx, existing, func() {
 		existing.Labels = labels.Merge(existing.Labels, daemonSet.Labels)
 		existing.Annotations = labels.Merge(existing.Annotations, daemonSet.Annotations)
 		// The API server fills in what the rendering leaves out, so the stored spec never equals the
 		// rendered one. Replace it only when the rendering changed (also when it only dropped something,
 		// such as a flag), or the stored spec lacks something rendered or has another node selector; an
 		// unchanged declaration then writes nothing.
-		if existing.Annotations[renderedHashAnnotation] != hash ||
-			!equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec) ||
-			!equality.Semantic.DeepEqual(daemonSet.Spec.Template.Spec.NodeSelector, existing.Spec.Template.Spec.NodeSelector) {
+		sameRendering := existing.Annotations[renderedHashAnnotation] == hash
+		hasAllRendered := equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec)
+		sameNodes := equality.Semantic.DeepEqual(daemonSet.Spec.Template.Spec.NodeSelector, existing.Spec.Template.Spec.NodeSelector)
+		if !sameRendering || !hasAllRendered || !sameNodes {
 			existing.Spec = daemonSet.Spec
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, renderedHashAnnotation, hash)
 		}
@@ -184,7 +184,8 @@ var errNotManaged = errors.New("exists and is not managed by the cluster Agent")
 func (r *Reconciler) apply(ctx context.Context, obj client.Object, mutate func()) error {
 	result, err := controllerutil.CreateOrUpdate(ctx, r.Local, obj, func() error {
 		if obj.GetResourceVersion() != "" && obj.GetLabels()[ManagedByLabel] != ManagedBy {
-			return fmt.Errorf("%T %s %w; label it %s=%s to hand it over", obj, client.ObjectKeyFromObject(obj), errNotManaged, ManagedByLabel, ManagedBy)
+			return fmt.Errorf("%T %s %w; label it %s=%s to hand it over",
+				obj, client.ObjectKeyFromObject(obj), errNotManaged, ManagedByLabel, ManagedBy)
 		}
 		mutate()
 		return nil
@@ -221,53 +222,4 @@ func (r *Reconciler) remove(ctx context.Context) error {
 		log.FromContext(ctx).Info("node Agent object deleted", "kind", fmt.Sprintf("%T", obj), "name", obj.GetName())
 	}
 	return nil
-}
-
-// HostRunSocket is the node Agent's path to the runtime socket a Node records in CRISocketAnnotation.
-func HostRunSocket(node *corev1.Node) (string, error) {
-	recorded := node.Annotations[CRISocketAnnotation]
-	if recorded == "" {
-		return "", fmt.Errorf("node %s has no %s annotation; pass --containerd-socket", node.Name, CRISocketAnnotation)
-	}
-	path := strings.TrimPrefix(recorded, "unix://")
-	for _, prefix := range []string{"/run/", "/var/run/"} {
-		if rest, ok := strings.CutPrefix(path, prefix); ok {
-			return HostRun + "/" + rest, nil
-		}
-	}
-	return "", fmt.Errorf("node %s runtime socket %q is not under /run; pass --containerd-socket", node.Name, recorded)
-}
-
-// serverAliases are the Server's names in the cluster Agent's connection (its address and its SSH address) with the
-// IPv4 address each resolves to here.
-func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
-	lookup := r.LookupHost
-	if lookup == nil {
-		lookup = net.LookupHost
-	}
-	var hosts []string
-	if server, err := url.Parse(r.Connection.ServerAddress); err == nil && server.Hostname() != "" {
-		hosts = append(hosts, server.Hostname())
-	}
-	if ssh := r.Connection.SSHAddress; ssh != "" {
-		if host, _, err := net.SplitHostPort(ssh[strings.LastIndex(ssh, "@")+1:]); err == nil {
-			hosts = append(hosts, host)
-		}
-	}
-	var aliases []corev1.HostAlias
-	for _, host := range hosts {
-		if net.ParseIP(host) != nil || slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) }) {
-			continue
-		}
-		addresses, err := lookup(host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve %s for the node Agents: %w", host, err)
-		}
-		i := slices.IndexFunc(addresses, func(a string) bool { return net.ParseIP(a).To4() != nil })
-		if i < 0 {
-			return nil, fmt.Errorf("%s resolves to no IPv4 address for the node Agents (%v)", host, addresses)
-		}
-		aliases = append(aliases, corev1.HostAlias{IP: addresses[i], Hostnames: []string{host}})
-	}
-	return aliases, nil
 }

@@ -28,13 +28,13 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -902,8 +902,8 @@ func TestHostRollbackRejectsReplacementOrMissingNativeClusterUID(t *testing.T) {
 	for _, uid := range []string{"native-original", "native-replacement", ""} {
 		t.Run("uid="+uid, func(t *testing.T) {
 			// Run the exact rollback guard with just the Kubernetes read substituted.
-			script := provisionHostScript("making", "marker="+nodessh.Quote(marker)+"\nnative_cluster_uid() { printf '%s' "+
-				nodessh.Quote(uid)+"; }\nverify_host_cluster\necho permitted")
+			script := provisionHostScript("making", "marker="+sshlogin.Quote(marker)+"\nnative_cluster_uid() { printf '%s' "+
+				sshlogin.Quote(uid)+"; }\nverify_host_cluster\necho permitted")
 			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if uid == "native-original" {
 				if err != nil || strings.TrimSpace(string(out)) != "permitted" {
@@ -930,7 +930,7 @@ func TestPartialProvisionRollbackRequiresOriginalInstallJournal(t *testing.T) {
 	script := strings.NewReplacer(
 		"/var/lib/rlark/control-plane", journal,
 		"/etc/kubernetes/admin.conf", admin,
-	).Replace(provisionHostScript("original", "marker="+nodessh.Quote(marker)+"\nverify_host_cluster"))
+	).Replace(provisionHostScript("original", "marker="+sshlogin.Quote(marker)+"\nverify_host_cluster"))
 	for _, owner := range []string{"", "replacement", "original"} {
 		t.Run(owner, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(journal, "provision-uid"), []byte(owner), 0600); err != nil {

@@ -348,30 +348,8 @@ func TestReconcileLeavesOthersObjectsAlone(t *testing.T) {
 	}
 }
 
-func TestHostRunSocket(t *testing.T) {
-	for _, tt := range []struct {
-		annotation, want string
-	}{
-		{"unix:///run/containerd-fleet/containerd.sock", "/host/run/containerd-fleet/containerd.sock"},
-		{"unix:///run/containerd-robot/containerd.sock", "/host/run/containerd-robot/containerd.sock"},
-		{"/run/containerd/containerd.sock", "/host/run/containerd/containerd.sock"},
-		{"unix:///var/run/containerd/containerd.sock", "/host/run/containerd/containerd.sock"},
-		{"unix:///opt/runtime/containerd.sock", ""},
-		{"", ""},
-	} {
-		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-02-x86"}}
-		if tt.annotation != "" {
-			node.Annotations = map[string]string{CRISocketAnnotation: tt.annotation}
-		}
-		got, err := HostRunSocket(node)
-		if got != tt.want || (err != nil) != (tt.want == "") {
-			t.Errorf("HostRunSocket(%q) = %q, %v; want %q", tt.annotation, got, err, tt.want)
-		}
-	}
-}
-
 // A cluster Agent in its node's network finds the Server by the node's names; node Agents, in the pod network, are
-// given the address it finds (11-17: a new cluster's node agents could not resolve rlark-server).
+// given the address it finds.
 func TestRenderGivesNodeAgentsTheAddressAHostNetworkAgentFinds(t *testing.T) {
 	r := reconciler(t, cluster(enabled()))
 	r.LookupHost = func(host string) ([]string, error) {

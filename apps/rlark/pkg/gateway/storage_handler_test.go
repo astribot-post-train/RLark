@@ -17,7 +17,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
@@ -26,7 +25,7 @@ import (
 func TestRenderStorageClassReplication(t *testing.T) {
 	req := CreateStorageClassRequest{
 		Name: "object-storage", Description: "test storage", Clusters: []string{"rlark-cluster-a", "rlark-cluster-b"},
-		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "secret", Bucket: "bucket"},
 	}
 	stored, err := storageconfig.NormalizeClass(req)
 	require.NoError(t, err)
@@ -84,7 +83,7 @@ func TestRenderStorageClassReplication(t *testing.T) {
 func TestRenderStorageClassReplicationSkipsInvalidNameAnnotation(t *testing.T) {
 	req := CreateStorageClassRequest{
 		Name: "invalid name", Clusters: []string{"rlark-cluster-a"},
-		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeySecret: "secret", Bucket: "bucket",
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeySecret: "secret", Bucket: "bucket"},
 	}
 	stored, err := storageconfig.NormalizeClass(req)
 	require.NoError(t, err)
@@ -112,7 +111,7 @@ func TestListStorageClassReadsReplicationDeclarations(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	req := CreateStorageClassRequest{
 		Name: "object-storage", Description: "test storage", Clusters: []string{"rlark-cluster-a", "rlark-cluster-b"},
-		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "secret", Bucket: "bucket"},
 	}
 	stored, err := storageconfig.NormalizeClass(req)
 	require.NoError(t, err)
@@ -152,8 +151,8 @@ func TestListStorageClassReadsReplicationDeclarations(t *testing.T) {
 func TestUpdateStorageClassTreatsMaskedAccessKeyIDAsUnchanged(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	originalValidate := validateStorageClassCredentials
@@ -181,20 +180,21 @@ func TestUpdateStorageClassTreatsMaskedAccessKeyIDAsUnchanged(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "updated description", stored.Description)
-	assert.Equal(t, "stored-secret", stored.AccessKey)
+	assert.Equal(t, "stored-secret", stored.AccessKeySecret)
 	assert.Equal(t, "access", stored.AccessKeyID)
-	assert.Equal(t, "stored-secret", validated.AccessKey)
+	assert.Equal(t, "stored-secret", validated.AccessKeySecret)
 	assert.Equal(t, "access", validated.AccessKeyID)
 }
 
 func TestUpdateStorageClassRetainsStoredAccessSecret(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	originalValidate := validateStorageClassCredentials
@@ -222,12 +222,13 @@ func TestUpdateStorageClassRetainsStoredAccessSecret(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
-	assert.Equal(t, "stored-secret", stored.AccessKey)
+	stored := class.Stored
+	assert.Equal(t, "stored-secret", stored.AccessKeySecret)
 	assert.Equal(t, "access", stored.AccessKeyID)
 	assert.True(t, stored.PathStyle)
-	assert.Equal(t, "stored-secret", validated.AccessKey)
+	assert.Equal(t, "stored-secret", validated.AccessKeySecret)
 	assert.Equal(t, "access", validated.AccessKeyID)
 	assert.True(t, validated.PathStyle)
 }
@@ -257,7 +258,7 @@ func TestCreateStorageClassValidatesCredentials(t *testing.T) {
 	assert.Equal(t, "Minio", validated.Provider)
 	assert.Equal(t, "https://minio.example.com", validated.Endpoint)
 	assert.Equal(t, "access", validated.AccessKeyID)
-	assert.Equal(t, "secret", validated.AccessKey)
+	assert.Equal(t, "secret", validated.AccessKeySecret)
 	assert.Equal(t, "bucket", validated.Bucket)
 	assert.True(t, validated.PathStyle)
 }
@@ -291,8 +292,8 @@ func TestCreateStorageClassRejectsInvalidCredentials(t *testing.T) {
 func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	secret, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", initial)
@@ -323,16 +324,17 @@ func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 
 	current, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(current)
+	class, err := storageconfig.ClassFromSecret(current)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, initial, stored)
 }
 
 func TestUpdateStorageClassReportsStructuredRequiredFieldErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	secret, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", initial)
@@ -367,41 +369,40 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 		{
 			name: "derives the regional endpoint when omitted",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
-				Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Alibaba", Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 			wantProvider: "Alibaba", wantEndpoint: "https://oss-cn-beijing.aliyuncs.com",
 		},
 		{
 			name: "keeps the caller endpoint without embedding the bucket",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
-				Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing",
-				AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Alibaba", Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 			wantProvider: "Alibaba", wantEndpoint: "https://oss-cn-beijing.aliyuncs.com",
 		},
 		{
 			name: "rewrites a legacy display name to the canonical value",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Aliyun OSS",
-				Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Aliyun OSS", Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 			wantProvider: "Alibaba", wantEndpoint: "https://oss-cn-beijing.aliyuncs.com",
 		},
 		{
 			name: "forces virtual-hosted addressing for providers that reject path style",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
-				Region: "cn-beijing", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Alibaba", Region: "cn-beijing", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 			wantProvider: "Alibaba", wantEndpoint: "https://oss-cn-beijing.aliyuncs.com",
 		},
 		{
 			name: "keeps path style for generic S3 backends",
 			req: CreateStorageClassRequest{
-				Name: "minio", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-				Endpoint: "minio.example.com", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "minio", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "minio.example.com", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 			wantProvider: "Minio", wantEndpoint: "https://minio.example.com", wantPathStyle: true,
 		},
@@ -426,29 +427,29 @@ func TestNormalizeStorageClassRejectsInvalidProviderAndEndpoint(t *testing.T) {
 		{
 			name: "unknown provider",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba Cloud OSS",
-				Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Alibaba Cloud OSS", Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 		},
 		{
 			name: "empty provider",
 			req: CreateStorageClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"},
-				Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket",
+				S3Connection: storageconfig.S3Connection{Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 		},
 		{
 			name: "missing endpoint and region",
 			req: CreateStorageClassRequest{
-				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
-				AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "oss", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Alibaba", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 		},
 		{
 			name: "missing endpoint for a generic backend",
 			req: CreateStorageClassRequest{
-				Name: "minio", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-				AccessKeySecret: "secret", Bucket: "bucket",
+				Name: "minio", Clusters: []string{"rlark-cluster-a"},
+				S3Connection: storageconfig.S3Connection{Provider: "Minio", AccessKeySecret: "secret", Bucket: "bucket"},
 			},
 		},
 	}
@@ -462,8 +463,8 @@ func TestNormalizeStorageClassRejectsInvalidProviderAndEndpoint(t *testing.T) {
 
 func TestGetStorageClientDoesNotRequireConfiguredCluster(t *testing.T) {
 	stored, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	secret, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", stored)
@@ -477,33 +478,6 @@ func TestGetStorageClientDoesNotRequireConfiguredCluster(t *testing.T) {
 	client, err := gateway.getStorageClient(context.Background(), "object-storage")
 	require.NoError(t, err)
 	assert.NotNil(t, client)
-}
-
-func TestStorageClassFromSecretCanonicalizesLegacyRecords(t *testing.T) {
-	// 旧版 UI 提交的是展示名, 并且允许把 path_style 置为 true, 这里验证读取
-	// 路径会把两者修正为与新写入记录一致的形式.
-	stored := storedStorageClass{
-		Version: storageconfig.DeclarationVersion, Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
-		Provider: "Aliyun OSS", Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing",
-		Bucket: "bucket", PathStyle: true,
-	}
-	storedJSON, err := json.Marshal(stored)
-	require.NoError(t, err)
-	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      storageconfig.ReplicationName("sc-0123456789abcdef"),
-			Namespace: "management",
-			Labels:    map[string]string{storageconfig.ReplicationLabel: "true"},
-		},
-		Type: distribution.ReplicationSecretType,
-		Data: map[string][]byte{"storageclass": storedJSON},
-	}
-
-	id, decoded, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
-	assert.Equal(t, "sc-0123456789abcdef", id)
-	assert.Equal(t, "Alibaba", decoded.Provider)
-	assert.False(t, decoded.PathStyle)
 }
 
 func nestedData(t *testing.T, object *unstructured.Unstructured) map[string]string {

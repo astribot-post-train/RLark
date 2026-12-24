@@ -4,11 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,6 +15,9 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 )
+
+// testUID is a pod UID as the API server gives.
+const testUID = "6f0d2c1e-8a47-4b1f-9f3c-2f1f6c0a7d55"
 
 func testVolumes(t *testing.T, objects ...runtime.Object) (*volumes, *fake.Clientset, *int) {
 	client := fake.NewSimpleClientset(objects...)
@@ -32,7 +33,7 @@ func testVolumes(t *testing.T, objects ...runtime.Object) (*volumes, *fake.Clien
 	})
 	cfg := Config{WorkDirectory: t.TempDir(), MemoryDirectory: t.TempDir(),
 		StorageClasses: map[string]string{"kpfs": "/kpfs-regular"}}
-	return newVolumes(cfg, &cluster{client: client, apiServer: "10.254.240.1:6443"}), client, tokens
+	return newVolumes(cfg, &cluster{client: client}), client, tokens
 }
 
 func read(t *testing.T, path string) string {
@@ -49,13 +50,13 @@ func TestMountRendersSecretConfigMapAndProjectedVolumes(t *testing.T) {
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "supervisor", Namespace: "jobs"}, Data: map[string]string{"supervisor.json": "{}"}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "kube-root-ca.crt", Namespace: "jobs"}, Data: map[string]string{"ca.crt": "CA"}})
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid", Labels: map[string]string{"b": "2", "a": "1"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: testUID, Labels: map[string]string{"b": "2", "a": "1"}},
 		Spec: corev1.PodSpec{ServiceAccountName: "default", Volumes: []corev1.Volume{
 			{Name: "ssh", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "ssh", DefaultMode: ptr.To[int32](0o600),
 				Items: []corev1.KeyToPath{{Key: "authorized_key", Path: "keys/authorized_key"}}}}},
-			{Name: "processes", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "supervisor"}}}},
-			{Name: "missing", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "absent"}, Optional: ptr.To(true)}}},
-			{Name: "api", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+			{Name: "processes", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{DefaultMode: ptr.To[int32](0o644), LocalObjectReference: corev1.LocalObjectReference{Name: "supervisor"}}}},
+			{Name: "missing", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{DefaultMode: ptr.To[int32](0o644), LocalObjectReference: corev1.LocalObjectReference{Name: "absent"}, Optional: ptr.To(true)}}},
+			{Name: "api", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{DefaultMode: ptr.To[int32](0o644), Sources: []corev1.VolumeProjection{
 				{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "station.rlark.io", ExpirationSeconds: ptr.To[int64](600), Path: "token"}},
 				{ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: corev1.LocalObjectReference{Name: "kube-root-ca.crt"}}},
 				{DownwardAPI: &corev1.DownwardAPIProjection{Items: []corev1.DownwardAPIVolumeFile{
@@ -68,7 +69,7 @@ func TestMountRendersSecretConfigMapAndProjectedVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	volumes := filepath.Join(v.cfg.WorkDirectory, "pods", "uid", "volumes")
+	volumes := filepath.Join(v.cfg.WorkDirectory, "pods", testUID, "volumes")
 	if paths["ssh"] != filepath.Join(volumes, "ssh") || paths["api"] != filepath.Join(volumes, "api") {
 		t.Fatalf("paths %v", paths)
 	}
@@ -104,7 +105,7 @@ func TestMountRendersSecretConfigMapAndProjectedVolumes(t *testing.T) {
 	if entries, _ := os.ReadDir(paths["processes"]); len(entries) != 3 { // ..data, one version, supervisor.json
 		t.Fatalf("old versions left: %v", entries)
 	}
-	key := "uid/api/token"
+	key := testUID + "/api/token"
 	v.tokens[key] = token{v.tokens[key].value, time.Now().Add(-time.Second)}
 	if err := v.refresh(context.Background(), pod); err != nil {
 		t.Fatal(err)
@@ -113,19 +114,19 @@ func TestMountRendersSecretConfigMapAndProjectedVolumes(t *testing.T) {
 		t.Fatal("token not renewed")
 	}
 
-	if err := v.remove("uid"); err != nil {
+	if err := v.remove(testUID); err != nil {
 		t.Fatal(err)
 	}
 	// The pod's own directory, volumes included, is its worker's to remove.
-	if _, err := os.Stat(filepath.Join(v.cfg.MemoryDirectory, "uid")); !os.IsNotExist(err) || len(v.tokens) != 0 {
+	if _, err := os.Stat(filepath.Join(v.cfg.MemoryDirectory, testUID[:8])); !os.IsNotExist(err) || len(v.tokens) != 0 {
 		t.Fatal("remove left memory volumes or tokens")
 	}
 }
 
 func TestMountMissingConfigMapFails(t *testing.T) {
 	v, _, _ := testVolumes(t)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid"}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
-		{Name: "c", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "absent"}}}}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: testUID}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+		{Name: "c", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{DefaultMode: ptr.To[int32](0o644), LocalObjectReference: corev1.LocalObjectReference{Name: "absent"}}}}}}}
 	if _, err := v.mount(context.Background(), pod); err == nil {
 		t.Fatal("mount of a missing ConfigMap succeeded")
 	}
@@ -137,7 +138,7 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 		Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "pv-1"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
 	pv := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv-1"}, Spec: corev1.PersistentVolumeSpec{StorageClassName: "kpfs"}}
 	v, client, _ := testVolumes(t, bound, pv)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid"}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: testUID}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
 		{Name: "shm", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory}}},
 		{Name: "tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: "build", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(host, "build"), Type: ptr.To(corev1.HostPathDirectoryOrCreate)}}},
@@ -150,8 +151,8 @@ func TestMountDirectoriesAndClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"shm":     filepath.Join(v.cfg.MemoryDirectory, "uid", "shm"),
-		"tools":   filepath.Join(v.cfg.WorkDirectory, "pods", "uid", "volumes", "tools"),
+		"shm":     filepath.Join(v.cfg.MemoryDirectory, testUID[:8], "shm"),
+		"tools":   filepath.Join(v.cfg.WorkDirectory, "pods", testUID, "volumes", "tools"),
 		"build":   filepath.Join(host, "build"),
 		"lock":    filepath.Join(host, "run/lock"),
 		"kubelet": filepath.Join(host, "var/lib/kubelet"),
@@ -195,9 +196,9 @@ func TestRefreshGoesOnPastAVolumeWhoseSourceIsGone(t *testing.T) {
 	v, client, _ := testVolumes(t,
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "gone", Namespace: "jobs"}, Data: map[string][]byte{"key": []byte("x")}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"}, Data: map[string]string{"mode": "slow"}})
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid"}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
-		{Name: "gone", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "gone"}}},
-		{Name: "settings", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}}},
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: testUID}, Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+		{Name: "gone", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{DefaultMode: ptr.To[int32](0o644), SecretName: "gone"}}},
+		{Name: "settings", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{DefaultMode: ptr.To[int32](0o644), LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}}},
 	}}}
 	ctx := context.Background()
 	paths, err := v.mount(ctx, pod)
@@ -216,61 +217,5 @@ func TestRefreshGoesOnPastAVolumeWhoseSourceIsGone(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(paths["settings"], "mode")); err != nil || string(data) != "fast" {
 		t.Fatalf("the volume after it: %q, %v", data, err)
-	}
-}
-
-func TestEnvironment(t *testing.T) {
-	v, _, _ := testVolumes(t,
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "jobs"}, Data: map[string][]byte{"password": []byte("pw")}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"}, Data: map[string]string{"MODE": "fast", "PATH": "/opt/bin"}})
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: "uid",
-		Annotations: map[string]string{"rlark.io/management-task-name": "task-1"}}}
-	c := &corev1.Container{
-		EnvFrom: []corev1.EnvFromSource{
-			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}}},
-			{Prefix: "X_", SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "absent"}, Optional: ptr.To(true)}},
-		},
-		Env: []corev1.EnvVar{
-			{Name: "FLEET_NODE_IP_ADDRESS", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.hostIP"}}},
-			{Name: "TASK", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.annotations['rlark.io/management-task-name']"}}},
-			{Name: "PASSWORD", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "password"}}},
-			{Name: "UNSET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "nope", Optional: ptr.To(true)}}},
-			{Name: "URL", Value: "http://$(FLEET_NODE_IP_ADDRESS):$(PORT)/$(MODE)/$$(MODE)"},
-		},
-	}
-	img := image{Config: ocispec.ImageConfig{Env: []string{"PATH=/usr/bin", "LANG=C.UTF-8"}}}
-	env, scope, err := v.environment(context.Background(), pod, c, img, "10.254.240.7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostname, _ := os.Hostname()
-	want := []string{"PATH=/opt/bin", "LANG=C.UTF-8", "HOSTNAME=" + hostname,
-		"KUBERNETES_SERVICE_HOST=10.254.240.1", "KUBERNETES_SERVICE_PORT=6443", "MODE=fast",
-		"FLEET_NODE_IP_ADDRESS=10.254.240.7", "TASK=task-1", "PASSWORD=pw", "URL=http://10.254.240.7:$(PORT)/fast/$(MODE)"}
-	if !slices.Equal(env, want) {
-		t.Fatalf("env\n got %q\nwant %q", env, want)
-	}
-	if scope["MODE"] != "fast" || scope["PATH"] != "/opt/bin" || scope["HOSTNAME"] != "" {
-		t.Fatalf("expansion scope %v", scope)
-	}
-
-	c.Env = []corev1.EnvVar{{Name: "P", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "nope"}}}}
-	if _, _, err := v.environment(context.Background(), pod, c, img, ""); err == nil {
-		t.Fatal("a missing required key did not fail")
-	}
-}
-
-func TestExpand(t *testing.T) {
-	env := map[string]string{"A": "1", "B": ""}
-	for in, want := range map[string]string{
-		"$(A)-$(B)-$(C)": "1--$(C)",
-		"$$(A)":          "$(A)",
-		"$A $":           "$A $",
-		"x$(A":           "x$(A",
-		"$$$(A)":         "$1",
-	} {
-		if got := expand(in, env); got != want {
-			t.Errorf("expand(%q) = %q, want %q", in, got, want)
-		}
 	}
 }

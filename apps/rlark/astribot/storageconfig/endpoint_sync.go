@@ -14,11 +14,12 @@ import (
 
 // SyncEndpointSecrets makes the storage's endpoint declarations the
 // rendered ones: it creates and updates them and deletes those of clusters
-// that no longer have an endpoint of their own (or of a deleted storage, when
-// stored is nil). A changed SMB password render alone is not a change.
-func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, namespace, id string, stored *StoredClass, identity *v1.Secret) error {
+// that no longer have an endpoint of their own. New ones belong to whom the
+// primary declaration does. A changed SMB password render alone is not a change.
+func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, class Class) error {
+	namespace, primary := class.Secret.Namespace, class.Secret
 	existing, err := client.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: labels.Set{EndpointLabel: id}.AsSelector().String(),
+		LabelSelector: labels.Set{EndpointLabel: class.ID}.AsSelector().String(),
 	})
 	if err != nil {
 		return fmt.Errorf("list storage endpoint declarations: %w", err)
@@ -27,17 +28,15 @@ func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, names
 	for i := range existing.Items {
 		current[existing.Items[i].Name] = &existing.Items[i]
 	}
-	var desired []*v1.Secret
-	if stored != nil {
-		if desired, err = RenderEndpoints(namespace, id, *stored); err != nil {
-			return err
-		}
+	desired, err := RenderEndpoints(namespace, class.ID, class.Stored)
+	if err != nil {
+		return err
 	}
 	for _, secret := range desired {
 		old, found := current[secret.Name]
 		delete(current, secret.Name)
 		if !found {
-			tenant.SetIdentity(secret, tenant.IDOf(identity), identity.Annotations[tenant.CreatedByAnnotation])
+			tenant.SetIdentity(secret, tenant.IDOf(primary), primary.Annotations[tenant.CreatedByAnnotation])
 			if _, err := client.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 				return fmt.Errorf("create storage endpoint declaration %s: %w", secret.Name, err)
 			}
@@ -52,7 +51,7 @@ func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, names
 		}
 	}
 	for name, secret := range current {
-		if err := DeleteClass(ctx, client, secret); err != nil && !errors.IsNotFound(err) {
+		if err := DeleteDeclaration(ctx, client, secret); err != nil && !errors.IsNotFound(err) {
 			return fmt.Errorf("delete storage endpoint declaration %s: %w", name, err)
 		}
 	}

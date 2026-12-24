@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 var (
@@ -25,7 +25,7 @@ var (
 func Assign(pairs ...string) string {
 	var out []string
 	for i := 0; i < len(pairs); i += 2 {
-		out = append(out, pairs[i]+"="+nodessh.Quote(pairs[i+1]))
+		out = append(out, pairs[i]+"="+sshlogin.Quote(pairs[i+1]))
 	}
 	return strings.Join(out, " ") + "\n"
 }

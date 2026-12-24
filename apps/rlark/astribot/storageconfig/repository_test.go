@@ -12,11 +12,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
 func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 	ctx := context.Background()
-	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Provider: "Other", Bucket: "bucket", Clusters: []string{"rlark-one"}}
+	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, S3Connection: S3Connection{Provider: "Other", Bucket: "bucket"}, MountSettings: MountSettings{MountProfile: storageref.ProfileDefault}, Clusters: []string{"rlark-one"}}
 	identity, err := RenderReplication("default", "sc-0123456789abcdef", stored)
 	require.NoError(t, err)
 	identity.ResourceVersion = "7"
@@ -28,12 +30,14 @@ func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 		require.Equal(t, "7", updated.ResourceVersion)
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), identity.Name, fmt.Errorf("edited concurrently"))
 	})
-	stored.Description = "requested edit"
-	require.True(t, apierrors.IsConflict(UpdateClass(ctx, client, identity, stored)))
-	require.Equal(t, 1, attempts)
-	_, original, err := ClassFromSecret(identity)
+	class, err := ClassFromSecret(identity)
 	require.NoError(t, err)
-	require.Empty(t, original.Description)
+	class.Stored.Description = "requested edit"
+	require.True(t, apierrors.IsConflict(UpdateClass(ctx, client, class)))
+	require.Equal(t, 1, attempts)
+	original, err := ClassFromSecret(identity)
+	require.NoError(t, err)
+	require.Empty(t, original.Stored.Description)
 }
 
 func TestClassDeleteCarriesIdentityPreconditions(t *testing.T) {
@@ -47,16 +51,17 @@ func TestClassDeleteCarriesIdentityPreconditions(t *testing.T) {
 		require.Equal(t, identity.ResourceVersion, *options.Preconditions.ResourceVersion)
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), identity.Name, fmt.Errorf("replaced concurrently"))
 	})
-	require.True(t, apierrors.IsConflict(DeleteClass(context.Background(), client, identity)))
+	require.True(t, apierrors.IsConflict(DeleteDeclaration(context.Background(), client, identity)))
 }
 
 func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 	ctx := context.Background()
 	const namespace, id, cluster = "default", "sc-0123456789abcdef", "rlark-two"
 	stored := StoredClass{
-		Version: DeclarationVersion, Name: "shared", Provider: "Other", Bucket: "bucket",
-		Endpoint: "https://public.example.com", Clusters: []string{"rlark-one"},
-		MountEndpoint: "https://private.example.com",
+		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3,
+		S3Connection:  S3Connection{Provider: "Other", Bucket: "bucket", Endpoint: "https://public.example.com"},
+		Clusters:      []string{"rlark-one"},
+		MountSettings: MountSettings{MountProfile: storageref.ProfileDefault, MountEndpoint: "https://private.example.com"},
 	}
 	identity, err := RenderReplication(namespace, id, stored)
 	require.NoError(t, err)
@@ -84,8 +89,9 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 
 	updated, err := client.CoreV1().Secrets(namespace).Get(ctx, identity.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err = ClassFromSecret(updated)
+	class, err := ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored = class.Stored
 	require.Equal(t, []string{"rlark-one", cluster}, stored.Clusters)
 	require.Equal(t, stored.Endpoint, stored.ClusterMountEndpoints[cluster])
 	endpoint, err := client.CoreV1().Secrets(namespace).Get(ctx, missingEndpoint, metav1.GetOptions{})
