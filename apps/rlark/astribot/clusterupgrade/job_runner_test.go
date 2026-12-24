@@ -15,7 +15,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
@@ -229,35 +228,37 @@ func TestVanishedUpgradePodUsesOriginalJobEvidence(t *testing.T) {
 	original := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: JobName("child"), Namespace: Namespace, UID: "job-uid", Labels: map[string]string{ChildUIDLabel: "child"}}}
 	failed := original.DeepCopy()
 	failed.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
-	legacyProof := original.DeepCopy()
-	legacyProof.Status.UncountedTerminatedPods = &batchv1.UncountedTerminatedPods{Failed: []types.UID{"pod-uid"}}
-	legacyTerminal := legacyProof.DeepCopy()
-	legacyTerminal.Status.Conditions = failed.Status.Conditions
-	oldPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "missing", Namespace: Namespace, UID: "pod-uid",
+	otherLabel := failed.DeepCopy()
+	otherLabel.Labels[ChildUIDLabel] = "other-child"
+	finishedPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: Namespace, UID: "pod-uid",
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(original, batchv1.SchemeGroupVersion.WithKind("Job"))}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed}}
-	reusedName := oldPod.DeepCopy()
+	runningPod := finishedPod.DeepCopy()
+	runningPod.Status.Phase = corev1.PodRunning
+	reusedName := runningPod.DeepCopy()
 	reusedName.UID = "new-pod"
 	for _, test := range []struct {
-		name, holder, job, executor string
-		objects                     []runtime.Object
-		want                        bool
+		name     string
+		resuming *batchv1.Job
+		executor string
+		objects  []runtime.Object
+		want     bool
 	}{
-		{"same job resumes", "upgrade-job/child", "job-uid", "missing/pod-uid/job-uid", []runtime.Object{original}, true},
-		{"another attempt waits for active job", "", "", "missing/pod-uid/job-uid", []runtime.Object{original}, false},
-		{"terminal original job", "", "", "missing/pod-uid/job-uid", []runtime.Object{failed}, true},
-		{"job and pod garbage collected", "", "", "missing/pod-uid/job-uid", nil, true},
-		{"legacy executor with no job UID", "", "", "missing/pod-uid", nil, false},
-		{"legacy expired terminal Pod cannot preempt an active Job", "", "", "missing/pod-uid", []runtime.Object{original, oldPod}, false},
-		{"legacy expired terminal Pod permits its own Job", "upgrade-job/child", "job-uid", "missing/pod-uid", []runtime.Object{original, oldPod}, true},
-		{"legacy missing Pod has matching accounting for replacement", "upgrade-job/child", "job-uid", "missing/pod-uid", []runtime.Object{legacyProof}, true},
-		{"legacy missing Pod belongs to terminal Job", "", "", "missing/pod-uid", []runtime.Object{legacyTerminal}, true},
-		{"legacy missing Pod with active Job blocks unrelated holder", "", "", "missing/pod-uid", []runtime.Object{legacyProof}, false},
-		{"same-name Pod and Job alone do not prove legacy termination", "", "", "missing/pod-uid", []runtime.Object{failed, reusedName}, false},
+		{"same job resumes", original, "old/pod-uid/job-uid", []runtime.Object{original}, true},
+		{"same job resumes after its Pod finished", original, "old/pod-uid/job-uid", []runtime.Object{original, finishedPod}, true},
+		{"a running Pod blocks its own job", original, "old/pod-uid/job-uid", []runtime.Object{original, runningPod}, false},
+		{"a running Pod blocks after its job ended", nil, "old/pod-uid/job-uid", []runtime.Object{failed, runningPod}, false},
+		{"another attempt waits for active job", nil, "old/pod-uid/job-uid", []runtime.Object{original}, false},
+		{"another attempt waits for active job with a finished Pod", nil, "old/pod-uid/job-uid", []runtime.Object{original, finishedPod}, false},
+		{"terminal original job", nil, "old/pod-uid/job-uid", []runtime.Object{failed}, true},
+		{"terminal original job and a new Pod of the same name", nil, "old/pod-uid/job-uid", []runtime.Object{failed, reusedName}, true},
+		{"terminal job of another child", nil, "old/pod-uid/job-uid", []runtime.Object{otherLabel}, false},
+		{"job and pod garbage collected", nil, "old/pod-uid/job-uid", nil, true},
+		{"executor with no job UID", nil, "old/pod-uid", []runtime.Object{failed}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			member := fake.NewClientset(test.objects...)
-			ok, err := ExecutorExited(t.Context(), member, "upgrade-job/child", test.executor, test.holder, test.job)
+			ok, err := ExecutorExited(t.Context(), member, "upgrade-job/child", test.executor, test.resuming)
 			if err != nil || ok != test.want {
 				t.Fatalf("allowed = %v, err = %v", ok, err)
 			}

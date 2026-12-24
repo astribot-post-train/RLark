@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -38,7 +37,7 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, chil
 			// The guard belongs to the Job lifetime ctx, not to call, which ends with the polling.
 			lease.guard, lease.work, lastErr = Acquire(ctx, member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
 				func(call context.Context, previousHolder, executor string) (bool, error) {
-					return ExecutorExited(call, member, previousHolder, executor, holder, string(lease.job.UID))
+					return ExecutorExited(call, member, previousHolder, executor, lease.job)
 				})
 		}
 		if mayStillAcquire(lastErr, holder) {
@@ -87,106 +86,80 @@ func (l *executorLease) finish(ctx context.Context, err error, message string) (
 	return false
 }
 
-// formerExecutor is the Pod that a Lease names as its last writer.
-type formerExecutor struct {
-	podName string
-	podUID  types.UID
-	// jobUID is empty for a two-part "pod/uid" executor, which predates Job UIDs
-	// in the Lease. That form stays while a member may still hold such a Lease.
-	jobUID string
-}
+// formerExecutor is the Pod, and the Job that started it, which a Lease names as
+// its last writer.
+type formerExecutor struct{ podName, podUID, jobUID string }
 
 func parseFormerExecutor(value string) (formerExecutor, bool) {
 	parts := strings.Split(value, "/")
-	if len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
+	if len(parts) != 3 || slices.Contains(parts, "") {
 		return formerExecutor{}, false
 	}
-	former := formerExecutor{podName: parts[0], podUID: types.UID(parts[1])}
-	if len(parts) == 3 {
-		former.jobUID = parts[2]
-	}
-	return former, true
-}
-
-// ranIn reports whether job started this executor. Without a Job UID, only the
-// Job controller's accounting for the exact Pod UID can prove it.
-func (f formerExecutor) ranIn(job *batchv1.Job) bool {
-	if f.jobUID != "" {
-		return string(job.UID) == f.jobUID
-	}
-	pods := job.Status.UncountedTerminatedPods
-	return pods != nil && (slices.Contains(pods.Succeeded, f.podUID) || slices.Contains(pods.Failed, f.podUID))
+	return formerExecutor{podName: parts[0], podUID: parts[1], jobUID: parts[2]}, true
 }
 
 // ExecutorExited lets a new holder take over an expired Lease. The Lease keeps
 // the exact old Pod identity; the old Job must also be unable to launch another
-// writer. A release passes an empty holder and jobUID.
-func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previous, holder, jobUID string) (bool, error) {
-	recorded, parsed := parseFormerExecutor(previous)
+// writer. resuming is the new holder's own Job, nil for a release.
+func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previousExecutor string, resuming *batchv1.Job) (bool, error) {
+	former, parsed := parseFormerExecutor(previousExecutor)
 	child, heldByJob := strings.CutPrefix(previousHolder, upgradeJobHolder)
 	if !parsed || !heldByJob || child == "" {
 		return false, nil
 	}
 	jobNames := []string{JobName(child), LockedStockJobName(child)}
-	former, stopped, err := formerPodStopped(ctx, member, jobNames, recorded)
+	stopped, err := formerPodStopped(ctx, member, jobNames, former)
 	if err != nil || !stopped {
 		return false, err
 	}
-	job, unique, err := findFormerJob(ctx, member, jobNames, child, former)
-	if err != nil || !unique {
+	job, err := findFormerJob(ctx, member, jobNames, former)
+	if err != nil {
 		return false, err
 	}
 	if job == nil {
-		// A proven original Job UID no longer exists. Without UID
-		// evidence, keep the Lease untouched.
-		return former.jobUID != "", nil
+		// The original Job UID no longer exists.
+		return true, nil
 	}
-	sameJobResumes := previousHolder == holder && string(job.UID) == jobUID && job.DeletionTimestamp == nil
+	if job.Labels[ChildUIDLabel] != child {
+		return false, nil
+	}
+	sameJobResumes := resuming != nil && resuming.UID == job.UID && resuming.Labels[ChildUIDLabel] == child && job.DeletionTimestamp == nil
 	return sameJobResumes || JobTerminal(job), nil
 }
 
-// formerPodStopped reports whether the former executor's Pod is gone or
-// finished. A Pod that still exists also proves the UID of its Job.
-func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames []string, former formerExecutor) (formerExecutor, bool, error) {
+// formerPodStopped reports whether the former executor's Pod is gone, or
+// finished under the Job that the Lease names.
+func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames []string, former formerExecutor) (bool, error) {
 	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, former.podName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return former, true, nil
+		return true, nil
 	}
 	if err != nil {
-		return former, false, err
+		return false, err
 	}
-	if pod.UID != former.podUID {
-		return former, true, nil
+	if string(pod.UID) != former.podUID {
+		return true, nil
 	}
 	owner := controllingJob(pod, jobNames...)
 	finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-	if owner == nil || !finished || (former.jobUID != "" && string(owner.UID) != former.jobUID) {
-		return former, false, nil
-	}
-	former.jobUID = string(owner.UID)
-	return former, true, nil
+	return finished && owner != nil && string(owner.UID) == former.jobUID, nil
 }
 
-// findFormerJob finds the one Job of child that ran the former executor. unique
-// is false when a match carries another child's label or two Jobs match.
-func findFormerJob(ctx context.Context, member kubernetes.Interface, names []string, child string, former formerExecutor) (found *batchv1.Job, unique bool, err error) {
+// findFormerJob returns the Job that ran the former executor, nil when it is gone.
+func findFormerJob(ctx context.Context, member kubernetes.Interface, names []string, former formerExecutor) (*batchv1.Job, error) {
 	for _, name := range names {
 		job, err := member.BatchV1().Jobs(Namespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		if !former.ranIn(job) {
-			continue
+		if string(job.UID) == former.jobUID {
+			return job, nil
 		}
-		if job.Labels[ChildUIDLabel] != child || found != nil {
-			return nil, false, nil
-		}
-		found = job
 	}
-	return found, true, nil
+	return nil, nil
 }
 
 // JobTerminal reports a Job that can start no further Pod.

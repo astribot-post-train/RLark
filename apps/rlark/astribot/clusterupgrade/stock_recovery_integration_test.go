@@ -127,7 +127,7 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 		_, err = leases.Update(ctx, held, metav1.UpdateOptions{})
 		mustStockTest(t, err)
 		_, _, err = Acquire(ctx, leases, "rlarkctl-release/unrelated", "unrelated", func(ctx context.Context, holder, executor string) (bool, error) {
-			return ExecutorExited(ctx, member, holder, executor, "", "")
+			return ExecutorExited(ctx, member, holder, executor, nil)
 		})
 		var conflict *LeaseConflict
 		if !errors.As(err, &conflict) {
