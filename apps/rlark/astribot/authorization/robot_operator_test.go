@@ -35,7 +35,6 @@ func TestRobotOperatorAPI(t *testing.T) {
 	const resources = "/api/v1/rlinf.io/v1alpha1"
 	read := []string{
 		"/api/v1/clusters",
-		"/api/v1/site-nodes",
 		"/api/v1/station/stations?cluster_id=east",
 		"/api/v1/station/stations/r1/body-state?cluster_id=east&node_uid=instance",
 		"/api/v1/station/summary",
@@ -71,6 +70,7 @@ func TestRobotOperatorAPI(t *testing.T) {
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodGet, "/api/iam/users"},
 		{http.MethodGet, "/api/v1/clusters/east"},
+		{http.MethodGet, "/api/v1/site-nodes"},
 		{http.MethodGet, "/api/v1/station/stations/r1"},
 		{http.MethodGet, "/api/v1/station/node-events"},
 		{http.MethodGet, "/api/v1/station/node-operations"},

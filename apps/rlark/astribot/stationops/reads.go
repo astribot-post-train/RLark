@@ -22,12 +22,10 @@ type ReadRoutes struct {
 
 func (h ReadRoutes) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/clusters", h.clusters)
-	// The collections of site nodes and nodes are open to robot operators as well; each lists the same stations.
-	mux.HandleFunc("GET /api/v1/site-nodes", h.stations)
 	mux.HandleFunc("GET /api/v1/station/stations", h.stations)
 	mux.HandleFunc("GET /api/v1/station/summary", h.summary)
 	mux.HandleFunc("GET /api/v1/station/stations/{name}/body-state", h.body)
-	mux.HandleFunc("GET "+nodesPath, h.stations)
+	mux.HandleFunc("GET "+nodesPath, h.stations) // rlarkctl finds the node a command names in it
 	mux.HandleFunc("GET "+nodesPath+"/{name}", h.node)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras", h.camera)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}", h.camera)
