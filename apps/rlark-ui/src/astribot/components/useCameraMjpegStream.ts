@@ -6,22 +6,10 @@ import type { CameraView } from "../lib/cameras";
 import { formatMilliseconds } from "../lib/format";
 import { frameRate, frameURLs } from "../lib/liveFrames";
 
-// How old a streamed frame is, in milliseconds: as the camera reports it, else from the robot's clock.
-function frameAge({ ageSeconds, capturedAtMs }: FrameTimes, at: number, clockOffsetMs: number | undefined) {
-  if (ageSeconds !== undefined) return ageSeconds * 1000;
-  if (capturedAtMs === undefined || clockOffsetMs === undefined) return undefined;
-  return Math.max(0, at + clockOffsetMs - capturedAtMs);
-}
-
-function formatLiveMetrics(
-  shot: FrameTimes,
-  bigName: string | undefined,
-  clockOffsetMs: number | undefined,
-  zh: boolean,
-) {
+function formatLiveMetrics(shot: FrameTimes, bigName: string | undefined, zh: boolean) {
   const t = bilingual(zh);
   const at = performance.now();
-  const age = frameAge(shot, at, clockOffsetMs);
+  const age = shot.ageSeconds === undefined ? undefined : shot.ageSeconds * 1000;
   // A frame kept for more than ten seconds is stale even if the service reported a smaller age for it.
   const stale = at - shot.receivedAt >= 10000 || (age !== undefined && age >= 5000);
   return [
@@ -123,7 +111,6 @@ type CameraStream = {
   measuredFps: RefObject<HTMLSpanElement | null>;
   // The rate's place while the card does not stream.
   stillsLabel: RateLabel;
-  cameraClock: RefObject<{ offsetMs: number } | undefined>;
   keepShot: (view: CameraView, shot: CameraSnapshot) => void;
 };
 
@@ -131,14 +118,14 @@ type CameraStream = {
 // go straight onto the <img> and metrics/rate straight onto their DOM nodes, throttled by requestAnimationFrame and a
 // 1s tick, so a 30 FPS preview never re-renders React.
 function playStream(
-  { node, namespace, bigName, fps, zh, nodeUID, load, bigImage, metrics, measuredFps, cameraClock, keepShot }: CameraStream,
+  { node, namespace, bigName, fps, zh, nodeUID, load, bigImage, metrics, measuredFps, keepShot }: CameraStream,
   streamView: CameraView,
   onLive: () => void,
 ) {
   writeRateLabel(measuredFps.current, noFramesLabel("", zh));
   const urls = frameURLs(bigImage.current);
   const rate = frameRate();
-  const caption = liveCaption(metrics, (shot) => formatLiveMetrics(shot, bigName, cameraClock.current?.offsetMs, zh));
+  const caption = liveCaption(metrics, (shot) => formatLiveMetrics(shot, bigName, zh));
   const show = (url: string, times: FrameTimes) => {
     urls.show(url);
     caption.show(times);

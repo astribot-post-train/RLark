@@ -7,7 +7,7 @@ import { pollWhileVisible } from "../lib/pollSerially";
 
 const RECALIBRATE_MS = 15000;
 const CACHE_MS = 60000;
-// Each robot's last sample, so that a card or dialog opened anew shows its latency at once.
+// Each robot's last sample, so that a dialog opened from a card that streams shows its latency at once.
 const clockCache = new Map<string, CameraClock>();
 
 async function sampleBestClock(
