@@ -1259,3 +1259,33 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 func vendorKeepsComponents(admission *stationv1alpha1.NodeAdmission) {
 	holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
 }
+
+func TestAnOperationIsFollowedOnlyWhenItIsOfThisMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration // of the operation that has the name, against the Machine's creation
+		want string
+	}{
+		{"made for the Machine by a pass before", time.Minute, "join-n-1"},
+		{"made for an earlier Machine of the name", -time.Minute, "join-n-1-machine-uid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			machine := discoveredMachine(1, true)
+			machine.UID = "machine-uid"
+			r, c, _ := machineFixture(t, machine)
+			operation := &stationv1alpha1.NodeOperation{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "join-n-1"},
+				Spec:       stationv1alpha1.NodeOperationSpec{RequestID: machine.Name + "-1", Action: "Join", NodeName: "n"},
+			}
+			existing := operation.DeepCopy()
+			existing.CreationTimestamp = metav1.NewTime(machine.CreationTimestamp.Add(tc.age))
+			if err := c.Create(context.Background(), existing); err != nil {
+				t.Fatal(err)
+			}
+			spent, err := machinePass{MachineReconciler: r, machine: machine}.createOperation(context.Background(), operation, false)
+			if spent || err != nil || operation.Name != tc.want {
+				t.Fatalf("spent %v, operation %s, want %s: %v", spent, operation.Name, tc.want, err)
+			}
+		})
+	}
+}
