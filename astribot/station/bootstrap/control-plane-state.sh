@@ -2,6 +2,7 @@
 # What every part of control-plane.sh knows of the machine and of what it was asked for. Sourced
 # by control-plane.sh after the other parts. Only these are set later than here:
 #   changed            what a step changed on the machine; empty at the end of a run that found everything as it is to be
+#   kubelet_changed    set by a step that wrote a file the kubelet reads when it starts (lib-kubelet.sh)
 #   SYSTEM_RESERVED_*  where they are not given, by the pre-flight (reservation_defaults)
 
 # What a run leaves for a later one, for handover, resume and undo:

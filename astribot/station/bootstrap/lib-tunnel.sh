@@ -14,7 +14,7 @@ RESOLV_CONF=/etc/rlark/station/resolv.conf
 # is there, its tunnel address where the API is a name of the tunnel. A node known
 # by another address than its peers' answers them from where they do not expect it.
 node_address() {
-  target=$(getent ahostsv4 "$1" | awk 'NR == 1 {print $1}')
+  local target; target=$(getent ahostsv4 "$1" | awk 'NR == 1 {print $1}')
   [ -n "$target" ] ||
     fail "this machine cannot resolve $1, the name of its cluster's control plane: it is not among the names its site" \
       "network gave it (SiteNetwork, names)"
@@ -46,7 +46,7 @@ tunnel_document() {
 # if it is not ADDRESS, this machine's. The other nodes find the control plane by it: the
 # name may be missing there still, as it is without a document, not be elsewhere.
 named_elsewhere() {
-  document=$(tunnel_document)
+  local document named; document=$(tunnel_document)
   [ -n "$document" ] || return 0
   named=$("$B/station-bootstrap" document-name "$document" "$1") || fail "read the tunnel document $document"
   [ "$named" = "$2" ] || echo "$named"
@@ -59,7 +59,7 @@ named_elsewhere() {
 # one, and the join would go on over the old tunnel, at an address the site no longer gives.
 tunnel_of_before() {
   rm -f $COMPUTED_DOCUMENT $APPLIED_DOCUMENT
-  before=$(tunnel_ip | head -1)
+  local before; before=$(tunnel_ip | head -1)
   case $before in ""|"$1") return 0 ;; esac
   systemctl stop rlark-station-gateway 2>/dev/null || true
   ip link del "$TUNNEL_INTERFACE" || fail "the tunnel interface $TUNNEL_INTERFACE of an earlier join ($before) cannot be removed"

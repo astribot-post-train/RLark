@@ -44,20 +44,16 @@ prepare_to_leave() {
   touch "$S/leaving"
 }
 
-# leave SOCKET: a node of another cluster is drained there, with its kubelet's credentials,
-# and leaves it: its pods, the kubelet's state and the CNI configuration go; the
-# container runtime (at SOCKET), its images, docker, drivers and the tunnel stay, and nothing is
-# restarted. What made it a node is kept for undo. This serves a machine that is a
-# worker of one cluster and becomes the control plane of another (a workstation of the
-# office cluster taking a robot cluster's), and the takeover of its own cluster's
-# control plane (takes_over_own_cluster).
+# leave SOCKET: a worker of another cluster, or of the one whose control plane it takes over, leaves it: its pods, the
+# kubelet's state and the CNI configuration go. The container runtime (at SOCKET), its images, docker, drivers and the
+# tunnel stay, and nothing is restarted. What made it a node is kept for undo.
 leave() {
   if [ ! -e "$S/leaving" ]; then
     # A machine that is no node has nothing to leave; one where kubeadm init was started is a node of its own cluster.
     if [ ! -e $K/kubelet.conf ] || [ -e "$S/init-started" ]; then return 0; fi
     prepare_to_leave "$1"
   fi
-  kubeadm=$(cat "$S/old-bin")/kubeadm
+  local kubeadm; kubeadm=$(cat "$S/old-bin")/kubeadm
   [ -x "$kubeadm" ] || kubeadm=$B/bin/kubeadm
   kube_reset "$kubeadm" "$1" "$S/reset.log"
   date > "$S/left"

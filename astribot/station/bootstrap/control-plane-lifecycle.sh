@@ -25,6 +25,7 @@ say_next() {
 # a last snapshot is made, and what was running is ended: nothing of a control
 # plane that is handed over goes on beside the one that takes its place.
 stop_control_plane() {
+  local socket back component ctr task
   socket=$(cat "$S/socket")
   back="\"control-plane resume\" starts the control plane again"
   install -d "$S/held"
@@ -73,6 +74,7 @@ stop_serving_snapshot() {
 }
 
 resume() {
+  local held_name elsewhere
   # A handover that stopped halfway holds the static pods too.
   [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
   held_name=$(cat "$S/name")
@@ -92,6 +94,7 @@ resume() {
 # undo: the control plane is taken away; the machine goes back into the cluster it
 # had left, if there is one.
 undo() {
+  local socket keep made_node old_node cordoned
   if [ ! -e "$S/leaving" ] && [ ! -e "$S/left" ] && [ ! -e "$S/init-started" ]; then
     stamp "no control plane was made on this machine by this installer: nothing to undo"
     exit 0
@@ -132,7 +135,7 @@ refuse_while_nodes_need_it() {
   adm get --raw /readyz >/dev/null 2>&1 ||
     fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster:" \
       "start it first (systemctl start kubelet)"
-  others=$(adm get nodes -o name | grep -v "^node/$2\$" | tr '\n' ' ')
+  local others; others=$(adm get nodes -o name | grep -v "^node/$2\$" | tr '\n' ' ')
   [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane." \
     "Move them to another cluster first"
 }

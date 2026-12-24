@@ -288,7 +288,7 @@ func TestTheRuntimeEndpointOfALeftInstallation(t *testing.T) {
 	} {
 		h := newHost(t)
 		h.write("var/lib/kubelet/"+file, content)
-		if output, err := h.run(". ./lib.sh; runtime_endpoint"); err != nil || output != "/run/containerd-fleet/containerd.sock\n" {
+		if output, err := h.run(". ./lib.sh; . ./lib-runtime.sh; runtime_endpoint"); err != nil || output != "/run/containerd-fleet/containerd.sock\n" {
 			t.Errorf("%s: %q, %v", file, output, err)
 		}
 	}
@@ -373,7 +373,7 @@ func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
 	h.command("hostname", "echo Machine")
 	for flags, want := range map[string]string{"--node-ip=10.0.0.1 --hostname-override=n1": "n1\n", "--node-ip=10.0.0.1": "machine\n"} {
 		h.write("var/lib/kubelet/kubeadm-flags.env", `KUBELET_KUBEADM_ARGS="`+flags+`"`)
-		if output, err := h.run(". ./lib.sh; node_name"); err != nil || output != want {
+		if output, err := h.run(". ./lib.sh; . ./lib-own-node.sh; node_name"); err != nil || output != want {
 			t.Errorf("%s: %q, %v", flags, output, err)
 		}
 	}
@@ -382,7 +382,7 @@ func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
 // What an upgrade says of a node's installation is said of one the installer made, and of no other.
 func TestOnlyAnInstalledNodeIsAnnotated(t *testing.T) {
 	h := newHost(t)
-	const annotate = `set -eu; . ./lib.sh; NODE_NAME=n1; annotate_install n1 state=back`
+	const annotate = `set -eu; . ./lib.sh; . ./lib-own-node.sh; NODE_NAME=n1; annotate_install n1 state=back`
 	if output, err := h.run(annotate); err != nil || strings.Contains(h.calls(), "annotate") {
 		t.Fatalf("%v\n%s%s", err, output, h.calls())
 	}

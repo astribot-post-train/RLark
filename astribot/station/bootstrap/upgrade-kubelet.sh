@@ -23,7 +23,7 @@ phase_kubelet() {
     if [ -e "$BIN/kubectl" ]; then cp -a "$BIN/kubectl" "$keep/bin/"; fi
   fi
   replace_binary "$B/bin/kubelet" "$BIN/kubelet"
-  preflight=$(cgroup_v1)
+  local preflight; preflight=$(cgroup_v1)
   if [ -n "$preflight" ]; then
     stamp "this node runs cgroup v1: the kubelet of $KUBE_VERSION is told to start on it ($CGROUP_V1_CONF)"
   fi

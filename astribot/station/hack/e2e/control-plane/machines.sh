@@ -47,9 +47,9 @@ UNIT
 }
 
 # import_images NODE: the image archive on standard input into the runtime of
-# NODE's kubelet, found as the installer finds it (bootstrap/lib.sh).
+# NODE's kubelet, found as the installer finds it (bootstrap/lib-runtime.sh).
 import_images() {
-  on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh
+  on "$1" sh -c 'cd /var/lib/rlark/bootstrap; . ./lib.sh; . ./lib-runtime.sh
     SOCKET=$(kubelet_socket)
     "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io images import - >/dev/null'
 }

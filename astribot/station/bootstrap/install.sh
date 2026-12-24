@@ -15,17 +15,12 @@
 #   /etc/rlark/station/resolv.conf      the site's name servers, likewise, for the kubelet to give to pods
 #   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, else the ones it kept), each mounted at its
 #                                       path by a mount unit before the runtime and the kubelet start (lib-volumes.sh)
-# and on its Node the annotations rlark.io/node-install-spec, -state and rlark.io/node-volumes (lib.sh).
+# and on its Node the annotations rlark.io/node-install-spec, -state and rlark.io/node-volumes (lib-own-node.sh).
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
-. "$B/lib-node.sh"
-. "$B/lib-old-cluster.sh"
-. "$B/lib-tunnel.sh"
-. "$B/lib-runtime.sh"
-. "$B/mount-unit.sh"
-. "$B/volume-image.sh"
-. "$B/lib-volumes.sh"
-. "$B/lib-kubelet.sh"
+for part in mount-unit volume-image lib-node lib-own-node lib-old-cluster lib-tunnel lib-runtime lib-volumes lib-kubelet; do
+  . "$B/$part.sh"
+done
 SOCKET=$OWN_SOCKET
 # The site settings this node is installed from; what is this node's alone
 # (name, tunnel address, labels) is not among them.
@@ -78,7 +73,7 @@ leave_old_cluster() {
   stamp "left the old cluster; runtime $SOCKET and its images are kept"
 }
 back_to_old_cluster() {
-  code=$?
+  local code=$?
   [ $code != 0 ] || return 0
   trap - EXIT
   echo "$(date +%T) the move failed; back to the old cluster" >&2
@@ -164,6 +159,7 @@ JOIN
     return 0
   fi
   echo "  taints:"
+  local taint pair key value
   for taint in $(echo "$NODE_TAINTS" | tr ',' ' '); do
     pair=${taint%:*}
     key=${pair%%=*}
@@ -174,15 +170,14 @@ JOIN
 
 # join SKIP: the machine is a node of its cluster (join_configuration, SKIP).
 join() {
-  address=$(node_address "$API_HOST")
+  local address; address=$(node_address "$API_HOST")
   [ -n "$address" ] || fail "this machine has no route to its cluster's API $API_HOST"
   stamp "the node's address: $address (the one it reaches its cluster's API $API_HOST from)"
   join_configuration "$address" "$1" > "$B"/join.yaml
-  if ! kubeadm join --config "$B"/join.yaml > "$B"/join.log 2>&1; then
-    tail -20 "$B"/join.log >&2
+  if ! (logged "$B"/join.log "kubeadm join" kubeadm join --config "$B"/join.yaml); then
     # A join that fails half-way leaves files that make the next try fail before it starts: they go with it.
     kubeadm reset -f --cri-socket unix://$SOCKET >/dev/null 2>&1 || true
-    fail "kubeadm join"
+    exit 1
   fi
   stamp "joined $JOIN_API_SERVER as $NODE_NAME"
 }
@@ -190,7 +185,7 @@ join() {
 # joined_ready BOOT_ID: the node is Ready on this boot of the machine. Sets node_uid, from the same read of the
 # Node: the installer that joined is the only process that can attest what it joined.
 joined_ready() {
-  joined=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
+  local joined; joined=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
   node_uid=${joined%% *}
   [ "$joined" = "$node_uid $1 True" ]
 }

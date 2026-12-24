@@ -4,7 +4,7 @@
 
 phase_rollback() {
   disarm
-  kept=/var/backups/rlark-kube-upgrade/$KUBE_VERSION
+  local kept="/var/backups/rlark-kube-upgrade/$KUBE_VERSION"
   if [ ! -d "$kept/etc-kubernetes" ]; then
     stamp "nothing of $KUBE_VERSION is kept under $kept: this node was not upgraded from it"
     return 0
@@ -25,6 +25,7 @@ phase_rollback() {
 # upgrade, with the kubelet stopped; what they replace is kept in $aside. The other
 # nodes are taken back through their kubelets.
 roll_back_control_plane() {
+  local aside manifest
   [ -e "$1/etcd-snapshot.db" ] || fail "no etcd snapshot of $KUBE_VERSION in $1"
   aside=/var/backups/rlark-kube-upgrade/failed-$from-$(date +%Y%m%d%H%M%S)
   install -d "$aside"

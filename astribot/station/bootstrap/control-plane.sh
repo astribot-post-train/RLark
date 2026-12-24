@@ -22,19 +22,10 @@
 # outside Kubernetes are not touched or restarted.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
-. "$B/lib-node.sh"
-. "$B/lib-old-cluster.sh"
-. "$B/lib-tunnel.sh"
-. "$B/lib-runtime.sh"
-. "$B/mount-unit.sh"
-. "$B/volume-image.sh"
-. "$B/lib-volumes.sh"
-. "$B/lib-kubelet.sh"
-. "$B/lib-etcd.sh"
-. "$B/control-plane-preflight.sh"
-. "$B/control-plane-leave.sh"
-. "$B/control-plane-init.sh"
-. "$B/control-plane-cluster.sh"
+for part in mount-unit volume-image lib-node lib-own-node lib-old-cluster lib-tunnel lib-runtime lib-volumes lib-kubelet \
+  lib-etcd control-plane-preflight control-plane-leave control-plane-init control-plane-cluster; do
+  . "$B/$part.sh"
+done
 export PATH="/opt/rlark/bin:$PATH"
 . "$B/control-plane-state.sh"
 
@@ -82,6 +73,20 @@ CONF
   [ -n "$kubelet_changed" ] || return 0
   changed=kubelet
   if initialized; then systemctl restart kubelet; fi
+}
+
+# hosts_name ADDRESS NAME: /etc/hosts holds the one line "ADDRESS NAME # rlark control-plane" (none without an
+# address): a control plane's name must resolve on its own machine before any site network declares it. The file is
+# written over in place, so it is never missing or empty in between.
+hosts_name() {
+  local line="${1:+$1 $2 # rlark control-plane}"
+  [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "$line" ] || return 0
+  {
+    grep -v ' # rlark control-plane$' /etc/hosts || true
+    if [ -n "$line" ]; then echo "$line"; fi
+  } > "$B/hosts"
+  dd if="$B/hosts" of=/etc/hosts conv=notrunc 2>/dev/null && truncate -s "$(wc -c < "$B/hosts")" /etc/hosts
+  changed=hosts
 }
 
 # name_this_machine: the control plane's name, which this machine resolves by a line

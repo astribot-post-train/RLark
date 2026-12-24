@@ -10,11 +10,10 @@
 # Replaced files are kept under /var/backups/rlark-kube-upgrade.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
-. "$B/lib-tunnel.sh"
-. "$B/lib-runtime.sh"
-. "$B/lib-kubelet.sh"
-. "$B/lib-etcd.sh"
-for part in control runtime kubelet confirm rollback; do . "$B/upgrade-$part.sh"; done
+for part in lib-own-node lib-tunnel lib-runtime lib-kubelet lib-etcd \
+  upgrade-control upgrade-runtime upgrade-kubelet upgrade-confirm upgrade-rollback; do
+  . "$B/$part.sh"
+done
 # What the watchdog of the kubelet phase works with on the node.
 WATCH=/var/lib/rlark/kube-upgrade
 

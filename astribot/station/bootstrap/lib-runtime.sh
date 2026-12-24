@@ -27,6 +27,26 @@ kernel() {
   fi
 }
 
+# socket_pid SOCKET: the process that serves a unix socket.
+socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p'; }
+# ctr_of SOCKET: the ctr beside the containerd that serves the socket. A
+# machine's containerd need not be in the PATH, nor be the only one.
+ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
+
+# runtime_endpoint: the runtime socket this node's kubelet is configured with, or nothing: its flag, which an
+# installation left by kubeadm before 1.34 has alone, or instance-config.yaml, merged into config.yaml.
+runtime_endpoint() {
+  sed -n -e 's#.*--container-runtime-endpoint=unix://\([^ "]*\).*#\1#p' \
+    -e 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' \
+    /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null | head -1
+}
+# kubelet_socket: that socket, which is there.
+kubelet_socket() {
+  local socket; socket=$(runtime_endpoint)
+  [ -S "$socket" ] || fail "cannot find the node's container runtime socket"
+  echo "$socket"
+}
+
 OWN_SOCKET=/run/containerd-fleet/containerd.sock
 # own_runtime: the bundle's containerd for the kubelet (containerd-fleet, at OWN_SOCKET): every
 # node runs the runtime its installer has, whatever the machine came with. The
@@ -76,6 +96,7 @@ REGISTRY=registry.rlark.internal:5443
 # where the runtime at SOCKET reads it (config_path may list several directories: the
 # first), and that the runtime reaches the registry with it, on a site that names one.
 registry() {
+  local ctr config hosts
   ctr=$(ctr_of "$1")
   config=$(tr '\0' '\n' < "/proc/$(socket_pid "$1")/cmdline" | sed -n '/^--config$/{n;p}')
   hosts=$("$(dirname "$ctr")/containerd" ${config:+--config "$config"} config dump |
@@ -91,6 +112,7 @@ registry() {
 # probe_registry SOCKET HOSTS CONFIG: the runtime, whose CONFIG has it read its registries' certificates in HOSTS,
 # asks for an image without a credential: "not authorized" is the answer of a registry that was reached and is trusted.
 probe_registry() {
+  local answer
   answer=$("$(ctr_of "$1")" -a "$1" -n k8s.io images pull ${2:+--hosts-dir "$2"} "$REGISTRY/rlark/probe:none" 2>&1 | tail -1 || true)
   case $answer in
   *401*|*nauthorized*|*"authorization failed"*|*"access denied"*) ;;

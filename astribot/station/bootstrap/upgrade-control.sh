@@ -3,6 +3,7 @@
 # upgrade node on any other. Sourced by upgrade.sh.
 
 phase_control() {
+  local preflight
   phase_images
   keep_before_upgrade
   set --
@@ -62,7 +63,7 @@ keep_before_upgrade() {
 # KUBE_VERSION already: its snapshot is not of the state before the upgrade, and
 # the one that is stays.
 keep_etcd_snapshot() {
-  snapshot=/var/lib/etcd/rlark-snapshot-before-$KUBE_VERSION.db
+  local snapshot="/var/lib/etcd/rlark-snapshot-before-$KUBE_VERSION.db"
   [ -e "$snapshot" ] || return 0
   if grep -q "kube-apiserver:$KUBE_VERSION\$" /etc/kubernetes/manifests/kube-apiserver.yaml; then
     rm -f "$snapshot"

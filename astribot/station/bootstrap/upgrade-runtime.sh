@@ -2,6 +2,7 @@
 # upgrade.sh, PHASE=runtime: containerd-fleet at the bundle's version. Sourced by upgrade.sh.
 
 phase_runtime() {
+  local bundled running newest binary
   bundled=$("$B/bin/containerd" --version | awk '{print $3}' | sed 's/^v//')
   running=$("/proc/$(socket_pid "$SOCKET")/exe" --version | awk '{print $3}' | sed 's/^v//')
   newest=$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)

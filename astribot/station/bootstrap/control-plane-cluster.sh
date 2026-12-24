@@ -10,6 +10,7 @@ api_up() {
   # The snapshot's other control-plane nodes are none any more: etcd is this one
   # member. A machine among them that should stay in the cluster is installed as
   # a worker.
+  local other
   for other in $(adm get nodes -l node-role.kubernetes.io/control-plane -o name | grep -v "^node/$NODE_NAME\$" || true); do
     adm delete "$other" --wait=false >/dev/null
     stamp "${other#node/} was the control plane this one replaces: its Node object is removed"
@@ -56,6 +57,7 @@ manifests() {
   install -d "$S/manifests"
   cni_api_endpoint
   # A manifest is applied when it is not the one this machine applied last.
+  local manifest applied rendered
   for manifest in "$B"/manifests/*.yaml; do
     [ -e "$manifest" ] || continue
     applied=$S/manifests/$(basename "$manifest")
@@ -110,7 +112,7 @@ UNIT
 # plane is rebuilt from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
 snapshots() {
   write_snapshot_service "$1"
-  rewritten=
+  local rewritten=
   if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot; then
     install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
     rewritten=yes
@@ -142,6 +144,7 @@ cluster_records() {
 # addresses: a refusal to call it done while a certificate, a kubeconfig, etcd or an
 # object of the cluster holds one of them: it would tie the control plane to that network.
 addresses() {
+  local found records address
   found=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
   records=$(cluster_records 2>&1)
   for address in $(machine_addresses); do
@@ -159,10 +162,10 @@ $found"
 # node_field JSONPATH: a field of this control plane's Node.
 node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
-# annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
+# annotations SETTINGS SPEC: what this node was installed from and how that went (lib-own-node.sh, node_install).
 annotations() {
-  local installed='{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}'
-  [ "$(node_field "$installed")" != "$2 ok" ] || return 0
+  local installed='.metadata.annotations.rlark\.io/node-install'
+  [ "$(node_field "{$installed-spec} {$installed-state}")" != "$2 ok" ] || return 0
   node_install "$1" ok
   changed=annotations
 }
@@ -178,7 +181,7 @@ rlark_label() {
 # workloads_taint: kubeadm taints a control plane; a machine that runs its cluster's
 # work has it taken off, and one that does not keeps it.
 workloads_taint() {
-  tainted=$(control_plane_taint adm "$NODE_NAME")
+  local tainted; tainted=$(control_plane_taint adm "$NODE_NAME")
   if [ "$WORKLOADS" = yes ] && [ -n "$tainted" ]; then
     adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane- >/dev/null
     changed=taint

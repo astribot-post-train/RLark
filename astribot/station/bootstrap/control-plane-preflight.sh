@@ -66,7 +66,7 @@ preflight_tunnel() {
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station
   # API knows by asking their cluster's API, and that is this machine now.
-  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
+  local elsewhere; elsewhere=$(named_elsewhere "$name" "$ADDRESS")
   if [ -z "${FROM_CONTROL_PLANE:-}" ] && [ -n "$elsewhere" ]; then
     fail "the site network gives $name another address than this machine's $ADDRESS ($elsewhere): every other node" \
       "would look for the control plane there. Change the SiteNetwork (names) first"
@@ -76,7 +76,7 @@ preflight_tunnel() {
 # reservation_defaults TOTAL NEED: SYSTEM_RESERVED_* where they are not given, for a machine of TOTAL Mi.
 # One that runs the control plane alone keeps all but the NEED Mi the control plane may use.
 reservation_defaults() {
-  cpus=$(nproc)
+  local cpus; cpus=$(nproc)
   if [ "$WORKLOADS" = yes ]; then
     : "${SYSTEM_RESERVED_MEMORY:=$(( $1 > 131072 ? 16384 : $1 / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
@@ -90,6 +90,7 @@ reservation_defaults() {
 # limit, and all pods together by what is not reserved for the system (the
 # kubelet enforces it on their common cgroup). Pods get no swap.
 preflight_resources() {
+  local total available need reserved
   total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
   available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
   need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
@@ -120,7 +121,7 @@ preflight_machine() {
     if [ -n "${FROM_SNAPSHOT:-}" ]; then preflight_snapshot; fi
     if [ -n "${FROM_CONTROL_PLANE:-}" ]; then preflight_handed_over; fi
   fi
-  existing=$ETCD_SNAPSHOT_DIR
+  local existing="$ETCD_SNAPSHOT_DIR"
   until [ -e "$existing" ]; do existing=$(dirname "$existing"); done
   if [ ! -d "$existing" ] || [ ! -w "$existing" ]; then fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"; fi
 }
@@ -128,7 +129,7 @@ preflight_machine() {
 # subnet_free SUBNET: the machine has no route into it or around it. The default route is
 # around everything, and the routes bird made are a cluster's own.
 subnet_free() {
-  routes=$(
+  local routes; routes=$(
     { ip -4 route show root "$1"; ip -4 route show match "$1"; } |
       grep -v -E '^default |proto bird' | sort -u | tr '\n' ';'
   )
@@ -137,6 +138,7 @@ subnet_free() {
 }
 # preflight_nothing_in_the_way: the cluster's networks, the control plane's ports and etcd's directory are free.
 preflight_nothing_in_the_way() {
+  local port
   # A worker of the cluster it takes over, or one that was until an earlier run, has that cluster's pod routes.
   if [ ! -e "$S/took-over" ] && ! takes_over_own_cluster; then
     subnet_free "$POD_SUBNET"
@@ -180,7 +182,7 @@ runtime_socket() {
 # of the machine's kubelet does.
 preflight_runtime() {
   if [ ! -e $K/kubelet.conf ] || [ -e "$S/socket" ]; then return 0; fi
-  unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$1")/cgroup" | head -1)
+  local unit; unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$1")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
     fail "the container runtime of this node ($1, ${unit:-not a service}) is not started at boot: after a reboot" \
       "the control plane would not come back. systemctl enable $unit"
@@ -191,12 +193,13 @@ preflight_runtime() {
 }
 
 preflight_passed() {
-  swap=$(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps)
+  local swap; swap=$(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps)
   stamp "pre-flight passed: $NODE_NAME becomes the control plane at $name ($ADDRESS, Kubernetes $VERSION); the system" \
     "keeps $SYSTEM_RESERVED_MEMORY and $SYSTEM_RESERVED_CPU CPUs; swap ($swap Gi) stays as it is and pods get none"
 }
 # checked_only: what "control-plane check" says after the pre-flight.
 checked_only() {
+  local outcome
   if initialized; then
     outcome="This machine is the control plane at $name."
   elif [ -e $K/kubelet.conf ]; then
