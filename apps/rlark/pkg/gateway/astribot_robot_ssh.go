@@ -23,12 +23,14 @@ import (
 // GET /robot-ssh gathers them as JSON, as an ssh_config that names every node and Orin, or as the known_hosts that
 // trusts them.
 const (
-	robotSSHKeysSecret    = "robot-ssh-keys"
-	robotSSHKeysKey       = "authorized_keys"
-	robotSSHKeyComment    = "rlark-operator:" // the robots know the lines they placed by it
-	x86SSHKeysAnnotation  = "rlark.io/ssh-keys"
-	orinSSHKeysAnnotation = "rlark.io/orin-ssh-keys"
-	vrAnnotation          = "rlark.io/vr" // the VR headsets on the robot's Orin and the adb keys they are asked to trust
+	robotSSHKeysSecret = "robot-ssh-keys"
+	robotSSHKeysKey    = "authorized_keys"
+	// What the administrator reads of it on the secrets page.
+	robotSSHKeysDescription = "运维人员的 SSH 公钥（SSH 公钥页），s1u-robot 放到每台机器人的 x86 和 Orin 上，node-ssh-keys 放到别的节点上；由网关维护，不要手改"
+	robotSSHKeyComment      = "rlark-operator:" // the robots know the lines they placed by it
+	x86SSHKeysAnnotation    = "rlark.io/ssh-keys"
+	orinSSHKeysAnnotation   = "rlark.io/orin-ssh-keys"
+	vrAnnotation            = "rlark.io/vr" // the VR headsets on the robot's Orin and the adb keys they are asked to trust
 )
 
 // robotSSHKeys is what one computer of a node publishes: the account to log in as, its address on the way there,
@@ -182,8 +184,11 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if err != nil || len(clusters.Items) == 0 {
 		return err
 	}
-	want := jobSecretRequest{Name: robotSSHKeysSecret, Description: "运维人员的 SSH 公钥（SSH 公钥页），s1u-robot 放到每台机器人的 x86 和 Orin 上，node-ssh-keys 放到别的节点上；由网关维护，不要手改",
-		Data: map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)}}
+	want := jobSecretRequest{
+		Name:        robotSSHKeysSecret,
+		Description: robotSSHKeysDescription,
+		Data:        map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)},
+	}
 	for _, cluster := range clusters.Items {
 		want.Clusters = append(want.Clusters, cluster.Name)
 	}

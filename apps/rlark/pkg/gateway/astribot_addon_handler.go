@@ -19,7 +19,12 @@ import (
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
 	meta, status, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
 	if err != nil {
-		respondError(c, status, map[int]string{http.StatusNotFound: CodeResourceNotFound, http.StatusConflict: CodeResourceConflict, http.StatusInternalServerError: CodeInternalError}[status], err.Error())
+		code := map[int]string{
+			http.StatusNotFound:            CodeResourceNotFound,
+			http.StatusConflict:            CodeResourceConflict,
+			http.StatusInternalServerError: CodeInternalError,
+		}[status]
+		respondError(c, status, code, err.Error())
 		return false
 	}
 	*version = meta.Version
@@ -32,7 +37,8 @@ func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string,
 
 // deleteAddonPackages deletes the Packages published for a deleted Addon; installing it again publishes anew.
 func (g *Gateway) deleteAddonPackages(c *gin.Context, clusterID, name string) bool {
-	if err := g.rawClient.CoreV1().ConfigMaps(clusterID).DeleteCollection(c.Request.Context(), metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: addons.LabelPackage + "=" + name}); err != nil {
+	ofAddon := metav1.ListOptions{LabelSelector: addons.LabelPackage + "=" + name}
+	if err := g.rawClient.CoreV1().ConfigMaps(clusterID).DeleteCollection(c.Request.Context(), metav1.DeleteOptions{}, ofAddon); err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
 		return false
 	}

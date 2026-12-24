@@ -62,7 +62,8 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	}
 	if !replayed {
 		// The record of the node's SSH join goes with the node.
-		if err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, workflow.NodeJoinName(request.ClusterID, request.NodeName), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, workflow.NodeJoinName(request.ClusterID, request.NodeName), metav1.DeleteOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
 			log.FromContext(ctx).Error(err, "delete the node's join record", "cluster", request.ClusterID, "node", request.NodeName)
 		}
 		c.Header("Location", "/api/v1/station/node-operations/"+name+"?cluster_id="+request.ClusterID)
@@ -117,7 +118,8 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 		other := &operations[i]
 		removesNode := other.Spec.Action == "Remove" && other.Spec.NodeName == request.NodeName
 		if other.Name != name && removesNode && !nodeOperationEnded(other.Status.Phase) {
-			return refuse(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS", fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other.Name))
+			return refuse(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS",
+				fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other.Name))
 		}
 	}
 	return nil

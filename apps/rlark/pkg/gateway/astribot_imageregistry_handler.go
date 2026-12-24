@@ -20,7 +20,8 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
-		log.FromContext(c.Request.Context()).WithName("audit").Info("image registry password access", "actor", c.GetString(authSubjectKey), "registryID", c.Param("id"), "status", c.Writer.Status())
+		log.FromContext(c.Request.Context()).WithName("audit").Info("image registry password access",
+			"actor", c.GetString(authSubjectKey), "registryID", c.Param("id"), "status", c.Writer.Status())
 	}
 }
 

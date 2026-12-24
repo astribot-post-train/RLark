@@ -26,6 +26,13 @@ var registryTagPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$
 
 const registryBrowsePageSize = 50
 
+var registryManifestTypes = strings.Join([]string{
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+}, ", ")
+
 type registryBrowser struct {
 	allowed []string
 	client  *http.Client
@@ -72,7 +79,7 @@ func (browser *registryBrowser) request(ctx context.Context, credential storedIm
 		return nil, fmt.Errorf("build registry request: %w", err)
 	}
 	request.SetBasicAuth(credential.Username, credential.Password)
-	request.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json")
+	request.Header.Set("Accept", registryManifestTypes)
 	return browser.client.Do(request)
 }
 
