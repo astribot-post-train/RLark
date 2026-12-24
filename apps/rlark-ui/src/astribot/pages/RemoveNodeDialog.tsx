@@ -10,7 +10,7 @@ import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { removalIsActive, removalStageLabel } from "../lib/nodeRemoval";
 import { NodePhaseBadge, RemovalImpact } from "./RemoveNodeImpact";
-import { useRemovalPreflight } from "./useRemovalPreflight";
+import { useRemovalPreflight, type RemovalTarget } from "./useRemovalPreflight";
 import "./RemoveNodeDialog.css";
 
 // Focuses the element while the dialog is open, then what had the focus before.
@@ -20,9 +20,7 @@ function useInitialFocus<T extends HTMLElement>() {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     initial.current?.focus();
-    return () => {
-      if (previouslyFocused?.isConnected) previouslyFocused.focus();
-    };
+    return () => previouslyFocused?.focus();
   }, []);
   return initial;
 }
@@ -185,6 +183,22 @@ function RemoveNodeFooter({
   );
 }
 
+// Asks for the removal of the target, unless one of the node already runs (active).
+function useRemovalRequest(target: RemovalTarget | null, nodeName: string, onSent: () => void) {
+  const { pending, error, run } = useAction();
+  const { entryFor, start, openDrawer } = useRemovalProgress();
+  const entry = target ? entryFor(target.cluster.id, nodeName) : undefined;
+  const active = entry && (!entry.operation || removalIsActive(entry.operation)) ? entry : undefined;
+  const submit = () => {
+    if (!target || active || pending) return;
+    void run(async () => {
+      await start({ clusterID: target.cluster.id, nodeName, nodeUID: target.nodeUID });
+      onSent();
+    });
+  };
+  return { pending, error, active, submit, openDrawer };
+}
+
 // Confirms a node's removal: what it touches is read first, and nothing is sent before that read succeeded.
 export function RemoveNodeDialog({
   zh,
@@ -198,26 +212,12 @@ export function RemoveNodeDialog({
   const t = bilingual(zh);
   const nodeName = node.metadata.name;
   const { target, loading, error, retry } = useRemovalPreflight(node, zh);
-  const { pending, error: submitError, run } = useAction();
-  const removalProgress = useRemovalProgress();
-  const entry = target ? removalProgress.entryFor(target.cluster.id, nodeName) : undefined;
-  const active = entry && (!entry.operation || removalIsActive(entry.operation)) ? entry : undefined;
+  const removal = useRemovalRequest(target, nodeName, onClose);
+  const { pending, active } = removal;
   const cancelRef = useInitialFocus<HTMLButtonElement>();
   useNodeDialog(onClose, pending);
 
-  const submit = () => {
-    if (!target || active || pending) return;
-    void run(async () => {
-      await removalProgress.start({
-        clusterID: target.cluster.id,
-        nodeName,
-        nodeUID: target.nodeUID,
-      });
-      onClose();
-    });
-  };
-
-  const body = (
+  return createPortal(
     <div
       className="modal-backdrop remove-node-backdrop"
       onMouseDown={(event) => event.target === event.currentTarget && !pending && onClose()}
@@ -255,15 +255,15 @@ export function RemoveNodeDialog({
               entry={active}
               zh={zh}
               onViewProgress={() => {
-                removalProgress.openDrawer(target.cluster.id, nodeName);
+                removal.openDrawer(target.cluster.id, nodeName);
                 onClose();
               }}
             />
           )}
-          {submitError && (
+          {removal.error && (
             <RemovalError
               title={t("提交删除请求失败", "Could not submit removal")}
-              message={submitError}
+              message={removal.error}
             />
           )}
           {target && !active && <RemovalImpact node={node} target={target} zh={zh} />}
@@ -275,11 +275,10 @@ export function RemoveNodeDialog({
           cancelRef={cancelRef}
           zh={zh}
           onClose={onClose}
-          onConfirm={submit}
+          onConfirm={removal.submit}
         />
       </section>
-    </div>
+    </div>,
+    overlayContainer(),
   );
-
-  return createPortal(body, overlayContainer());
 }
