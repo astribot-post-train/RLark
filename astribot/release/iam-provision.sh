@@ -24,8 +24,7 @@ declare -A old_digest
 
 management_kubectl() { kubectl --kubeconfig "$management_kubeconfig" "$@"; }
 
-# Publish the signing key first. If interrupted, the public key can be derived
-# on the next run without replacing the original signing key.
+# The signing key goes first: a run interrupted after it derives the public key from it the next time.
 provision_submission_keys() {
 	if [[ ! -e $signing_key ]]; then
 		if [[ -e $verification_key ]]; then
