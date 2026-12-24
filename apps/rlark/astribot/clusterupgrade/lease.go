@@ -117,15 +117,12 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	current, err := g.ownedLease(ctx)
+	if apierrors.IsNotFound(err) || heldByAnother(err) {
 		return nil, errors.Join(ErrLeaseLost, err)
 	}
 	if err != nil {
 		return nil, err
-	}
-	if !g.owns(current) {
-		return nil, errors.Join(ErrLeaseLost, &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")})
 	}
 	if leaseExpired(current, time.Now()) {
 		return nil, fmt.Errorf("%w: expired", ErrLeaseLost)
@@ -154,28 +151,36 @@ func (g *Guard) renew(ctx context.Context, claimed time.Time) {
 	renewal := LeaseRenewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
 		Renew: func(call context.Context) error { return g.update(call, extendLease) },
-		Lost: func(err error) bool {
-			var conflict *LeaseConflict
-			return errors.As(err, &conflict)
-		},
+		Lost:  heldByAnother,
 	}
 	if err := renewal.Keep(ctx, claimed); err != nil {
 		g.cancel(errors.Join(ErrLeaseLost, err))
 	}
 }
 
-func (g *Guard) owns(lease *coordinationv1.Lease) bool {
-	return ptr.Deref(lease.Spec.HolderIdentity, "") == g.holder && lease.Annotations[executorAnnotation] == g.executor
+// ownedLease reads the Lease, with a LeaseConflict once it names another holder or executor.
+func (g *Guard) ownedLease(ctx context.Context) (*coordinationv1.Lease, error) {
+	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	holder := ptr.Deref(current.Spec.HolderIdentity, "")
+	if holder != g.holder || current.Annotations[executorAnnotation] != g.executor {
+		return nil, &LeaseConflict{Holder: holder}
+	}
+	return current, nil
+}
+
+func heldByAnother(err error) bool {
+	var conflict *LeaseConflict
+	return errors.As(err, &conflict)
 }
 
 // update writes a change to the Lease while the same executor still owns it.
 func (g *Guard) update(ctx context.Context, change func(*coordinationv1.Lease) error) error {
-	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
+	current, err := g.ownedLease(ctx)
 	if err != nil {
 		return err
-	}
-	if !g.owns(current) {
-		return &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")}
 	}
 	if err := change(current); err != nil {
 		return err
