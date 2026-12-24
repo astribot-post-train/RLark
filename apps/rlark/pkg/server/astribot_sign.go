@@ -21,26 +21,28 @@ type certificateRevocationStore interface {
 // as the identity the certificate check looks up (decimal serial, lowercase hex subject key ID for x509), so one
 // written any other way would never match the certificate it names.
 func invalidRevocation(req RevokeCertRequest) string {
-	knownType := req.CertType == "x509" || req.CertType == "ssh"
 	named := req.SerialNumber != "" && req.SubjectKeyID != "" && strings.TrimSpace(req.SubjectKeyID) == req.SubjectKeyID
 	tooLong := len(req.SubjectKeyID) > 512 || len(req.Reason) > 1024
-	if !knownType || !named || tooLong {
+	if !named || tooLong {
 		return "invalid certificate identity"
 	}
-	if req.CertType == "ssh" {
+	switch req.CertType {
+	case "ssh":
 		serial, err := strconv.ParseUint(req.SerialNumber, 10, 64)
 		if err != nil || strconv.FormatUint(serial, 10) != req.SerialNumber {
 			return "invalid certificate serial"
 		}
-		return ""
-	}
-	serial, ok := new(big.Int).SetString(req.SerialNumber, 10)
-	if !ok || serial.Sign() <= 0 || serial.BitLen() > 160 || serial.String() != req.SerialNumber {
-		return "invalid certificate serial"
-	}
-	decoded, err := hex.DecodeString(req.SubjectKeyID)
-	if err != nil || hex.EncodeToString(decoded) != req.SubjectKeyID {
-		return "invalid certificate subject key ID"
+	case "x509":
+		serial, ok := new(big.Int).SetString(req.SerialNumber, 10)
+		if !ok || serial.Sign() <= 0 || serial.BitLen() > 160 || serial.String() != req.SerialNumber {
+			return "invalid certificate serial"
+		}
+		decoded, err := hex.DecodeString(req.SubjectKeyID)
+		if err != nil || hex.EncodeToString(decoded) != req.SubjectKeyID {
+			return "invalid certificate subject key ID"
+		}
+	default:
+		return "invalid certificate identity"
 	}
 	return ""
 }
