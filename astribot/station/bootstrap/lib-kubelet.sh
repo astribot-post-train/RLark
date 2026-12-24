@@ -48,22 +48,17 @@ CONF
   echo SystemVerification
 }
 
-# kubelet_name_servers: pods get the name servers the tunnel service keeps: the
-# site's where its network declares them (SiteNetwork, sites, dns), else the
-# machine's own. A robot's computer has none of its own to give.
-kubelet_name_servers() {
-  if [ -e $KUBELET_CONF_D/15-rlark-dns.conf ]; then return 0; fi
-  kubelet_drop_in $KUBELET_CONF_D/15-rlark-dns.conf <<CONF
-resolvConf: /etc/rlark/station/resolv.conf
-CONF
-}
-
 # kubelet_unit: the kubelet of the bundle as a service that reads drop-ins
 # from KUBELET_CONF_D.
 kubelet_unit() {
   install -d /etc/systemd/system/kubelet.service.d
   kubelet_settings
-  kubelet_name_servers
+  # Pods get the name servers the tunnel service keeps: the site's where its
+  # network declares them (SiteNetwork, sites, dns), else the machine's own. A
+  # robot's computer has none of its own to give.
+  kubelet_drop_in $KUBELET_CONF_D/15-rlark-dns.conf <<CONF
+resolvConf: /etc/rlark/station/resolv.conf
+CONF
   cat > "$B/kubelet.service" <<UNIT
 [Unit]
 Description=RLark kubelet

@@ -60,7 +60,6 @@ volume_size() { echo "${1#*=}" | cut -d: -f1; }
 volume_bytes() { numfmt --from=iec "$(volume_size "$1")"; }
 volume_image() { echo "/var/lib/rlark/volumes/${1%%=*}.img"; }
 volume_path() { echo "${1#*:}"; }
-volume_unit() { systemd-escape --path --suffix=mount "$(volume_path "$1")"; }
 # volume_make VOLUME: its file with a filesystem, where there is none.
 volume_make() {
   image=$(volume_image "$1")
@@ -82,7 +81,8 @@ volume_make() {
 # volume_mount VOLUME: mounted at its path, now and on every boot (disk has
 # refused a path that holds data of its own).
 volume_mount() {
-  path=$(volume_path "$1") unit=$(volume_unit "$1")
+  path=$(volume_path "$1")
+  unit=$(systemd-escape --path --suffix=mount "$path")
   cat > "$B/$unit" <<UNIT
 [Unit]
 Description=RLark node volume ${1%%=*}

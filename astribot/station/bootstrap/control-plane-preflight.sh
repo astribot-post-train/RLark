@@ -77,11 +77,10 @@ preflight_tunnel() {
 # preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free.
 preflight_disk() { if ! initialized; then disk 20 10; fi; }
 
-# reservation_defaults TOTAL CPUS NEED: SYSTEM_RESERVED_* where they are not given, for a
-# machine of TOTAL Mi and CPUS CPUs. One that runs the control plane alone keeps all but the
-# NEED Mi the control plane may use.
+# reservation_defaults: SYSTEM_RESERVED_* where they are not given, for a machine of $total Mi.
+# One that runs the control plane alone keeps all but the $need Mi the control plane may use.
 reservation_defaults() {
-  total=$1 cpus=$2 need=$3
+  cpus=$(nproc)
   if [ "$WORKLOADS" = yes ]; then
     : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
@@ -98,7 +97,7 @@ preflight_resources() {
   total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
   available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
   need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
-  reservation_defaults "$total" "$(nproc)" "$need"
+  reservation_defaults
   case $SYSTEM_RESERVED_MEMORY in
   *Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
   *Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
