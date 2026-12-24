@@ -81,9 +81,10 @@ read -r old_namespace address < <(enrollment) || true
     "that name (kubectl get networkenrollments.station.rlark.io -A)"
 old_cluster=$(mgmt -n "$old_namespace" get networkenrollments.station.rlark.io "$NODE" -o jsonpath='{.spec.clusterID}')
 uplink=$(declared_uplink)
-! old get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$NODE" ||
+if old get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$NODE"; then
   fail "$NODE is the control plane of $old_cluster: that cluster would end with it. A control plane moves to another" \
     "machine with its cluster (the installer's control-plane mode, FROM_SNAPSHOT)"
+fi
 [[ $old_cluster != "$CLUSTER" ]] ||
   fail "$NODE is a node of $CLUSTER already. A cluster whose control plane moves to another machine keeps its nodes" \
     "where they are (the installer's control-plane mode, FROM_SNAPSHOT)"
