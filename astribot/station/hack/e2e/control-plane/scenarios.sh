@@ -7,7 +7,8 @@
 up() {
   down; stub
   machine office; first_tunnel office
-  run_cp office CONTROL_PLANE_NAME=$OFFICE POD_SUBNET=10.244.0.0/16 SERVICE_SUBNET=10.96.0.0/16 ETCD_SNAPSHOT_DIR=/mnt/site/etcd-office
+  run_cp office CONTROL_PLANE_NAME=$OFFICE POD_SUBNET=10.244.0.0/16 SERVICE_SUBNET=10.96.0.0/16 \
+    ETCD_SNAPSHOT_DIR=/mnt/site/etcd-office
   machine ws
   worker ws office $OFFICE:6443
   on ws sh -c "ctr -n k8s.io -a /run/containerd-fleet/containerd.sock images import -" < <(docker save "$GATEWAY_IMAGE")
@@ -56,7 +57,7 @@ robots() {
   local cp=${1:-ws} node
   for node in robot1 robot2; do
     machine "$node"; robot_shape "$node"
-    LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$node TAINTS=rlark.io/node-category=robot:NoSchedule worker "$node" "$cp" "$ROBOT:6443"
+    as_robot "$node" worker "$node" "$cp" "$ROBOT:6443"
   done
   k "$cp" wait --for=condition=Ready node --all --timeout=180s
   k "$cp" get nodes -o wide
@@ -69,8 +70,7 @@ robots() {
 move() {
   local node=$1 from=${2:-ws} to=${3:-office} api=${4:-$OFFICE:6443} code t0
   import_images "$node" < "$D/installer.tar"
-  code=$(LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$node TAINTS=rlark.io/node-category=robot:NoSchedule \
-    BAD_TOKEN=${BREAK:+abcdef.0123456789abcdef} admit "$node" "$to" "$api")
+  code=$(BAD_TOKEN=${BREAK:+abcdef.0123456789abcdef} as_robot "$node" admit "$node" "$to" "$api")
   k "$from" -n kube-system delete job "node-migrate-$node" --ignore-not-found >/dev/null
   on "$node" sh -c 'rm -f /var/lib/rlark/bootstrap/install.log'
   t0=$(now)
@@ -120,7 +120,8 @@ addresses() {
   on "$node" sh -s < "$HERE/control-plane/on-machine/addresses.sh"
   on "$node" sh -c '. /var/lib/rlark/bootstrap/lib-etcd.sh; PATH=/opt/rlark/bin:$PATH etcdctl "$1" member list' - "$node"
   k "$node" get endpoints kubernetes -o jsonpath='{"kubernetes endpoints: "}{.subsets[*].addresses[*].ip}{"\n"}'
-  k "$node" -n kube-system get configmap kubernetes-services-endpoint -o jsonpath='{"calico reaches the API at: "}{.data.KUBERNETES_SERVICE_HOST}:{.data.KUBERNETES_SERVICE_PORT}{"\n"}'
+  k "$node" -n kube-system get configmap kubernetes-services-endpoint \
+    -o jsonpath='{"calico reaches the API at: "}{.data.KUBERNETES_SERVICE_HOST}:{.data.KUBERNETES_SERVICE_PORT}{"\n"}'
   k "$node" get nodes -o wide
 }
 
@@ -174,28 +175,21 @@ reboot() {
 # is one that found its robot. First as a process of the host, then as a
 # host-network pod.
 vip() {
-  local node
+  local node address url=https://10.243.0.1:443/version answer
   for node in "$@"; do
-    echo "$node: robot0 $(on "$node" sh -c "ip -4 -o addr show dev robot0 | awk '{print \$4}'"), default route: $(on "$node" ip -4 route show default)"
-    echo "$node host -> https://10.243.0.1:443/version: $(on "$node" curl -sk -m 5 -o /dev/null -w '%{http_code} in %{time_total}s' https://10.243.0.1:443/version || echo FAILED)"
-    import_images "$node" < <(docker save --platform linux/amd64 busybox:1.36)
-    k ws delete pod "vip-$node" --ignore-not-found --wait >/dev/null
-    k ws apply -f - >/dev/null <<POD
-apiVersion: v1
-kind: Pod
-metadata: {name: vip-$node}
-spec:
-  nodeName: $node
-  hostNetwork: true
-  restartPolicy: Never
-  tolerations: [{operator: Exists}]
-  containers:
-  - name: ask
-    image: docker.io/library/busybox:1.36
-    imagePullPolicy: Never
-    command: [sh, -c, "nc -w 5 \$KUBERNETES_SERVICE_HOST \$KUBERNETES_SERVICE_PORT </dev/null && echo connected to \$KUBERNETES_SERVICE_HOST:\$KUBERNETES_SERVICE_PORT"]
-POD
-    k ws wait --for=jsonpath='{.status.phase}'=Succeeded "pod/vip-$node" --timeout=90s >/dev/null || k ws describe pod "vip-$node" | tail -5
-    echo "$node host-network pod: $(k ws logs "vip-$node" | tr -s ' \n' ' ')"
+    address=$(on "$node" sh -c "ip -4 -o addr show dev robot0 | awk '{print \$4}'")
+    echo "$node: robot0 $address, default route: $(on "$node" ip -4 route show default)"
+    answer=$(on "$node" curl -sk -m 5 -o /dev/null -w '%{http_code} in %{time_total}s' $url || echo FAILED)
+    echo "$node host -> $url: $answer"
+    vip_from_pod "$node"
   done
+}
+vip_from_pod() {
+  local node=$1 pod=vip-$1
+  import_images "$node" < <(docker save --platform linux/amd64 busybox:1.36)
+  k ws delete pod "$pod" --ignore-not-found --wait >/dev/null
+  sed "s#REPLACE_NODE#$node#" "$HERE/control-plane/host-network-pod.yaml" | k ws apply -f - >/dev/null
+  k ws wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=90s >/dev/null ||
+    k ws describe pod "$pod" | tail -5
+  echo "$node host-network pod: $(k ws logs "$pod" | tr -s ' \n' ' ')"
 }

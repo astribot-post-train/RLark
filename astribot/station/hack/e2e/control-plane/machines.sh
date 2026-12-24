@@ -93,6 +93,10 @@ ANSWER
   ) >>"$D/admit.log" 2>&1 &
   echo "$code"
 }
+# as_robot NODE COMMAND...: COMMAND (admit, worker) with the labels and the taint of the robot NODE.
+as_robot() {
+  LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$1 TAINTS=rlark.io/node-category=robot:NoSchedule "${@:2}"
+}
 # worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine, with the volumes VOLUMES.
 worker() {
   local code; code=$(admit "$@")

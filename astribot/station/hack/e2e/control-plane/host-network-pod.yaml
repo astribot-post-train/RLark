@@ -1,0 +1,18 @@
+# A host-network pod that asks for the API at its Service address, as a robot's pods do (scenarios.sh, vip).
+apiVersion: v1
+kind: Pod
+metadata: {name: vip-REPLACE_NODE}
+spec:
+  nodeName: REPLACE_NODE
+  hostNetwork: true
+  restartPolicy: Never
+  tolerations: [{operator: Exists}]
+  containers:
+  - name: ask
+    image: docker.io/library/busybox:1.36
+    imagePullPolicy: Never
+    command:
+    - sh
+    - -c
+    - nc -w 5 $KUBERNETES_SERVICE_HOST $KUBERNETES_SERVICE_PORT </dev/null &&
+      echo connected to $KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT

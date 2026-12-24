@@ -48,7 +48,8 @@ nodes:
 - role: worker
   extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
 KIND
-  kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.35.0}" --config "$D/kind.yaml" --kubeconfig "$K" --wait 120s 2>&1 | tail -1
+  kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.35.0}" --config "$D/kind.yaml" \
+    --kubeconfig "$K" --wait 120s 2>&1 | tail -1
   pause=$(docker exec $NAME-control-plane ctr -n k8s.io images ls -q | grep '/pause:' | grep -v sha256 | head -1)
   for node in $NAME-control-plane $NAME-worker; do
     docker exec -i "$node" sh -c 'cat > /etc/kubernetes/manifests/witness.yaml' <<POD
@@ -71,7 +72,8 @@ POD
 }
 
 witness() {
-  k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready='"$READY"' maxPods={.status.capacity.pods}{"\n"}{end}'
+  k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion}'\
+' ready='"$READY"' maxPods={.status.capacity.pods}{"\n"}{end}'
   k get pods -o jsonpath='{range .items[*]}{.metadata.name}'\
 ' restarts={.status.containerStatuses[0].restartCount}'\
 ' started={.status.containerStatuses[0].state.running.startedAt}'\

@@ -49,7 +49,10 @@ api_outage() {
   touch "$D/api-watch.stop"; wait
   awk '
     $2 != 200 && $2 != 401 && $2 != 403 {if (!first) first = $1; last = $1; lost++}
-    END {printf "the API at the name, seen from a robot: %d probes without an answer, from the first to the last of them %.1f s\n", lost, last - first}
+    END {
+      printf "the API at the name, seen from a robot: %d probes without an answer, ", lost
+      printf "from the first to the last of them %.1f s\n", last - first
+    }
   ' "$D/api-watch.log"
 }
 # changed_objects NODE: the objects of the cluster of NODE that are not the ones they were ($D/state-before).
