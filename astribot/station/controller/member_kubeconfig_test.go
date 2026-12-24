@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -67,8 +68,16 @@ func TestKubeconfigNodeReaderUsesVerifiedTLSAndRefreshesRotatedCredentials(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := &mutableKubeconfigSource{data: data}
-	reader := NewKubeconfigNodeReader(source)
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: memberclient.SecretName("cluster-a"), Annotations: map[string]string{memberclient.ClusterIDAnnotation: "cluster-a"}},
+		Data:       map[string][]byte{memberclient.KubeconfigKey: data},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
+	reader := NewKubeconfigNodeReader(SecretKubeconfigSource{Reader: c, Namespace: "station-system"})
 	nodeUID := func() (string, error) {
 		member, err := reader.Client(context.Background(), "cluster-a")
 		if err != nil {
@@ -87,7 +96,13 @@ func TestKubeconfigNodeReaderUsesVerifiedTLSAndRefreshesRotatedCredentials(t *te
 	if uid, err := nodeUID(); err != nil || uid != currentUID {
 		t.Fatalf("reader returned stale Node UID %q, err=%v", uid, err)
 	}
-	source.data = []byte("invalid kubeconfig")
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(secret), secret); err != nil {
+		t.Fatal(err)
+	}
+	secret.Data[memberclient.KubeconfigKey] = []byte("invalid kubeconfig")
+	if err := c.Update(context.Background(), secret); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := nodeUID(); err == nil {
 		t.Fatal("accepted malformed rotated kubeconfig")
 	}
@@ -138,10 +153,4 @@ func TestSecureRESTConfigBoundsEveryMemberAPIRequest(t *testing.T) {
 	if timeout := member.CoreV1().RESTClient().(*rest.RESTClient).Client.Timeout; timeout != memberAPITimeout {
 		t.Fatalf("member API timeout=%v want=%v", timeout, memberAPITimeout)
 	}
-}
-
-type mutableKubeconfigSource struct{ data []byte }
-
-func (s *mutableKubeconfigSource) Kubeconfig(context.Context, string) ([]byte, error) {
-	return append([]byte(nil), s.data...), nil
 }

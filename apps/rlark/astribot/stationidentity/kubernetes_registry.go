@@ -78,17 +78,17 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 	if err != nil {
 		return registeredReader{}, fmt.Errorf("read member credential Secret: %w", err)
 	}
-	if secret.Annotations[memberclient.ClusterIDAnnotation] != clusterID {
-		return registeredReader{}, errors.New("member credential Secret ownership mismatch")
+	kubeconfig, err := memberclient.Kubeconfig(secret, clusterID)
+	if err != nil {
+		return registeredReader{}, err
 	}
 	data := secret.Data
-	kubeconfig := data[memberclient.KubeconfigKey]
 	reg := Registration{
 		ClusterID: clusterID, Namespace: string(data[memberServiceAccountNS]),
 		ServiceAccount: string(data[memberServiceAccount]), ServiceAccountUID: string(data[memberServiceAccountUID]),
 		Audience: string(data[memberAudience]),
 	}
-	if len(kubeconfig) == 0 || reg.Namespace == "" || reg.ServiceAccount == "" || reg.ServiceAccountUID == "" || reg.Audience == "" {
+	if reg.Namespace == "" || reg.ServiceAccount == "" || reg.ServiceAccountUID == "" || reg.Audience == "" {
 		return registeredReader{}, errors.New("member credential Secret is incomplete")
 	}
 	client, err := r.clients.Client(clusterID, kubeconfig, r.NewMemberClient)
