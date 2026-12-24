@@ -72,17 +72,6 @@ func (g *Service) dialJoinMachine(
 	return provisioning.DialMachineRelay(ctx, login.Login, relay)
 }
 
-// dialRecordedJoin logs in to the machine of a recorded join.
-func (g *Service) dialRecordedJoin(
-	ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte,
-) (provisioning.Machine, error) {
-	machine, _, err := g.dialJoinMachine(ctx, joinLoginOf(j), password, sudoPassword)
-	if err != nil {
-		return nil, fmt.Errorf("log in to %s@%s: %w", j.Spec.Machine.User, j.Spec.Machine.Address, err)
-	}
-	return machine, nil
-}
-
 func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[string]string {
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{

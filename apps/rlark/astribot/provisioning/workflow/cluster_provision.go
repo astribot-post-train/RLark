@@ -142,30 +142,22 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 	return provisionStageFuncs[stage](r, ctx)
 }
 
-func (r *provisionRun) login() provisioning.Login { return provisionLoginOf(r.p) }
-
-// provisionLoginOf is the login of the making's machine, which must show the host key it showed the first time.
-func provisionLoginOf(p *rlarkv1alpha1.ClusterProvision) provisioning.Login {
-	return provisioning.Login{Machine: *p.Spec.Machine, HostKey: p.Status.HostKey}
+// login is that of the making's machine, which must show the host key it showed the first time.
+func (r *provisionRun) login() provisioning.Login {
+	return provisioning.Login{Machine: *r.p.Spec.Machine, HostKey: r.p.Status.HostKey}
 }
 
+// dial logs in to the machine; the first login records the host key it shows.
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
-	return r.g.dialProvisionMachine(ctx, r.p, r.password)
-}
-
-// dialProvisionMachine logs in to the making's machine; the first login records the host key it shows.
-func (g *Service) dialProvisionMachine(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, password []byte,
-) (provisioning.Machine, error) {
-	login := provisionLoginOf(p)
-	login.Password, login.SudoPassword = password, password
-	machine, hostKey, err := g.provisionDial(ctx, login)
+	p, login := r.p, r.login()
+	login.Password, login.SudoPassword = r.password, r.password
+	machine, hostKey, err := r.g.provisionDial(ctx, login)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	if p.Status.HostKey == "" {
 		pin := func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }
-		if err := g.writeProvisionStatus(ctx, p.Name, pin); err != nil {
+		if err := r.g.writeProvisionStatus(ctx, p.Name, pin); err != nil {
 			_ = machine.Close()
 			return nil, err
 		}

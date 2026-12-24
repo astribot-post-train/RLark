@@ -36,11 +36,13 @@ type createClusterProvisionRequest struct {
 	TunnelEndpoint string `json:"tunnel_endpoint"`
 }
 
-// retryClusterProvisionRequest goes on from the stage a making stopped at. User, when given, is the account to log in
-// to the machine with from now on (the one given first was refused).
-type retryClusterProvisionRequest struct {
-	Password string `json:"password"`
-	User     string `json:"user"`
+// clusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
+// to log in to the machine with from now on (the one given first was refused); MachineGone (clear) says the machine is
+// not there to be put back (reinstalled, returned), and only RLark's own records go.
+type clusterProvisionRequest struct {
+	Password    string `json:"password"`
+	User        string `json:"user"`
+	MachineGone bool   `json:"machine_gone"`
 }
 
 func (g *Service) HandleListClusterProvisions(c *gin.Context) {
@@ -218,7 +220,7 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 }
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
-	var req retryClusterProvisionRequest
+	var req clusterProvisionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
 		return
@@ -242,7 +244,7 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 // resumeProvision goes on with a stopped making from its stage, logging in as the request's user from now on when it
 // gives one.
 func (g *Service) resumeProvision(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest,
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
 ) (*rlarkv1alpha1.ClusterProvision, error) {
 	if p.Spec.Machine != nil {
 		update := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update

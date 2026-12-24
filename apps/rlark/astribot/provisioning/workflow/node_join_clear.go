@@ -17,15 +17,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// joinClear takes away what a join left, as far as it got, and then its record.
+// joinClear takes away what a join left, as far as it got, and then its record. It is the join's run, not started: it
+// logs in to the machine with the request's password, and without one, or with machineGone, leaves it as it is.
 type joinClear struct {
-	g                *Service
-	j                *rlarkv1alpha1.NodeJoin
-	namespace, actor string
-	// password logs in to the machine; without one, or with machineGone, the machine is left as it is.
-	password, sudoPassword []byte
-	machineGone            bool
-	steps                  clearSteps
+	*nodeJoinRun
+	actor       string
+	machineGone bool
+	steps       clearSteps
 }
 
 // startJoinClear holds the join for its clear, which logs in as the request's user when it gives one, or says why it
@@ -40,10 +38,9 @@ func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor str
 			"provide the SSH password or select machine_gone to abandon the attempt")
 	}
 	j.Spec.Machine.User = cmp.Or(strings.TrimSpace(request.User), j.Spec.Machine.User)
-	return &joinClear{
-		g: g, j: j, namespace: namespace, actor: actor, machineGone: request.MachineGone,
-		password: []byte(request.Password), sudoPassword: []byte(request.SudoPassword),
-	}, nil
+	run := g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword)
+	run.j = j
+	return &joinClear{nodeJoinRun: run, actor: actor, machineGone: request.MachineGone}, nil
 }
 
 // lacksNodeUID is whether the join's installer may have made a Node whose UID it never reported: once its install stage
@@ -53,8 +50,8 @@ func lacksNodeUID(j *rlarkv1alpha1.NodeJoin) bool {
 	return installerRan && j.Annotations[nodeJoinNodeUID] == ""
 }
 
-// run clears the join: what its attempt left, the admission it gave its scanned Machine, and its record.
-func (r *joinClear) run(ctx context.Context) error {
+// takeBack clears the join: what its attempt left, the admission it gave its scanned Machine, and its record.
+func (r *joinClear) takeBack(ctx context.Context) error {
 	preserved, err := r.attempt(ctx)
 	if err != nil {
 		return err
@@ -137,7 +134,7 @@ func (r *joinClear) withoutAdmission(ctx context.Context, receipt joinAdmissionC
 // unredeemed takes away what a join left before its code's line ran: what it put on the machine, when the password is
 // given, and its declaration of the machine as a hub.
 func (r *joinClear) unredeemed(ctx context.Context) error {
-	if err := r.machine(ctx); err != nil {
+	if err := r.putMachineBack(ctx); err != nil {
 		return err
 	}
 	facts := r.j.Status.Facts
@@ -155,14 +152,11 @@ func (r *joinClear) unredeemed(ctx context.Context) error {
 	return nil
 }
 
-// machine puts the machine back: the tunnel, when its stage began, and RLark's login key.
-func (r *joinClear) machine(ctx context.Context) error {
+// putMachineBack puts the machine back: the tunnel, when its stage began, and RLark's login key.
+func (r *joinClear) putMachineBack(ctx context.Context) error {
 	machine := machineClear{
-		address: r.j.Spec.Machine.Address, nothingBegun: "the join had built no tunnel on it",
+		address: r.j.Spec.Machine.Address, dial: r.dial, nothingBegun: "the join had built no tunnel on it",
 		stillThere: "its tunnel service is still there",
-		dial: func() (provisioning.Machine, error) {
-			return r.g.dialRecordedJoin(ctx, r.j, r.password, r.sudoPassword)
-		},
 	}
 	if stageBegun(r.j.Status.Stages, stageTunnel) {
 		machine.undo = func(machine provisioning.Machine) (string, error) {

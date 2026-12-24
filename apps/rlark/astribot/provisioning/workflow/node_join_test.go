@@ -240,9 +240,7 @@ func (s *joinScene) create() {
 func (s *joinScene) wait() *rlarkv1alpha1.NodeJoin {
 	s.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		s.g.nodeJoins.mu.Lock()
-		running := s.g.nodeJoins.running["cluster-a.box"]
-		s.g.nodeJoins.mu.Unlock()
+		_, running := s.g.nodeJoins.names.Load("cluster-a.box")
 		if !running {
 			j, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{})
 			if err != nil {

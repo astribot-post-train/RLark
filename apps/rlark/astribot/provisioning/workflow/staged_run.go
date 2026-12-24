@@ -307,26 +307,11 @@ func newStagedRunStatus(names []string) rlarkv1alpha1.StagedRunStatus {
 }
 
 // stagedRuns are the makings of clusters, or the joins of machines, in progress, by name: one at a time for each.
-type stagedRuns struct {
-	mu      sync.Mutex
-	running map[string]bool
-}
+type stagedRuns struct{ names sync.Map }
 
 func (r *stagedRuns) start(name string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.running == nil {
-		r.running = map[string]bool{}
-	}
-	if r.running[name] {
-		return false
-	}
-	r.running[name] = true
-	return true
+	_, running := r.names.LoadOrStore(name, true)
+	return !running
 }
 
-func (r *stagedRuns) end(name string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.running, name)
-}
+func (r *stagedRuns) end(name string) { r.names.Delete(name) }

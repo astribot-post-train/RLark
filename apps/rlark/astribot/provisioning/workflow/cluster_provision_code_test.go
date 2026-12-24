@@ -208,7 +208,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	if err := restarted.InterruptProvisions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !restarted.provisions.running["rlark-shenzhen-gpu"] {
+	if _, running := restarted.provisions.names.Load("rlark-shenzhen-gpu"); !running {
 		t.Fatal("the restarted Gateway does not wait for the machine")
 	}
 	expire()

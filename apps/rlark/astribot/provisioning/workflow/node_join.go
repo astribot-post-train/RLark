@@ -116,7 +116,11 @@ func (r *nodeJoinRun) runStage(ctx context.Context, stage string) (string, error
 }
 
 func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
-	return r.g.dialRecordedJoin(ctx, r.j, r.password, r.sudoPassword)
+	machine, _, err := r.g.dialJoinMachine(ctx, joinLoginOf(r.j), r.password, r.sudoPassword)
+	if err != nil {
+		return nil, fmt.Errorf("log in to %s@%s: %w", r.j.Spec.Machine.User, r.j.Spec.Machine.Address, err)
+	}
+	return machine, nil
 }
 
 func (r *nodeJoinRun) login() provisioning.Login { return joinLoginOf(r.j).Login }

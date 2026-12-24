@@ -37,9 +37,10 @@ func (r *nodeJoinRun) tunnel(ctx context.Context) (string, error) {
 		return "", err
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
-	readback, err := r.awaitTunnel(ctx, stageTunnel, tunnelWait{
-		machine: machine, self: joinHostOf(j).identity, document: document, endpoint: joinTunnelEndpoint(j), facts: &j.Status.Facts,
-	})
+	readback, err := tunnelWait{
+		run: r.stagedRun, stage: stageTunnel, self: joinIdentity(j), document: document,
+		endpoint: joinTunnelEndpoint(j), facts: &j.Status.Facts,
+	}.await(ctx)
 	return started + "; " + readback, err
 }
 
@@ -58,34 +59,26 @@ func (g *Service) takenDeclaration(ctx context.Context, cluster, node string) (s
 	return document, nil
 }
 
-// awaitTunnel waits for the tunnel the run has just started on its machine, and says in the stage where the wait stands.
-// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
-func (r *stagedRun) awaitTunnel(ctx context.Context, stage string, wait tunnelWait) (string, error) {
-	wait.g, wait.since = r.g, joinClock()
-	wait.say = func(message string) { r.line(ctx, stage, message) }
-	return wait.await(ctx)
-}
-
-// tunnelWait is a machine's wait for its tunnel. awaitTunnel fills in g, since and say.
+// tunnelWait is a run's wait for the tunnel it has just started on its machine; the stage says where the wait stands.
 type tunnelWait struct {
-	g       *Service
-	machine provisioning.Machine
+	run   *stagedRun
+	stage string
 	// self is "<cluster>/<node>", document the tunnel document it runs on, endpoint where others dial it.
 	self, document, endpoint string
-	// since is when the wait began.
+	// since is when await began, not the declaration: a retry after the network was repaired waits as long.
 	since time.Time
-	// facts get the time each step was seen; say is told where the wait stands.
+	// facts get the time each step was seen.
 	facts *rlarkv1alpha1.NodeJoinFacts
-	say   func(string)
 }
 
 // await waits until Station API answers the machine at its tunnel address, which is what a code's line redeems through
 // and what the machine's control plane is reached by. It fails on what stationidentity.JudgePropagation reads from the
 // evidence of each round, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads.
 func (w tunnelWait) await(ctx context.Context) (string, error) {
-	address := w.g.stationBootstrap.TunnelAddress()
+	address := w.run.g.stationBootstrap.TunnelAddress()
+	w.since = joinClock()
 	state := stationidentity.PropagationState{Since: w.since}
-	enrolled := stationidentity.EnrolledKeys(w.g.stationClient)
+	enrolled := stationidentity.EnrolledKeys(w.run.g.stationClient)
 	var shaken time.Time
 	for {
 		seen, err := w.look(ctx, address, enrolled)
@@ -108,7 +101,7 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 		if verdict != nil {
 			return describeTimings(w.facts.Timings), verdict
 		}
-		w.say(message)
+		w.run.line(ctx, w.stage, message)
 		time.Sleep(joinWaitStep)
 	}
 }
@@ -142,13 +135,13 @@ type tunnelEvidence struct {
 // names the machine (its tunnel has taken the machine's key). The packets of its probe make the machine's kernel shake
 // hands again, which it stops doing 90 s after an unanswered try.
 func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
-	out, err := w.machine.Run(ctx, stationReachScript(address, "tunnel_status\nprobe_reach"), nil, nil)
+	out, err := w.run.machine.Run(ctx, stationReachScript(address, "tunnel_status\nprobe_reach"), nil, nil)
 	if err != nil {
 		return tunnelEvidence{}, err
 	}
 	values := provisioning.OutputValues(out)
 	seen := tunnelEvidence{handshakes: handshakesOf(values["status"]), answered: values["reached"] == "yes"}
-	if seen.peers, seen.keepalive, err = stationidentity.Propagation(ctx, w.g.stationClient, enrolled, w.self, w.document); err != nil {
+	if seen.peers, seen.keepalive, err = stationidentity.Propagation(ctx, w.run.g.stationClient, enrolled, w.self, w.document); err != nil {
 		return seen, err
 	}
 	seen.at = joinClock()

@@ -104,10 +104,10 @@ func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
-	tunnel, err := r.awaitTunnel(ctx, stageControlPlane, tunnelWait{
-		machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint,
-		facts: &rlarkv1alpha1.NodeJoinFacts{},
-	})
+	tunnel, err := tunnelWait{
+		run: r.stagedRun, stage: stageControlPlane, self: p.Name + "/" + facts.NodeName, document: document,
+		endpoint: p.Spec.Machine.TunnelEndpoint, facts: &rlarkv1alpha1.NodeJoinFacts{},
+	}.await(ctx)
 	if err != nil {
 		return tunnel, err
 	}

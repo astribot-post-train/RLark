@@ -79,14 +79,13 @@ func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.Cl
 	return nil
 }
 
-type provisionCredentialRef struct{ namespace, name string }
-
-func (g *Service) provisionCredentials(name string) map[string]provisionCredentialRef {
-	return map[string]provisionCredentialRef{
-		"station-read":       {stationmember.CredentialNamespace, memberclient.SecretName(name)},
-		"station-operations": {stationmember.OperationCredentialNamespace, memberclient.SecretName(name)},
-		"release":            {release.CredentialNamespace, release.CredentialName(name)},
-		"agent-certificate":  {g.namespace, "rlark-agent-cert-" + provisionAgentID(name)},
+// provisionCredentials are the Secrets the making of cluster writes in the management plane.
+func (g *Service) provisionCredentials(cluster string) []types.NamespacedName {
+	return []types.NamespacedName{
+		{Namespace: g.namespace, Name: "rlark-agent-cert-" + provisionAgentID(cluster)},
+		{Namespace: release.CredentialNamespace, Name: release.CredentialName(cluster)},
+		{Namespace: stationmember.OperationCredentialNamespace, Name: memberclient.SecretName(cluster)},
+		{Namespace: stationmember.CredentialNamespace, Name: memberclient.SecretName(cluster)},
 	}
 }
 

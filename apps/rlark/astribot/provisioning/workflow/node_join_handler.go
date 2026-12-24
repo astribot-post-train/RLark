@@ -340,9 +340,8 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		return
 	}
 	defer g.nodeJoins.end(j.Name)
-	defer clear(clearing.password)
-	defer clear(clearing.sudoPassword)
-	if err := clearing.run(c.Request.Context()); err != nil {
+	defer clearing.discard()
+	if err := clearing.takeBack(c.Request.Context()); err != nil {
 		c.JSON(clearStoppedStatus(err), gin.H{"error": err.Error(), "steps": clearing.steps})
 		return
 	}

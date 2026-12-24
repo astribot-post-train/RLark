@@ -459,9 +459,7 @@ func provisionCall(t *testing.T, g *Service, method, path, name, body string) (i
 func waitProvision(t *testing.T, g *Service, name string) *rlarkv1alpha1.ClusterProvision {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		g.provisions.mu.Lock()
-		running := g.provisions.running[name]
-		g.provisions.mu.Unlock()
+		_, running := g.provisions.names.Load(name)
 		if !running {
 			p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(context.Background(), name, metav1.GetOptions{})
 			if err != nil {
