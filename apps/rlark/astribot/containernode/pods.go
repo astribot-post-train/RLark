@@ -45,12 +45,7 @@ func newPods(cfg Config, c *cluster, address string, g *gpus) *pods {
 // pruneImages looks every five minutes, as the kubelet does, whether the image
 // cache has to make room on the disk.
 func (p *pods) pruneImages(ctx context.Context) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Minute):
-		}
+	for sleep(ctx, 5*time.Minute) == nil {
 		inUse := map[string]bool{}
 		p.mu.Lock()
 		for _, w := range p.workers {
@@ -65,6 +60,7 @@ func (p *pods) pruneImages(ctx context.Context) error {
 			slog.Error("prune the image cache", "err", err)
 		}
 	}
+	return ctx.Err()
 }
 
 func (p *pods) run(ctx context.Context) error {

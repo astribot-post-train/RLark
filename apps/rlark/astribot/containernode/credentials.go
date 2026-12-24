@@ -130,14 +130,13 @@ func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error)
 	if err != nil {
 		return nil, fmt.Errorf("kube-public/cluster-info: %w", err)
 	}
-	if len(kubeconfig.Clusters) != 1 {
-		return nil, fmt.Errorf("kube-public/cluster-info names %d clusters, not one", len(kubeconfig.Clusters))
-	}
 	var authorities []*x509.Certificate
 	for _, entry := range kubeconfig.Clusters {
-		if authorities, err = certutil.ParseCertsPEM(entry.CertificateAuthorityData); err != nil {
+		certificates, err := certutil.ParseCertsPEM(entry.CertificateAuthorityData)
+		if err != nil {
 			return nil, fmt.Errorf("the CA of kube-public/cluster-info: %w", err)
 		}
+		authorities = append(authorities, certificates...)
 	}
 	i := slices.IndexFunc(authorities, func(authority *x509.Certificate) bool {
 		sum := sha256.Sum256(authority.RawSubjectPublicKeyInfo)

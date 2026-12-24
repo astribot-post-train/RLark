@@ -178,7 +178,7 @@ func (w *podWorker) sync(ctx context.Context) bool {
 	if !exists || pod.DeletionTimestamp != nil {
 		return w.terminate(ctx, exists)
 	}
-	if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+	if finished(pod) {
 		if !w.released {
 			// Like the kubelet, a finished pod gives its devices back at once.
 			if err := w.p.gpus.release(w.uid); err != nil {
@@ -245,7 +245,7 @@ func (w *podWorker) runContainers(ctx context.Context, pod *corev1.Pod) {
 func (w *podWorker) advance(pod *corev1.Pod, c *corev1.Container, policy corev1.RestartPolicy) bool {
 	st := w.containers[c.Name]
 	w.mu.Lock()
-	if t := st.state.Terminated; t != nil && (policy == corev1.RestartPolicyAlways || policy == corev1.RestartPolicyOnFailure && t.ExitCode != 0) {
+	if t := st.state.Terminated; t != nil && restarts(policy, t.ExitCode) {
 		if t.FinishedAt.Sub(t.StartedAt.Time) > resetBackoff {
 			st.backoff = 0
 		}
@@ -261,6 +261,11 @@ func (w *podWorker) advance(pod *corev1.Pod, c *corev1.Container, policy corev1.
 		w.startContainer(pod, c, st)
 	}
 	return completed
+}
+
+// restarts reports whether the policy runs a container again that ended with the exit code.
+func restarts(policy corev1.RestartPolicy, exitCode int32) bool {
+	return policy == corev1.RestartPolicyAlways || policy == corev1.RestartPolicyOnFailure && exitCode != 0
 }
 
 // kill ends a running container as the kubelet does: preStop, then SIGTERM,
@@ -314,16 +319,8 @@ func (w *podWorker) terminate(ctx context.Context, exists bool) bool {
 	if !exists {
 		return true
 	}
-	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
-		updated := pod.DeepCopy()
-		updated.Status = w.status(pod)
-		updated.Status.Phase = corev1.PodSucceeded
-		for _, c := range pod.Spec.Containers {
-			if t := w.containers[c.Name].state.Terminated; t == nil || t.ExitCode != 0 {
-				updated.Status.Phase = corev1.PodFailed
-			}
-		}
-		if _, err := w.p.c.client.CoreV1().Pods(pod.Namespace).UpdateStatus(ctx, updated, metav1.UpdateOptions{}); err != nil {
+	if !finished(pod) {
+		if err := w.writeFinalStatus(ctx, pod); err != nil {
 			slog.Warn("update the final pod status", "pod", w.key, "error", err)
 			return false
 		}
@@ -335,4 +332,22 @@ func (w *podWorker) terminate(ctx context.Context, exists bool) bool {
 		return false
 	}
 	return true
+}
+
+// writeFinalStatus ends the pod once its containers have: failed unless each of them succeeded.
+func (w *podWorker) writeFinalStatus(ctx context.Context, pod *corev1.Pod) error {
+	updated := pod.DeepCopy()
+	updated.Status = w.status(pod)
+	updated.Status.Phase = corev1.PodSucceeded
+	for _, c := range pod.Spec.Containers {
+		if t := w.containers[c.Name].state.Terminated; t == nil || t.ExitCode != 0 {
+			updated.Status.Phase = corev1.PodFailed
+		}
+	}
+	_, err := w.p.c.client.CoreV1().Pods(pod.Namespace).UpdateStatus(ctx, updated, metav1.UpdateOptions{})
+	return err
+}
+
+func finished(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 }
