@@ -876,7 +876,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     assert all(said[view]["attempts"] == 0 and said[view]["step"] == 1 for view in ("torso", "wrist_left", "wrist_right"))
     robot.sending = {"torso", "wrist_left", "wrist_right"}
     robot.run(10)
-    assert robot.recovery.unrestarted_since is None
+    assert robot.recovery.driver.vain_since is None
     # One that stalls by itself goes up its ladder as before.
     robot.sending = {"torso", "wrist_left"}
     robot.run(200)
@@ -905,7 +905,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
         robot.restarts.append(robot.now)
         blank_until[0] = robot.now + 40
 
-    robot.recovery.restart = restart
+    robot.recovery.driver.restart = restart
     robot.recovery.retried_at = robot.now - camera_recovery.STUCK_RETRY_SECONDS
     retried = robot.now + 1
     for _ in range(600):

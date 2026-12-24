@@ -154,7 +154,7 @@ def main():
         rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg,
                          lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
-    vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.restarted_at)
+    vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.driver.last_at)
     try:
         capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
         body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
