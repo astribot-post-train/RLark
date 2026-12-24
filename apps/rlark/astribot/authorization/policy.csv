@@ -1,9 +1,9 @@
 api,admin,*,/api/v1/**,allow
-api,operator viewer,GET HEAD,/api/v1/clusters,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/clusters,allow
 api,operator viewer,GET HEAD,/api/v1/clusters/:id,allow
 api,operator viewer,GET HEAD,/api/v1/node-networks,allow
 api,operator viewer,GET HEAD,/api/v1/node-networks/:id,allow
-api,operator viewer,GET HEAD,/api/v1/site-nodes,allow
+api,operator viewer robot-operator,GET HEAD,/api/v1/site-nodes,allow
 api,operator viewer,GET HEAD,/api/v1/site-nodes/:id,allow
 api,operator viewer,GET HEAD,/api/v1/images,allow
 api,operator viewer,GET HEAD,/api/v1/ssh-user-keys/**,allow
@@ -57,8 +57,6 @@ api,operator robot-operator,PUT,/api/v1/rlinf.io/v1alpha1/robots/power,allow
 api,operator robot-operator,POST,/api/v1/rlinf.io/v1alpha1/robots/pose,allow
 api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/domains,allow
 api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/domains/:name,allow
-api,robot-operator,GET HEAD,/api/v1/clusters,allow
-api,robot-operator,GET HEAD,/api/v1/site-nodes,allow
 api,robot-operator,GET HEAD,/api/v1/station/stations,allow
 api,robot-operator,GET HEAD,/api/v1/station/stations/:name/body-state,allow
 api,robot-operator,GET HEAD,/api/v1/station/stations/:name/operations/:id,allow
