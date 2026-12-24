@@ -1,4 +1,4 @@
-package main
+package clock
 
 import (
 	"encoding/binary"
@@ -41,7 +41,7 @@ func TestTheTimeIsServedOnTheTunnelAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	go serveTime(conn, &atomic.Bool{})
+	go answer(conn, &atomic.Bool{})
 	client, err := net.DialUDP("udp", nil, conn.LocalAddr().(*net.UDPAddr))
 	if err != nil {
 		t.Fatal(err)

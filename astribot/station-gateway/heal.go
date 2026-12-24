@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/holder"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
@@ -77,7 +78,7 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if whole != "" && answered {
 		h.Uplink = whole // whole and answered, it is the one remembered
 	}
-	h.RestartOwner = restartOwner(filepath.Dir(h.path))
+	h.RestartOwner = holder.RestartOwner(filepath.Dir(h.path))
 	h.observe(answered, now)
 	if step := h.step(now); step != "" {
 		h.take(step, d.Interface, uplinkKept(whole, hub), now)
@@ -149,7 +150,7 @@ func uplinkKept(whole string, hub net.IP) string {
 	if whole != "" {
 		return fmt.Sprintf("%s has its address and a route to %s", whole, hub)
 	}
-	if vendorHolds() {
+	if holder.Vendor() {
 		// Taking the uplink down and up moves the machine's own network (a
 		// robot's x86 and its Orin talk over it): not under its vendor. A Run
 		// that uses the machine is no reason: RLark's repairs wait for no Run.

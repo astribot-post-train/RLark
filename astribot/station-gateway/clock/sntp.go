@@ -1,4 +1,4 @@
-package main
+package clock
 
 import (
 	"encoding/binary"
@@ -47,7 +47,8 @@ func ntpReply(request []byte, received, sent time.Time, synced, contested bool) 
 	return reply
 }
 
-func serveTime(conn *net.UDPConn, contested *atomic.Bool) {
+// answer answers clients until the connection is closed.
+func answer(conn *net.UDPConn, contested *atomic.Bool) {
 	buffer := make([]byte, 512)
 	for {
 		n, client, err := conn.ReadFromUDP(buffer)
@@ -61,15 +62,15 @@ func serveTime(conn *net.UDPConn, contested *atomic.Bool) {
 	}
 }
 
-// timeService keeps the time served on the node's tunnel address as the
-// configuration names it, every 30 s.
-func timeService(read func() *desired, contested *atomic.Bool) {
+// serve keeps the time served on the node's tunnel address as the document has
+// it, every 30 s.
+func serve(document Document, contested *atomic.Bool) {
 	var conn *net.UDPConn
 	var said statelog.Last
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
-		if d := read(); d != nil {
-			at = net.JoinHostPort(d.address.IP.String(), strconv.Itoa(ntpPort))
+		if address, _ := document(); address != "" {
+			at = net.JoinHostPort(address, strconv.Itoa(ntpPort))
 		}
 		if conn != nil && conn.LocalAddr().String() == at {
 			continue
@@ -86,7 +87,7 @@ func timeService(read func() *desired, contested *atomic.Bool) {
 				state = "not serving the time at " + at + ": " + err.Error()
 			} else {
 				conn, state = opened, "serving the time at "+at
-				go serveTime(opened, contested)
+				go answer(opened, contested)
 			}
 		}
 		said.Say("", state)

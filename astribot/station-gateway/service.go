@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/clock"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -68,9 +70,7 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discover(t.latest.Load, api)
 	}
-	var contested atomic.Bool
-	go timeService(t.latest.Load, &contested)
-	go keepClock(t.latest.Load, directory, &contested)
+	clock.Start(t.names, directory)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -130,6 +130,15 @@ func (t *tunnel) pass() {
 			remove(t.files.observation, "interface observation", log.Printf)
 		}
 	}
+}
+
+// names are those of the latest document, and the node's tunnel address.
+func (t *tunnel) names() (address string, names []tunneldoc.HostName) {
+	d := t.latest.Load()
+	if d == nil {
+		return "", nil
+	}
+	return d.address.IP.String(), d.Names
 }
 
 // followDocument keeps what the document states beside the tunnel. The tunnel
