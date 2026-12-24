@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -66,7 +67,7 @@ func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"state": "available", "snapshot": json.RawMessage(raw)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": json.RawMessage(raw)})
 }
 
 func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {

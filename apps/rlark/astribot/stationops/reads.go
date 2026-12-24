@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -40,7 +41,7 @@ func (h ReadRoutes) clusters(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "station cluster inventory unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": result})
+	httpjson.Write(w, http.StatusOK, map[string]any{"data": result})
 }
 
 func (h ReadRoutes) stations(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +64,7 @@ func (h ReadRoutes) stations(w http.ResponseWriter, r *http.Request) {
 		respondLookup(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pageAfter(stations, string(cursor), limit))
+	httpjson.Write(w, http.StatusOK, pageAfter(stations, string(cursor), limit))
 }
 
 type stationPage struct {
@@ -95,7 +96,7 @@ func (h ReadRoutes) summary(w http.ResponseWriter, r *http.Request) {
 	for _, station := range list {
 		states[station.Status.Node.State]++
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"total": len(list), "byPhase": states})
+	httpjson.Write(w, http.StatusOK, map[string]any{"total": len(list), "byPhase": states})
 }
 
 func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +110,7 @@ func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
 		respondLookup(w, ErrTarget)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
+	httpjson.Write(w, http.StatusOK, map[string]string{
 		"name": node.Name, "node_uid": string(node.UID), "cluster_id": target.ClusterID,
 		"model": node.Labels[stations.RobotModelLabel], "power_state": node.Labels[stations.RobotPowerStateLabel],
 	})

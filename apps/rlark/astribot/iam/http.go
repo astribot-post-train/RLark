@@ -1,12 +1,12 @@
 package iam
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
 // bearer is the token of an Authorization header.
@@ -33,33 +33,47 @@ func clientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
+// decodeJSON reads the body of a console call.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	defer r.Body.Close()
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return errors.New("multiple JSON values")
+	if httpjson.Decode(w, r, 1<<20, dst) != nil {
+		return errInvalidRequest
 	}
 	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+// refusal is why a call is not done: the status and the message it is answered with.
+type refusal struct {
+	status  int
+	message string
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+func (r *refusal) Error() string { return r.message }
+
+var (
+	errInvalidRequest = &refusal{http.StatusBadRequest, "invalid request"}
+	errInvalidUser    = &refusal{http.StatusBadRequest, "invalid user data"}
+	errShortPassword  = &refusal{http.StatusBadRequest, "password must be at least 8 characters"}
+	errUnauthorized   = &refusal{http.StatusUnauthorized, "unauthorized"}
+	errForbidden      = &refusal{http.StatusForbidden, "forbidden"}
+	errUnavailable    = &refusal{http.StatusServiceUnavailable, "service unavailable"}
+)
+
+// refusalOf is the refusal an error is; any other error is the store's, which could not be asked.
+func refusalOf(err error) *refusal {
+	if refused, ok := errors.AsType[*refusal](err); ok {
+		return refused
+	}
+	return errUnavailable
 }
 
-// refuse answers with a status and its own name, e.g. "service unavailable".
-func refuse(w http.ResponseWriter, status int) {
-	writeError(w, status, strings.ToLower(http.StatusText(status)))
+// answered serves a console call, which answers the request itself or returns why it does not.
+func answered(call func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := call(w, r); err != nil {
+			refused := refusalOf(err)
+			httpjson.Write(w, refused.status, map[string]string{"error": refused.message})
+		}
+	}
 }
 
 func securityHeaders(next http.Handler) http.Handler {

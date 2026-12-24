@@ -2,14 +2,14 @@ package stationops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
 var (
@@ -148,7 +148,7 @@ func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action strin
 	}
 	result := receipt{Request: request, Status: http.StatusServiceUnavailable}
 	result.settle(action == "hold-begin", err)
-	writeJSON(w, result.Status, result)
+	httpjson.Write(w, result.Status, result)
 }
 
 func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind, value string, requests []*Request) {
@@ -175,7 +175,7 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind, value
 		})
 	}
 	_ = group.Wait()
-	writeJSON(w, http.StatusOK, results)
+	httpjson.Write(w, http.StatusOK, results)
 }
 
 func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +196,7 @@ func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
 	}
 	command := Command{Request: request, Kind: "machine-restart", Actor: actorOf(r.Context())}
 	result := h.submit(r.Context(), h.Restarts, command, namespace)
-	writeJSON(w, result.Status, result)
+	httpjson.Write(w, result.Status, result)
 }
 
 func (request Request) valid() bool {
@@ -222,17 +222,5 @@ func (h CommandRoutes) submit(ctx context.Context, journal Journal, command Comm
 }
 
 func decode(w http.ResponseWriter, r *http.Request, input any) bool {
-	parser := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	parser.DisallowUnknownFields()
-	if err := parser.Decode(input); err != nil {
-		return false
-	}
-	var extra json.RawMessage
-	return parser.Decode(&extra) == io.EOF
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	return httpjson.Decode(w, r, 64<<10, input) == nil
 }

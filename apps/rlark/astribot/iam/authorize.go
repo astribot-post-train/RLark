@@ -11,32 +11,54 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 )
 
-// admitSession reads what nginx asks about (the method and the address as the browser wrote them; a subrequest's
-// own URI is the internal location's) and the caller's session, and keeps non-administrators off adminOnly
-// endpoints. Otherwise it answers the request itself and says not ok; audited also records why it refused.
-func (s *Server) admitSession(w http.ResponseWriter, r *http.Request, adminOnly, audited bool) (method, uri string, a authContext, ok bool) {
-	method, uri = r.Header.Get("X-Original-Method"), r.Header.Get("X-Original-URI")
-	if method == "" || uri == "" {
-		if audited {
-			s.audit(r, anonymous, "authorization", "", auditFailure, map[string]any{"reason": "missing original request metadata"})
-		}
-		w.WriteHeader(http.StatusForbidden)
-		return "", "", a, false
+// askedRequest is a request nginx asks about: its method and address as the browser wrote them, and who sent it.
+type askedRequest struct {
+	method, uri string
+	user        User
+}
+
+// writes says whether the request may change something.
+func (asked askedRequest) writes() bool {
+	return asked.method != http.MethodGet && asked.method != http.MethodHead
+}
+
+// denial is why a request is not let through: the status, and what the audit log keeps of it. Without a result
+// nothing is recorded.
+type denial struct {
+	status int
+	result string
+	detail map[string]any
+}
+
+// readAsked reads the request nginx asks about (a subrequest's own URI is the internal location's) and its session,
+// and keeps non-administrators off adminOnly endpoints.
+func (s *Server) readAsked(r *http.Request, adminOnly bool) (askedRequest, *denial) {
+	asked := askedRequest{method: r.Header.Get("X-Original-Method"), uri: r.Header.Get("X-Original-URI"), user: anonymous}
+	if asked.method == "" || asked.uri == "" {
+		return askedRequest{user: anonymous}, &denial{http.StatusForbidden, auditFailure, map[string]any{"reason": "missing original request metadata"}}
 	}
-	a, code := s.authenticate(r, false)
-	if code != 0 {
-		if audited {
-			s.audit(r, anonymous, "authorization", uri, auditFailure, map[string]any{"method": method})
-		}
-		w.WriteHeader(code)
-		return "", "", a, false
+	a, err := s.authenticate(r, false)
+	if err != nil {
+		return asked, &denial{refusalOf(err).status, auditFailure, map[string]any{"method": asked.method}}
 	}
+	asked.user = a.user
 	if adminOnly && a.user.Role != RoleAdmin {
-		s.audit(r, a.user, "authorization", uri, auditDenied, map[string]any{"method": method, "reason": "public administrator access required"})
-		w.WriteHeader(http.StatusForbidden)
-		return "", "", a, false
+		return asked, &denial{http.StatusForbidden, auditDenied,
+			map[string]any{"method": asked.method, "reason": "public administrator access required"}}
 	}
-	return method, uri, a, true
+	return asked, nil
+}
+
+// answerAsked tells nginx whether the request goes on, and records a denial that is to be recorded.
+func (s *Server) answerAsked(w http.ResponseWriter, r *http.Request, asked askedRequest, denied *denial) {
+	if denied == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if denied.result != "" {
+		s.audit(r, asked.user, "authorization", asked.uri, denied.result, denied.detail)
+	}
+	w.WriteHeader(denied.status)
 }
 
 // handleAuthorize answers for a request nginx routes to the Gateway (its /api/
@@ -45,45 +67,46 @@ func (s *Server) admitSession(w http.ResponseWriter, r *http.Request, adminOnly,
 // normalized address matched, so an address written another way (//api/…,
 // /%61pi/…) is judged as the API call it is, never as a page.
 func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request, adminOnly bool) {
-	method, uri, a, ok := s.admitSession(w, r, adminOnly, true)
-	if !ok {
-		return
+	asked, denied := s.readAsked(r, adminOnly)
+	if denied == nil {
+		denied = s.authorizeCall(w.Header(), asked, r.Header.Get("Authorization") != "")
 	}
-	if method != http.MethodGet && method != http.MethodHead && r.Header.Get("Authorization") == "" {
-		s.audit(r, a.user, "authorization", uri, auditDenied, map[string]any{"method": method, "reason": "bearer required"})
-		w.WriteHeader(http.StatusUnauthorized)
-		return
+	s.answerAsked(w, r, asked, denied)
+}
+
+// authorizeCall judges an API call and gives nginx the headers it goes upstream with. The session's cookie alone is not
+// enough for a write.
+func (s *Server) authorizeCall(header http.Header, asked askedRequest, hasBearer bool) *denial {
+	if asked.writes() && !hasBearer {
+		return &denial{http.StatusUnauthorized, auditDenied, map[string]any{"method": asked.method, "reason": "bearer required"}}
 	}
-	if a.user.Role == roleRobotOperator {
-		s.authorizeStationRequest(w, r, a.user, method, uri)
-		return
+	if asked.user.Role == roleRobotOperator {
+		return s.authorizeStationCall(header, asked)
 	}
-	if !authorization.AllowsAPI(string(a.user.Role), method, uri) {
-		s.audit(r, a.user, "authorization", uri, auditDenied, map[string]any{"method": method})
-		w.WriteHeader(http.StatusForbidden)
-		return
+	role := asked.user.Role
+	if !authorization.AllowsAPI(string(role), asked.method, asked.uri) {
+		return &denial{http.StatusForbidden, auditDenied, map[string]any{"method": asked.method}}
 	}
-	if s.upstream[a.user.Role] == "" {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return
+	if s.upstream[role] == "" {
+		return &denial{status: http.StatusServiceUnavailable}
 	}
-	if err := s.signSubmission(w.Header(), a.user, method, uri); err != nil {
+	if err := s.signSubmission(header, asked); err != nil {
 		slog.Error("sign workload submission assertion", "error", err)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return
+		return &denial{status: http.StatusServiceUnavailable}
 	}
-	w.Header().Set("X-IAM-Upstream", s.upstream[a.user.Role])
-	w.Header().Set("X-IAM-User", a.user.Username)
-	w.WriteHeader(http.StatusOK)
+	header.Set("X-IAM-Upstream", s.upstream[role])
+	header.Set("X-IAM-User", asked.user.Username)
+	return nil
 }
 
 // signSubmission has a new job or workflow carry who submits it, when the server holds the signing key.
-func (s *Server) signSubmission(header http.Header, user User, method, uri string) error {
-	path, _ := authorization.APIPath(uri)
+func (s *Server) signSubmission(header http.Header, asked askedRequest) error {
+	path, _ := authorization.APIPath(asked.uri)
 	submits := path == "/api/v1/rlinf.io/v1alpha1/jobs" || path == "/api/v1/rlinf.io/v1alpha1/workflows"
-	if s.submissionKey == nil || method != http.MethodPost || !submits {
+	if s.submissionKey == nil || asked.method != http.MethodPost || !submits {
 		return nil
 	}
+	user := asked.user
 	assertion, err := submission.Sign(s.submissionKey, user.ID, user.Username, "astribot-iam-"+string(user.Role), path, time.Now())
 	if err != nil {
 		return err
@@ -94,40 +117,42 @@ func (s *Server) signSubmission(header http.Header, user User, method, uri strin
 
 // handleAdmit answers for one of the console's pages (nginx's other locations).
 // The pages are static and each business call authorizes on its own, so a
-// session is the whole of it; nothing is written through a page. Successful
-// page views are not audited, while role denials are.
+// session is the whole of it; nothing is written through a page. Page views,
+// and those without a session, are not audited, while role denials are.
 func (s *Server) handleAdmit(w http.ResponseWriter, r *http.Request, adminOnly bool) {
-	method, uri, a, ok := s.admitSession(w, r, adminOnly, false)
-	if !ok {
-		return
+	asked, denied := s.readAsked(r, adminOnly)
+	if denied == nil {
+		denied = s.admitPage(w.Header(), asked)
+	} else if denied.result == auditFailure {
+		denied.result = ""
 	}
-	if method != http.MethodGet && method != http.MethodHead {
-		s.audit(r, a.user, "authorization", uri, auditDenied, map[string]any{"method": method, "reason": "a page is only read"})
-		w.WriteHeader(http.StatusForbidden)
-		return
+	s.answerAsked(w, r, asked, denied)
+}
+
+// admitPage judges a page view and gives nginx the headers it is served with, or where else to send the browser.
+func (s *Server) admitPage(header http.Header, asked askedRequest) *denial {
+	if asked.writes() {
+		return &denial{http.StatusForbidden, auditDenied, map[string]any{"method": asked.method, "reason": "a page is only read"}}
 	}
-	path, _, _ := strings.Cut(uri, "?")
-	pagePath, err := url.PathUnescape(path)
+	path, _, _ := strings.Cut(asked.uri, "?")
+	page, err := url.PathUnescape(path)
 	if err != nil {
-		w.WriteHeader(http.StatusForbidden)
-		return
+		return &denial{status: http.StatusForbidden}
 	}
-	if a.user.Role == roleRobotOperator && !s.admitsStationOperator(a.user) {
-		w.Header().Set("X-IAM-Page-Redirect", "/login")
-		w.WriteHeader(http.StatusForbidden)
-		return
+	stationOperator := s.admitsStationOperator(asked.user)
+	if asked.user.Role == roleRobotOperator && !stationOperator {
+		header.Set("X-IAM-Page-Redirect", "/login")
+		return &denial{status: http.StatusForbidden}
 	}
-	if !authorization.AllowsPage(string(a.user.Role), method, pagePath) {
-		if s.admitsStationOperator(a.user) {
-			w.Header().Set("X-IAM-Page-Redirect", "/admin/stations")
+	if !authorization.AllowsPage(string(asked.user.Role), asked.method, page) {
+		if stationOperator {
+			header.Set("X-IAM-Page-Redirect", "/admin/stations")
 		}
-		s.audit(r, a.user, "authorization", uri, auditDenied, map[string]any{"reason": "page is outside role policy"})
-		w.WriteHeader(http.StatusForbidden)
-		return
+		return &denial{http.StatusForbidden, auditDenied, map[string]any{"reason": "page is outside role policy"}}
 	}
-	if s.admitsStationOperator(a.user) {
-		w.Header().Set("X-IAM-Route", "station-operator")
+	if stationOperator {
+		header.Set("X-IAM-Route", "station-operator")
 	}
-	w.Header().Set("X-IAM-User", a.user.Username)
-	w.WriteHeader(http.StatusOK)
+	header.Set("X-IAM-User", asked.user.Username)
+	return nil
 }

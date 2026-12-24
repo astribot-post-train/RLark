@@ -11,6 +11,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
 type OperationStatus struct {
@@ -46,7 +48,7 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 	}
 	_, client, err := h.Reads.lookup(r)
 	if errors.Is(err, ErrTarget) {
-		writeJSON(w, http.StatusOK, map[string]string{"state": "target-changed"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"state": "target-changed"})
 		return
 	}
 	if err != nil {
@@ -59,7 +61,7 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if string(node.UID) != request.NodeUID || node.DeletionTimestamp != nil {
-		writeJSON(w, http.StatusOK, map[string]string{"state": "target-changed"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"state": "target-changed"})
 		return
 	}
 	state := observedOperation(command, issued, node)
@@ -71,7 +73,7 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		}
 		state = deliveredOperation(command, issued, delivery)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"state": state})
+	httpjson.Write(w, http.StatusOK, map[string]string{"state": state})
 }
 
 // deliveredOperation is the state of a command the device has not reported on yet.

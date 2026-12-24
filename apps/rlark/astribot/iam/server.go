@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
 const cookieName = "astribot_session"
@@ -36,20 +38,22 @@ func NewServer(store Store, ttl time.Duration, cookieSecure bool, upstream map[R
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) })
-	mux.HandleFunc("POST /api/iam/login", s.handleLogin)
-	mux.HandleFunc("POST /api/iam/logout", s.handleLogout)
-	mux.HandleFunc("GET /api/iam/me", s.handleMe)
-	mux.HandleFunc("GET /api/iam/session", s.handleSession)
-	mux.HandleFunc("POST /api/iam/password", s.handlePassword)
-	mux.HandleFunc("GET /api/iam/sessions", s.handleSessions)
-	mux.HandleFunc("POST /api/iam/sessions/revoke-others", s.handleRevokeOthers)
-	mux.HandleFunc("GET /api/iam/users", s.handleListUsers)
-	mux.HandleFunc("POST /api/iam/users", s.handleCreateUser)
-	mux.HandleFunc("PUT /api/iam/users/{id}", s.handleUpdateUser)
-	mux.HandleFunc("DELETE /api/iam/users/{id}", s.handleDeleteUser)
-	mux.HandleFunc("POST /api/iam/users/{id}/reset-password", s.handleResetPassword)
-	mux.HandleFunc("GET /api/iam/audit", s.handleAudit)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		httpjson.Write(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/iam/login", answered(s.handleLogin))
+	mux.HandleFunc("POST /api/iam/logout", answered(s.handleLogout))
+	mux.HandleFunc("GET /api/iam/me", answered(s.handleMe))
+	mux.HandleFunc("GET /api/iam/session", answered(s.handleSession))
+	mux.HandleFunc("POST /api/iam/password", answered(s.handlePassword))
+	mux.HandleFunc("GET /api/iam/sessions", answered(s.handleSessions))
+	mux.HandleFunc("POST /api/iam/sessions/revoke-others", answered(s.handleRevokeOthers))
+	mux.HandleFunc("GET /api/iam/users", answered(s.handleListUsers))
+	mux.HandleFunc("POST /api/iam/users", answered(s.handleCreateUser))
+	mux.HandleFunc("PUT /api/iam/users/{id}", answered(s.handleUpdateUser))
+	mux.HandleFunc("DELETE /api/iam/users/{id}", answered(s.handleDeleteUser))
+	mux.HandleFunc("POST /api/iam/users/{id}/reset-password", answered(s.handleResetPassword))
+	mux.HandleFunc("GET /api/iam/audit", answered(s.handleAudit))
 	mux.HandleFunc("GET /internal/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, false) })
 	mux.HandleFunc("GET /internal/admit", func(w http.ResponseWriter, r *http.Request) { s.handleAdmit(w, r, false) })
 	mux.HandleFunc("GET /internal/admin/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, true) })
@@ -63,12 +67,12 @@ type authContext struct {
 	token   string
 }
 
-// authenticate reads the caller's session, or returns the status that refuses the call.
-func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext, int) {
+// authenticate reads the caller's session, or returns why there is none.
+func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext, error) {
 	header := r.Header.Get("Authorization")
 	token, hasBearer := bearer(header)
 	if requireBearer && !hasBearer {
-		return authContext{}, http.StatusUnauthorized
+		return authContext{}, errUnauthorized
 	}
 	if header == "" {
 		if c, err := r.Cookie(cookieName); err == nil {
@@ -76,41 +80,29 @@ func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext,
 		}
 	}
 	if token == "" {
-		return authContext{}, http.StatusUnauthorized
+		return authContext{}, errUnauthorized
 	}
 	session, user, err := s.store.GetSession(r.Context(), tokenHash(token), time.Now().UTC())
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return authContext{}, http.StatusServiceUnavailable
+	if errors.Is(err, ErrNotFound) || err == nil && user.Disabled {
+		return authContext{}, errUnauthorized
 	}
-	if err != nil || user.Disabled {
-		return authContext{}, http.StatusUnauthorized
-	}
-	return authContext{user: user, session: session, token: token}, 0
+	return authContext{user: user, session: session, token: token}, err
 }
 
-// signedIn authenticates a console call and answers it when it is not signed in.
-func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, requireBearer bool) (authContext, bool) {
-	a, code := s.authenticate(r, requireBearer)
-	if code != 0 {
-		refuse(w, code)
-	}
-	return a, code == 0
-}
-
-// requireAdmin authenticates an administrator's call, or answers it and records who was denied.
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (authContext, bool) {
-	a, code := s.authenticate(r, true)
-	switch {
-	case code == http.StatusUnauthorized:
+// requireAdmin authenticates an administrator's call, and records who was denied.
+func (s *Server) requireAdmin(r *http.Request) (authContext, error) {
+	a, err := s.authenticate(r, true)
+	if err == errUnauthorized {
 		s.audit(r, anonymous, "authorization", r.URL.Path, auditDenied, nil)
-	case code == 0 && a.user.Role != RoleAdmin:
-		code = http.StatusForbidden
+	}
+	if err != nil {
+		return a, err
+	}
+	if a.user.Role != RoleAdmin {
 		s.audit(r, a.user, "authorization", r.URL.Path, auditDenied, nil)
+		return a, errForbidden
 	}
-	if code != 0 {
-		refuse(w, code)
-	}
-	return a, code == 0
+	return a, nil
 }
 
 // The results an audit event records.
