@@ -79,13 +79,13 @@ status_scheduler() {
 
 status_keys() {
   if [[ -s $STATE/orin_host_keys ]]; then
-    rule "accounts that know the Orin by other ssh host keys than it has" "$(orin_keys check | xargs)" ""
+    rule "accounts that know the Orin by other ssh host keys than it has" "$(accounts_without_orin | xargs)" ""
   else
     echo "note   the Orin's ssh host keys: not read yet (the Orin's container)"
   fi
   if [[ -f $STATE/operator_keys ]]; then
     rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" \
-      "$(operator_keys check && echo same || echo other)" same
+      "$(operator_keys_placed && echo same || echo other)" same
   fi
 }
 

@@ -77,11 +77,6 @@ def requested_work(seen):
                 seen.request_record, seen.request)
 
 
-def failed(asked, request, why):
-    """The record of the ``request`` whose restart failed: a person asks again, it is not begun again by itself."""
-    return dict(asked if asked.get("profile") == request else {}, profile=request, failed=why)
-
-
 def operator_claim(work, uid):
     """The Node read anew where the operator's request still stands on it, whose resourceVersion the attempt's record is
     then written against, or None: an operator's restart is one-shot."""

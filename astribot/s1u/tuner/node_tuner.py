@@ -90,8 +90,8 @@ def follow(profile, source):
         work = answer.work or own_maintenance(seen)
     step = advance(work, seen)
     asked = answer.record
-    if step.where == "failed" and work.record == REQUESTED:
-        asked = restart_request.failed(asked, work.key, step.why)
+    if step.where == "failed" and work.record == REQUESTED:  # a person asks again: it is not begun again by itself
+        asked = dict(asked if asked.get("profile") == work.key else {}, profile=work.key, failed=step.why)
     seen = seen._replace(records=dict(records, **{seen.request_record: asked}))
     report = answer.note + report
     if work:

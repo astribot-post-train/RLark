@@ -543,7 +543,7 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
         (tmp_path / name).chmod(0o755)
 
     def run(command):
-        return subprocess.run(["bash", "-c", "source %s; kubernetes_units() { echo kubelet containerd-fleet; }; operator_keys() { :; }; %s" % (
+        return subprocess.run(["bash", "-c", "source %s; kubernetes_units() { echo kubelet containerd-fleet; }; place_operator_keys() { :; }; %s" % (
             tmp_path / "library.sh", command)], capture_output=True, text=True, env={"PATH": "%s:/usr/bin:/bin" % tmp_path})
 
     installed = run("install_profile")
@@ -2143,7 +2143,7 @@ def test_the_sites_key_is_authorized_once(tmp_path):
 def test_a_known_hosts_line_with_the_orins_address_and_no_key_is_replaced(tmp_path):
     # ssh-keygen -R finds no host in such a line and fails, which ended apply before people's keys were placed.
     script = (TUNER / "node_profile.sh").read_text()
-    functions = script[script.index("orin_keys() {"):script.index("operator_keys() {")]
+    functions = script[script.index("ssh_file() {"):script.index("operator_keys_placed() {")]
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     known = home / ".ssh/known_hosts"
@@ -2154,14 +2154,14 @@ def test_a_known_hosts_line_with_the_orins_address_and_no_key_is_replaced(tmp_pa
 STATE={tmp_path}; S1U_ORIN_IP_ADDRESS=192.168.0.11; S1U_ORIN_CLIENTS={me}
 getent() {{ echo "{me}:x:1:1::{home}:/bin/sh"; }}
 {functions}
-orin_keys place; orin_keys check"""], capture_output=True, text=True)
-    assert run.returncode == 0, run.stdout + run.stderr
+place_orin_keys; accounts_without_orin"""], capture_output=True, text=True)
+    assert run.returncode == 0 and run.stdout == "the Orin's ssh host keys in %s\n" % known, run.stdout + run.stderr
     assert known.read_text() == "192.168.0.110 ssh-ed25519 OTHER\n192.168.0.11 ssh-ed25519 ORIN\n"
 
 
 def test_peoples_keys_become_the_x86_accounts_and_the_x86_says_what_it_is_known_by(tmp_path):
     script = (TUNER / "node_profile.sh").read_text()
-    functions = script[script.index("operator_keys() {"):script.index("park() {")] + (TUNER / "node_facts.sh").read_text()
+    functions = script[script.index("ssh_file() {"):script.index("park() {")] + (TUNER / "node_facts.sh").read_text()
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".ssh/authorized_keys").write_text("ssh-ed25519 MINE mine\nssh-ed25519 GONE rlark-operator:left\n")
@@ -2178,12 +2178,12 @@ cut() {{ if [[ $* == *ssh_host_* ]]; then command cut -d' ' -f1,2 {tmp_path}/hos
 {command}"""], capture_output=True, text=True)
 
     (tmp_path / "host.pub").write_text("ssh-ed25519 X86HOST root@x86\n")
-    assert run("operator_keys check").returncode == 1
-    assert run("operator_keys place").returncode == 0
+    assert run("operator_keys_placed").returncode == 1
+    assert run(f"place_operator_keys {tmp_path}/operator_keys").returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 MINE mine\nssh-ed25519 AAAA rlark-operator:alexfu\n"
-    assert run("operator_keys check").returncode == 0
+    assert run("operator_keys_placed").returncode == 0
     assert json.loads(run("ssh_keys").stdout) == dict(account=me, host=["ssh-ed25519 X86HOST"], clients=["ssh-ed25519 X86CLIENT"])
-    assert run("operator_keys remove").returncode == 0
+    assert run("place_operator_keys /dev/null").returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 MINE mine\n"
 
 

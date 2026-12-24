@@ -102,7 +102,7 @@ reserved() {  # every CPU of the host that no Pod may use, as a CPU list
 uninstall_profile() {
   # Remove everything the current profile installs, keeping a backup under $BACKUP.
   mkdir -p "$BACKUP"
-  [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
+  [[ ! -f $PROFILE ]] || { source "$PROFILE"; place_operator_keys /dev/null; }
   systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
   local path
   for path in "$PROFILE" "$BODIES" $UNITS/*.service.d/rlark-s1u-cpu.conf $KUBELET_CONFIG \

@@ -64,19 +64,14 @@ def monitored():
     return {target for target in held if target.startswith(("pipe:", "/")) and not target.startswith("/dev/")}
 
 
-def on_interface(group, name, interface):
-    """The copies of ``group`` whose option ``name`` is ``interface``."""
-    return [copy for copy in group if option(copy["command"], name) == interface]
-
-
 def surplus(chain, held):
     """The copies of ``chain`` to end: of the phc2sys that follow one NIC's clock, where there are several, and of that
     NIC's ptp4l, all but one each. The one that stays writes to what is in ``held`` (monitored), if that is so of
     exactly one of each, so that the two belong together; else the newest of each."""
     writers, doubled = copies_of(chain, "phc2sys"), []
     for interface in {tuple(option(copy["command"], "-s")) for copy in writers}:
-        following = on_interface(writers, "-s", list(interface))
-        serving = on_interface(copies_of(chain, "ptp4l"), "-i", list(interface))
+        following = [copy for copy in writers if option(copy["command"], "-s") == list(interface)]
+        serving = [copy for copy in copies_of(chain, "ptp4l") if option(copy["command"], "-i") == list(interface)]
         if len(following) > 1:
             doubled += [group for group in (following, serving) if len(group) > 1]
     read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]
