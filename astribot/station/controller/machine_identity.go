@@ -62,14 +62,15 @@ func declaredMachineIdentity(
 	if admission == nil {
 		return declaredIdentity{}, nil
 	}
-	if selected := admission.Spec.Machine; selected != nil {
-		identity := declaredIdentity{kind: string(selected.Category), model: selected.Model}
-		if selected.Category != stationv1alpha1.MachineCategoryRobot {
-			return identity, nil
+	var identity declaredIdentity
+	named := "" // the RobotModel it names, which has to be registered
+	switch selected := admission.Spec.Machine; {
+	case selected != nil:
+		identity.kind, identity.model = string(selected.Category), selected.Model
+		if selected.Category == stationv1alpha1.MachineCategoryRobot {
+			named = selected.Model
 		}
-		return checkedIdentity(ctx, reader, identity, selected.Model)
-	}
-	if admission.Spec.NodeClass != "" {
+	case admission.Spec.NodeClass != "":
 		class, err := orNone(readNodeClass(ctx, reader, admission.Spec.NodeClass))
 		if err != nil {
 			return declaredIdentity{}, err
@@ -78,24 +79,18 @@ func declaredMachineIdentity(
 			return declaredIdentity{problem: "DesiredUnknown"}, nil
 		}
 		if kind, model := class.Identity(); model != "" {
-			return checkedIdentity(ctx, reader, declaredIdentity{kind: string(kind), model: model}, class.Spec.Model)
+			identity.kind, identity.model, named = string(kind), model, class.Spec.Model
 		}
 	}
-	// A code given out for a machine without either: its labels are all the admission declares.
-	category, model := stationv1alpha1.LabelledIdentity(admission.Spec.Labels)
-	return declaredIdentity{kind: string(category), model: model}, nil
-}
-
-// checkedIdentity is an identity whose RobotModel, where one is named, has to be registered.
-func checkedIdentity(ctx context.Context, reader client.Reader, identity declaredIdentity, named string) (declaredIdentity, error) {
-	registered, err := robotModelRegistered(ctx, reader, named)
-	if err != nil {
-		return declaredIdentity{}, err
+	if identity.kind == "" { // a code given out for a machine without either: its labels are all the admission declares
+		category, model := stationv1alpha1.LabelledIdentity(admission.Spec.Labels)
+		identity.kind, identity.model = string(category), model
 	}
+	registered, err := robotModelRegistered(ctx, reader, named)
 	if !registered {
 		identity.problem = "UnknownModel"
 	}
-	return identity, nil
+	return identity, err
 }
 
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.
