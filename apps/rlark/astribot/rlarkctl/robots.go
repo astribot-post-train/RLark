@@ -50,7 +50,7 @@ func (c *client) batch(ctx context.Context, method, path string, body map[string
 
 // robotNode returns the robot's row from a list of Nodes, or nil when it is missing.
 func robotNode(rows []any, robot robotRef) any {
-	rows, _ = selected(rows, []string{"metadata.name=" + robot.Name, "metadata.namespace=" + robot.Namespace})
+	rows = where(rows, map[string]string{"metadata.name": robot.Name, "metadata.namespace": robot.Namespace})
 	if len(rows) == 0 {
 		return nil
 	}

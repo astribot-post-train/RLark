@@ -35,7 +35,7 @@ func (o *options) sshKeyDelete() *cobra.Command {
 					return nil, err
 				}
 				rows, _ := items(answer)
-				rows, _ = selected(rows, []string{"user=" + args[0]})
+				rows = where(rows, map[string]string{"user": args[0]})
 				i := slices.IndexFunc(rows, func(row any) bool {
 					stored := strings.Fields(text(row, "public_key"))
 					return len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1]
@@ -76,7 +76,7 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 				return err
 			}
 			rows, _ := items(answer)
-			rows, _ = selected(rows, []string{"username=" + args[0]})
+			rows = where(rows, map[string]string{"username": args[0]})
 			if len(rows) != 1 {
 				return fmt.Errorf("there is no user %s", args[0])
 			}

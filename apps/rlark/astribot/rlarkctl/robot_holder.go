@@ -138,7 +138,7 @@ func (m *machineCache) machine(ctx context.Context, node, cluster string) (any, 
 		m.rows, _ = items(answer)
 		m.readAt = time.Now()
 	}
-	rows, _ := selected(m.rows, []string{"node_name=" + node, "cluster_id=" + cluster})
+	rows := where(m.rows, map[string]string{"node_name": node, "cluster_id": cluster})
 	if len(rows) != 1 {
 		return nil, fmt.Errorf("%d machines are this node", len(rows))
 	}

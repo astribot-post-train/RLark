@@ -4,7 +4,7 @@ import (
 	"context"
 )
 
-// operation is one request of the console's API as a command. The table below is all of them; commands.go makes the
+// operation is one request of the console's API as a command. The table below is all of them; execute.go makes the
 // cobra commands from it, and what takes more than one request is in composites (jobs.go, robots.go, …).
 type operation struct {
 	// use is "<group> <verb> <arg>…": <arg> fills {arg} of the path and the body, <arg...> (last) repeats the request
@@ -39,7 +39,7 @@ type operation struct {
 	// allOf is the body's list of clusters that the server takes for all of them when it is empty: --all names them all.
 	allOf string
 	// columns make the answer a list ("NAME=path …", or * for its plain fields). --select of the group's other commands
-	// names by the first column, and the first two are shown when they ask; only is a select that always holds.
+	// names by the first column, and the first two are shown when they ask; only is a path every row has a value at.
 	columns, only string
 	// wait is how --wait follows what the request started.
 	wait *waitFor
@@ -77,8 +77,8 @@ var (
 	nodeOpBad     = []string{"Failed", "Blocked"}
 	provisioned   = &waitFor{path: "/api/v1/cluster-provisions/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
 	reprovisioned = &waitFor{path: provisioned.path, field: provisioned.field, done: nodeOpDone, failed: provisioned.failed, fresh: writtenSince}
-	rejoined      = &waitFor{path: joined.path, field: joined.field, done: nodeOpDone, failed: joined.failed, fresh: writtenSince}
 	joined        = &waitFor{path: "/api/v1/station/node-joins/{.data.metadata.name}", field: "data.status.phase", done: nodeOpDone, failed: []string{"Failed"}}
+	rejoined      = &waitFor{path: joined.path, field: joined.field, done: nodeOpDone, failed: joined.failed, fresh: writtenSince}
 )
 
 // groups are the commands' groups, as the console's pages and the resources behind them.
@@ -140,7 +140,7 @@ func operations() []operation {
 		{use: "node manage <agent_id> <node>", method: post, path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/manage", short: "Manage a Node of a cluster"},
 		{use: "node unmanage <agent_id> <node>", method: post, path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster", note: "RLark no longer schedules on it."},
 
-		{use: "robot list", method: get, path: nodes, short: "List robots with their holder, power and claim", query: "namespace", columns: robotColumns, only: "metadata.labels[rlark.io/robot-model]!="},
+		{use: "robot list", method: get, path: nodes, short: "List robots with their holder, power and claim", query: "namespace", columns: robotColumns, only: "metadata.labels[rlark.io/robot-model]"},
 		{use: "robot claim <name>", method: put, path: nodes + "/{name}/robot-claim", short: "Claim a robot for a Run, or renew the claim", query: "namespace=@namespace renew", fields: "holder! job leaseSeconds:number=60", unasked: "a robot that another holds is refused, and programs renew"},
 		{use: "robot release <name>", method: remove, path: nodes + "/{name}/robot-claim", short: "Release a robot's claim", query: "namespace=@namespace holder force reason", note: "The Run that holds it loses the robot."},
 		{use: "robot restart-driver <name>", method: post, path: nodes + "/{name}/robot-restart", short: "Restart the driver (or motors and driver) for the Run that holds the robot", query: "namespace=@namespace", body: `{"request_id":"ctl-{id}"}`, fields: "level=driver holder!", note: "The robot's driver stops; the arms come down."},

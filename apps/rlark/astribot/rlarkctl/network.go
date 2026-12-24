@@ -30,12 +30,12 @@ func (o *options) networkRelay() *cobra.Command {
 				return err
 			}
 			declared, _ := lookup(spec, "nodes").([]any)
-			found, _ := selected(declared, []string{"clusterID=" + args[0], "nodeName=" + args[1]})
+			found := where(declared, map[string]string{"clusterID": args[0], "nodeName": args[1]})
 			if len(found) != 1 {
 				return fmt.Errorf("the site network declares %d nodes %s of %s", len(found), args[1], args[0])
 			}
 			endpoints, _ := lookup(found[0], "endpoints").([]any)
-			if public, _ := selected(endpoints, []string{"scope=Public"}); len(public) == 0 {
+			if len(where(endpoints, map[string]string{"scope": "Public"})) == 0 {
 				return errors.New("that node has no public endpoint")
 			}
 			if err := o.confirm(cmd, "Turn the relaying of "+args[1]+" of "+args[0]+" "+args[2]+": links through it change."); err != nil {

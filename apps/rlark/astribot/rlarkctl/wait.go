@@ -108,10 +108,10 @@ func ofRestart(ctx context.Context, c *client, _, job any) (bool, error) {
 	}
 	const restarted = "metadata.annotations[rlark.io/restarted-at]"
 	tasks, _ := items(answer)
-	tasks, _ = selected(tasks, []string{restarted + "=" + text(job, restarted)})
+	tasks = where(tasks, map[string]string{restarted: text(job, restarted)})
 	roles, _ := lookup(job, "status.tasks").([]any)
 	for _, role := range roles {
-		same, _ := selected(tasks, []string{"metadata.name=" + text(job, "metadata.name") + "-" + text(role, "name"), "status.phase=" + text(role, "phase")})
+		same := where(tasks, map[string]string{"metadata.name": text(job, "metadata.name") + "-" + text(role, "name"), "status.phase": text(role, "phase")})
 		if len(same) != 1 {
 			return false, nil
 		}

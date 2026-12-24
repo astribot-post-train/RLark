@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -102,7 +103,9 @@ func (c *client) removalOf(ctx context.Context, target picked, clusterID, namesp
 		return r, "", err
 	}
 	records, _ := items(answer)
-	records, _ = selected(records, []string{"metadata.name=" + r.name, "metadata.namespace=" + namespace, "spec.retired!=true", "status.node.state!=Conflict"})
+	records = slices.DeleteFunc(where(records, map[string]string{"metadata.name": r.name, "metadata.namespace": namespace}), func(record any) bool {
+		return text(record, "spec.retired") == "true" || text(record, "status.node.state") == "Conflict"
+	})
 	if len(records) == 1 {
 		r.uid = text(records[0], "spec.nodeUID")
 	}
@@ -110,8 +113,10 @@ func (c *client) removalOf(ctx context.Context, target picked, clusterID, namesp
 	if r.uid == "" {
 		said += " (by its name: RLark has no verified instance of it)"
 	}
-	running, _ := selected(pods, []string{"status.node=" + r.name, "metadata.namespace=" + namespace, "status.phase!=Succeeded", "status.phase!=Failed"})
-	for _, pod := range running {
+	for _, pod := range where(pods, map[string]string{"status.node": r.name, "metadata.namespace": namespace}) {
+		if phase := text(pod, "status.phase"); phase == "Succeeded" || phase == "Failed" {
+			continue
+		}
 		said += "\n    stops " + cmp.Or(text(pod, "spec.taskName"), text(pod, "metadata.name"))
 	}
 	return r, said, nil

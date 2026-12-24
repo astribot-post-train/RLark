@@ -69,7 +69,7 @@ func (o *options) rows(ctx context.Context, c *client, list operation, query url
 	}
 	listed, _ = items(answer)
 	if list.only != "" {
-		listed, _ = selected(listed, []string{list.only})
+		listed = slices.DeleteFunc(slices.Clone(listed), func(row any) bool { return text(row, list.only) == "" })
 	}
 	kept, err = selected(listed, o.selects)
 	return kept, listed, err
@@ -90,7 +90,7 @@ func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, 
 	if err != nil {
 		return "", err
 	}
-	rows, _ = selected(rows, []string{"id=" + cluster})
+	rows = where(rows, map[string]string{"id": cluster})
 	if len(rows) != 1 || text(rows[0], "agentNamespace") == "" {
 		return "", fmt.Errorf("there is no cluster %s with Nodes", cluster)
 	}
@@ -119,8 +119,7 @@ func (c *client) place(ctx context.Context, name, namespace, cluster string) (ma
 		return nil, err
 	}
 	place := map[string]string{"@namespace": namespace, "@uid": text(node, "status.kubernetesNodeUID")}
-	clusters, _ = selected(clusters, []string{"agentNamespace=" + namespace})
-	for _, row := range clusters {
+	for _, row := range where(clusters, map[string]string{"agentNamespace": namespace}) {
 		place["@cluster"] = text(row, "id")
 	}
 	return place, nil
@@ -128,11 +127,11 @@ func (c *client) place(ctx context.Context, name, namespace, cluster string) (ma
 
 // nodeNamed is the Node of a name in a list of them, in the namespace given or whichever it is in.
 func nodeNamed(rows []any, name, namespace string) (any, error) {
-	selects := []string{"metadata.name=" + name}
+	fields := map[string]string{"metadata.name": name}
 	if namespace != "" {
-		selects = append(selects, "metadata.namespace="+namespace)
+		fields["metadata.namespace"] = namespace
 	}
-	rows, _ = selected(rows, selects)
+	rows = where(rows, fields)
 	if len(rows) != 1 {
 		var namespaces []string
 		for _, row := range rows {

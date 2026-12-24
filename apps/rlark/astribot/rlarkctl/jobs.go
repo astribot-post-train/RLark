@@ -69,7 +69,7 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 						return false, unlessRetryable(err)
 					}
 					tasks, _ := lookup(job, "status.tasks").([]any)
-					running, _ := selected(tasks, []string{"phase=Running"})
+					running := where(tasks, map[string]string{"phase": "Running"})
 					return text(job, "status.phase") == "Stopped" && len(running) == 0 &&
 						number(job, "status.observedGeneration") >= number(stopped, "metadata.generation"), nil
 				})
