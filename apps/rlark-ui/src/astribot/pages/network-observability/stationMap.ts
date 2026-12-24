@@ -1,5 +1,4 @@
 import type { StationMember } from "../../lib/stationOverview.js";
-import { formatByteCount } from "../../lib/format.js";
 import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
 import {
   groupPathsByLink,
