@@ -108,7 +108,7 @@ func (r *Run) setNodeAgents(ctx context.Context, current State) error {
 // setStationAgents writes each Station DaemonSet as the run makes it.
 func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
-		member := r.Site.Members[name]
+		member, leaseHeld := r.Site.Members[name], r.memberLease(name)
 		for _, daemonSet := range StationDaemonSets {
 			// The DaemonSet's controller writes its status meanwhile: a write that conflicts reads it anew.
 			if err := r.retryWrite(ctx, func() error {
@@ -116,7 +116,7 @@ func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 				if err != nil || has == nil {
 					return err
 				}
-				if err := r.checkMemberLease(ctx, name); err != nil {
+				if err := leaseHeld(ctx); err != nil {
 					return err
 				}
 				_, err = member.AppsV1().DaemonSets(stationNamespace).Update(ctx, made, metav1.UpdateOptions{})

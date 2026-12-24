@@ -270,7 +270,7 @@ func (s *fakeSite) pod(cluster, namespace, owner, kind, ownerObject string, cont
 	// The tracker, not the client: this runs inside the client's reactors.
 	listed, _ := member.Tracker().List(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, schema.GroupVersionKind{Version: "v1", Kind: "Pod"}, namespace)
 	for _, pod := range listed.(*corev1.PodList).Items {
-		if ownerOf(pod) == owner {
+		if _, name := ownerOf(pod); name == owner {
 			_ = member.Tracker().Delete(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, namespace, pod.Name)
 		}
 	}

@@ -30,32 +30,31 @@ func (s *Site) Pods(ctx context.Context) (map[string]podOwner, error) {
 			return nil, fmt.Errorf("cluster %s: %w", name, err)
 		}
 		for _, pod := range list.Items {
+			kind, owner := ownerOf(pod)
 			// A Job's Pod (a CronJob's through its Job) is made on the Job's own time, never by a release.
-			if pod.DeletionTimestamp != nil || len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "Job" {
+			if pod.DeletionTimestamp != nil || kind == "Job" {
 				continue
 			}
-			pods[string(pod.UID)] = podOwner{
-				name:   name + " " + pod.Namespace + "/" + ownerOf(pod),
-				surges: len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "ReplicaSet",
-			}
+			pods[string(pod.UID)] = podOwner{name: name + " " + pod.Namespace + "/" + owner, surges: kind == "ReplicaSet"}
 		}
 	}
 	return pods, nil
 }
 
-// ownerOf is the name of the Deployment, DaemonSet or StatefulSet a Pod is of, the Pod's own where it is of none.
-func ownerOf(pod corev1.Pod) string {
+// ownerOf is the kind of a Pod's owner and the name of the Deployment, DaemonSet or StatefulSet it is of: no kind and
+// the Pod's own name where it is of none.
+func ownerOf(pod corev1.Pod) (kind, name string) {
 	if len(pod.OwnerReferences) == 0 {
-		return pod.Name
+		return "", pod.Name
 	}
 	owner := pod.OwnerReferences[0]
 	if owner.Kind == "ReplicaSet" {
 		// <deployment>-<pod-template-hash>
 		if at := strings.LastIndex(owner.Name, "-"); at > 0 {
-			return owner.Name[:at]
+			return owner.Kind, owner.Name[:at]
 		}
 	}
-	return owner.Name
+	return owner.Kind, owner.Name
 }
 
 // checkRecreated logs the Pods made anew since before and fails for those that took the place of another, of an owner

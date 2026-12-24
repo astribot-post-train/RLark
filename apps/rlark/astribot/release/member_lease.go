@@ -64,15 +64,13 @@ func createMemberLease(ctx context.Context, member kubernetes.Interface) error {
 	return err
 }
 
-// checkMemberLease fails once the run no longer holds the lease of a member it writes to (holdMembers took them all).
-func (r *Run) checkMemberLease(ctx context.Context, name string) error {
-	if err := r.memberGuards[name].Check(ctx); err != nil {
-		return fmt.Errorf("cluster %s: %w", name, err)
-	}
-	return nil
-}
-
-// memberLease checks before each write into cluster that the run still holds its member lease.
+// memberLease is asked before each write into cluster: it fails once the run no longer holds its member lease
+// (holdMembers took them all).
 func (r *Run) memberLease(cluster string) func(context.Context) error {
-	return func(ctx context.Context) error { return r.checkMemberLease(ctx, cluster) }
+	return func(ctx context.Context) error {
+		if err := r.memberGuards[cluster].Check(ctx); err != nil {
+			return fmt.Errorf("cluster %s: %w", cluster, err)
+		}
+		return nil
+	}
 }

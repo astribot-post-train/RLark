@@ -54,15 +54,17 @@ func Merged(current, stated AddonState) AddonState {
 // site's cache) is ready before they are written.
 func (r *Run) putAddons(ctx context.Context, current State) error {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		leaseHeld := r.memberLease(cluster)
 		for _, name := range addonOrder(r.Desired.Clusters[cluster].Addons, r.Desired) {
 			id := cluster + "/" + name
 			was, installed := current.Clusters[cluster].Addons[name]
 			want := r.Desired.Clusters[cluster].Addons[name]
-			if installed && was.Version == want.Version && maps.Equal(was.Values, Merged(was, want).Values) {
+			asStated := was.Version == want.Version && maps.Equal(was.Values, Merged(was, want).Values)
+			if installed && asStated {
 				continue
 			}
 			if err := r.retryWrite(ctx, func() error {
-				if err := r.checkMemberLease(ctx, cluster); err != nil {
+				if err := leaseHeld(ctx); err != nil {
 					return err
 				}
 				return r.Site.PutAddon(ctx, cluster, name, want, !installed)
