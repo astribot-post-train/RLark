@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   normalizeStorageClass,
+  storageLocation,
+  storageProviderLabel,
   storageClassToForm,
 } from "../dist/test/astribot/lib/storageClass.js";
 
@@ -90,4 +92,15 @@ test("an S3 storage submits endpoints only for its own clusters", async () => {
   assert.equal(payload.type, "s3");
   assert.equal("path" in payload, false);
   assert.equal("password" in payload, false);
+});
+
+test("a storage says its provider and location by its type", () => {
+  const shown = (raw) => {
+    const item = normalizeStorageClass(raw);
+    return [storageProviderLabel(item), storageLocation(item)];
+  };
+  assert.deepEqual(shown({ type: "s3", provider: "MinIO", bucket: "b", prefix: "p" }), ["MinIO", "b/p"]);
+  assert.deepEqual(shown({ type: "smb", host: "10.0.0.10", share: "shared", subPath: "a/b" }), ["SMB", "//10.0.0.10/shared/a/b"]);
+  assert.deepEqual(shown({ type: "smb", host: "10.0.0.10" }), ["SMB", "//10.0.0.10"]);
+  assert.deepEqual(shown({ type: "hostpath", path: "/mnt/data" }), ["Host path", "/mnt/data"]);
 });

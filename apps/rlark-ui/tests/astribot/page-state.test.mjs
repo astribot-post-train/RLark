@@ -385,7 +385,6 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../../components/shared": { PageToolbar: "Toolbar", useColumnFilter: () => ({ openFor() {} }) },
     "../../i18n": { copy }, "../i18n": i18n,
     "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
-    "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
   const page = () => withParts(render(() => StorageClassesPage({ copy: copy.en })));
