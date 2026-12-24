@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,7 +21,7 @@ func TestTheBundleIsLaidOut(t *testing.T) {
 	scripts, _ := filepath.Glob("*.sh")
 	for _, script := range scripts {
 		info, err := os.Stat(filepath.Join(bundle, script))
-		if ofBuild := script == "build.sh" || script == "lay-out-bundle.sh"; ofBuild != (err != nil) || !ofBuild && info.Mode().Perm() != 0o755 {
+		if ofBuild := script == "build.sh" || strings.HasPrefix(script, "lay-out-"); ofBuild != (err != nil) || !ofBuild && info.Mode().Perm() != 0o755 {
 			t.Errorf("%s: %v %v", script, info, err)
 		}
 	}

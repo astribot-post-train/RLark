@@ -8,7 +8,7 @@ set -eu
 bundle=$1 tag=$2 ca=${3:-}
 here=$(dirname "$0")
 for script in "$here"/*.sh; do
-  case ${script##*/} in build.sh|lay-out-bundle.sh) ;; *) install -m 755 "$script" "$bundle/" ;; esac
+  case ${script##*/} in build.sh|lay-out-*.sh) ;; *) install -m 755 "$script" "$bundle/" ;; esac
 done
 echo "$tag" > "$bundle/tag"
 [ -n "$ca" ] || exit 0
