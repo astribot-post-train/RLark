@@ -107,11 +107,11 @@ func (q RestartQueue) currentNode(ctx context.Context, cmd Command) (*corev1.Nod
 		return nil, err
 	}
 	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: cmd.Name}
-	node, err := robot.read(ctx)
+	node, err := robot.read(ctx, cmd.NodeUID)
 	if err != nil {
 		return nil, err
 	}
-	if string(node.UID) != cmd.NodeUID || node.Labels[stationRestartReady] != cmd.NodeUID {
+	if node.Labels[stationRestartReady] != cmd.NodeUID {
 		return nil, ErrTarget
 	}
 	return node, nil

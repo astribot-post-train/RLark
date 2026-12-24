@@ -37,12 +37,8 @@ func execute(ctx context.Context, journal ExecutionJournal, robot MemberRobot, c
 		return err
 	}
 	// A Node that cannot be read, or is another robot by now, is found before the claim: the command stays pending.
-	node, err := robot.read(ctx)
-	if err != nil {
+	if _, err := robot.read(ctx, command.NodeUID); err != nil {
 		return err
-	}
-	if string(node.UID) != command.NodeUID {
-		return ErrTarget
 	}
 	claimed, err := journal.Claim(ctx, command.Request)
 	if err != nil || !claimed {

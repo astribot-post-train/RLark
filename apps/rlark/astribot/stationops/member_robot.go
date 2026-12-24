@@ -2,12 +2,8 @@ package stationops
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,12 +38,13 @@ type MemberRobot struct {
 	IssuedAt time.Time
 }
 
-func (r MemberRobot) read(ctx context.Context) (*corev1.Node, error) {
+// read is the robot's Node, which must still be the instance uid and operable.
+func (r MemberRobot) read(ctx context.Context, uid string) (*corev1.Node, error) {
 	node, err := r.Nodes.Get(ctx, r.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
-	if !operableS1U(node) {
+	if string(node.UID) != uid || !operableS1U(node) {
 		return nil, ErrTarget
 	}
 	return node, nil
@@ -57,52 +54,6 @@ func (r MemberRobot) read(ctx context.Context) (*corev1.Node, error) {
 func operableS1U(node *corev1.Node) bool {
 	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stations.RobotModelLabel], "s1u") &&
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
-}
-
-// desiredPowers are the power states a robot can be asked to have.
-var desiredPowers = []string{"off", "powered", "ready"}
-
-// intent is one request to the device, written as labels on its Node.
-type intent struct {
-	kind  string
-	value string
-	// capability is the label by which the device says it takes this kind of intent.
-	capability string
-}
-
-// commandIntent is what a journalled command, issued at that time, writes on its robot's Node.
-func commandIntent(command Command, issued time.Time) (intent, error) {
-	timed := timedValue(command.Value, issued)
-	switch command.Kind {
-	case "power":
-		if slices.Contains(desiredPowers, command.Value) {
-			return intent{"power", timed, stationControlReady}, nil
-		}
-	case "pose":
-		if command.Value == "stop" {
-			return intent{"pose", timed, stationControlReady}, nil
-		}
-	case "machine-restart":
-		if command.Value == "" {
-			return intent{"restart", restartToken(command.NodeUID, command.ID), stationRestartReady}, nil
-		}
-	}
-	return intent{}, errors.New("unsupported station command")
-}
-
-// timedValue is a power or pose intent as it is written on the Node, and as the device repeats it once it is applied.
-func timedValue(value string, issued time.Time) string {
-	return value + "." + strconv.FormatInt(issued.UnixMilli(), 10)
-}
-
-func restartToken(uid, requestID string) string {
-	digest := sha256.Sum256([]byte(uid + "\x00" + requestID))
-	return "operator-" + hex.EncodeToString(digest[:10])
-}
-
-// restartReported says whether the device reported the end of the restart: booted again, or expired unclaimed.
-func restartReported(labels map[string]string, token string) bool {
-	return labels[restartCompletedLabel] == token || labels[restartExpiredLabel] == token
 }
 
 type patchOperation struct {
@@ -133,14 +84,11 @@ func patchRefused(err error) bool {
 }
 
 func (r MemberRobot) writeOnce(ctx context.Context, uid string, next intent) error {
-	node, err := r.read(ctx)
+	node, err := r.read(ctx, uid)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
-	if string(node.UID) != uid {
-		return ErrTarget
-	}
-	if node.Labels[next.capability] != uid {
+	if node.Labels[intentRules[next.kind].capability] != uid {
 		return fmt.Errorf("current device has not advertised the operator protocol: %w", ErrNotSent)
 	}
 	if unchanged, err := checkOrder(node.Labels, uid, next); unchanged || err != nil {
@@ -167,51 +115,4 @@ func (r MemberRobot) writeOnce(ctx context.Context, uid string, next intent) err
 	}
 	_, err = r.Nodes.Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{})
 	return err
-}
-
-// checkOrder says whether the intent is on the Node already, or refuses it as older than (or racing) the one written there.
-func checkOrder(labels map[string]string, uid string, next intent) (unchanged bool, err error) {
-	label := stationLabelPrefix + next.kind
-	existing, ours := labels[label], labels[label+"-uid"] == uid
-	if existing == "" {
-		return false, nil
-	}
-	if existing == next.value {
-		// A repeated restart or hold is not written again; a power or pose intent is.
-		return ours && (next.kind == "restart" || next.kind == "hold"), nil
-	}
-	var follows bool
-	switch next.kind {
-	case "restart":
-		follows = !ours || restartReported(labels, existing)
-	case "hold":
-		follows = intentOrder(next.value) > intentOrder(existing)
-	default:
-		follows = issuedAfter(next.value, existing)
-	}
-	if !follows {
-		return false, ErrConflict
-	}
-	return false, nil
-}
-
-// issuedAfter orders the power or pose intents (value.time) of a Node: a stop wins over another of the same millisecond.
-func issuedAfter(next, existing string) bool {
-	written, issued := intentOrder(existing), intentOrder(next)
-	if issued == written {
-		return strings.HasPrefix(next, "stop.")
-	}
-	return issued > written
-}
-
-// intentOrder is the part of a value that orders it, its second: the time of a power or pose intent
-// (value.time), the revision of a hold (id.revision.deadline). A value without one is older than any other.
-func intentOrder(value string) int64 {
-	_, rest, _ := strings.Cut(value, ".")
-	order, _, _ := strings.Cut(rest, ".")
-	number, err := strconv.ParseInt(order, 10, 64)
-	if err != nil {
-		return 0
-	}
-	return number
 }

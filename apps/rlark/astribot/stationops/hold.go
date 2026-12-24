@@ -153,5 +153,5 @@ func (d Dispatcher) deliverHold(ctx context.Context, hold Hold) error {
 	}
 	// The device checks the deadline itself. Delayed delivery cannot renew it.
 	value := fmt.Sprintf("%s.%d.%d", hold.ID, hold.Revision, hold.Until)
-	return robot.write(ctx, hold.NodeUID, intent{"hold", value, stationHoldReady})
+	return robot.write(ctx, hold.NodeUID, intent{"hold", value})
 }

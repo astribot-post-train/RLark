@@ -16,6 +16,8 @@ const (
 	credentialLifetime = 30 * time.Second
 )
 
+var errCredential = errors.New("invalid station credential")
+
 type requestClaims struct {
 	Method string `json:"method"`
 	URI    string `json:"uri"`
@@ -41,7 +43,7 @@ func SignRequest(key ed25519.PrivateKey, subject, method, uri string, now time.T
 
 func verifyRequest(key ed25519.PublicKey, raw, method, uri string, now time.Time) (string, error) {
 	if len(raw) > 4096 {
-		return "", errors.New("invalid station credential")
+		return "", errCredential
 	}
 	claims := new(requestClaims)
 	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) {
@@ -49,9 +51,12 @@ func verifyRequest(key ed25519.PublicKey, raw, method, uri string, now time.Time
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 		jwt.WithIssuer(credentialIssuer), jwt.WithAudience(credentialAudience),
 		jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithTimeFunc(func() time.Time { return now }))
-	if err != nil || claims.Subject == "" || claims.Method != method || claims.URI != uri ||
-		claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != credentialLifetime {
-		return "", errors.New("invalid station credential")
+	if err != nil || claims.IssuedAt == nil {
+		return "", errCredential
+	}
+	lifetime := claims.ExpiresAt.Sub(claims.IssuedAt.Time)
+	if claims.Subject == "" || claims.Method != method || claims.URI != uri || lifetime != credentialLifetime {
+		return "", errCredential
 	}
 	return claims.Subject, nil
 }
