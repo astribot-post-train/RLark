@@ -3,10 +3,8 @@ package clusterupgrade
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -62,8 +60,5 @@ func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
 		return err
 	}
 	_, err = s.ConfigMaps.Update(ctx, object, metav1.UpdateOptions{})
-	if apierrors.IsConflict(err) {
-		return fmt.Errorf("upgrade checkpoint changed while saving: %w", err)
-	}
 	return err
 }
