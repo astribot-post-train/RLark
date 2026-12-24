@@ -78,8 +78,9 @@ func (h Holds) Update(ctx context.Context, request Request, actor string, action
 
 // readHold is the hold a record holds: ErrConflict when the record is not one Update made.
 func readHold(record *corev1.ConfigMap) (hold Hold, err error) {
-	if json.Unmarshal([]byte(record.Data["hold"]), &hold) != nil || !hold.Request.valid() || hold.Actor == "" ||
-		record.Name != holdName(hold.Target) {
+	err = json.Unmarshal([]byte(record.Data["hold"]), &hold)
+	complete := hold.Actor != "" && hold.Request.valid() && record.Name == holdName(hold.Target)
+	if err != nil || !complete {
 		return Hold{}, ErrConflict
 	}
 	return hold, nil
