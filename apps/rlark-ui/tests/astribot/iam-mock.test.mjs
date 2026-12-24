@@ -22,9 +22,10 @@ test("a dev server that names no data mode mocks the IAM server with the rest of
     globalThis.window = { fetch: async () => new Response("no backend", { status: 502 }) };
     const { installMockBackend } = await vite.ssrLoadModule("/src/mockBackend.ts");
     installMockBackend();
-    const client = await vite.ssrLoadModule("/src/astribot/iam/client.ts");
-    assert.deepEqual((await client.loadDemoAccounts()).map(({ username }) => username), ["admin", "user"]);
-    const { user } = await client.iamClient.login("admin", "astribot");
+    const { loadDemoAccounts } = await vite.ssrLoadModule("/src/astribot/iam/demoAccounts.ts");
+    const { iamApi } = await vite.ssrLoadModule("/src/astribot/iam/api.ts");
+    assert.deepEqual((await loadDemoAccounts()).map(({ username }) => username), ["admin", "user"]);
+    const { user } = await iamApi.login("admin", "astribot");
     assert.equal(user.displayName, "Administrator");
   } finally {
     delete globalThis.window;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, AUTH_TOKEN_KEY } from "../../api";
 import type { IAMUser } from "./api";
-import { iamClient } from "./client";
+import { iamApi } from "./api";
 import { iamText as text } from "./i18n";
 
 // The session of a page that signs in and out by itself, which only the dev server and the mock console do: a
@@ -10,7 +10,7 @@ import { iamText as text } from "./i18n";
 // Ends the server's session; what went wrong, "" when it ended or was gone already.
 async function endServerSession(): Promise<string> {
   try {
-    await iamClient.logout();
+    await iamApi.logout();
     return "";
   } catch (error) {
     return error instanceof ApiError && error.status === 401 ? "" : (error as Error).message;

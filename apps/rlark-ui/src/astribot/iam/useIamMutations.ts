@@ -1,7 +1,6 @@
 import type { FormEvent } from "react";
 import { iamText as text, type IAMMessage } from "./i18n";
-import type { IAMSessionView, IAMUser } from "./api";
-import { iamClient } from "./client";
+import { iamApi, type IAMSessionView, type IAMUser } from "./api";
 import type { PasswordChange } from "./IAMProfile";
 import type { DialogState, IamOverlays, UserForm } from "./useIamOverlays";
 import type { IamSession } from "./useIamSession";
@@ -34,20 +33,18 @@ function useSelfServiceMutations(zh: boolean, session: IamSession, notify: (mess
     if (validation) return validation;
     const showInFormAlone = () => undefined;
     return session.run(async () => {
-      await iamClient.changePassword({ currentPassword: change.current, newPassword: change.next });
+      await iamApi.changePassword({ currentPassword: change.current, newPassword: change.next });
       session.passwordChanged(currentUser.username);
     }, showInFormAlone);
   };
 
   const revokeOtherSessions = async () => {
-    const currentUser = session.currentUser!;
     const { sessions, currentSessionId } = session;
-    const isOtherLiveSession = (entry: IAMSessionView) =>
-      entry.userId === currentUser.id && !entry.revokedAt && entry.id !== currentSessionId;
+    const isOtherLiveSession = (entry: IAMSessionView) => !entry.revokedAt && entry.id !== currentSessionId;
     if (!sessions.some(isOtherLiveSession)) return;
     await session.run(async () => {
-      await iamClient.revokeOtherSessions();
-      session.applySessions(await iamClient.sessions(currentUser.id));
+      await iamApi.revokeOtherSessions();
+      session.applySessions(await iamApi.sessions());
       notify(text(zh, "otherSessionsRevoked"));
     });
   };
@@ -66,9 +63,9 @@ type IamMutationInputs = IamOverlays & {
 function useAdminCall({ zh, session, setModalError, closeDialog, notify }: IamMutationInputs) {
   const reload = async (withSessions: boolean) => {
     const [directory, events, sessions] = await Promise.all([
-      iamClient.userDirectory(),
-      iamClient.audit(),
-      withSessions ? iamClient.sessions(session.currentUser!.id) : undefined,
+      iamApi.userDirectory(),
+      iamApi.audit(),
+      withSessions ? iamApi.sessions() : undefined,
     ]);
     session.setUsers(directory.users);
     session.setEvents(events);
@@ -90,7 +87,7 @@ export function useIamMutations(inputs: IamMutationInputs) {
   const adminCall = useAdminCall(inputs);
 
   const createUser = async () => {
-    await iamClient.createUser({
+    await iamApi.createUser({
       username: form.username.trim(),
       displayName: form.displayName.trim(),
       role: form.role,
@@ -111,7 +108,7 @@ export function useIamMutations(inputs: IamMutationInputs) {
       return;
     }
     const changes = { displayName: form.displayName.trim(), role: form.role };
-    await adminCall(() => iamClient.updateUser(targetUser!.id, changes), "editSuccess");
+    await adminCall(() => iamApi.updateUser(targetUser!.id, changes), "editSuccess");
   };
 
   const resetPassword = async (user: IAMUser) => {
@@ -120,18 +117,18 @@ export function useIamMutations(inputs: IamMutationInputs) {
       return;
     }
     await adminCall(async () => {
-      await iamClient.resetPassword(user.id, newPassword);
+      await iamApi.resetPassword(user.id, newPassword);
       inputs.setNewPassword("");
       inputs.setConfirmPassword("");
     }, "resetSuccess", true);
   };
 
   const setDisabled = ({ id, displayName, role }: IAMUser, disabled: boolean) =>
-    adminCall(() => iamClient.updateUser(id, { displayName, role, disabled }), disabled ? "disableSuccess" : "enableSuccess");
+    adminCall(() => iamApi.updateUser(id, { displayName, role, disabled }), disabled ? "disableSuccess" : "enableSuccess");
 
   const deleteUser = ({ id }: IAMUser) =>
     adminCall(async () => {
-      await iamClient.removeUser(id);
+      await iamApi.removeUser(id);
       inputs.setSelectedUserId((current) => (current === id ? null : current));
     }, "deleteSuccess");
 

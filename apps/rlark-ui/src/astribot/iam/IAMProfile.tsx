@@ -191,8 +191,7 @@ export function IAMProfile({
   onChangePassword: (change: PasswordChange) => Promise<string>;
   onRevokeOthers: () => void; onViewAudit: () => void;
 }) {
-  const userSessions = sessions.filter((session) => session.userId === user.id);
-  const activeCount = userSessions.filter((session) => !session.revokedAt).length;
+  const activeCount = sessions.filter((session) => !session.revokedAt).length;
   const recentEvents = events.filter((event) => event.actor === user.username || event.target === user.username).slice(0, 6);
 
   return (
@@ -207,7 +206,7 @@ export function IAMProfile({
       <div className="iam-profile-settings">
         <PasswordCard zh={zh} busy={busy} onChangePassword={onChangePassword} />
         <SessionsCard
-          zh={zh} user={user} sessions={userSessions} currentSessionId={currentSessionId}
+          zh={zh} user={user} sessions={sessions} currentSessionId={currentSessionId}
           activeCount={activeCount} busy={busy} onRevokeOthers={onRevokeOthers}
         />
         <ActivityCard zh={zh} events={recentEvents} onViewAudit={onViewAudit} />

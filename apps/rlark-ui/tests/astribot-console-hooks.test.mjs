@@ -454,11 +454,11 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   let me = async () => { throw new ApiError(502, "unreachable"); };
   const told = [];
   const stored = new Map();
-  const iamClient = {
+  const iamApi = {
     me: () => me(),
     login: async () => ({ ok: true, token: "t", role: "admin", user: ann }),
     logout: async () => { throw new ApiError(401, "not signed in"); },
-    sessions: async (userId) => [{ id: "s1", userId, current: true }],
+    sessions: async () => [{ id: "s1", current: true }],
     userDirectory: async () => ({ users: [{ id: "u1", username: "ann" }, { id: "u2", username: "bob" }], stationOperatorEnabled: true }),
     audit: async () => [{ id: "1" }],
   };
@@ -466,8 +466,7 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   const browser = { addEventListener() {}, removeEventListener() {} };
   const shared = {
     "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
-    "./api": { standardRoles: ["admin"] },
-    "./client": { iamClient },
+    "./api": { iamApi, standardRoles: ["admin"] },
     "./i18n": { iamText: (_, key) => key },
     "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
   };

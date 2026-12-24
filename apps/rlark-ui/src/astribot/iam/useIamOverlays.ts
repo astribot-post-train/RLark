@@ -38,8 +38,8 @@ export function useIamOverlays() {
     drawerTriggerRef.current?.focus();
     drawerTriggerRef.current = null;
   };
-  const openDialog = (kind: DialogKind, user?: IAMUser, trigger?: HTMLElement) => {
-    dialogTriggerRef.current = trigger ?? (document.activeElement as HTMLElement);
+  const openDialog = (kind: DialogKind, user: IAMUser | undefined, trigger: HTMLElement) => {
+    dialogTriggerRef.current = trigger;
     setModalError("");
     setNewPassword("");
     setConfirmPassword("");

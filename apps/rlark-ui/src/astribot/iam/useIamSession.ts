@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, clearAuthSession } from "../../api";
-import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { iamClient } from "./client";
+import { iamApi, type AuditEvent, type IAMSessionView, type IAMUser } from "./api";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
 import type { PageSignIn } from "./useLoginForm";
 import { useStandaloneSession, type PageSession } from "./useStandaloneSignIn";
@@ -9,9 +8,9 @@ import { useStandaloneSession, type PageSession } from "./useStandaloneSignIn";
 async function fetchAccount(user: IAMUser) {
   const admin = user.role === "admin";
   const [sessions, directory, events] = await Promise.all([
-    iamClient.sessions(user.id),
-    admin ? iamClient.userDirectory() : undefined,
-    admin ? iamClient.audit() : undefined,
+    iamApi.sessions(),
+    admin ? iamApi.userDirectory() : undefined,
+    admin ? iamApi.audit() : undefined,
   ]);
   return { sessions, directory, events };
 }
@@ -53,7 +52,6 @@ function useAccountData() {
     currentUserId,
     setCurrentUserId,
     currentSessionId,
-    setCurrentSessionId,
     applySessions,
     enter,
   };
@@ -83,7 +81,7 @@ function useSessionCheck({ enter, handleApiError, setApiLoading, setApiError }: 
       setApiLoading(true);
       setApiError("");
       try {
-        const { user } = await iamClient.me();
+        const { user } = await iamApi.me();
         if (!cancelled) await enter(user, () => !cancelled);
       } catch (error) {
         if (!cancelled) handleApiError(error);
@@ -154,7 +152,7 @@ export function useIamSession(
   const forgetSession = () => {
     clearAuthSession();
     account.setCurrentUserId(null);
-    account.setCurrentSessionId(null);
+    account.applySessions([]);
   };
   const pageSession = usePageSession({ zh, forgetSession, run, setApiError, ...events });
   const { sessionChecked, retrySession } = useSessionCheck({ enter, handleApiError, setApiLoading, setApiError });
