@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -69,12 +68,8 @@ func (b *Browser) request(ctx context.Context, account Account, method, path str
 	}
 	address.Path = path
 	address.RawQuery = query.Encode()
-	request, err := http.NewRequestWithContext(ctx, method, address.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("build registry request: %w", err)
-	}
+	request := (&http.Request{Method: method, URL: address, Header: http.Header{"Accept": {ManifestTypes}}}).WithContext(ctx)
 	request.SetBasicAuth(account.Username, account.Password)
-	request.Header.Set("Accept", ManifestTypes)
 	return b.HTTP.Do(request)
 }
 

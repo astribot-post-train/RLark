@@ -28,10 +28,7 @@ func siteNetworkListsOf(network *unstructured.Unstructured) gin.H {
 	view := gin.H{"resourceVersion": network.GetResourceVersion()}
 	for _, list := range []string{"nodes", "names", "sites"} {
 		entries, _, _ := unstructured.NestedSlice(network.Object, "spec", list)
-		if entries == nil {
-			entries = []any{}
-		}
-		view[list] = entries
+		view[list] = append([]any{}, entries...)
 	}
 	return view
 }

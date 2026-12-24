@@ -94,8 +94,8 @@ func (g *Gateway) updateCameraWHEP(c *gin.Context) {
 		c.Status(http.StatusAccepted)
 		return
 	}
-	status := session.Renew(c.Request.Context(), func() (camerarelay.Source, bool) { return g.cameraWHEPSource(c) })
-	if status != 0 {
+	current := func() (camerarelay.Source, bool) { return g.cameraWHEPSource(c) }
+	if status := session.Renew(c.Request.Context(), current); status != 0 {
 		c.Status(status)
 	}
 }

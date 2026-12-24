@@ -24,8 +24,8 @@ type SettingsRequest struct {
 }
 
 // Settings are the discovery asked for the site: nil (null) takes the site's discovery away. enabled is required,
-// intervalSeconds is 30 unless given, and each range is written as its network. How many ranges and ports there may be,
-// and between which bounds, is the SiteNetwork's schema's to check.
+// intervalSeconds is 30 unless given, and each range is written as its network. The bounds of both and of the ports are
+// the SiteNetwork's schema's to check.
 func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
 	switch {
 	case r.ResourceVersion == "":

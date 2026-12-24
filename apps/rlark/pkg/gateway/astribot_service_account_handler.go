@@ -46,35 +46,20 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 		return
 	}
 	issued, err := g.serviceAccounts().Create(c.Request.Context(), actorOf(c), request)
-	if err != nil {
-		respondFailure(c, err.Error(), err)
-		return
-	}
-	c.JSON(http.StatusCreated, issued)
+	respondDone(c, http.StatusCreated, issued, err)
 }
 
 func (g *Gateway) rotateServiceAccountToken(c *gin.Context) {
 	issued, err := g.serviceAccounts().Rotate(c.Request.Context(), actorOf(c), c.Param("name"))
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
-		return
-	}
-	c.JSON(http.StatusOK, issued)
+	respondDone(c, http.StatusOK, issued, err)
 }
 
 func (g *Gateway) listServiceAccounts(c *gin.Context) {
 	accounts, err := g.serviceAccounts().List(c.Request.Context())
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": accounts})
+	respondDone(c, http.StatusOK, gin.H{"success": true, "data": accounts}, err)
 }
 
 func (g *Gateway) deleteServiceAccount(c *gin.Context) {
-	if err := g.serviceAccounts().Delete(c.Request.Context(), c.Param("name")); err != nil {
-		respondKubeError(c, err.Error(), err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true})
+	err := g.serviceAccounts().Delete(c.Request.Context(), c.Param("name"))
+	respondDone(c, http.StatusOK, gin.H{"success": true}, err)
 }

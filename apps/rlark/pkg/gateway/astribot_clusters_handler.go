@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -160,11 +161,7 @@ type AstribotClusterInfo struct {
 func setAstribotClusterInfo(info *ClusterInfo, cluster rlarkv1alpha1.Cluster) {
 	info.NodeAgents = cluster.Spec.NodeAgents
 	info.ClusterType = cluster.Labels[provisioning.ClusterTypeLabel]
-	if location := cluster.Annotations[clusterCityAnnotation]; location != "" {
-		info.Location = location
-	}
+	info.Location = cmp.Or(cluster.Annotations[clusterCityAnnotation], info.Location)
 	info.DisplayName = cluster.Spec.DisplayName
-	if info.DisplayName != "" {
-		info.Name = info.DisplayName
-	}
+	info.Name = cmp.Or(info.DisplayName, info.Name)
 }

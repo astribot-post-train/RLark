@@ -75,6 +75,15 @@ func respondFailure(c *gin.Context, message string, err error) {
 	respondKubeError(c, message, err)
 }
 
+// respondDone answers what was done, or why it was not.
+func respondDone(c *gin.Context, status int, result any, err error) {
+	if err != nil {
+		respondFailure(c, err.Error(), err)
+		return
+	}
+	c.JSON(status, result)
+}
+
 // refuseKubeError is respondKubeError's answer.
 func refuseKubeError(message string, err error) *refuse.Refusal {
 	status, code := kubeErrorStatus(err)
