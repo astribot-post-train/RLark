@@ -19,18 +19,14 @@ func bearer(header string) (string, bool) {
 }
 
 // clientIP is the address audit records and the login backoff key on. The
-// service sits behind the console's nginx in every supported deployment, which
-// sets X-Real-IP on every request it sends here; the socket address is only
-// the fallback for direct calls.
+// console's nginx sets X-Real-IP on every request it sends here; a direct call
+// has its socket address only.
 func clientIP(r *http.Request) string {
 	if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(real) != nil {
 		return real
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
-	}
-	return r.RemoteAddr
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
 }
 
 // decodeJSON reads the body of a console call.
