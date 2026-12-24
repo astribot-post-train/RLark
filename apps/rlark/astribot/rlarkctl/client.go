@@ -5,17 +5,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"path"
-	"slices"
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 )
 
 // client calls the console's API with a token.
@@ -46,11 +42,6 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
-// errMotion: a robot is moved at once only by a person who sees it and has its emergency stop at hand. A command cannot
-// show that anyone does, so none here asks for it. robot pose --desired=home is not that: it leaves a desire, which the
-// robot's own power service follows once the robot is idle and ready, and its question says so.
-var errMotion = errors.New("moving a robot at once is not a command: press the button in the console, next to the robot (robot stop-move stops it)")
-
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
 func (c *client) send(ctx context.Context, method, address string, contentType string, body io.Reader) (*http.Response, error) {
 	reference, err := url.Parse(address)
@@ -65,10 +56,8 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if err != nil {
 		return nil, err
 	}
-	if method != http.MethodGet && strings.HasSuffix(path.Clean(target.Path), "/robots/pose") {
-		if body, err = poseBody(body); err != nil {
-			return nil, err
-		}
+	if body, err = withoutMotion(method, target, body); err != nil {
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
@@ -107,29 +96,6 @@ func answerError(response *http.Response) error {
 		message = cmp.Or(message, "not signed in") + " (rlarkctl login)"
 	}
 	return &apiError{response.StatusCode, cmp.Or(message, response.Status)}
-}
-
-// poseBody lets through only a pose request that reads a roll call or stops (errMotion).
-func poseBody(body io.Reader) (io.Reader, error) {
-	if body == nil {
-		return nil, errMotion
-	}
-	data, err := io.ReadAll(body)
-	if err != nil {
-		return nil, err
-	}
-	var pose struct {
-		Action    string           `json:"action"`
-		Robots    []robotbatch.Ref `json:"robots"`
-		RequestID string           `json:"request_id,omitempty"`
-	}
-	unmoving := []string{"stop", "roll_call_status", "roll_call_stop"}
-	if json.Unmarshal(data, &pose) != nil || !slices.Contains(unmoving, pose.Action) {
-		return nil, errMotion
-	}
-	// Forward only the parsed read or stop, since duplicate fields might otherwise select another action.
-	data, _ = json.Marshal(pose)
-	return bytes.NewReader(data), nil
 }
 
 // fetch sends body as JSON (nil: none) and returns the answer.
