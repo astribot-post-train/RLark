@@ -96,25 +96,17 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 	for _, condition := range rejectedTargets(job) {
 		settled[condition.Cluster] = struct{}{}
 	}
-	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
 	for _, name := range clusters {
 		if _, done := settled[name]; done {
 			continue
 		}
 		settled[name] = struct{}{}
-		var cluster rlarkv1alpha1.Cluster
-		reason := planErr
-		if err := r.Get(ctx, client.ObjectKey{Name: name}, &cluster); apierrors.IsNotFound(err) {
-			reason = fmt.Errorf("upgrade target cluster %s does not exist", name)
-		} else if err != nil {
-			return nil, false, fmt.Errorf("read upgrade target %s: %w", name, err)
+		target, rejection, err := r.planTarget(ctx, job.Spec, name)
+		if err != nil {
+			return nil, false, err
 		}
-		var target plannedTarget
-		if reason == nil {
-			target, reason = planTarget(plan, cluster)
-		}
-		if reason != nil {
-			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, reason))
+		if rejection != nil {
+			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, rejection))
 			rejected = true
 			continue
 		}
@@ -123,13 +115,30 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 	return targets, rejected, nil
 }
 
-func planTarget(plan clusterupgrade.BatchPlan, cluster rlarkv1alpha1.Cluster) (plannedTarget, error) {
-	batch, err := plan.ForCluster(cluster)
-	target := plannedTarget{cluster: cluster.Name, BatchTarget: batch}
+// planTarget plans one cluster's child. rejection says why the cluster cannot be upgraded; err is a failed read, which
+// says nothing about the cluster.
+func (r *Reconciler) planTarget(ctx context.Context, spec rlarkv1alpha1.UpgradeJobSpec, name string) (target plannedTarget, rejection, err error) {
+	var cluster rlarkv1alpha1.Cluster
+	err = r.Get(ctx, client.ObjectKey{Name: name}, &cluster)
+	if apierrors.IsNotFound(err) {
+		return plannedTarget{}, fmt.Errorf("upgrade target cluster %s does not exist", name), nil
+	}
+	if err != nil {
+		return plannedTarget{}, nil, fmt.Errorf("read upgrade target %s: %w", name, err)
+	}
+	plan, rejection := clusterupgrade.ParseBatchPlan(spec)
+	if rejection != nil {
+		return plannedTarget{}, rejection, nil
+	}
+	batch, rejection := plan.ForCluster(cluster)
+	if rejection != nil {
+		return plannedTarget{}, rejection, nil
+	}
+	target = plannedTarget{cluster: name, BatchTarget: batch}
 	if batch.Managed {
 		target.annotations = map[string]string{clusterupgrade.ChildClusterUIDAnnotation: string(cluster.UID)}
 	}
-	return target, err
+	return target, nil, nil
 }
 
 // Stock follows upstream: successful rollback is tracked separately from failure.
