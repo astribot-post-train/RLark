@@ -1,5 +1,12 @@
 # What a join does on its machine, after host-claim.sh. $marker.identity binds the host to the join's cluster and node
 # ($join_identity).
+#
+# The Gateway (node_join_takeover.go) goes on from the reason a function refuses with:
+#   claim_tunnel  installation_artifacts -> inspect_takeover, then start_takeover
+#   clear_tunnel  worker_credentials     -> clear_tunnel again, with may_reset_worker=yes
+#   clear_tunnel  ownership_missing      -> inspect_takeover, then clear_takeover
+# Before each second step it asks the member's API whether the join's Node is gone, and before a takeover also whose
+# worker inspect_takeover printed. The claim of a takeover finds the host as it was inspected, or fails.
 tunnel_document=/etc/rlark/station/bootstrap.json
 
 kubelet_credentials() {
@@ -63,6 +70,11 @@ reset_worker() {
 # has seen its Node absent ($may_reset_worker is yes).
 clear_tunnel() {
   begin_clear
+  clear_claimed_host
+}
+
+# clear_claimed_host is the clear of a host whose lock is held and which the join owns.
+clear_claimed_host() {
   require_idle_installer 'SSH join is still active on the host'
   require_no_control_plane
   if kubelet_credentials; then
@@ -75,9 +87,7 @@ clear_tunnel() {
 }
 
 # A takeover claims a host that claim_host refuses, for one that joins again: its marker names an earlier attempt, or it
-# has none (joined by a code, or as a scanned robot). The Gateway checks what inspect_takeover prints against the
-# member's API, and claim_takeover finds the same under the lock ($inspected_worker, $inspected_marker,
-# $inspected_document).
+# has none (joined by a code, or as a scanned robot).
 
 # worker_identity prints the node's name, the digest of the worker's API server and public CA, by which the claim sees
 # that neither changed since the inspection, and the server; never its join token or client keys. The installer's
@@ -131,6 +141,7 @@ inspect_takeover() {
   printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found"
 }
 
+# claim_takeover takes the host as inspected ($inspected_worker, $inspected_marker, $inspected_document).
 claim_takeover() {
   hold_earlier_host
   worker=$(residual_worker)
@@ -148,9 +159,7 @@ start_takeover() {
   start_tunnel
 }
 
-# clear_takeover: clear_tunnel takes the lock again and rechecks the owner, so the claim's lock is released first.
 clear_takeover() {
   claim_takeover
-  flock -u 8
-  clear_tunnel
+  clear_claimed_host
 }

@@ -16,7 +16,8 @@ unit_receipts() {
 # from a log that survives all the same.
 start_unit() {
   rm -f "$log" && systemd-run --unit="$unit" --collect --quiet /bin/sh -c \
-    "exec >$log 2>&1; printf '%s\\n' '$attempt_prefix$owner'; ($command); echo \"$exit_prefix\$?\""
+    'exec >"$1" 2>&1; echo "$2"; (eval "$3"); echo "$4$?"' \
+    "$unit" "$log" "$attempt_prefix$owner" "$command" "$exit_prefix"
 }
 
 # follow_unit prints the log from its start until the unit has ended.
