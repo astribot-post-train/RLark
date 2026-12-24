@@ -86,8 +86,7 @@ class Repair:
 
     def save(self):
         with self.saving:
-            # last: read by the version before, which a rollback starts on this record.
-            kube.replace(str(self.record), json.dumps(dict(now=self.now, last=None, tried=self.tried), ensure_ascii=False))
+            kube.replace(str(self.record), json.dumps(dict(now=self.now, tried=self.tried), ensure_ascii=False))
 
     def blame(self, fault):
         """``fault`` is what is repaired from now on."""
@@ -112,9 +111,10 @@ class Repair:
         """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
         the way back and, after hardware errors, the driver ran, under which alone some of them show."""
         state, now = self.power.monitor.state(), self.wall()
-        clean = (not fault and state["monitor"] and not self.driver_missing()
-                 and labels.get("rlark.io/camera-state") != "recovering"
-                 and (state["driver"] or not (self.now["silent"] or HARDWARE in self.fault.kinds)))
+        shows_under_driver = self.now["silent"] or HARDWARE in self.fault.kinds
+        looked_at = (state["monitor"] and not self.driver_missing() and labels.get("rlark.io/camera-state") != "recovering"
+                     and (state["driver"] or not shows_under_driver))
+        clean = not fault and looked_at
         self.clear_since = (self.clear_since or now) if clean else None
         return clean and now - self.clear_since >= CLEAR_SECONDS
 
@@ -144,12 +144,10 @@ class Repair:
             self.judge(fault, labels, annotations)
         elif phase in ("waiting", *CALLED) and cleared:
             self.end()
-        elif self.power.monitor.past_limit and self.limit_allowed(fault, annotations):
+        elif phase == "called" and fault and self.limit_step_due(annotations):
             self.begin(fault, annotations)
-        if self.now["phase"] in CALLED and self.name_parts(fault, annotations):
-            if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
-                self.now["phase"] = "called"
-            self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
+        if self.now["phase"] in CALLED:
+            self.add_to_call(fault, annotations)
 
     def persisting(self, fault, labels):
         """``fault`` once it stayed FAULT_PERSIST_SECONDS, at once for a camera its ladder gave up and for a silent
@@ -181,20 +179,17 @@ class Repair:
         # Also before the limit step: no movement on a joint that can drop out.
         if fault.silent_motors or fault.only_cameras and all_stuck_for(annotations, HANDS):
             return CALL
-        if first == LIMIT and self.power.monitor.past_limit:
-            return LIMIT
-        first = max(first, DRIVER)  # the joint was moved back by hand while the limit step waited
-        if fault.kinds == {DRIVER_DOWN}:
-            first = max(first, POWER)
-        # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a limit.
-        if fault.only_cameras and first == POWER:
-            first = REBOOT
-        # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
-        # reboot at once.
+        # Stopping the driver and the motors takes the cameras that work away and brings no such camera back.
         beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
-        if beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED)):
-            first = max(first, REBOOT)
-        return min(first, CALL)
+        reboot_only = beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED))
+        helps = {
+            LIMIT: bool(self.power.monitor.past_limit),  # none once the joint was moved back by hand
+            DRIVER: not reboot_only and fault.kinds != {DRIVER_DOWN},
+            # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a limit.
+            POWER: not reboot_only and not fault.only_cameras,
+            REBOOT: True,
+        }
+        return next((step for step in range(first, CALL) if helps[step]), CALL)
 
     def judge(self, fault, labels, annotations):
         """The last step's effect, once it can be told (settled): the robot repaired, or the next step."""
@@ -226,11 +221,11 @@ class Repair:
         """The step that can help against ``fault``, from the ``first`` on, started, or why it waits."""
         self.blame(fault)
         self.now["next"] = self.helping(first, fault, annotations)
-        name = STEPS[self.now["next"]]
-        if name != "call" and self.power.desired != "ready":
-            self.now["steps"].append(dict(step=name, at=self.wall(), ended_at=self.wall(),
+        if self.now["next"] != CALL and self.power.desired != "ready":
+            self.now["steps"].append(dict(step=STEPS[self.now["next"]], at=self.wall(), ended_at=self.wall(),
                                           result="skipped: wanted %s" % self.power.desired, evidence=""))
-            self.now["next"], name = CALL, "call"
+            self.now["next"] = CALL
+        name = STEPS[self.now["next"]]
         refused = self.refused(name, annotations)
         if refused:
             self.now.update(phase="waiting", waiting=refused)
@@ -259,12 +254,12 @@ class Repair:
             return "the Station is marked: the limit step moves the robot, and someone may be at it"
         return self.refusal() or self.outdated_check(annotations)
 
-    def limit_allowed(self, fault, annotations):
-        """Whether the limit step may run out of a call: once in a pipeline, on a robot wanted ready whose motors all
-        answer, and not after a person took the call on (acknowledged): they may be at the robot."""
-        return bool(fault) and self.calling() and self.power.desired == "ready" and not (
-            self.driver_refusal() or self.refused("limit", annotations)
-            or "limit" in [step["step"] for step in self.now["steps"]])
+    def limit_step_due(self, annotations):
+        """Whether a joint found past its limit under the call is moved back: once in a pipeline, on a robot wanted ready
+        whose motors all answer. Not after a person took the call on (acknowledged): they may be at the robot."""
+        if not self.power.monitor.past_limit or any(step["step"] == "limit" for step in self.now["steps"]):
+            return False
+        return self.power.desired == "ready" and not self.driver_refusal() and not self.refused("limit", annotations)
 
     def outdated_check(self, annotations):
         """Why the self-check's failure is no cause for a step yet, or ""."""
@@ -340,6 +335,14 @@ class Repair:
             held = held + [code for code in fault.silent_motors if code not in held]
             self.now.update(silent=held, silent_label=self.power.label)
         return held
+
+    def add_to_call(self, fault, annotations):
+        """What is found under the call named in it, and people told of a motor or joint new in it."""
+        if not self.name_parts(fault, annotations):
+            return
+        if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
+            self.now["phase"] = "called"
+        self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
 
     def name_parts(self, fault, annotations):
         """What the person called is to look at, with what is found since: the stuck cameras, the joints past their limits,
