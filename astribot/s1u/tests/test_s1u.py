@@ -2283,3 +2283,14 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     with pytest.raises(SystemExit):
         patch.apply(patch.HEAD_SDK)
     assert patch.LIBRARY.read_bytes() == moved
+
+def test_robot_ssh_ends_well_on_a_site_without_robots(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/rlarkctl").write_text("#!/bin/sh\necho \"$*\" >> %s/calls\n[ \"$1\" != machine ] || echo '[]'\n" % tmp_path)
+    (tmp_path / "bin/rlarkctl").chmod(0o755)
+    (tmp_path / ".ssh").mkdir()
+    said = subprocess.run(["bash", str(HERE / "robot_ssh.sh"), "desk"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env={"PATH": "%s/bin:/usr/bin:/bin" % tmp_path, "HOME": str(tmp_path)})
+    assert (said.returncode, said.stdout, said.stderr) == (0, "", "")
+    assert "sshkey add desk" in (tmp_path / "calls").read_text()
+    assert (tmp_path / ".ssh/config").read_text() == "Include %s/.ssh/rlark/config\n" % tmp_path

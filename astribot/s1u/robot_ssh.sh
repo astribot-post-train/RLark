@@ -104,7 +104,7 @@ include_config() {
 place_key() {
   # The key on every robot's x86 and Orin: their passwords asked for once.
   local robots line place suffix password node
-  robots=$(host_names | grep -v -- '-orin$')
+  robots=$(host_names | awk '!/-orin$/')
   [[ -n $robots ]] || return 0
   echo "The key goes on the x86 and Orin of $(wc -w <<< "$robots") robots."
   read -rsp "The x86 password: " X86_PASSWORD && echo
