@@ -5,7 +5,8 @@
 set -eu
 flags=/var/lib/kubelet/kubeadm-flags.env
 B=/var/lib/rlark/bootstrap
-for path in /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client-current.pem /usr/local/sbin/rlark-s1u-profile $flags $B/tag /etc/rlark/node-install; do
+for path in /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client-current.pem /usr/local/sbin/rlark-s1u-profile \
+  $flags $B/tag /etc/rlark/node-install; do
   [ -e "$path" ] || { echo "gone=$path"; exit 0; }
 done
 # The node registers with the power RLark wants of it, so the power service never finds it without.

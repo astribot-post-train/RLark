@@ -5,8 +5,10 @@ mounted() { grep -q " $MOUNT_PATH cifs " /proc/1/mounts; }
 attach() {
   for account in $ACCOUNTS; do h id "$account" > /dev/null 2>&1 && break; done
   owner="uid=$(h id -u "$account"),gid=$(h id -g "$account"),forceuid,forcegid"
+  options="ip=$ADDRESS,sec=none,vers=3.1.1,$owner,file_mode=0775,dir_mode=0775"
+  options="$options,mfsymlinks,nobrl,nosuid,nodev,echo_interval=15"
   h install -d -m 555 "$MOUNT_PATH" &&
-    h mount -i -t cifs "//$ADDRESS/shared_workspace" "$MOUNT_PATH" -o "ip=$ADDRESS,sec=none,vers=3.1.1,$owner,file_mode=0775,dir_mode=0775,mfsymlinks,nobrl,nosuid,nodev,echo_interval=15" &&
+    h mount -i -t cifs "//$ADDRESS/shared_workspace" "$MOUNT_PATH" -o "$options" &&
     log "$MOUNT_PATH mounted for $account"
 }
 trap 'mounted && h umount -l "$MOUNT_PATH"; log "$MOUNT_PATH unmounted"; exit 0' TERM INT
