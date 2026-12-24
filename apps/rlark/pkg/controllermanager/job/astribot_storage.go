@@ -33,7 +33,7 @@ func (e *storageUnavailableError) Error() string { return e.message }
 // resolveTemplateStorage returns the template with the volumes that name a storage resolved for the Task's
 // cluster (namespace).
 func (r *Reconciler) resolveTemplateStorage(ctx context.Context, t rlarkv1alpha1.JobTaskTemplate, namespace string) (rlarkv1alpha1.JobTaskTemplate, error) {
-	if t.Workload.Template == nil || !storageref.HasReferences(&t.Workload.Template.Spec) {
+	if !storageref.HasReferences(&t.Workload.Template.Spec) {
 		return t, nil
 	}
 	views, err := storageref.LoadViews(ctx, r, namespace)
@@ -85,7 +85,7 @@ func (w *storageWait) waits(err error, task string, logger logr.Logger) bool {
 // a storage, and asks for a retry while a Task waits.
 func (w *storageWait) result(job *rlarkv1alpha1.Job, changed bool) (bool, error) {
 	for _, t := range job.Spec.Tasks {
-		if t.Workload.Template != nil && storageref.HasReferences(&t.Workload.Template.Spec) {
+		if storageref.HasReferences(&t.Workload.Template.Spec) {
 			if setStorageCondition(job, w.err) {
 				changed = true
 			}

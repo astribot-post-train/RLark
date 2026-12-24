@@ -48,7 +48,7 @@ func requestsGPUs(container corev1.Container) bool {
 }
 
 func templateHasGPUs(t rlarkv1alpha1.JobTaskTemplate) bool {
-	return t.Workload.Template != nil && slices.ContainsFunc(t.Workload.Template.Spec.Containers, requestsGPUs)
+	return slices.ContainsFunc(t.Workload.Template.Spec.Containers, requestsGPUs)
 }
 
 // gpuInstances counts the instances of a Job that have GPUs.

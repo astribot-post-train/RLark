@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -177,6 +178,7 @@ func rayTaskTemplate(t *testing.T, name string, head bool, replicas *int32, run 
 				Version:    taskapi.CarrierVersionKubernetesV1,
 				Parameters: apiextensionsv1.JSON{Raw: carrierParameters},
 			},
+			Template: &corev1.PodTemplateSpec{},
 		},
 	}}
 }
