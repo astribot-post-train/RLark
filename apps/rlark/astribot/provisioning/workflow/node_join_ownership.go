@@ -16,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/util/retry"
 )
 
 const nodeJoinNodeUID = "rlark.io/ssh-join-node-uid"
@@ -28,11 +27,7 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 		return err
 	}
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := client.Get(ctx, j.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
+	err = changeObject(ctx, j.Name, client.Get, client.Update, func(current *rlarkv1alpha1.NodeJoin) error {
 		if current.UID != j.UID {
 			return fmt.Errorf("the SSH join was replaced")
 		}
@@ -40,14 +35,13 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 			if saved != uid {
 				return fmt.Errorf("the native Node UID of this SSH join changed")
 			}
-			return nil
+			return errUnchanged
 		}
 		if err := g.verifyNativeJoinUID(ctx, current, uid); err != nil {
 			return err
 		}
 		metav1.SetMetaDataAnnotation(&current.ObjectMeta, nodeJoinNodeUID, uid)
-		_, err = client.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 	if err == nil {
 		metav1.SetMetaDataAnnotation(&j.ObjectMeta, nodeJoinNodeUID, uid)

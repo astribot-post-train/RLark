@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 )
 
 const provisionClusterReceipt = "rlark.io/provisioned-cluster-uid"
@@ -50,23 +49,18 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 		return "", fmt.Errorf("cluster %s does not belong to this provision", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := provisions.Get(ctx, p.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
+	err = changeObject(ctx, p.Name, provisions.Get, provisions.Update, func(current *rlarkv1alpha1.ClusterProvision) error {
 		if current.UID != p.UID || current.DeletionTimestamp != nil {
 			return fmt.Errorf("cluster provision %s was replaced", p.Name)
 		}
 		if uid := current.Annotations[provisionClusterReceipt]; uid != "" {
 			if uid == string(cluster.UID) {
-				return nil
+				return errUnchanged
 			}
 			return fmt.Errorf("cluster %s was replaced", p.Name)
 		}
 		metav1.SetMetaDataAnnotation(&current.ObjectMeta, provisionClusterReceipt, string(cluster.UID))
-		_, err = provisions.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 	return cluster.UID, err
 }

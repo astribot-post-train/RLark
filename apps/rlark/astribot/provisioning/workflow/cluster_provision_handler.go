@@ -236,11 +236,10 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 func (g *Service) resumeProvision(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest,
 ) (*rlarkv1alpha1.ClusterProvision, error) {
-	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
-		p.Spec.Machine.User = user
+	if p.Spec.Machine != nil {
 		var err error
-		if p, err = g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update(ctx, p, metav1.UpdateOptions{}); err != nil {
-			return nil, fmt.Errorf("change the machine's account: %w", err)
+		if p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update); err != nil {
+			return nil, err
 		}
 	}
 	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {

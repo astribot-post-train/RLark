@@ -17,7 +17,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 )
 
@@ -110,11 +109,7 @@ func (g *Service) declareNetworks(
 	if err != nil {
 		return "", nil, err
 	}
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
+	_, err = g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) (err error) {
 		if origin, err = checkProvisionSite(network, p, server); err != nil {
 			return err
 		}
@@ -126,11 +121,7 @@ func (g *Service) declareNetworks(
 		if err := allocateProvisionNetwork(network, p, taken, append(admitted, otherAddresses...)); err != nil {
 			return err
 		}
-		if err := editProvisionSiteNetwork(network, p, registryHost, origin, server); err != nil {
-			return err
-		}
-		_, err = g.updateSiteNetwork(ctx, network)
-		return err
+		return editProvisionSiteNetwork(network, p, registryHost, origin, server)
 	})
 	if err != nil {
 		return "", nil, err
@@ -298,12 +289,7 @@ func (g *Service) declareHub(ctx context.Context, cluster, node, privateAddress,
 		return "", 0, err
 	}
 	address := ""
-	generation := int64(0)
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
+	generation, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
 		if provisioning.SiteOf(network, cluster) == "" {
 			return fmt.Errorf("no site of the SiteNetwork has the cluster %s", cluster)
 		}
@@ -314,8 +300,7 @@ func (g *Service) declareHub(ctx context.Context, cluster, node, privateAddress,
 			}
 		}
 		provisioning.WithHub(network, provisioning.HubEntry(cluster, node, address, privateAddress, publicKey, endpoint))
-		generation, err = g.updateSiteNetwork(ctx, network)
-		return err
+		return nil
 	})
 	return address, generation, err
 }

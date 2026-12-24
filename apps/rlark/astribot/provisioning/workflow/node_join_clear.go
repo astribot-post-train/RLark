@@ -11,7 +11,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 )
 
 // joinClear takes away what a join left, as far as it got, and then its record.
@@ -118,14 +117,9 @@ func (r *joinClear) unredeemed(ctx context.Context) error {
 	if !facts.DeclaredHub {
 		return nil
 	}
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := r.g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
+	_, err := r.g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
 		provisioning.RemoveNode(network, r.j.Spec.ClusterID, r.j.Spec.NodeName, facts.PublicKey, facts.TunnelAddress)
-		_, err = r.g.updateSiteNetwork(ctx, network)
-		return err
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("take the machine's hub declaration out of the SiteNetwork: %w", err)

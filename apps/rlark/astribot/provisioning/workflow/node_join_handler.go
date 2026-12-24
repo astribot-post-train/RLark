@@ -373,12 +373,9 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 func (g *Service) resumeNodeJoin(
 	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, user string, password, sudoPassword []byte,
 ) (*rlarkv1alpha1.NodeJoin, error) {
-	if user = strings.TrimSpace(user); user != "" && user != j.Spec.Machine.User {
-		j.Spec.Machine.User = user
-		var err error
-		if j, err = g.kubeClient.RlinfV1alpha1().NodeJoins().Update(ctx, j, metav1.UpdateOptions{}); err != nil {
-			return nil, fmt.Errorf("change the machine's account: %w", err)
-		}
+	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, user, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	if err != nil {
+		return nil, err
 	}
 	if !g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, nil).start(ctx, j.Status.Stage) {
 		return nil, conflict("the join of " + j.Spec.NodeName + " is running")

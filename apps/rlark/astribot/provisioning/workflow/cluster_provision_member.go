@@ -22,7 +22,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/util/retry"
 )
 
 // The release's record in kcp (rlarkctl release apply writes it after every release it brings the site to): the
@@ -213,18 +212,14 @@ func (g *Service) installAgent(ctx context.Context, admin *rest.Config, rel prov
 // declareNodeAgents turns on the provisioned Cluster's node agents and labels its type, if it is still the Cluster
 // this making reserved.
 func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID, image string) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
+	clusters := g.kubeClient.RlinfV1alpha1().Clusters()
+	return changeObject(ctx, p.Name, clusters.Get, clusters.Update, func(cluster *rlarkv1alpha1.Cluster) error {
 		if cluster.UID != clusterUID || cluster.DeletionTimestamp != nil {
 			return fmt.Errorf("the provisioned Cluster was replaced")
 		}
 		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: true, Image: image}
 		metav1.SetMetaDataLabel(&cluster.ObjectMeta, provisioning.ClusterTypeLabel, p.Labels[provisioning.ClusterTypeLabel])
-		_, err = g.kubeClient.RlinfV1alpha1().Clusters().Update(ctx, cluster, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 }
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
@@ -252,11 +254,7 @@ func (r *provisionRun) siteCache(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 
 // pointSiteName gives a name of the site's own another address.
 func (g *Service) pointSiteName(ctx context.Context, site, name, address string) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
+	_, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
 		for _, declared := range network.Spec.Sites {
 			if declared.Name != site {
 				continue
@@ -267,9 +265,9 @@ func (g *Service) pointSiteName(ctx context.Context, site, name, address string)
 				}
 			}
 		}
-		_, err = g.updateSiteNetwork(ctx, network)
-		return err
+		return nil
 	})
+	return err
 }
 
 // siteStorage gives the new cluster the site's storage. A storage goes to a cluster with its credential: to a machine

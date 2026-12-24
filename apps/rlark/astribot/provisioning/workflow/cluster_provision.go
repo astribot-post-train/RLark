@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/util/retry"
 )
 
 // The stages of a cluster's making from one machine.
@@ -64,15 +63,7 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		case p.Spec.Machine == nil && p.Status.Stage == stageControlPlane:
 			g.newProvisionRun(p.Name, nil).start(ctx, p.Status.Stage)
 		default:
-			// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
-			if p.Status.Stage == stageAccept {
-				err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})
-				if err != nil && !apierrors.IsNotFound(err) {
-					return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
-				}
-			}
-			interrupt := func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(provisionBook(status)) }
-			if err := g.writeProvisionStatus(ctx, p.Name, interrupt); err != nil {
+			if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
 				return err
 			}
 		}
@@ -80,17 +71,25 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 	return nil
 }
 
+func (g *Service) interruptProvision(ctx context.Context, name, stage string) error {
+	// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
+	if stage == stageAccept {
+		err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(name), metav1.DeleteOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete the check Job of %s: %w", name, err)
+		}
+	}
+	return g.writeProvisionStatus(ctx, name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
+		interruptedStage(provisionBook(status))
+	})
+}
+
 // writeProvisionStatus changes the status of a ClusterProvision as it is now.
 func (g *Service) writeProvisionStatus(ctx context.Context, name string, change func(*rlarkv1alpha1.ClusterProvisionStatus)) error {
 	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		p, err := client.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
+	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
 		change(&p.Status)
-		_, err = client.UpdateStatus(ctx, p, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 }
 

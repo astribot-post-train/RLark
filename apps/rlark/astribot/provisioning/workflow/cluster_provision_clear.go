@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 )
 
 // clearClusterProvisionRequest takes away a making that stopped, or what the making of a cluster that was deleted
@@ -100,11 +100,11 @@ func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlark
 func (g *Service) clearProvision(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, reached bool, password []byte,
 ) ([]string, error) {
-	network, _, err := g.getSiteNetwork(ctx)
-	if err != nil {
-		return nil, err
+	network, err := g.siteNetwork(ctx)
+	if err == nil {
+		_, err = verifyProvisionNetwork(p, network)
 	}
-	if _, err := verifyProvisionNetwork(p, network); err != nil {
+	if err != nil && !errors.Is(err, errNoSiteNetwork) {
 		return nil, err
 	}
 	step, err := g.clearProvisionMachine(ctx, p, reached, password)
@@ -202,15 +202,13 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 // enrollments belong to individual nodes, so provisioning leaves them alone.
 func (g *Service) clearProvisionNetwork(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
 	facts := p.Status.Facts
-	cleared := false
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, found, err := g.getSiteNetwork(ctx)
-		if err != nil || !found {
+	_, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
+		owned, err := verifyProvisionNetwork(p, network)
+		if err != nil {
 			return err
 		}
-		owned, err := verifyProvisionNetwork(p, network)
-		if err != nil || !owned {
-			return err
+		if !owned {
+			return errUnchanged
 		}
 		network.Spec.Names = slices.DeleteFunc(network.Spec.Names, func(n stationv1alpha1.SiteNetworkName) bool {
 			return n.Name == controlPlaneName(p.Name) && n.Address == facts.TunnelAddress
@@ -218,14 +216,15 @@ func (g *Service) clearProvisionNetwork(ctx context.Context, p *rlarkv1alpha1.Cl
 		provisioning.RemoveClusterFromSite(network, p.Spec.Site, p.Name)
 		provisioning.RemoveNode(network, p.Name, facts.NodeName, facts.PublicKey, facts.TunnelAddress)
 		delete(network.Annotations, siteProvisionAnnotation(p.Name))
-		_, err = g.updateSiteNetwork(ctx, network)
-		cleared = err == nil
-		return err
+		return nil
 	})
-	if cleared {
-		return "SiteNetwork: removed the site declarations this making created", err
+	switch {
+	case errors.Is(err, errUnchanged) || errors.Is(err, errNoSiteNetwork):
+		return "SiteNetwork: nothing to remove", nil
+	case err != nil:
+		return "", err
 	}
-	return "SiteNetwork: nothing to remove", err
+	return "SiteNetwork: removed the site declarations this making created", nil
 }
 
 // An incomplete ownership receipt must keep the provisioning record available

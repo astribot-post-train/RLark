@@ -14,7 +14,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 )
 
 // A machine is joined to a cluster over SSH in stages, as a cluster is made (staged_run.go). The stages that a machine
@@ -77,17 +76,12 @@ func newJoinStatus(hostKey string) rlarkv1alpha1.NodeJoinStatus {
 // writeJoinStatus changes the status of a NodeJoin as it is now.
 func (g *Service) writeJoinStatus(ctx context.Context, name string, change func(*rlarkv1alpha1.NodeJoinStatus)) error {
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		j, err := client.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
+	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
 		if j.Annotations[nodeJoinCleanupAnnotation] != "" {
 			return admissionCleanupConflict(j, "the SSH join is being cleared; retry cleanup")
 		}
 		change(&j.Status)
-		_, err = client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 }
 

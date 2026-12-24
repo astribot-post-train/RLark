@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 )
 
 const machineNamespace = "station-system"
@@ -43,42 +44,48 @@ func toUnstructured(obj any) (*unstructured.Unstructured, error) {
 	return &unstructured.Unstructured{Object: raw}, nil
 }
 
+func (g *Service) siteNetworks() dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+}
+
+var errNoSiteNetwork = errors.New("there is no SiteNetwork (station-system/default): a new site is declared in it")
+
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
-	network, found, err := g.getSiteNetwork(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, errors.New("there is no SiteNetwork (station-system/default): a new site is declared in it")
-	}
-	return network, nil
-}
-
-// getSiteNetwork reads station-system/default, returning an empty SiteNetwork and found=false when absent.
-func (g *Service) getSiteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, bool, error) {
-	object, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
+	object, err := g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return &stationv1alpha1.SiteNetwork{}, false, nil
+		return nil, errNoSiteNetwork
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("read the SiteNetwork: %w", err)
+		return nil, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	network, err := fromUnstructured[stationv1alpha1.SiteNetwork](object)
-	return network, err == nil, err
+	return fromUnstructured[stationv1alpha1.SiteNetwork](object)
 }
 
-// updateSiteNetwork writes the SiteNetwork back as read and changed, and answers the generation that holds it.
-func (g *Service) updateSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (int64, error) {
-	object, err := toUnstructured(network)
-	if err != nil {
-		return 0, err
-	}
-	written, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Update(ctx, object, metav1.UpdateOptions{})
-	if err != nil {
-		return 0, err
-	}
-	return written.GetGeneration(), nil
+// editSiteNetwork changes the SiteNetwork as it is now, again when another write came between, and answers the
+// generation that holds the change.
+func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alpha1.SiteNetwork) error) (int64, error) {
+	generation := int64(0)
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		network, err := g.siteNetwork(ctx)
+		if err != nil {
+			return err
+		}
+		if err := change(network); err != nil {
+			return err
+		}
+		object, err := toUnstructured(network)
+		if err != nil {
+			return err
+		}
+		written, err := g.siteNetworks().Update(ctx, object, metav1.UpdateOptions{})
+		if err != nil {
+			return err
+		}
+		generation = written.GetGeneration()
+		return nil
+	})
+	return generation, err
 }
 
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
