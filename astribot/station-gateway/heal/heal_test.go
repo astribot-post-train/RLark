@@ -148,7 +148,7 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 			}
 		}
 		h := New(filepath.Join(directory, "link.json"), &stationapi.Client{}, &wireguard.Interface{}, start)
-		for _, after := range []time.Duration{wireguard.HandshakeAge, wireguard.HandshakeAge + tunnelAfter, wireguard.HandshakeAge + restartAfter} {
+		for _, after := range []time.Duration{nodeapi.HandshakeAge, nodeapi.HandshakeAge + tunnelAfter, nodeapi.HandshakeAge + restartAfter} {
 			h.Pass(d, nil, start.Add(after))
 		}
 		data, err := os.ReadFile(h.Path)

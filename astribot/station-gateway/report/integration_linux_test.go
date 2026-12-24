@@ -13,6 +13,7 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -77,11 +78,7 @@ func TestKernelStatus(t *testing.T) {
 	if err := WriteStatus(&out, device); err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		Interface string       `json:"interface"`
-		PublicKey string       `json:"publicKey"`
-		Peers     []peerStatus `json:"peers"`
-	}
+	var got nodeapi.TunnelStatus
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}

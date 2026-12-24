@@ -67,7 +67,7 @@ func New(path string, api *stationapi.Client, tunnel *wireguard.Interface, now t
 // the device is not there.
 func (h *Healer) Pass(d *config.Desired, current *wgtypes.Device, now time.Time) {
 	dialled := d.Dialled()
-	if len(dialled) == 0 || now.Sub(h.started) < wireguard.HandshakeAge {
+	if len(dialled) == 0 || now.Sub(h.started) < nodeapi.HandshakeAge {
 		return // a hub, or too soon after this program started to tell
 	}
 	hub := dialled[0].Endpoint.IP

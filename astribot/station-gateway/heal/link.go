@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -41,7 +40,7 @@ func (l *link) observe(answered bool, now time.Time) {
 	if !answered {
 		if l.State != stateDown {
 			l.State, l.Since, l.Done = stateDown, now.Unix(), nil
-			l.record(now, stateDown, fmt.Sprintf("no peer this node dials has answered for %s", wireguard.HandshakeAge))
+			l.record(now, stateDown, fmt.Sprintf("no peer this node dials has answered for %s", nodeapi.HandshakeAge))
 		}
 		return
 	}
@@ -92,10 +91,10 @@ func (l *link) noteStationAPI(asked bool, reached, now, started time.Time) {
 	if !reached.IsZero() {
 		l.RLark, last = reached.Unix(), reached
 	}
-	lost := now.Sub(last) > wireguard.HandshakeAge
+	lost := now.Sub(last) > nodeapi.HandshakeAge
 	switch {
 	case lost && !l.RLarkLost:
-		l.record(now, rlark, fmt.Sprintf("Station API has not answered for %s", wireguard.HandshakeAge))
+		l.record(now, rlark, fmt.Sprintf("Station API has not answered for %s", nodeapi.HandshakeAge))
 	case !lost && l.RLarkLost:
 		l.record(now, rlark, "Station API answers again")
 	}

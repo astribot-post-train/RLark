@@ -42,12 +42,7 @@ type NetworkReconciler struct {
 	now     func() time.Time
 }
 
-const (
-	linkInterval = 30 * time.Second
-	// A session that is alive has a handshake at most two minutes old; a
-	// Leaf whose handshakes fail gives up the old session after three.
-	linkHandshakeAge = 3 * time.Minute
-)
+const linkInterval = 30 * time.Second
 
 func NewNetworkReconciler(
 	writer client.Client, reader client.Reader, siteNetwork types.NamespacedName, now func() time.Time,

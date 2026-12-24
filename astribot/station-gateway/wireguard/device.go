@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station-gateway/config"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -79,12 +80,10 @@ type redial struct {
 const (
 	redialFirst   = 30 * time.Second
 	redialLongest = 16 * time.Minute
-	// HandshakeAge is how long after its last handshake a peer still counts as answering.
-	HandshakeAge = 3 * time.Minute
 )
 
 func Answers(p wgtypes.Peer, now time.Time) bool {
-	return now.Sub(p.LastHandshakeTime) <= HandshakeAge
+	return now.Sub(p.LastHandshakeTime) <= nodeapi.HandshakeAge
 }
 
 func (r *redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) bool {

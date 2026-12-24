@@ -64,6 +64,11 @@ type Pointer struct {
 // one missed round is not a failure.
 const KeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
 
+// HandshakeAge is how long after its last handshake a peer still counts as
+// answering: a live session's is at most two minutes old, and a node whose
+// handshakes fail gives up the old session after three.
+const HandshakeAge = 3 * time.Minute
+
 // MaxLinkActions is how many of its last actions a Link keeps.
 const MaxLinkActions = 10
 
@@ -171,6 +176,21 @@ type WireguardTraffic struct {
 	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
 	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
 	SentBytes       int64      `json:"sentBytes,omitempty"`
+}
+
+// TunnelStatus is what station-gateway --status prints; a node's join and
+// control-plane-preflight.sh read it.
+type TunnelStatus struct {
+	Interface string       `json:"interface"`
+	PublicKey string       `json:"publicKey"`
+	Peers     []PeerStatus `json:"peers"`
+}
+
+type PeerStatus struct {
+	PublicKey     string     `json:"publicKey"`
+	LastHandshake *time.Time `json:"lastHandshake"`
+	ReceiveBytes  int64      `json:"receiveBytes"`
+	TransmitBytes int64      `json:"transmitBytes"`
 }
 
 // MaxHosts is how many hosts one report of a discovery scan holds.
