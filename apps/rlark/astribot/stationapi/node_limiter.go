@@ -14,21 +14,11 @@ type NodeLimiter struct {
 	Rate  rate.Limit
 	Burst int
 
-	mu      sync.Mutex
-	buckets map[string]*rate.Limiter
+	// buckets holds a *rate.Limiter for each node.
+	buckets sync.Map
 }
 
 func (l *NodeLimiter) Allow(evidence stationidentity.Evidence, now time.Time) bool {
-	key := evidence.ClusterID + "\x00" + evidence.NodeUID
-	l.mu.Lock()
-	bucket := l.buckets[key]
-	if bucket == nil {
-		if l.buckets == nil {
-			l.buckets = map[string]*rate.Limiter{}
-		}
-		bucket = rate.NewLimiter(l.Rate, l.Burst)
-		l.buckets[key] = bucket
-	}
-	l.mu.Unlock()
-	return bucket.AllowN(now, 1)
+	bucket, _ := l.buckets.LoadOrStore(evidence.ClusterID+"\x00"+evidence.NodeUID, rate.NewLimiter(l.Rate, l.Burst))
+	return bucket.(*rate.Limiter).AllowN(now, 1)
 }

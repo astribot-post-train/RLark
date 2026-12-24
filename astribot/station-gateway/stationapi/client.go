@@ -5,8 +5,6 @@ package stationapi
 import (
 	"bytes"
 	"crypto/ecdh"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -120,11 +118,8 @@ func proveKey(key wgtypes.Key, challenge []byte) (nodeapi.KeyProof, error) {
 	if err != nil {
 		return nodeapi.KeyProof{}, err
 	}
-	mac := hmac.New(sha256.New, shared)
-	mac.Write([]byte(nodeapi.ProofLabel))
-	mac.Write(nonce)
 	return nodeapi.KeyProof{PublicKey: key.PublicKey().String(), Challenge: asked.Challenge,
-		Proof: base64.StdEncoding.EncodeToString(mac.Sum(nil))}, nil
+		Proof: base64.StdEncoding.EncodeToString(nodeapi.Prove(shared, nonce))}, nil
 }
 
 func (c *Client) noteAsked(url string, answered bool) {

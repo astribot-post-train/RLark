@@ -3,12 +3,10 @@
 package stationagent
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // Config is what the agent is started with.
@@ -67,7 +66,7 @@ func New(config Config) (*Agent, error) {
 		return nil, err
 	}
 	// The file this process was started from: read once, it cannot change.
-	if agent.program.Digest, err = stationidentity.FileDigest("/proc/self/exe"); err != nil {
+	if agent.program.Digest, err = digest.File("/proc/self/exe"); err != nil {
 		return nil, err
 	}
 	return agent, nil
@@ -91,25 +90,19 @@ func newAgent(config Config, read func(string) ([]byte, error), now func() time.
 
 // Run reports and enrolls until ctx ends, and says on stderr when the answer to either changes.
 func (a *Agent) Run(ctx context.Context) error {
-	probeServer := &http.Server{
-		Addr: a.config.ProbeAddress, Handler: a.probeHandler(),
-		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
-		WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second,
-	}
-	listener, err := net.Listen("tcp", a.config.ProbeAddress)
+	probeServer, err := a.serveProbes()
 	if err != nil {
-		return fmt.Errorf("listen for Station agent health probes: %w", err)
+		return err
 	}
-	go func() { _ = probeServer.Serve(listener) }()
 	defer probeServer.Close()
-	backoff, enrollment, reported := time.Second, "", ""
-	maxBackoff := min(a.config.Interval, 30*time.Second)
+	reports, enrollments := changeLog{"observation:", "accepted"}, changeLog{"network enrollment:", ""}
+	backoff, maxBackoff := time.Second, min(a.config.Interval, 30*time.Second)
 	for {
 		// A refused report is tried again sooner, and does not keep the node from asking for its network: its tunnel
 		// document must not hang on what Station API makes of an observation.
-		wait, refusal := a.config.Interval, ""
+		wait, report := a.config.Interval, "accepted"
 		if err := a.Report(ctx); err != nil {
-			wait, refusal = backoff, err.Error()
+			wait, report = backoff, err.Error()
 			backoff = min(backoff*2, maxBackoff)
 		} else {
 			backoff = time.Second
@@ -117,20 +110,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if refusal != reported {
-			reported = refusal
-			fmt.Fprintln(os.Stderr, "observation:", cmp.Or(reported, "accepted"))
-		}
-		state, err := a.Enroll(ctx)
+		reports.say(report)
+		enrollment, err := a.Enroll(ctx)
 		if err != nil {
-			state = err.Error()
+			enrollment = err.Error()
 		}
-		if state != enrollment {
-			enrollment = state
-			fmt.Fprintln(os.Stderr, "network enrollment:", state)
-		}
+		enrollments.say(enrollment)
 		// The controller answers a new request within seconds; do not make a joining node wait a whole interval for it.
-		if state == stationidentity.EnrollmentPending {
+		if enrollment == stationidentity.EnrollmentPending {
 			wait = min(wait, pendingEnrollmentRetry)
 		}
 		select {
@@ -141,20 +128,40 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
+// changeLog says on stderr where a thing stands, when that is not where it last stood.
+type changeLog struct{ what, last string }
+
+func (l *changeLog) say(state string) {
+	if state != l.last {
+		l.last = state
+		fmt.Fprintln(os.Stderr, l.what, state)
+	}
+}
+
+// serveProbes answers the kubelet's health probes, and those of the node's peers, until the server is closed.
+func (a *Agent) serveProbes() (*http.Server, error) {
+	server := &http.Server{
+		Handler: a.probeHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+		WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second,
+	}
+	listener, err := net.Listen("tcp", a.config.ProbeAddress)
+	if err != nil {
+		return nil, fmt.Errorf("listen for Station agent health probes: %w", err)
+	}
+	go func() { _ = server.Serve(listener) }()
+	return server, nil
+}
+
 func (a *Agent) probeHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	mux.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		a.mu.RLock()
 		last := a.lastSuccessfulReport
 		a.mu.RUnlock()
-		if last.IsZero() || a.now().Sub(last) > 2*a.config.Interval+a.config.RequestLimit {
+		if a.now().Sub(last) > 2*a.config.Interval+a.config.RequestLimit {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		}
-		w.WriteHeader(http.StatusOK)
 	})
 	return mux
 }
@@ -166,19 +173,10 @@ func (a *Agent) send(ctx context.Context, path string, body []byte) (int, []byte
 	if err != nil {
 		return 0, nil, errors.New("read projected Station token")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, a.config.RequestLimit)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, strings.TrimRight(a.config.APIURL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	response, err := a.client.Do(request)
+	url := strings.TrimRight(a.config.APIURL, "/") + path
+	status, answer, err := stationclient.PostJSON(ctx, a.client, url, strings.TrimSpace(string(token)), body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("send to Station API: %w", err)
 	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	return response.StatusCode, data, err
+	return status, answer, nil
 }

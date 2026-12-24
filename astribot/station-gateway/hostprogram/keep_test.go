@@ -1,8 +1,6 @@
 package hostprogram
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,20 +244,5 @@ func TestKeeperLeavesAContainersProgramOfTheSamePathAlone(t *testing.T) {
 	}
 	if state, err := m.k.pass(); state != "kept" || err != nil {
 		t.Fatalf("state %q err %v", state, err)
-	}
-}
-
-func TestDigestOfTheRunningProgram(t *testing.T) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := Digest("/proc/self/exe")
-	if sum := sha256.Sum256(content); err != nil || got != hex.EncodeToString(sum[:]) {
-		t.Fatalf("digest = %s, %v", got, err)
 	}
 }

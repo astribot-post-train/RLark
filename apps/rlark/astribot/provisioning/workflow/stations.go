@@ -81,9 +81,9 @@ func (g *Service) networkEnrollment(ctx context.Context, namespace, name string)
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
 // a machine that joined by a code has its address there, not in the SiteNetwork.
 func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
-	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, g.admissions(""), metav1.ListOptions{})
+	admissions, err := typedobject.ListAll[stationv1alpha1.NodeAdmission](ctx, g.admissions(""), "node admissions")
 	if err != nil {
-		return nil, fmt.Errorf("list node admissions: %w", err)
+		return nil, err
 	}
 	var out []string
 	for _, admission := range admissions {

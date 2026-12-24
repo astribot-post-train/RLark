@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -51,7 +50,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	ctx, name := c.Request.Context(), stationidentity.NodeOperationName(request.ClusterID, request.RequestID)
+	ctx, name := c.Request.Context(), stationv1alpha1.NodeOperationName(request.ClusterID, request.RequestID)
 	if refused := g.removalRefusal(ctx, namespace, name, request); refused != nil {
 		respondRefusal(c, refused)
 		return

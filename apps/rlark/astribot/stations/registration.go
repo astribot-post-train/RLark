@@ -93,20 +93,11 @@ func (read MemberReader) StationNode(ctx context.Context, agentID, name, uid str
 
 // OwnsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
 func OwnsNamespaceAlone(clusters []rlarkv1alpha1.Cluster, clusterID, namespace string) bool {
-	owned := false
-	for _, cluster := range clusters {
-		if cluster.Spec.AgentNamespace != namespace {
-			continue
-		}
-		if cluster.Name != clusterID {
-			return false
-		}
-		owned = true
-	}
-	return owned
+	owner, err := rlarkv1alpha1.ClusterOfNamespace(clusters, namespace)
+	return err == nil && owner == clusterID
 }
 
 // EnrollmentOf says whether the record is the enrollment, not retired, of that Node instance in that cluster.
 func EnrollmentOf(record *stationv1alpha1.NetworkEnrollment, clusterID, nodeUID string) bool {
-	return !record.Spec.Retired && record.Spec.ClusterID == clusterID && record.Spec.NodeUID == nodeUID
+	return record.Spec.ClusterID == clusterID && record.Spec.IsOfNode(nodeUID)
 }

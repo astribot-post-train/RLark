@@ -2,7 +2,6 @@ package stationagent
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -57,40 +55,29 @@ func (a *Agent) Report(ctx context.Context) error {
 	return nil
 }
 
-// wireguardObservationBytes bounds the snapshot: a peer takes about 140 bytes.
-const wireguardObservationBytes = 256 * 1024
-
 // readWireguardSnapshot reads what the gateway observed of the tunnel and states of itself. A missing, malformed or
 // stale snapshot is none of either: the heartbeat does not hang on the network container, and a gateway that is not
 // reconciling is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (*stationidentity.WireguardObservation, *v1alpha1.GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (*nodeapi.WireguardObservation, *nodeapi.GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, wireguardObservationBytes+1))
-	if err != nil || len(data) > wireguardObservationBytes {
-		return nil, nil
-	}
 	var snapshot nodeapi.GatewayObservation
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
 	if dec.Decode(&snapshot) != nil {
 		return nil, nil
 	}
-	current := !snapshot.ObservedAt.After(now.Add(5*time.Second)) && now.Sub(snapshot.ObservedAt) <= 30*time.Second
-	if snapshot.Gateway == nil || !current {
+	if snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
 		return nil, nil
 	}
 	// Station API refuses the whole report, and the node's heartbeat with it, for an invalid snapshot.
-	wireguard := &stationidentity.WireguardObservation{
-		Interface: snapshot.Interface, PublicKey: snapshot.PublicKey, Addresses: snapshot.Addresses, Peers: snapshot.Peers,
-	}
-	if wireguard.Validate(now) != nil {
+	if stationidentity.ValidateWireguard(&snapshot.WireguardObservation, now) != nil {
 		return nil, nil
 	}
-	return wireguard, (*v1alpha1.GatewayProgram)(snapshot.Gateway)
+	return &snapshot.WireguardObservation, snapshot.Gateway
 }
 
 func collectSystemObservation() (stationidentity.Observation, error) {
@@ -109,14 +96,11 @@ func collectSystemObservation() (stationidentity.Observation, error) {
 func parseBootTime(reader io.Reader) (time.Time, error) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 0 || fields[0] != "btime" {
+		value, found := strings.CutPrefix(scanner.Text(), "btime ")
+		if !found {
 			continue
 		}
-		if len(fields) != 2 {
-			return time.Time{}, errors.New("invalid /proc/stat btime field")
-		}
-		seconds, err := strconv.ParseInt(fields[1], 10, 64)
+		seconds, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || seconds <= 0 {
 			return time.Time{}, errors.New("invalid /proc/stat boot time")
 		}

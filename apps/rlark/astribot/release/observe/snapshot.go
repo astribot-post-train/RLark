@@ -11,15 +11,12 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 )
-
-// ObservationFresh is how old a node's last report may be: station-agent
-// reports every 30 s, so two minutes is four reports missed.
-const ObservationFresh = 2 * time.Minute
 
 // Snapshot is everything the checks read. A site is never all green, so a
 // snapshot taken before a batch is the baseline a later one is compared
@@ -149,8 +146,8 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 		if observation := status.Observation; observation != nil {
 			slices.Sort(observation.Pressures)
 			snapshot.Observations[id] = Observation{
-				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= ObservationFresh,
-				GatewayLevel: ptr.Deref(observation.Gateway, stationv1alpha1.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
+				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= stationv1alpha1.ObservationFresh,
+				GatewayLevel: ptr.Deref(observation.Gateway, nodeapi.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
 			}
 		}
 	}

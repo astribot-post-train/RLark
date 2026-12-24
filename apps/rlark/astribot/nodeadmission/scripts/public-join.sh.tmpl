@@ -23,7 +23,7 @@ PersistentKeepalive = {{.KeepaliveSeconds}}
 {{end -}}
 RLARK_WG
 wg setconf rlark-join $W/wg.conf
-ip address add {{.TunnelAddress}} dev rlark-join
+ip address add {{.Address}} dev rlark-join
 ip link set rlark-join mtu {{.MTU}} up
 for prefix in {{join .Routes " "}}; do ip route replace $prefix dev rlark-join metric 49400; done
 attempt=0

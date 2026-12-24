@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,7 +110,7 @@ func TestCreateNodeOperationRejectsASecondRemovalWhileOneIsActive(t *testing.T) 
 		t.Fatalf("another node status=%d body=%s", got.Code, got.Body.String())
 	}
 	// A terminal operation may be retried with a new request ID.
-	stored, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationidentity.NodeOperationName(first.ClusterID, first.RequestID), metav1.GetOptions{})
+	stored, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationv1alpha1.NodeOperationName(first.ClusterID, first.RequestID), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-	stored, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationidentity.NodeOperationName(request.ClusterID, request.RequestID), metav1.GetOptions{})
+	stored, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationv1alpha1.NodeOperationName(request.ClusterID, request.RequestID), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	if got := nodeOperationCall(gateway, byName); got.Code != http.StatusAccepted {
 		t.Fatalf("a removal by name: status=%d body=%s", got.Code, got.Body.String())
 	}
-	stored, err = client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationidentity.NodeOperationName(byName.ClusterID, byName.RequestID), metav1.GetOptions{})
+	stored, err = client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Get(t.Context(), stationv1alpha1.NodeOperationName(byName.ClusterID, byName.RequestID), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

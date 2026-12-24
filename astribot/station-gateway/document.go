@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
@@ -39,7 +38,7 @@ func ownDocument(api *stationapi.Client, computed string) string {
 	if err := json.Unmarshal(answer.Body, &document); err != nil {
 		return fmt.Sprintf("%s and what cannot be read: %v", answer, err)
 	}
-	if sum := sha256.Sum256(document.Config); hex.EncodeToString(sum[:]) != document.ConfigHash {
+	if digest.Hex(document.Config) != document.ConfigHash {
 		return "the document Station API at " + answer.URL + " gave does not match its hash"
 	}
 	// A hub's document holds its relay token: only root and the agent, whose directory it is, may read it.

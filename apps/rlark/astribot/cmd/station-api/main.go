@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationapi"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
@@ -91,19 +92,18 @@ func newAPI(o options) (*stationapi.API, error) {
 		return nil, fmt.Errorf("read the CA of node admission: %w", err)
 	}
 	registry := stationidentity.NewKubernetesClusterRegistry(management, core, o.credentialsNamespace)
-	namespaces := stationapi.KubernetesClusterNamespaceResolver{Client: management}
-	enrolled := stationidentity.EnrolledKeys(management)
-	documents := stationapi.NewNetworkDocuments(management, enrolled)
+	enrolled := keyindex.Enrolled(management)
+	keys := stationapi.NewNodeKeys(management, enrolled)
 	return &stationapi.API{
 		Now:                time.Now,
 		Registry:           registry,
-		Documents:          documents,
+		Keys:               keys,
 		ObservationLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
 		Observations: &stationapi.KubernetesObservationSink{
-			Client: management, Namespaces: namespaces, Enrolled: enrolled,
-			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management), Now: time.Now,
+			Client: management, Enrolled: enrolled,
+			Admitted: keys.Admitted, Declared: keyindex.Declared(management), Now: time.Now,
 		},
-		Enrollments:       &stationapi.KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
+		Enrollments:       &stationapi.KubernetesNetworkEnroller{Client: management},
 		EnrollmentLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
 		Ready: func(readyCtx context.Context) error {
 			_, err := management.Resource(stationidentity.RLarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
@@ -114,7 +114,7 @@ func newAPI(o options) (*stationapi.API, error) {
 			CA: ca, BundleFile: o.bundleFile, AddonsDir: o.addonsDir, Now: time.Now,
 		},
 		GatewayCredentialFile: o.gatewayCredentialFile,
-		NetworkSummary:        &stationapi.NodeNetworkSummaryReader{Registry: registry, Client: management, Namespaces: namespaces, Now: time.Now},
+		NetworkSummary:        &stationapi.NodeNetworkSummaryReader{Registry: registry, Client: management, Now: time.Now},
 	}, nil
 }
 

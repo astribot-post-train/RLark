@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // discoverySource is the source (Machine spec.source) of a Machine kept for a host a hub reported.
@@ -25,7 +25,9 @@ type siteMachines struct {
 }
 
 func newSiteMachines(site string, machines []v1alpha1.Machine, classOf map[string]string) *siteMachines {
-	known := &siteMachines{site: site, byHostKey: map[string]string{}, byRoutedAddress: map[string]string{}, addressOf: map[string]string{}}
+	known := &siteMachines{
+		site: site, byHostKey: map[string]string{}, byRoutedAddress: map[string]string{}, addressOf: map[string]string{},
+	}
 	for i := range machines {
 		machine := &machines[i]
 		if machine.Spec.Site != site {
@@ -67,15 +69,22 @@ func unclassifiedMachine(machine *v1alpha1.Machine) bool {
 // nameOf is the Machine a host is kept as. On the hub's own network a machine is known by its hardware address; behind a
 // router, by its SSH host key fingerprint (or by its address while its entry device shares a class's factory key).
 func (m *siteMachines) nameOf(host discoveredHost) string {
-	switch {
-	case host.MAC != "":
+	if host.MAC != "" {
 		return m.site + "-" + strings.ReplaceAll(strings.ToLower(host.MAC), ":", "")
-	case m.byHostKey[host.HostKey] != "":
-		return m.byHostKey[host.HostKey]
-	case host.class == "":
+	}
+	if name := m.byHostKey[host.HostKey]; name != "" {
+		return name
+	}
+	if host.class == "" {
 		return hostKeyMachineName(m.site, host.HostKey)
-	case m.byRoutedAddress[host.Address] != "":
-		return m.byRoutedAddress[host.Address]
+	}
+	return m.nameAtAddress(host)
+}
+
+// nameAtAddress is the Machine known at the address of a routed host, or else a name no Machine at another address has.
+func (m *siteMachines) nameAtAddress(host discoveredHost) string {
+	if name := m.byRoutedAddress[host.Address]; name != "" {
+		return name
 	}
 	base := fmt.Sprintf("%s-ip%x", m.site, []byte(host.ip.To4()))
 	name := base
@@ -86,5 +95,5 @@ func (m *siteMachines) nameOf(host discoveredHost) string {
 }
 
 func hostKeyMachineName(site, fingerprint string) string {
-	return site + "-hk" + stationidentity.HexDigest([]byte(fingerprint))[:12]
+	return site + "-hk" + digest.Hex([]byte(fingerprint))[:12]
 }

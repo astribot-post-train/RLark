@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // BootstrapClient reads installer artifacts through a verified Station API connection.
@@ -33,7 +33,9 @@ func NewBootstrapClient(bootstrapURL, origin, caFile string) (*BootstrapClient, 
 	if err != nil {
 		return nil, err
 	}
-	return &BootstrapClient{address: machines.Host, tunnel: stationAPI.Host, origin: strings.TrimRight(origin, "/"), http: client}, nil
+	return &BootstrapClient{
+		address: machines.Host, tunnel: stationAPI.Host, origin: strings.TrimRight(origin, "/"), http: client,
+	}, nil
 }
 
 // Address is the host and port advertised to a joining machine.
@@ -69,7 +71,7 @@ func (s *BootstrapClient) Digest(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	defer resp.Body.Close()
-	return stationidentity.StreamDigest(io.LimitReader(resp.Body, 1<<20))
+	return digest.Stream(io.LimitReader(resp.Body, 1<<20))
 }
 
 // Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's: the

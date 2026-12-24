@@ -8,16 +8,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	typedcore "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -115,7 +117,7 @@ func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request) {
 // UplinkSetup returns the uplink setup of the class of the machine the code admits (NodeClass, uplink), while the code
 // can still be redeemed: once the machine has joined with it, the code opens nothing. known says whether the code is one.
 func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte, known bool, err error) {
-	if !validCode(code) {
+	if !codePattern.MatchString(code) {
 		return nil, false, nil
 	}
 	admission, _, err := b.admission(ctx, code)
@@ -157,10 +159,11 @@ func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
 
 // admission returns the NodeAdmission the code belongs to, nil if none, and every admission there is.
 func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeAdmission, []v1alpha1.NodeAdmission, error) {
-	hash := stationidentity.HexDigest([]byte(code))
-	all, err := typedobject.List[v1alpha1.NodeAdmission](ctx, b.Management.Resource(stationidentity.NodeAdmissionGVR), metav1.ListOptions{})
+	hash := digest.Hex([]byte(code))
+	admissions := b.Management.Resource(stationidentity.NodeAdmissionGVR)
+	all, err := typedobject.ListAll[v1alpha1.NodeAdmission](ctx, admissions, "NodeAdmissions")
 	if err != nil {
-		return nil, nil, fmt.Errorf("list NodeAdmissions: %w", err)
+		return nil, nil, err
 	}
 	var admission *v1alpha1.NodeAdmission
 	for i := range all {
@@ -171,17 +174,7 @@ func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeA
 	return admission, all, nil
 }
 
-func validCode(code string) bool {
-	if len(code) < 8 || len(code) > 32 {
-		return false
-	}
-	for _, c := range code {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			return false
-		}
-	}
-	return true
-}
+var codePattern = regexp.MustCompile(`^[a-z0-9]{8,32}$`)
 
 func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	if b.refusesCodes(w, r) {
@@ -191,7 +184,7 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if _, valid := stationidentity.WireguardKey(req.PublicKey); !valid || !validCode(req.Code) {
+	if _, valid := stationidentity.WireguardKey(req.PublicKey); !valid || !codePattern.MatchString(req.Code) {
 		writeError(w, r, http.StatusBadRequest, "code and a WireGuard public_key are required")
 		return
 	}
@@ -203,7 +196,9 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 		if rejection == errUnknownCode {
 			b.countWrongCode()
 		}
-		writeJSON(w, rejectionStatus(rejection), nodeapi.RedeemAnswer{State: nodeapi.RedeemRejected, Reason: rejection.Reason})
+		httpjson.Write(w, rejection.Status, nodeapi.RedeemAnswer{
+			State: nodeapi.RedeemRejected, Reason: rejection.Reason,
+		})
 	case errors.As(err, &refusal):
 		// What the machine's cluster refuses is said as it is: an administrator fixes it and the machine runs its
 		// command again.
@@ -211,8 +206,8 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		unavailable(w, r, "bootstrap redeem", err, "bootstrap storage unavailable")
 	case answer.State == nodeapi.RedeemPending:
-		writeJSON(w, http.StatusAccepted, answer)
+		httpjson.Write(w, http.StatusAccepted, answer)
 	default:
-		writeJSON(w, http.StatusOK, answer)
+		httpjson.Write(w, http.StatusOK, answer)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -90,12 +91,12 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 
 func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (http.Handler, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
-	documents := NewNetworkDocuments(client, stationidentity.EnrolledKeys(client))
+		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
+	keys := NewNodeKeys(client, keyindex.Enrolled(client))
 	clock := func() time.Time { return *now }
-	documents.Now, documents.Enrolled.Now, documents.Admitted.Now = clock, clock, clock
+	keys.Now, keys.Enrolled.Now, keys.Admitted.Now = clock, clock, clock
 	// Through the API: the route asks for no token.
-	return (&API{Documents: documents}).Handler(), client
+	return (&API{Keys: keys}).Handler(), client
 }
 
 func TestNetworkDocumentIsGivenForAProofOfTheNodesKey(t *testing.T) {
@@ -168,7 +169,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	_ = unstructured.SetNestedField(hub.Object, "n", "spec", "nodeUID")
 	hub.SetGeneration(3)
 	secret := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]interface{}{"namespace": "default", "name": "station-relay-token-office"}, "data": map[string]interface{}{"token": base64.StdEncoding.EncodeToString([]byte(token))}}}
-	api, client := testNetworkDocuments(t, &now, hub, secret)
+	api, client := testNetworkDocuments(t, &now, testCluster("robots", "robots"), hub, secret)
 	status, challenge := node.ask(api, "", "")
 	if status != http.StatusUnauthorized {
 		t.Fatal(status)
@@ -197,7 +198,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	}
 
 	// The Hub's agent stores its answer in the same file: it is the same document.
-	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"robots": "robots"}}
+	enroller := &KubernetesNetworkEnroller{Client: client}
 	enrolled, err := enroller.Enroll(context.Background(), stationidentity.Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, stationidentity.NetworkEnrollmentRequest{PublicKey: node.public()}, "")
 	if err != nil || !bytes.Equal(enrolled.Config, answer.Config) || enrolled.ConfigHash != answer.ConfigHash {
 		t.Fatalf("the agent's document: %+v, %v", enrolled, err)
@@ -299,19 +300,19 @@ func TestNetworkDocumentProofIsTheGatewaysProof(t *testing.T) {
 	key, _ := ecdh.X25519().NewPrivateKey(raw)
 	node := documentNode{t, key}
 	client := testDynamicClient(documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{}`))
-	documents := NewNetworkDocuments(client, stationidentity.EnrolledKeys(client))
-	documents.Now = func() time.Time { return now }
-	for i := range documents.secret {
-		documents.secret[i] = 0x42
+	keys := NewNodeKeys(client, keyindex.Enrolled(client))
+	keys.Now = func() time.Time { return now }
+	for i := range keys.secret {
+		keys.secret[i] = 0x42
 	}
 	challenge, _ := base64.StdEncoding.DecodeString(vectorChallenge)
-	if got := base64.StdEncoding.EncodeToString(documents.serverKey(challenge, key.PublicKey().Bytes()).PublicKey().Bytes()); got != vectorServerKey {
+	if got := base64.StdEncoding.EncodeToString(keys.serverKey(challenge, key.PublicKey().Bytes()).PublicKey().Bytes()); got != vectorServerKey {
 		t.Fatalf("server key %s", got)
 	}
 	if got := node.prove(documentAnswer{Challenge: vectorChallenge, ServerKey: vectorServerKey}); got != vectorProof {
 		t.Fatalf("proof %s", got)
 	}
-	if status, _ := node.ask((&API{Documents: documents}).Handler(), vectorChallenge, vectorProof); status != http.StatusOK {
+	if status, _ := node.ask((&API{Keys: keys}).Handler(), vectorChallenge, vectorProof); status != http.StatusOK {
 		t.Fatalf("the gateway's proof: %d", status)
 	}
 }

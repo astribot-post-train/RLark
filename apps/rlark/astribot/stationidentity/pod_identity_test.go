@@ -75,7 +75,7 @@ func TestAuthenticateReadsTheNodesSystemUUIDAndPressures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evidence.SystemUUID != "system-a" || !slices.Equal(evidence.NodePressures, []string{"DiskPressure"}) {
+	if evidence.NodeInfo.SystemUUID != "system-a" || !slices.Equal(evidence.NodePressures, []string{"DiskPressure"}) {
 		t.Fatalf("system UUID and pressures of the Node: %+v", evidence)
 	}
 }

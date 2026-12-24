@@ -12,29 +12,22 @@ import (
 	"golang.org/x/time/rate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic/fake"
 )
 
 const testPublicKey = "Rpk1Y6lpJXIGOdNcgLMYs0J6mBG+67d85HVJs+upaR4="
 
-type testEnroller struct {
-	requests []stationidentity.NetworkEnrollmentRequest
-	sources  []string
-	answer   stationidentity.NetworkEnrollmentAnswer
-	err      error
-}
-
-func (e *testEnroller) Enroll(_ context.Context, _ stationidentity.Evidence, request stationidentity.NetworkEnrollmentRequest, observedSource string) (stationidentity.NetworkEnrollmentAnswer, error) {
-	e.requests, e.sources = append(e.requests, request), append(e.sources, observedSource)
-	return e.answer, e.err
-}
-
 func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	enroller := &testEnroller{answer: stationidentity.NetworkEnrollmentAnswer{State: "enrolled", Address: "10.254.240.6", Config: json.RawMessage(`{"interface":"st-wg0"}`), ConfigHash: "h"}}
-	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}, Enrollments: enroller, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
+	// station-controller has answered the request the node makes, which came from the address the test's requests have.
+	client := testDynamicClient(testCluster("c", "agent-c"), &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment",
+		"metadata": map[string]interface{}{"name": "node", "namespace": "agent-c", "generation": int64(1)},
+		"spec": map[string]interface{}{"clusterID": "c", "nodeUID": "n", "publicKey": testPublicKey,
+			"observedSource": "192.0.2.1", "addresses": []interface{}{"10.11.13.192"}},
+		"status": map[string]interface{}{"observedGeneration": int64(1), "phase": "Enrolled", "publicKey": testPublicKey,
+			"address": "10.254.240.6", "config": `{"interface":"st-wg0"}`, "configHash": "h"},
+	}})
+	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}, Enrollments: &KubernetesNetworkEnroller{Client: client}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
 	body := `{"cluster_id":"c","public_key":"` + testPublicKey + `","addresses":["10.11.13.192"]}`
 
 	w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", body, "token")
@@ -44,9 +37,6 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 	var answer stationidentity.NetworkEnrollmentAnswer
 	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.State != "enrolled" || string(answer.Config) != `{"interface":"st-wg0"}` {
 		t.Fatalf("answer %+v, %v", answer, err)
-	}
-	if len(enroller.requests) != 1 || enroller.requests[0].PublicKey != testPublicKey || enroller.sources[0] != "192.0.2.1" {
-		t.Fatalf("stored request %+v from %v", enroller.requests, enroller.sources)
 	}
 
 	for name, test := range map[string]struct {
@@ -58,20 +48,20 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 		"not an address": {`{"cluster_id":"c","public_key":"` + testPublicKey + `","addresses":["example.com"]}`, http.StatusBadRequest},
 		"unknown field":  {`{"cluster_id":"c","public_key":"` + testPublicKey + `","role":"Hub"}`, http.StatusBadRequest},
 	} {
-		before := len(enroller.requests)
-		if w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", test.body, "token"); w.Code != test.status || len(enroller.requests) != before {
-			t.Errorf("%s: status %d, stored %d new requests", name, w.Code, len(enroller.requests)-before)
+		client.ClearActions()
+		if w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", test.body, "token"); w.Code != test.status || len(client.Actions()) != 0 {
+			t.Errorf("%s: status %d, reached the records with %v", name, w.Code, client.Actions())
 		}
 	}
-	enroller.err = ErrNodeNotRecorded
+	reader.evidence.NodeUID = "reinstalled"
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", body, "token"); w.Code != http.StatusConflict {
 		t.Fatalf("a record that is not the Node's: status %d", w.Code)
 	}
 }
 
 func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T) {
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"})
-	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"c": "agent-c"}}
+	client := testDynamicClient(testCluster("c", "agent-c"))
+	enroller := &KubernetesNetworkEnroller{Client: client}
 	evidence := validEvidence()
 	request := stationidentity.NetworkEnrollmentRequest{PublicKey: testPublicKey, Addresses: []string{"10.11.13.192"}}
 	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-c")
@@ -149,7 +139,10 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	// Another cluster cannot take over the object.
 	foreign := validEvidence()
 	foreign.ClusterID = "d"
-	if _, err := (&KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"d": "agent-c"}}).Enroll(context.Background(), foreign, request, "10.11.13.192"); err == nil {
+	if _, err := client.Resource(stationidentity.RLarkClusterGVR).Create(context.Background(), testCluster("d", "agent-c"), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enroller.Enroll(context.Background(), foreign, request, "10.11.13.192"); err == nil {
 		t.Fatal("foreign cluster took over an enrollment")
 	}
 }

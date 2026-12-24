@@ -42,8 +42,7 @@ func Encode(typed any) (*unstructured.Unstructured, error) {
 func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
 	object, err := resource.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		var none T
-		return none, err
+		return *new(T), err
 	}
 	return Decode[T](object)
 }
@@ -57,28 +56,43 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 	return DecodeAll[T](list.Items)
 }
 
+// ListAll reads every object of the resource; its error says that listing what failed.
+func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface, what string) ([]T, error) {
+	all, err := List[T](ctx, resource, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", what, err)
+	}
+	return all, nil
+}
+
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.
 func Update[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
-	object, err := Encode(typed)
-	if err == nil {
-		object, err = resource.Update(ctx, object, metav1.UpdateOptions{})
-	}
-	if err != nil {
-		var none T
-		return none, err
-	}
-	return Decode[T](object)
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.Update(ctx, object, metav1.UpdateOptions{})
+	})
+}
+
+// UpdateStatus is Update of the status alone.
+func UpdateStatus[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.UpdateStatus(ctx, object, metav1.UpdateOptions{})
+	})
 }
 
 // Create writes a new typed object, its kind and API version set, and answers it as stored.
 func Create[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.Create(ctx, object, metav1.CreateOptions{})
+	})
+}
+
+func write[T any](typed *T, send func(*unstructured.Unstructured) (*unstructured.Unstructured, error)) (T, error) {
 	object, err := Encode(typed)
 	if err == nil {
-		object, err = resource.Create(ctx, object, metav1.CreateOptions{})
+		object, err = send(object)
 	}
 	if err != nil {
-		var none T
-		return none, err
+		return *new(T), err
 	}
 	return Decode[T](object)
 }

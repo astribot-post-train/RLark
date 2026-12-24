@@ -4,6 +4,8 @@
 package nodeapi
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"time"
 )
@@ -11,6 +13,15 @@ import (
 // ProofLabel begins what a node's proof of its key is an HMAC of; the
 // challenge follows it.
 const ProofLabel = "rlark station network document v1"
+
+// Prove is the proof the holder of a key makes for a challenge: shared is the
+// X25519 secret of the node's key and the server's.
+func Prove(shared, challenge []byte) []byte {
+	mac := hmac.New(sha256.New, shared)
+	mac.Write([]byte(ProofLabel))
+	mac.Write(challenge)
+	return mac.Sum(nil)
+}
 
 // KeyProof is in every request. The first one without a proof is answered
 // with a Challenge.
@@ -106,18 +117,29 @@ type PropagationAnswer[State any] struct {
 type GatewayObservation struct {
 	ObservedAt time.Time       `json:"observedAt"`
 	Gateway    *GatewayProgram `json:"gateway"`
-	Interface  string          `json:"interface"`
-	PublicKey  string          `json:"publicKey"`
-	Addresses  []string        `json:"addresses"`
-	Peers      []WireguardPeer `json:"peers"`
+	WireguardObservation
 }
 
-// GatewayProgram is a station-gateway by the sha256 of its file, which is what
-// the keeper and an image digest tell builds apart by, and the newest
-// configuration document it understands.
+// WireguardObservation is what a node reports of its tunnel. It tells its peers
+// by public key and names none: the name a peer is stored under is the member
+// the server finds enrolled with that key.
+type WireguardObservation struct {
+	Interface string          `json:"interface"`
+	PublicKey string          `json:"publicKey,omitempty"`
+	Addresses []string        `json:"addresses,omitempty"`
+	Peers     []WireguardPeer `json:"peers,omitempty"`
+}
+
+// GatewayProgram is what a station-gateway states of itself. It is part of the
+// NetworkEnrollment CRD (v1alpha1.NodeObservation), which the markers are for.
 type GatewayProgram struct {
-	DocumentLevel int32  `json:"documentLevel"`
-	Digest        string `json:"digest"`
+	// DocumentLevel is the newest configuration document the program
+	// understands; it understands every one before it.
+	// +kubebuilder:validation:Minimum=1
+	DocumentLevel int32 `json:"documentLevel"`
+	// Digest is the sha256 of the program's file.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	Digest string `json:"digest"`
 }
 
 // WireguardPeer is what a node knows of one peer of its tunnel, in the

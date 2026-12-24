@@ -29,15 +29,11 @@ type IdentityReader interface {
 // Evidence is what a verified Pod-bound token says of its caller: the Node its Pod runs on.
 type Evidence struct {
 	ClusterID, NodeName, NodeUID string
-	// SystemUUID is the Node's (status.nodeInfo.systemUUID, the kubelet's
-	// reading of the machine's firmware): it tells a reinstalled machine from
-	// another one, and is evidence only.
-	SystemUUID string
-	// NodeLabels and NodeInfo are read server-side after token verification;
-	// callers cannot submit them as identity evidence.
+	// NodeLabels and NodeInfo are read server-side after token verification: callers cannot submit them. NodeInfo's
+	// systemUUID, the kubelet's reading of the machine's firmware, tells a reinstalled machine from another one.
 	NodeLabels map[string]string
 	NodeInfo   corev1.NodeSystemInfo
-	// NodePressures are the pressure conditions that are True on that Node.
+	// NodePressures are the pressure conditions that are True on that Node; an empty list says it is under none.
 	NodePressures []string
 }
 
@@ -63,8 +59,7 @@ func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (
 	return string(node.UID), nil
 }
 
-// Authenticate resolves a Pod-bound token with the registered cluster's API to
-// the Node the Pod runs on.
+// Authenticate resolves a Pod-bound token with the registered cluster's API to the Node the Pod runs on.
 func (r registeredReader) Authenticate(ctx context.Context, token string) (Evidence, error) {
 	client, reg := r.client, r.registration
 	review, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
@@ -74,8 +69,10 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 		return Evidence{}, fmt.Errorf("%w: TokenReview request failed: %w", ErrIdentityUnavailable, err)
 	}
 	user, authenticated := review.Status.User, review.Status.Authenticated && review.Status.Error == ""
-	ofAgent := user.Username == "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount && user.UID == reg.ServiceAccountUID
-	if !authenticated || !ofAgent {
+	agent := "system:serviceaccount:" + reg.Namespace + ":" + reg.ServiceAccount
+	ofAgent := user.Username == agent && user.UID == reg.ServiceAccountUID
+	forStation := slices.Contains(review.Status.Audiences, reg.Audience)
+	if !authenticated || !ofAgent || !forStation {
 		return Evidence{}, errors.New("token review rejected identity")
 	}
 	names, uids := user.Extra["authentication.kubernetes.io/pod-name"], user.Extra["authentication.kubernetes.io/pod-uid"]
@@ -86,32 +83,22 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	if err != nil {
 		return Evidence{}, readError("bound Pod", err)
 	}
-	if pod.Spec.NodeName == "" {
-		return Evidence{}, errors.New("pod has no assigned node")
-	}
-	sa, err := client.CoreV1().ServiceAccounts(reg.Namespace).Get(ctx, reg.ServiceAccount, metav1.GetOptions{})
-	if err != nil {
-		return Evidence{}, readError("registered ServiceAccount", err)
-	}
 	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
 	if err != nil {
 		return Evidence{}, readError("bound Node", err)
 	}
-	ofPod := string(pod.UID) == uids[0] && pod.Spec.ServiceAccountName == reg.ServiceAccount
-	registered := string(sa.UID) == reg.ServiceAccountUID && slices.Contains(review.Status.Audiences, reg.Audience)
-	current := pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
-	if !ofPod || !registered || !current {
-		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
+	current := pod.DeletionTimestamp == nil && node.DeletionTimestamp == nil
+	if string(pod.UID) != uids[0] || !current {
+		return Evidence{}, errors.New("the token is not of a current Pod on a current Node")
 	}
 	// The Node is in hand for its UID; its system UUID and pressure are stored
 	// with the report it vouches for, so no agent is given a way to read or to state them.
 	return Evidence{
-		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID), SystemUUID: node.Status.NodeInfo.SystemUUID,
+		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID),
 		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: pressuresOf(node),
 	}, nil
 }
 
-// pressuresOf are the pressure conditions that are True on the Node.
 func pressuresOf(node *corev1.Node) []string {
 	kinds := []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}
 	pressures := []string{}

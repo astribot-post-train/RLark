@@ -51,8 +51,6 @@ const (
 	// A session that is alive has a handshake at most two minutes old; a
 	// Leaf whose handshakes fail gives up the old session after three.
 	linkHandshakeAge = 3 * time.Minute
-	// A Hub that has not reported for this long says nothing about its Leaves.
-	linkReportAge = 2 * time.Minute
 )
 
 func NewNetworkReconciler(

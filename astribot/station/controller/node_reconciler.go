@@ -67,7 +67,7 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 	if enrollment.Status.Node != nil {
 		node = enrollment.Status.Node.DeepCopy()
 	}
-	if observation.NodeUID != enrollment.Spec.NodeUID || enrollment.Spec.Retired {
+	if !enrollment.Spec.IsOfNode(observation.NodeUID) {
 		return reconcile.Result{}, r.otherNode(ctx, enrollment, node, now)
 	}
 

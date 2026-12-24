@@ -4,8 +4,6 @@ package stationapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -13,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
@@ -23,24 +21,19 @@ type ClusterRegistry interface {
 	Reader(context.Context, string) (stationidentity.IdentityReader, error)
 }
 
-// ObservationSink keeps the validated report of a node.
-type ObservationSink interface {
-	Store(context.Context, stationidentity.Evidence, stationidentity.Observation) error
-}
-
 // API is what the routes of Station API answer from.
 type API struct {
 	Registry           ClusterRegistry
-	Observations       ObservationSink
+	Observations       *KubernetesObservationSink
 	ObservationLimiter *NodeLimiter
 	Ready              func(context.Context) error
 	Now                func() time.Time
-	Enrollments        NetworkEnroller
+	Enrollments        *KubernetesNetworkEnroller
 	EnrollmentLimiter  *NodeLimiter
 	// Bootstrap admits machines that are not nodes yet by a one-time code.
 	Bootstrap *Bootstrap
-	// Documents gives a node its document for its WireGuard key.
-	Documents *NetworkDocuments
+	// Keys tells which node asks by its WireGuard key, on the routes that take no token.
+	Keys *NodeKeys
 	// GatewayCredentialFile holds what the Gateway reads NetworkSummary with.
 	GatewayCredentialFile string
 	NetworkSummary        *NodeNetworkSummaryReader
@@ -50,7 +43,7 @@ type API struct {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", a.readiness)
 	bootstrap := a.Bootstrap.Handler()
@@ -58,11 +51,12 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("/v1/bootstrap/", bootstrap)
 	// For the node's WireGuard key, with no token: its own document, its link record, how far a new node's key has
 	// reached its peers, and what a hub found on its site's network.
-	mux.HandleFunc("POST /v1/network/document", a.Documents.ServeDocument)
-	mux.HandleFunc("POST /v1/network/link", a.Documents.ServeLink)
-	mux.HandleFunc("POST /v1/network/propagation", a.Documents.ServePropagation)
-	mux.HandleFunc("POST /v1/network/discovery-scan", a.Documents.ServeDiscoveryScan)
-	mux.HandleFunc("POST /v1/network/discovered", a.Documents.ServeDiscovered)
+	mux.HandleFunc("POST /v1/network/document", a.networkDocument)
+	mux.HandleFunc("POST /v1/network/link", a.nodeLink)
+	mux.HandleFunc("POST /v1/network/propagation", a.networkPropagation)
+	discovery := discoveryScans{a.Keys}
+	mux.HandleFunc("POST /v1/network/discovery-scan", discovery.serveScan)
+	mux.HandleFunc("POST /v1/network/discovered", discovery.serveDiscovered)
 	mux.HandleFunc("POST /v1/internal/node-network", withToken(a.nodeNetwork))
 	mux.HandleFunc("POST /v1/observations", withToken(a.observe))
 	mux.HandleFunc("POST /v1/network/enrollments", withToken(a.enroll))
@@ -100,42 +94,13 @@ func (a *API) readiness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "station API dependencies are unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-}
-
-func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {
-	credential, err := stationclient.ReadGatewayCredential(a.GatewayCredentialFile)
-	if err != nil {
-		writeError(w, r, http.StatusServiceUnavailable, "network summary credential is unavailable")
-		return
-	}
-	expected := sha256.Sum256([]byte(credential))
-	provided := sha256.Sum256([]byte(token))
-	if subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
-		writeError(w, r, http.StatusUnauthorized, "invalid service credential")
-		return
-	}
-	var request struct {
-		ClusterID string `json:"cluster_id"`
-		NodeName  string `json:"node_name"`
-	}
-	if !decodeBody(w, r, &request) {
-		return
-	}
-	if request.ClusterID == "" || len(request.ClusterID) > 128 || request.NodeName == "" || len(request.NodeName) > 253 {
-		writeError(w, r, http.StatusBadRequest, "cluster_id and node_name are required")
-		return
-	}
-	summary, err := a.NetworkSummary.Read(r.Context(), request.ClusterID, request.NodeName)
-	if err != nil {
-		writeError(w, r, http.StatusServiceUnavailable, "network summary is unavailable")
-		return
-	}
-	writeJSON(w, http.StatusOK, summary)
+	httpjson.Write(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 // identified authenticates the caller of the cluster it names by its token; if it cannot, it has answered the request.
-func (a *API) identified(w http.ResponseWriter, r *http.Request, clusterID, token string) (evidence stationidentity.Evidence, ok bool) {
+func (a *API) identified(
+	w http.ResponseWriter, r *http.Request, clusterID, token string,
+) (evidence stationidentity.Evidence, ok bool) {
 	evidence, err := a.authenticate(r.Context(), clusterID, token)
 	if err == nil {
 		return evidence, true
@@ -150,7 +115,9 @@ func (a *API) identified(w http.ResponseWriter, r *http.Request, clusterID, toke
 }
 
 // withinRate counts a request of the node for what against its limit; if it is over, it has answered the request.
-func (a *API) withinRate(w http.ResponseWriter, r *http.Request, limiter *NodeLimiter, evidence stationidentity.Evidence, what string) bool {
+func (a *API) withinRate(
+	w http.ResponseWriter, r *http.Request, limiter *NodeLimiter, evidence stationidentity.Evidence, what string,
+) bool {
 	if limiter.Allow(evidence, a.Now()) {
 		return true
 	}
@@ -195,5 +162,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		unavailable(w, r, "observation of "+req.ClusterID+"/"+e.NodeName, err, "observation storage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC()})
+	httpjson.Write(w, http.StatusAccepted, map[string]any{
+		"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC(),
+	})
 }

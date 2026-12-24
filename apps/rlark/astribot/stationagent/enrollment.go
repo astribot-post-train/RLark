@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
@@ -23,7 +24,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	var published struct {
 		PublicKey string `json:"publicKey"`
 	}
-	if err := json.Unmarshal(identity, &published); err != nil || published.PublicKey == "" {
+	if err := json.Unmarshal(identity, &published); err != nil {
 		return "", errors.New("gateway identity file is invalid")
 	}
 	request := stationidentity.NetworkEnrollmentRequest{ClusterID: a.config.ClusterID, PublicKey: published.PublicKey}
@@ -49,7 +50,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 		return answer.State, nil
 	}
 	// The hash was taken of the document when it was computed: other bytes than those stay off the tunnel.
-	if stationidentity.HexDigest(answer.Config) != answer.ConfigHash {
+	if digest.Hex(answer.Config) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
 	if _, err := nodefile.Store(a.config.NetworkConfigFile, answer.Config, 0644); err != nil {

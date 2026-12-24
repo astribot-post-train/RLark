@@ -3,9 +3,12 @@
 package stationclient
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,4 +39,21 @@ func NewHTTPClient(read func(string) ([]byte, error), caFile string, timeout tim
 			return errors.New("Station API redirects are not allowed")
 		},
 	}, nil
+}
+
+// PostJSON posts body with the bearer token, and answers the status and the first MB of what came back.
+func PostJSON(ctx context.Context, client *http.Client, url, token string, body []byte) (int, []byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	return response.StatusCode, answer, err
 }

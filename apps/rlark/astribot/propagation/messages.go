@@ -1,4 +1,4 @@
-package stationidentity
+package propagation
 
 // What a wait for a new node's peers says to an operator, in the console's language.
 const (

@@ -194,7 +194,7 @@ func (r *joinClear) machine(ctx context.Context) error {
 func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	j, uid := r.j, r.j.Annotations[nodeJoinNodeUID]
 	requestID := "clear-" + string(j.UID)
-	name := stationidentity.NodeOperationName(j.Spec.ClusterID, requestID)
+	name := stationv1alpha1.NodeOperationName(j.Spec.ClusterID, requestID)
 	operation, err := typedobject.Encode(&stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
 		ObjectMeta: metav1.ObjectMeta{

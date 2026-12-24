@@ -49,8 +49,9 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	}
 	sort.Strings(values)
 	content, _ := json.Marshal(nodeapi.GatewayObservation{ObservedAt: now.UTC(),
-		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: program},
-		Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)})
+		Gateway: &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: program},
+		WireguardObservation: nodeapi.WireguardObservation{
+			Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)}})
 	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }
 

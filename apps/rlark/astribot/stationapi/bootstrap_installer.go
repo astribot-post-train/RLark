@@ -9,7 +9,7 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 //go:embed scripts/install.sh.tmpl
@@ -21,7 +21,7 @@ var installScript = template.Must(template.New("install").Parse(installScriptTex
 // the CA it carries and runs it.
 func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
-	if !validCode(code) {
+	if !codePattern.MatchString(code) {
 		writeError(w, r, http.StatusNotFound, "not found")
 		return
 	}
@@ -72,7 +72,7 @@ func (b *Bootstrap) BundleDigest() (string, error) {
 	if stamp == b.bundleStamp {
 		return b.bundleDigest, nil
 	}
-	digest, err := stationidentity.FileDigest(b.BundleFile)
+	digest, err := digest.File(b.BundleFile)
 	if err != nil {
 		return "", err
 	}

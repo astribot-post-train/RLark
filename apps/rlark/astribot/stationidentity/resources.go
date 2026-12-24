@@ -34,27 +34,12 @@ var (
 	RLarkAddonGVR   = rlarkv1alpha1.GroupVersion.WithResource("addons")
 )
 
-// NodeOperationName is the name of the NodeOperation of a request within its cluster.
-func NodeOperationName(clusterID, requestID string) string {
-	return "node-op-" + HexDigest([]byte(clusterID + "\x00" + requestID))[:32]
-}
-
 // Timestamp is t as the API writes it, "" when there is none.
 func Timestamp(t *metav1.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-// SetAnnotation sets an annotation of an object, typed or not.
-func SetAnnotation(object metav1.Object, key, value string) {
-	annotations := object.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[key] = value
-	object.SetAnnotations(annotations)
 }
 
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
@@ -67,7 +52,6 @@ func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.
 	return &network, nil
 }
 
-// IsIPv4 says whether address is an IPv4 address.
 func IsIPv4(address string) bool {
 	return net.ParseIP(address).To4() != nil
 }

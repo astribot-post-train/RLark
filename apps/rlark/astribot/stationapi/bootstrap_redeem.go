@@ -1,11 +1,11 @@
 package stationapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,8 +17,11 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+var awaitingController = nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}
 
 // Redeem binds the code to the machine's key, and once station-controller has computed the machine's tunnel returns it
 // with a fresh join token.
@@ -33,31 +36,34 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (nodeapi
 	if nodeadmission.Retiring(admission) {
 		return nodeapi.RedeemAnswer{}, errCodeRetired
 	}
-	spec, status := admission.Spec, admission.Status
-	switch {
-	case spec.PublicKey == "":
+	switch admission.Spec.PublicKey {
+	case "":
 		return b.bind(ctx, admission, all, publicKey)
-	case spec.PublicKey != publicKey:
+	case publicKey:
+		return b.answerRedeemed(ctx, admission)
+	default:
 		return nodeapi.RedeemAnswer{}, errCodeOfAnother
 	}
+}
+
+// answerRedeemed is what station-controller's status says of a code its machine has redeemed.
+func (b *Bootstrap) answerRedeemed(ctx context.Context, admission *v1alpha1.NodeAdmission) (nodeapi.RedeemAnswer, error) {
+	spec, status := admission.Spec, admission.Status
 	// A status that has not seen this redemption yet is not an answer to it: a code given to a node for joining again
 	// leaves the old "Joined" there until station-controller has answered.
-	pending := nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}
 	if status.ObservedGeneration != admission.Generation {
-		return pending, nil
+		return awaitingController, nil
 	}
 	if status.Phase == v1alpha1.NodeAdmissionJoined {
 		return nodeapi.RedeemAnswer{}, errCodeJoined
 	}
-	if status.Config == "" || status.PublicKey != publicKey {
-		if status.Reason != "" {
-			pending.Reason = status.Reason
-		}
-		return pending, nil
+	if status.Config == "" || status.PublicKey != spec.PublicKey {
+		return nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: cmp.Or(status.Reason, awaitingController.Reason)}, nil
 	}
-	ready := nodeapi.RedeemAnswer{State: nodeapi.RedeemReady, Config: json.RawMessage(status.Config), AdmittedNode: nodeapi.AdmittedNode{
-		ClusterID: spec.ClusterID, NodeName: admission.Name, TunnelAddress: status.Address,
-	}}
+	ready := nodeapi.RedeemAnswer{
+		State: nodeapi.RedeemReady, Config: json.RawMessage(status.Config),
+		AdmittedNode: nodeapi.AdmittedNode{ClusterID: spec.ClusterID, NodeName: admission.Name, TunnelAddress: status.Address},
+	}
 	if spec.ControlPlane != nil {
 		controlPlane := nodeapi.NewControlPlane(*spec.ControlPlane)
 		ready.ControlPlane = &controlPlane
@@ -68,7 +74,9 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (nodeapi
 
 // withJoinToken completes the answer of a node that joins a cluster already there, once its site's registry cache
 // is ready: a fresh join token, and the labels it declares.
-func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeAdmission, ready nodeapi.RedeemAnswer) (nodeapi.RedeemAnswer, error) {
+func (b *Bootstrap) withJoinToken(
+	ctx context.Context, admission *v1alpha1.NodeAdmission, ready nodeapi.RedeemAnswer,
+) (nodeapi.RedeemAnswer, error) {
 	clusterID := ready.ClusterID
 	message, err := b.registryCachePending(ctx, clusterID)
 	if err != nil {
@@ -137,13 +145,14 @@ func (b *Bootstrap) bind(
 		return nodeapi.RedeemAnswer{}, err
 	}
 	if len(cleared) > 0 {
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, v1alpha1.SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
+		healed := fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、"))
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, v1alpha1.SelfHealedAnnotation, healed)
 	}
 	admission.Spec.PublicKey, admission.Spec.RedeemedAt = publicKey, &now
 	if err := b.updateAdmission(ctx, admission); err != nil {
 		return nodeapi.RedeemAnswer{}, fmt.Errorf("record the redeemed code: %w", err)
 	}
-	return nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}, nil
+	return awaitingController, nil
 }
 
 // reclaim deletes the admissions the machine of this key redeemed under other names and that never led to a node, and
@@ -155,8 +164,8 @@ func (b *Bootstrap) reclaim(
 	var cleared []string
 	for _, other := range all {
 		itself := other.Namespace == redeeming.Namespace && other.Name == redeeming.Name
-		leftBehind := other.Spec.Serial == "" && other.Status.Phase != v1alpha1.NodeAdmissionJoined && other.Status.RejoinsNodeUID == ""
-		if itself || other.Spec.PublicKey != publicKey || !leftBehind {
+		joined := other.Status.Phase == v1alpha1.NodeAdmissionJoined || other.Status.RejoinsNodeUID != ""
+		if itself || other.Spec.PublicKey != publicKey || joined || other.Spec.Serial != "" {
 			continue
 		}
 		options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID}}
@@ -172,9 +181,10 @@ func (b *Bootstrap) reclaim(
 // registryCachePending says why a node of a site whose registry cache is still being filled waits: it would pull through
 // the uplink what the cache is there to spare it. A cluster with no cache waits for none.
 func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) (string, error) {
-	addons, err := typedobject.List[rlarkv1alpha1.Addon](ctx, b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID), metav1.ListOptions{})
+	resource := b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID)
+	addons, err := typedobject.ListAll[rlarkv1alpha1.Addon](ctx, resource, "the Addons of "+clusterID)
 	if err != nil {
-		return "", fmt.Errorf("list the Addons of %s: %w", clusterID, err)
+		return "", err
 	}
 	for _, addon := range addons {
 		status, ready := addon.Status, addon.Status.Phase == rlarkv1alpha1.AddonPhaseReady
@@ -195,22 +205,18 @@ func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) 
 // cluster's agents report only such nodes. A machine installed anew under a known name has a management Node already,
 // whose agent would put the labels declared before back, so they are written there too.
 func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeAdmission, clusterID string) (string, error) {
-	labels := map[string]string{}
-	maps.Copy(labels, admission.Spec.Labels)
-	labels["rlark.io/enabled"], labels["rlark.io/cluster-id"] = "true", clusterID
+	declared := labels.Set{}
+	maps.Copy(declared, admission.Spec.Labels)
+	declared["rlark.io/enabled"], declared["rlark.io/cluster-id"] = "true", clusterID
 	if admission.Spec.Machine != nil && admission.Spec.Machine.Category == v1alpha1.MachineCategoryServer {
-		labels[v1alpha1.MachineTypeLabel] = "server"
+		declared[v1alpha1.MachineTypeLabel] = "server"
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": declared}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
 	nodes := b.Management.Resource(stationidentity.RLarkNodeGVR).Namespace(admission.Namespace)
-	if _, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	_, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("declare the labels on management Node %s/%s: %w", admission.Namespace, admission.Name, err)
 	}
-	pairs := make([]string, 0, len(labels))
-	for key, value := range labels {
-		pairs = append(pairs, key+"="+value)
-	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, ","), nil
+	return declared.String(), nil
 }

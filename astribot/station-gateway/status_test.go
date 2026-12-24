@@ -79,13 +79,13 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 // apps/rlark/astribot/stationagent).
 func TestObservationStatesTheProgram(t *testing.T) {
 	observed := nodeapi.GatewayObservation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC),
-		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: strings.Repeat("ab", 32)},
-		Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}
+		Gateway:              &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: strings.Repeat("ab", 32)},
+		WireguardObservation: nodeapi.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}}
 	data, err := json.Marshal(observed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"observedAt":"2026-11-14T01:02:03Z","gateway":{"documentLevel":4,"digest":"` + strings.Repeat("ab", 32) + `"},"interface":"st-wg0","publicKey":"","addresses":["10.254.240.9/32"],"peers":[]}`
+	want := `{"observedAt":"2026-11-14T01:02:03Z","gateway":{"documentLevel":4,"digest":"` + strings.Repeat("ab", 32) + `"},"interface":"st-wg0","addresses":["10.254.240.9/32"]}`
 	if string(data) != want {
 		t.Fatalf("observation = %s, want %s", data, want)
 	}

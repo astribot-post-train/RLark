@@ -85,7 +85,7 @@ func currentReport(
 	}
 	observation := hub.Status.Observation
 	i := slices.IndexFunc(observation.Wireguard.Peers, func(peer stationv1alpha1.WireguardPeerObservation) bool { return peer.Name == leaf })
-	if i < 0 || now.Sub(observation.ReportedAt.Time) >= linkReportAge {
+	if i < 0 || now.Sub(observation.ReportedAt.Time) >= stationv1alpha1.ObservationFresh {
 		return nil, metav1.Time{}
 	}
 	// What is kept of a report's time is kept to the second, as the API server stores it.

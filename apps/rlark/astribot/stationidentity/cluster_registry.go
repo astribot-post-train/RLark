@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -33,7 +32,9 @@ type KubernetesClusterRegistry struct {
 	clients memberclient.Cache
 }
 
-func NewKubernetesClusterRegistry(management dynamic.Interface, core kubernetes.Interface, credentialsNamespace string) *KubernetesClusterRegistry {
+func NewKubernetesClusterRegistry(
+	management dynamic.Interface, core kubernetes.Interface, credentialsNamespace string,
+) *KubernetesClusterRegistry {
 	return &KubernetesClusterRegistry{
 		Management: management, Core: core, CredentialsNS: credentialsNamespace,
 		NewMemberClient: newMemberKubernetesClient,
@@ -44,7 +45,6 @@ func (r *KubernetesClusterRegistry) Reader(ctx context.Context, clusterID string
 	return r.registered(ctx, clusterID)
 }
 
-// MemberClient returns the client of a registered cluster.
 func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
 	reader, err := r.registered(ctx, clusterID)
 	return reader.client, err
@@ -80,9 +80,6 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 		ClusterID: clusterID, Namespace: string(data[memberServiceAccountNS]),
 		ServiceAccount: string(data[memberServiceAccount]), ServiceAccountUID: string(data[memberServiceAccountUID]),
 		Audience: string(data[memberAudience]),
-	}
-	if reg.Namespace == "" || reg.ServiceAccount == "" || reg.ServiceAccountUID == "" || reg.Audience == "" {
-		return registeredReader{}, errors.New("member credential Secret is incomplete")
 	}
 	client, err := r.clients.Client(clusterID, kubeconfig, r.NewMemberClient)
 	if err != nil {
