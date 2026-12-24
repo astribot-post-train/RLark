@@ -110,6 +110,8 @@ function useStationSelection() {
   return { chosen, setChosen, choose };
 }
 
+export type StationSelection = ReturnType<typeof useStationSelection>;
+
 export function useStationsViewState() {
   const filters = useStationFilters();
   return {

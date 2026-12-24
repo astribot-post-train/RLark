@@ -1,14 +1,19 @@
-import type { ReactNode, Ref } from "react";
+import type { Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check } from "lucide-react";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { RobotStopButton } from "../components/RobotControls";
 import { bilingual } from "../i18n";
+import type { CameraFps } from "../lib/cameras";
+import type { ControlledRobot } from "../lib/robotPower.js";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
-import type { StationActions, StationsPageModel, StationView } from "./useStationsPage";
+import type { StationRecordControl } from "./StationDetailHeader";
+import type { StationView } from "./stationView";
+import type { useStationOverlays } from "./useStationOverlays";
+import type { StationActions } from "./useStationsPage";
 
 function OperationToast({
   state,
@@ -104,70 +109,107 @@ function RestartToast({ restart, inDialog, zh }: ToastProps<"restart">) {
 }
 
 function StationDetail({
-  station,
+  view,
   actions,
   readError,
-  cameraActive,
+  covered,
   toastHost,
   onClose,
   onRefresh,
 }: {
-  station: StationView;
+  view: StationView;
   actions: StationActions;
   // Why the page could not be read last time.
   readError: string;
-  cameraActive: boolean;
+  // Whether a camera is shown large over the details.
+  covered: boolean;
   toastHost: Ref<HTMLDivElement>;
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const { item, key } = station;
+  const { item, key } = view;
   const { actionError, admissionPending } = actions;
+  const record: StationRecordControl = {
+    deleting: actions.deletePending === key,
+    admissionPending: admissionPending?.key === key ? admissionPending.kind : "",
+    onReissue: () => void actions.actAdmission(item, "reissue"),
+    onRevoke: () => void actions.actAdmission(item, "revoke"),
+    onDelete: () => void actions.removeRecord(item),
+  };
   return (
-    <StationDetailDialog labelledBy={`${stationDetailsID(item)}-title`} toastHost={toastHost} onClose={onClose}>
+    <StationDetailDialog
+      labelledBy={`${stationDetailsID(item)}-title`}
+      covered={covered}
+      toastHost={toastHost}
+      onClose={onClose}
+    >
       <StationDetailPanel
         key={`panel-${key}`}
-        station={item}
-        cluster={station.cluster}
-        siteNode={station.siteNode}
-        admission={station.admission}
-        hasNode={station.hasNode}
-        labels={station.labels}
-        powerNote={station.powerNote}
-        repairNote={station.repairNote}
-        siteDataState={station.siteDataState}
+        view={view}
+        record={record}
         refreshError={actionError?.key === key ? actionError.message : readError}
-        now={station.now}
-        zh={station.zh}
-        deleting={actions.deletePending === key}
-        admissionPending={admissionPending?.key === key ? admissionPending.kind : ""}
-        cameraActive={cameraActive}
+        cameraActive={!covered}
         onPower={(action, label) => actions.powerPress(item, action, label)}
         onDismiss={onClose}
-        onDelete={() => void actions.removeRecord(item)}
-        onReissue={() => void actions.actAdmission(item, "reissue")}
-        onRevoke={() => void actions.actAdmission(item, "revoke")}
         onRefresh={() => {
           actions.setActionError(undefined);
           onRefresh();
         }}
-        onZoom={station.onZoom}
       />
     </StationDetailDialog>
   );
 }
 
-// The dialogs, the toasts and the page's stop. An open dialog covers the page, so what must stay in reach moves
-// into the dialog's own hosts.
-export function StationOverlays({ page }: { page: StationsPageModel }) {
-  const { actions, data, detail, overlayState, viewState, zh } = page;
-  const { zoom, toastHost, stopHost } = overlayState;
-  const { heldRobots } = page.fleet;
-  const { power, restart } = actions;
-  const { fps } = viewState;
-  const inToastHost = (toast: ReactNode) => (toastHost ? createPortal(toast, toastHost) : toast);
+// The page's toasts. An open dialog covers the page, so they move into the dialog's own host.
+function OperationToasts({
+  actions: { power, restart },
+  host,
+  batchPanelShown,
+  zh,
+}: {
+  actions: StationActions;
+  host: HTMLElement | null;
   // The batch panel tells a batch's progress on the bare page; under a dialog the toast does.
-  const batchPanelHidden = !power.batch || detail || zoom;
+  batchPanelShown: boolean;
+  zh: boolean;
+}) {
+  const inDialog = Boolean(host);
+  const toasts = (
+    <>
+      {(power.pending || power.message) && !batchPanelShown && (
+        <PowerToast power={power} inDialog={inDialog} zh={zh} />
+      )}
+      {(restart.pending || restart.message) && (
+        <RestartToast restart={restart} inDialog={inDialog} zh={zh} />
+      )}
+    </>
+  );
+  return host ? createPortal(toasts, host) : toasts;
+}
+
+// The dialogs, the toasts and the page's stop, which stays in reach under an open dialog by moving into it.
+export function StationOverlays({
+  detail,
+  actions,
+  overlays,
+  heldRobots,
+  fps,
+  readError,
+  zh,
+  onRefresh,
+}: {
+  detail?: StationView;
+  actions: StationActions;
+  overlays: ReturnType<typeof useStationOverlays>;
+  heldRobots: ControlledRobot[];
+  fps: CameraFps;
+  readError: string;
+  zh: boolean;
+  onRefresh: () => void;
+}) {
+  const { zoom, toastHost, stopHost } = overlays;
+  const { power } = actions;
+  const barePage = !detail && !zoom;
   const stopAll = (
     <div className="stations-stop-all">
       <RobotStopButton robots={heldRobots} zh={zh} all />
@@ -183,23 +225,23 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           cell={zoom.cell}
           zh={zh}
           fps={fps}
-          toastHost={overlayState.setZoomToastHost}
-          onDismiss={overlayState.closeZoom}
+          toastHost={overlays.setZoomToastHost}
+          onDismiss={overlays.closeZoom}
         />
       )}
       {detail && (
         <StationDetail
-          station={detail}
+          view={detail}
           actions={actions}
-          readError={data.error}
-          cameraActive={!zoom}
-          toastHost={overlayState.setDetailToastHost}
-          onClose={() => overlayState.closePanel(detail.item)}
-          onRefresh={() => void data.load()}
+          readError={readError}
+          covered={Boolean(zoom)}
+          toastHost={overlays.setDetailToastHost}
+          onClose={() => overlays.closePanel(detail.item)}
+          onRefresh={onRefresh}
         />
       )}
       {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
-      {!detail && !zoom && (
+      {barePage && (
         <BatchProgressPanel
           batch={power.batch}
           retryFailed={power.retryFailed}
@@ -210,11 +252,12 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           zh={zh}
         />
       )}
-      {(power.pending || power.message) &&
-        batchPanelHidden &&
-        inToastHost(<PowerToast power={power} inDialog={Boolean(toastHost)} zh={zh} />)}
-      {(restart.pending || restart.message) &&
-        inToastHost(<RestartToast restart={restart} inDialog={Boolean(toastHost)} zh={zh} />)}
+      <OperationToasts
+        actions={actions}
+        host={toastHost}
+        batchPanelShown={barePage && Boolean(power.batch)}
+        zh={zh}
+      />
     </>
   );
 }

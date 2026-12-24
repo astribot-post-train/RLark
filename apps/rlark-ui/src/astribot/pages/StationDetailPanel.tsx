@@ -1,14 +1,12 @@
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import { ChevronDown, Fingerprint } from "lucide-react";
 import type { StationItem } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeLinks } from "../components/NodeLinks";
 import { bilingual } from "../i18n";
-import type { CameraView } from "../lib/cameras";
 import { nodeSelfLink } from "../lib/nodeNetwork";
 import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
 import { isRobotNode, type RobotPowerAction } from "../lib/robotPower.js";
-import type { SiteNode } from "../lib/siteNodeDisplay";
 import { stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { keyOf } from "../lib/stationKeys";
@@ -16,39 +14,30 @@ import { StationBodyStatePanel } from "./StationBodyStatePanel";
 import {
   StationConflictBanner,
   StationDetailHeader,
-  type StationRecordActionsProps,
+  type StationDetailHeaderProps,
 } from "./StationDetailHeader";
 import { StationHardware } from "./StationHardware";
 import { StationMetadataColumns } from "./StationMetadataColumns";
 import { StationRobotSection } from "./StationRobotSection";
 import { StationRunningImages } from "./StationRunningImages";
-import type { SiteDataState } from "./useSiteNodes";
+import type { StationView } from "./stationView";
 
-interface StationOverviewProps
-  extends Pick<
-    StationRecordActionsProps,
-    "station" | "cluster" | "admission" | "zh" | "onRefresh"
-  > {
-  siteNode?: SiteNode;
-  labels?: Record<string, string>;
-  powerNote?: string;
-  repairNote?: string;
-  siteDataState: SiteDataState;
+interface StationOverviewProps {
+  view: StationView;
+  // Why the last read or action of the station failed.
   refreshError: string;
-  now: number;
+  // False while the camera zoom dialog owns the picture: the wall pauses its loops and resumes on return.
   cameraActive: boolean;
   onPower: (action: RobotPowerAction, label: string) => void;
-  onZoom: (view: CameraView, trigger: HTMLElement) => void;
+  onRefresh: () => void;
 }
 
 // What needs attention before anything else: a failed refresh, how to bring the station back, an identity conflict.
 function StationNotices({
-  station,
+  view: { item: station, now, zh },
   refreshError,
-  now,
-  zh,
   onRefresh,
-}: Pick<StationOverviewProps, "station" | "refreshError" | "now" | "zh" | "onRefresh">) {
+}: Pick<StationOverviewProps, "view" | "refreshError" | "onRefresh">) {
   const t = bilingual(zh);
   const phase = stationPhase(station);
   return (
@@ -77,8 +66,8 @@ function StationNotices({
 }
 
 // Closed until asked for: who the machine is, how it joined and what its hubs see of it.
-function StationMetadata(props: ComponentProps<typeof StationMetadataColumns>) {
-  const { siteNode, zh } = props;
+function StationMetadata({ view }: { view: StationView }) {
+  const { siteNode, zh } = view;
   return (
     <details className="station-detail-metadata">
       <summary>
@@ -88,7 +77,7 @@ function StationMetadata(props: ComponentProps<typeof StationMetadataColumns>) {
         </span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>
-      <StationMetadataColumns {...props} />
+      <StationMetadataColumns view={view} />
       {siteNode && (
         <NodeLinks
           network={{
@@ -107,34 +96,16 @@ function StationMetadata(props: ComponentProps<typeof StationMetadataColumns>) {
   );
 }
 
-function StationOverview(props: StationOverviewProps) {
-  const { station, cluster, siteNode, admission, labels, siteDataState, now, zh } = props;
+function StationOverview({ view, refreshError, cameraActive, onPower, onRefresh }: StationOverviewProps) {
+  const { item: station, cluster, labels, zh } = view;
   const { name } = station.metadata;
   const retired = stationPhase(station) === "Retired";
   const robot = isRobotNode(labels) && !retired;
   const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
   return (
     <>
-      <StationNotices
-        station={station}
-        refreshError={props.refreshError}
-        now={now}
-        zh={zh}
-        onRefresh={props.onRefresh}
-      />
-      {robot && (
-        <StationRobotSection
-          station={station}
-          siteNode={siteNode}
-          labels={labels}
-          powerNote={props.powerNote}
-          repairNote={props.repairNote}
-          cameraActive={props.cameraActive}
-          zh={zh}
-          onPower={props.onPower}
-          onZoom={props.onZoom}
-        />
-      )}
+      <StationNotices view={view} refreshError={refreshError} onRefresh={onRefresh} />
+      {robot && <StationRobotSection view={view} cameraActive={cameraActive} onPower={onPower} />}
       {robot && bodyStateClusterID && (
         <StationBodyStatePanel
           name={name}
@@ -143,16 +114,7 @@ function StationOverview(props: StationOverviewProps) {
           zh={zh}
         />
       )}
-      <StationMetadata
-        station={station}
-        cluster={cluster}
-        siteNode={siteNode}
-        admission={admission}
-        labels={labels}
-        siteDataState={siteDataState}
-        now={now}
-        zh={zh}
-      />
+      <StationMetadata view={view} />
       {!retired && (
         <StationRunningImages
           name={name}
@@ -171,8 +133,13 @@ function linkedToHardware(item: StationItem) {
 }
 
 // The open station inside StationDetailDialog: identity, network, admission, conditions, robot power and cameras.
-export function StationDetailPanel(props: StationOverviewProps & StationRecordActionsProps) {
-  const { station, labels, zh } = props;
+export function StationDetailPanel({
+  record,
+  onDismiss,
+  ...overview
+}: StationOverviewProps & Pick<StationDetailHeaderProps, "record" | "onDismiss">) {
+  const { view, onRefresh } = overview;
+  const { item: station, labels, zh } = view;
   const t = bilingual(zh);
   const [monitor, setMonitor] = useState(() => linkedToHardware(station));
   const detailsID = stationDetailsID(station);
@@ -188,7 +155,7 @@ export function StationDetailPanel(props: StationOverviewProps & StationRecordAc
       data-monitoring={monitoring}
       aria-labelledby={`${detailsID}-title`}
     >
-      <StationDetailHeader {...props} />
+      <StationDetailHeader view={view} record={record} onRefresh={onRefresh} onDismiss={onDismiss} />
       {canMonitor && (
         <div className="host-tabs">
           <button type="button" aria-pressed={!monitor} onClick={() => setMonitor(false)}>
@@ -202,7 +169,7 @@ export function StationDetailPanel(props: StationOverviewProps & StationRecordAc
       {monitoring ? (
         <StationHardware key={station.spec.nodeUID} station={station} zh={zh} />
       ) : (
-        <StationOverview {...props} />
+        <StationOverview {...overview} />
       )}
     </section>
   );

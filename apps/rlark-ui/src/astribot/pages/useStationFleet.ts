@@ -227,3 +227,5 @@ export function useStationFleet({
     chosenEntries: chosenItems.map(robotOf),
   };
 }
+
+export type StationFleet = ReturnType<typeof useStationFleet>;

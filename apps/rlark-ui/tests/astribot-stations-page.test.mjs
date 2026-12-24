@@ -6,6 +6,7 @@ import { readStationCard } from "./read-station-card.mjs";
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationView.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
@@ -89,8 +90,9 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
   assert.match(shared, /className="stations-phase-tabs"/);
   assert.match(shared, /className="stations-toolbar"/);
   assert.match(shared, /className="stations-group stations-robot-group"/);
-  assert.match(page, /<StationCardGroup key=\{group\.id\}/);
-  assert.match(page, /<StationGroup \{\.\.\.page\.groupToggle\(group\)\}/);
+  assert.match(page, /<StationCardGroup\s+key=\{group\.id\}/);
+  assert.match(page, /heading=\{page\.groupToggle\(group\)\}/);
+  assert.match(page, /<StationGroup \{\.\.\.heading\}/);
   assert.match(page, /className="stations-table-clusters"/);
   assert.match(page, /<CardGrid/);
   assert.match(page, /<StationDetailPanel/);
@@ -110,7 +112,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded: overlayState\.openKey === key,[\s\S]*?expanded=\{station\.expanded\}/);
+  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?expanded=\{station\.expanded\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -283,7 +285,9 @@ test("the detail panel uses the full row for identity, network and conditions", 
   assert.match(panel, /data-detail-title tabIndex=\{-1\}/);
   assert.doesNotMatch(panel, /titleRef|useEffect\(\(\) => \{\s*\/\/ Keep the keyboard focus/);
   assert.match(dialogShell, /showModal\(\)/);
-  assert.match(dialogShell, /querySelector\("\.station-camera-dialog\[open\]"\)/);
+  assert.match(dialogShell, /if \(covered\) event\.preventDefault\(\);[\s\S]*?onCancel=\{cancel\}/);
+  assert.match(page, /<StationDetail\s[\s\S]*?covered=\{Boolean\(zoom\)\}/);
+  assert.match(operator, /<StationDetailDialog [^>]*covered=\{Boolean\(zoom\)\}/);
   assert.match(dialogShell, /querySelector<HTMLElement>\("\[data-detail-title\]"\)\?\.focus\(\{ preventScroll: true \}\)/);
   // The identity-verification note is a muted line unless it is a mismatch, which stays an alert like it is on
   // the tile and the inventory row.

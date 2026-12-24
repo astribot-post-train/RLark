@@ -18,7 +18,8 @@ import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import type { StationRestart } from "./StationTileActions";
 import type { StationRejoinControl } from "./StationTileRecovery";
-import type { StationActions, StationView } from "./useStationsPage";
+import type { StationView } from "./stationView";
+import type { StationActions } from "./useStationsPage";
 
 // The row's name, and under it the node's identity, how it was admitted and who holds the robot.
 function InventoryName({

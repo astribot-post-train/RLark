@@ -236,7 +236,7 @@ function GuestOverlays({ zoom, detail, detailBody, onCloseZoom, onCloseDetail }:
     {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
       nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
       mediaClient={guestCameraMedia} onDismiss={onCloseZoom} />}
-    {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
+    {detail && <StationDetailDialog labelledBy="guest-station-detail-title" covered={Boolean(zoom)} onClose={onCloseDetail}>
       <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
       {detailBody}
     </StationDetailDialog>}

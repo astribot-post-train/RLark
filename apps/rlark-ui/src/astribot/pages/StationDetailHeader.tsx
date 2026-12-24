@@ -1,11 +1,8 @@
 import { AlertTriangle } from "lucide-react";
-import type { ClusterSummary } from "../../types";
 import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
-import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
 import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
-import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import {
   shortUID,
   stationPhase,
@@ -15,19 +12,21 @@ import {
 import { stationDeleteReason } from "../lib/stationDrawer";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CopyValue } from "./StationFields";
+import type { StationView } from "./stationView";
 
-export interface StationRecordActionsProps {
-  station: StationItem;
-  cluster?: ClusterSummary;
-  admission?: NodeAdmission;
-  hasNode: boolean;
+// What can be done with the station's record, and which of it is under way.
+export interface StationRecordControl {
   deleting: boolean;
   admissionPending: "reissue" | "revoke" | "";
-  zh: boolean;
-  onRefresh: () => void;
   onReissue: () => void;
   onRevoke: () => void;
   onDelete: () => void;
+}
+
+export interface StationDetailHeaderProps {
+  view: StationView;
+  record: StationRecordControl;
+  onRefresh: () => void;
   onDismiss: () => void;
 }
 
@@ -41,18 +40,10 @@ interface RecordAction {
   onClick: () => void;
 }
 
-function recordActions({
-  station,
-  cluster,
-  admission,
-  hasNode,
-  deleting,
-  admissionPending,
-  zh,
-  onReissue,
-  onRevoke,
-  onDelete,
-}: StationRecordActionsProps): RecordAction[] {
+function recordActions(
+  { item: station, cluster, admission, hasNode, zh }: StationView,
+  { deleting, admissionPending, onReissue, onRevoke, onDelete }: StationRecordControl,
+): RecordAction[] {
   const t = bilingual(zh);
   const clusterReason = cluster ? "" : t("集群未确定。", "The cluster is unresolved.");
   const admissionReason = admission
@@ -91,11 +82,11 @@ function recordActions({
   ];
 }
 
-function StationRecordActions(props: StationRecordActionsProps) {
-  const { station, zh, onRefresh, onDismiss } = props;
+function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDetailHeaderProps) {
+  const { item: station, zh } = view;
   const t = bilingual(zh);
   const reasonID = (action: RecordAction) => `${stationDetailsID(station)}-${action.id}-reason`;
-  const actions = recordActions(props);
+  const actions = recordActions(view, record);
   const closeLabel = t("关闭详情", "Close details");
   return (
     <div className="station-detail-actions">
@@ -140,11 +131,8 @@ function StationRecordActions(props: StationRecordActionsProps) {
   );
 }
 
-export function StationDetailHeader({
-  labels,
-  ...record
-}: StationRecordActionsProps & { labels?: Record<string, string> }) {
-  const { station, zh } = record;
+export function StationDetailHeader(props: StationDetailHeaderProps) {
+  const { item: station, labels, zh } = props.view;
   const t = bilingual(zh);
   const phase = stationPhase(station);
   return (
@@ -164,7 +152,7 @@ export function StationDetailHeader({
           <span>UID {shortUID(station.spec.nodeUID)}</span>
         </small>
       </div>
-      <StationRecordActions {...record} />
+      <StationRecordActions {...props} />
     </header>
   );
 }

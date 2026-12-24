@@ -1,17 +1,15 @@
 import type { ReactNode } from "react";
 import { Fingerprint, KeyRound, ListFilter } from "lucide-react";
-import type { ClusterSummary } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
-import type { StationItem } from "../api";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { cameraCells, publishedCameras, type CameraCell } from "../lib/cameras";
 import { isRobotNode } from "../lib/robotPower.js";
-import { admissionStateClass, type NodeAdmission, type SiteNode } from "../lib/siteNodeDisplay";
+import { admissionStateClass, type NodeAdmission } from "../lib/siteNodeDisplay";
 import { stationNetworkState, stationPhase } from "../lib/stationDisplay";
 import { admissionLabels, conditionView } from "../lib/stationDrawer";
 import { CopyValue, DetailField, NetworkBadge } from "./StationFields";
-import type { SiteDataState } from "./useSiteNodes";
+import type { StationView } from "./stationView";
 
 function DetailColumn({
   icon,
@@ -37,15 +35,7 @@ const worthShowing = (cell: CameraCell) =>
   cell.present !== false &&
   (cell.tone === "failed" || cell.tone === "pending" || Boolean(cell.note || cell.advice));
 
-function CameraIssues({
-  siteNode,
-  siteDataState,
-  zh,
-}: {
-  siteNode?: SiteNode;
-  siteDataState: SiteDataState;
-  zh: boolean;
-}) {
+function CameraIssues({ view: { siteNode, siteDataState, zh } }: { view: StationView }) {
   const t = bilingual(zh);
   const cells = cameraCells(publishedCameras(siteNode?.cameras), zh, siteDataState !== "unavailable");
   const cameraIssues = cells.filter(worthShowing);
@@ -70,16 +60,10 @@ function CameraIssues({
 }
 
 function IdentityColumn({
-  station,
-  cluster,
-  siteNode,
-  zh,
+  view: { item: station, cluster, siteNode, zh },
   children,
 }: {
-  station: StationItem;
-  cluster?: ClusterSummary;
-  siteNode?: SiteNode;
-  zh: boolean;
+  view: StationView;
   children: ReactNode;
 }) {
   const t = bilingual(zh);
@@ -167,17 +151,9 @@ function AdmissionFields({ admission, zh }: { admission?: NodeAdmission; zh: boo
 }
 
 function NetworkColumn({
-  station,
-  siteNode,
-  admission,
-  siteDataState,
-  zh,
+  view: { item: station, siteNode, admission, siteDataState, zh },
 }: {
-  station: StationItem;
-  siteNode?: SiteNode;
-  admission?: NodeAdmission;
-  siteDataState: SiteDataState;
-  zh: boolean;
+  view: StationView;
 }) {
   const t = bilingual(zh);
   return (
@@ -213,15 +189,7 @@ function NetworkColumn({
   );
 }
 
-function ConditionsColumn({
-  station,
-  now,
-  zh,
-}: {
-  station: StationItem;
-  now: number;
-  zh: boolean;
-}) {
+function ConditionsColumn({ view: { item: station, now, zh } }: { view: StationView }) {
   const t = bilingual(zh);
   const conditions = conditionView(station, now, zh);
   return (
@@ -263,39 +231,14 @@ function ConditionsColumn({
   );
 }
 
-export function StationMetadataColumns({
-  station,
-  cluster,
-  siteNode,
-  admission,
-  labels,
-  siteDataState,
-  now,
-  zh,
-}: {
-  station: StationItem;
-  cluster?: ClusterSummary;
-  siteNode?: SiteNode;
-  admission?: NodeAdmission;
-  labels?: Record<string, string>;
-  siteDataState: SiteDataState;
-  now: number;
-  zh: boolean;
-}) {
+export function StationMetadataColumns({ view }: { view: StationView }) {
+  const { item: station, labels } = view;
   const robot = isRobotNode(labels) && stationPhase(station) !== "Retired";
   return (
     <div className="station-detail-columns">
-      <IdentityColumn station={station} cluster={cluster} siteNode={siteNode} zh={zh}>
-        {robot && <CameraIssues siteNode={siteNode} siteDataState={siteDataState} zh={zh} />}
-      </IdentityColumn>
-      <NetworkColumn
-        station={station}
-        siteNode={siteNode}
-        admission={admission}
-        siteDataState={siteDataState}
-        zh={zh}
-      />
-      <ConditionsColumn station={station} now={now} zh={zh} />
+      <IdentityColumn view={view}>{robot && <CameraIssues view={view} />}</IdentityColumn>
+      <NetworkColumn view={view} />
+      <ConditionsColumn view={view} />
     </div>
   );
 }

@@ -329,7 +329,8 @@ test("a robot that keeps its place without a record opens its details, in its ow
   const { useStationsPage } = loadPage("useStationsPage.ts", {
     react,
     "../components/useRobotMachines": { useRobotMachines: () => ({ machines: {} }) }, "../i18n": i18n,
-    "../lib/stationDisplay": stationDisplay, "../lib/stationKeys": stationKeys, "../lib/webBase": { publicEdition: () => false },
+    "../lib/stationDisplay": stationDisplay, "../lib/webBase": { publicEdition: () => false },
+    "./stationView": loadPage("stationView.ts", { "../lib/stationDisplay": stationDisplay, "../lib/stationKeys": stationKeys }),
     "./useRobotFleetToggles": { useRobotFleetToggles: () => ({}) },
     "./useStationActions": { useStationActions: () => ({}) },
     "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
@@ -415,8 +416,10 @@ test("a repair that waits for its first step shows its cause and what it waits f
     "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
   });
   const text = (repair) => JSON.stringify(withParts(StationRobotSection({
-    zh: false, station: { metadata: { name: "robot", namespace: "ns" } },
-    repairNote: JSON.stringify({ steps: [], history: [], waiting: "", cause: "", ...repair }),
+    view: {
+      zh: false, item: { metadata: { name: "robot", namespace: "ns" } },
+      repairNote: JSON.stringify({ steps: [], history: [], waiting: "", cause: "", ...repair }),
+    },
   })));
   assert.match(text({ phase: "waiting", cause: "camera stuck", waiting: "emergency stop" }), /camera stuck.*emergency stop/);
   const repaired = text({ phase: "repaired", cause: "camera stuck", waiting: "emergency stop" });

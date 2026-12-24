@@ -1,10 +1,8 @@
 import { Power } from "lucide-react";
-import type { StationItem } from "../api";
 import { NodeCameras } from "../components/NodeCameras";
 import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import type { CameraView } from "../lib/cameras";
 import {
   robotMaintenanceLabel,
   robotMaintenanceState,
@@ -19,7 +17,7 @@ import {
   type RobotPowerAction,
 } from "../lib/robotPower.js";
 import { robotRepair, robotRepairStepLabel, type RobotRepair } from "../lib/robotRepair";
-import type { SiteNode } from "../lib/siteNodeDisplay";
+import type { StationView } from "./stationView";
 
 type OnPower = (action: RobotPowerAction, label: string) => void;
 
@@ -172,27 +170,13 @@ function PowerRules({ zh }: { zh: boolean }) {
 }
 
 export function StationRobotSection({
-  station,
-  siteNode,
-  labels,
-  powerNote,
-  repairNote,
+  view: { item: station, siteNode, labels, powerNote, repairNote, zh, onZoom },
   cameraActive,
-  zh,
   onPower,
-  onZoom,
 }: {
-  station: StationItem;
-  siteNode?: SiteNode;
-  labels?: Record<string, string>;
-  powerNote?: string;
-  // The annotation rlark.io/repair: the robot's repair pipeline (repair.py).
-  repairNote?: string;
-  // False while the camera zoom dialog owns the picture: the wall pauses its loops and resumes on return.
+  view: StationView;
   cameraActive: boolean;
-  zh: boolean;
   onPower: OnPower;
-  onZoom: (view: CameraView, trigger: HTMLElement) => void;
 }) {
   const t = bilingual(zh);
   const { name, namespace } = station.metadata;

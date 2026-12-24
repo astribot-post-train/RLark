@@ -5,9 +5,15 @@ import { bilingual } from "../i18n";
 import { stationsOfPhase } from "../lib/nodeRemoval";
 import type { FleetViewMode } from "../lib/stationFleet";
 import { FleetPagination } from "../components/FleetPagination";
+import { CameraWallView } from "./CameraWallView";
 import { StationOverlays } from "./StationOverlays";
 import { NodeOperations } from "./NodeOperations";
-import { StationsAdmissionsSection, StationsBodyContent } from "./StationsBodyParts";
+import {
+  StationCardGroup,
+  StationsAdmissionsSection,
+  StationsBodyFrame,
+  StationsTable,
+} from "./StationsBodyParts";
 import { StationsSelectionBar } from "./StationsSelectionBar";
 import type { StationsFilterControl } from "./StationsFleetFilters";
 import { StationsSharedView, type StationsToolbarControl } from "./StationsSharedView";
@@ -179,6 +185,80 @@ function filterControl(page: StationsPageModel): StationsFilterControl {
   };
 }
 
+function selectionBar({
+  actions, fleet, groupToggle, selection, stationOf, toggles, view, viewState, zh,
+}: StationsPageModel) {
+  // Each group of cards has its cluster's heading over it; the table has none, so the bar takes them.
+  const headed = view === "table" ? [...fleet.groups.values()] : [];
+  return (
+    <StationsSelectionBar
+      fleet={fleet}
+      selection={selection}
+      toggles={toggles}
+      power={actions.power}
+      clusterHeadings={headed.map((group) => ({ id: group.id, ...groupToggle(group) }))}
+      stationOf={stationOf}
+      zh={zh}
+      onAddToWall={(robotKeys) => {
+        viewState.setWallKeys((current) => new Set([...current, ...robotKeys]));
+        viewState.changeView("wall");
+      }}
+    />
+  );
+}
+
+// The site nodes the filters leave, in the view chosen.
+function StationsBody({ page }: { page: StationsPageModel }) {
+  const { actions, admissions, data, fleet, overlayState, stationOf, view, viewState, zh } = page;
+  const { fps } = viewState;
+  const t = bilingual(zh);
+  if (data.loading && data.items.length === 0) {
+    return <div className="stations-state muted">{t("正在加载…", "Loading…")}</div>;
+  }
+  if (view === "wall") {
+    return (
+      <CameraWallView
+        items={fleet.wallItems}
+        metaByKey={fleet.metaByKey}
+        zh={zh}
+        fps={fps}
+        page={fleet.currentWallPage}
+        onPreview={(item, camera, trigger) => stationOf(item).onZoom(camera, trigger)}
+      />
+    );
+  }
+  if (fleet.visible.length === 0) {
+    return (
+      <div className="stations-state muted">{t("没有匹配的场站节点", "No matching site nodes")}</div>
+    );
+  }
+  if (view === "table") {
+    return (
+      <StationsTable
+        fleet={fleet}
+        nodesByKey={data.nodesByKey}
+        now={data.now}
+        selection={page.selection}
+        actions={actions}
+        stationOf={stationOf}
+        zh={zh}
+      />
+    );
+  }
+  const card = { actions, liveEnabled: viewState.cardLive, fps: viewState.fps };
+  return [...fleet.groups.values()].map((group) => (
+    <StationCardGroup
+      key={group.id}
+      heading={page.groupToggle(group)}
+      items={group.items}
+      fleet={fleet}
+      card={card}
+      admissionsRead={overlayState.showAdmissions && !admissions.admissionsLoading}
+      stationOf={stationOf}
+    />
+  ));
+}
+
 export function StationsPage({
   copy,
   onJoin,
@@ -191,9 +271,21 @@ export function StationsPage({
   const page = useStationsPage(copy, onJoin);
   const { data, filters, overlayState, toggles, view, zh } = page;
   const t = bilingual(zh);
+  const overlays = (
+    <StationOverlays
+      detail={page.detail}
+      actions={page.actions}
+      overlays={overlayState}
+      heldRobots={page.fleet.heldRobots}
+      fps={page.viewState.fps}
+      readError={data.error}
+      zh={zh}
+      onRefresh={() => void data.load()}
+    />
+  );
   return (
     <StationsSharedView
-      overlays={<StationOverlays page={page} />}
+      overlays={overlays}
       zh={zh}
       copy={copy}
       phase={phaseControl(page)}
@@ -212,10 +304,21 @@ export function StationsPage({
       }}
       error={[toggles.error, data.error].filter(Boolean).join(t("；", "; "))}
       filters={filterControl(page)}
-      selection={view !== "wall" && <StationsSelectionBar page={page} />}
+      selection={view !== "wall" && selectionBar(page)}
     >
-      <StationsBodyContent page={page} />
-      <StationsAdmissionsSection page={page} onJoin={onJoin} />
+      <StationsBodyFrame refreshing={data.refreshing} zh={zh}>
+        <StationsBody page={page} />
+      </StationsBodyFrame>
+      <StationsAdmissionsSection
+        open={overlayState.showAdmissions}
+        admissions={page.admissions}
+        clusters={data.clusters}
+        clusterID={filters.clusterID}
+        zh={zh}
+        onOpen={overlayState.setShowAdmissions}
+        onJoin={onJoin}
+        onChanged={data.load}
+      />
     </StationsSharedView>
   );
 }
