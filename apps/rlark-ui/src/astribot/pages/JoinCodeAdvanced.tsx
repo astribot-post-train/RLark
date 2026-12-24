@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { robotIDOfNode } from "../lib/joinForm";
+import { AdvancedField } from "./AdvancedField";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
 
 type AdvancedProps = {
@@ -92,44 +93,6 @@ function NetworkFields({ form, zh, onChange }: AdvancedProps) {
   );
 }
 
-function SchedulingField({
-  id,
-  label,
-  help,
-  problem,
-  value,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  help: string;
-  // What is wrong with the text.
-  problem?: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="join-advanced-field">
-      <label htmlFor={id}>{label}</label>
-      <textarea
-        id={id}
-        aria-invalid={!!problem}
-        aria-describedby={`${id}-help${problem ? ` ${id}-error` : ""}`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        rows={3}
-        spellCheck={false}
-      />
-      <small id={`${id}-help`}>{help}</small>
-      {problem && (
-        <small className="join-advanced-error" id={`${id}-error`} role="alert">
-          {problem}
-        </small>
-      )}
-    </div>
-  );
-}
-
 function SchedulingFields({ facts: { labelText, taintText, labels, taints }, zh, onChange }: AdvancedProps) {
   const t = bilingual(zh);
   const advancedID = useId();
@@ -137,22 +100,40 @@ function SchedulingFields({ facts: { labelText, taintText, labels, taints }, zh,
     <fieldset className="join-code-advanced-group">
       <legend>{t("节点调度", "Scheduling")}</legend>
       <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <SchedulingField
+        <AdvancedField
           id={`${advancedID}-labels`}
           label={t("节点标签", "Node labels")}
           help={t("每行一个 key=value。", "One key=value per line.")}
           problem={labels.error && t(`标签格式有误：${labels.error}`, `Invalid label: ${labels.error}`)}
-          value={labelText}
-          onChange={(value) => onChange({ labels: value })}
-        />
-        <SchedulingField
+        >
+          {(tied) => (
+            <textarea
+              {...tied}
+              aria-invalid={!!labels.error}
+              value={labelText}
+              onChange={(event) => onChange({ labels: event.target.value })}
+              rows={3}
+              spellCheck={false}
+            />
+          )}
+        </AdvancedField>
+        <AdvancedField
           id={`${advancedID}-taints`}
           label={t("污点", "Taints")}
           help={t("每行一个 key=value:Effect。", "One key=value:Effect per line.")}
           problem={taints.error && t(`污点格式有误：${taints.error}`, `Invalid taint: ${taints.error}`)}
-          value={taintText}
-          onChange={(value) => onChange({ taints: value })}
-        />
+        >
+          {(tied) => (
+            <textarea
+              {...tied}
+              aria-invalid={!!taints.error}
+              value={taintText}
+              onChange={(event) => onChange({ taints: event.target.value })}
+              rows={3}
+              spellCheck={false}
+            />
+          )}
+        </AdvancedField>
       </div>
     </fieldset>
   );

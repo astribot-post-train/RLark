@@ -71,6 +71,7 @@ test("each SSH advanced setting is tied to its label, its help and its problem",
   let id = 0;
   const { SSHJoinForm } = loadPage("SSHJoinForm.tsx", {
     react: { ...react, useId: () => `id${++id}` }, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/clusterProvision": clusterProvision,
+    "./AdvancedField": loadPage("AdvancedField.tsx", { "react/jsx-runtime": jsxRuntime }),
   });
   const advanced = () => findAll(render(() => withParts(SSHJoinForm({ zh: false, clusterID: "c" }))), ({ type }) => type === "details")[0];
   const typed = findAll(advanced(), ({ props }) => props.placeholder === "Public IP:UDP port")[0];

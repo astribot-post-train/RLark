@@ -1,17 +1,11 @@
-import {
-  useId,
-  useState,
-  type ChangeEvent,
-  type ComponentProps,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { nodeJoinsApi } from "../api";
 import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
+import { AdvancedField } from "./AdvancedField";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
 
 const emptyForm = (prefill?: NodeJoinTarget) => ({
@@ -79,31 +73,6 @@ function LoginFields({ field, zh }: { field: FieldBinding; zh: boolean }) {
   );
 }
 
-// An input tied to its label, its help and, while there is one, its problem.
-function AdvancedField({
-  label,
-  help,
-  problem,
-  className,
-  ...input
-}: ComponentProps<"input"> & { label: string; help: string; problem?: string }) {
-  const id = useId();
-  const helpID = `${id}-help`;
-  const errorID = `${id}-error`;
-  return (
-    <div className={`join-advanced-field${className ? ` ${className}` : ""}`}>
-      <label htmlFor={id}>{label}</label>
-      <input {...input} id={id} aria-describedby={problem ? `${helpID} ${errorID}` : helpID} />
-      <small id={helpID}>{help}</small>
-      {problem && (
-        <small className="join-advanced-error" id={errorID} role="alert">
-          {problem}
-        </small>
-      )}
-    </div>
-  );
-}
-
 function AdvancedFields({
   field,
   endpointProblem,
@@ -114,6 +83,7 @@ function AdvancedFields({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const id = useId();
   return (
     <details className="join-node-advanced join-form-advanced astribot-disclosure">
       <JoinAdvancedSummary
@@ -126,26 +96,32 @@ function AdvancedFields({
       />
       <div className="join-method-fields astribot-input-group join-advanced-body join-ssh-advanced-fields">
         <AdvancedField
-          {...field("nodeName")}
+          id={`${id}-name`}
           label={t("节点名", "Node name")}
           help={t(
             "用于 Kubernetes 调度，入网后只能修改显示名。",
             "Used for Kubernetes scheduling. After joining, you can edit the display name.",
           )}
-          maxLength={253}
-          autoComplete="off"
-          placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
-        />
+        >
+          {(tied) => (
+            <input
+              {...tied}
+              {...field("nodeName")}
+              maxLength={253}
+              autoComplete="off"
+              placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
+            />
+          )}
+        </AdvancedField>
         <AdvancedField
-          {...field("port")}
+          id={`${id}-port`}
           label={t("SSH 端口", "SSH port")}
           help={t("默认使用 22。", "Defaults to 22.")}
-          type="number"
-          min={1}
-          max={65535}
-        />
+        >
+          {(tied) => <input {...tied} {...field("port")} type="number" min={1} max={65535} />}
+        </AdvancedField>
         <AdvancedField
-          {...field("tunnelEndpoint")}
+          id={`${id}-tunnel`}
           className="join-ssh-tunnel-field"
           label={t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
           help={t(
@@ -153,11 +129,18 @@ function AdvancedFields({
             "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
           )}
           problem={endpointProblem}
-          aria-invalid={!!endpointProblem}
-          maxLength={21}
-          autoComplete="off"
-          placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
-        />
+        >
+          {(tied) => (
+            <input
+              {...tied}
+              {...field("tunnelEndpoint")}
+              aria-invalid={!!endpointProblem}
+              maxLength={21}
+              autoComplete="off"
+              placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
+            />
+          )}
+        </AdvancedField>
       </div>
     </details>
   );

@@ -166,6 +166,7 @@ test("a label or taint that cannot be read is named beside its field, which poin
   const { JoinCodeAdvanced } = loadPage("JoinCodeAdvanced.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": { bilingual }, "../lib/joinForm": { robotIDOfNode },
     "./JoinMethodShared": { JoinAdvancedSummary: "summary" },
+    "./AdvancedField": loadPage("AdvancedField.tsx", { "react/jsx-runtime": jsxRuntime }),
   });
   const changes = [];
   const form = { ...newJoinCodeForm, kind: "Server", labels: "zone=lab\nbroken", taints: "key=value:NoSchedule" };
