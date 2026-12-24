@@ -144,26 +144,9 @@ func (tree *Tree) read(name string, file io.Reader) error {
 	case name == composeFile:
 		tree.Compose = string(data)
 	case catalog:
-		var item struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		}
-		if err := yaml.Unmarshal(data, &item); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		if _, exists := tree.AddonVersions[item.Name]; exists {
-			return fmt.Errorf("%s: duplicate addon %q", name, item.Name)
-		}
-		tree.AddonVersions[item.Name] = item.Version
+		return tree.readCatalogItem(name, data)
 	case name == pinnedFile:
-		if err := yaml.UnmarshalStrict(data, &tree.Pinned); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		for component, image := range tree.Pinned.Images {
-			if !strings.Contains(image, "@sha256:") {
-				return fmt.Errorf("%s: image %s is not named by its digest", name, component)
-			}
-		}
+		return tree.readPinned(name, data)
 	case definitions || memberDefinitions:
 		parsed, err := ParseDefinitions(name, data)
 		if err != nil {
@@ -173,6 +156,33 @@ func (tree *Tree) read(name string, file io.Reader) error {
 			tree.MemberDefinitions = append(tree.MemberDefinitions, parsed...)
 		} else {
 			tree.Definitions = append(tree.Definitions, parsed...)
+		}
+	}
+	return nil
+}
+
+func (tree *Tree) readCatalogItem(name string, data []byte) error {
+	var item struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if err := yaml.Unmarshal(data, &item); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if _, exists := tree.AddonVersions[item.Name]; exists {
+		return fmt.Errorf("%s: duplicate addon %q", name, item.Name)
+	}
+	tree.AddonVersions[item.Name] = item.Version
+	return nil
+}
+
+func (tree *Tree) readPinned(name string, data []byte) error {
+	if err := yaml.UnmarshalStrict(data, &tree.Pinned); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	for component, image := range tree.Pinned.Images {
+		if !strings.Contains(image, "@sha256:") {
+			return fmt.Errorf("%s: image %s is not named by its digest", name, component)
 		}
 	}
 	return nil
