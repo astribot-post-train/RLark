@@ -10,7 +10,7 @@ import maintenance
 from maintenance import OPERATOR_RESTART_STATE, POWER_STATE, REQUESTED, Work
 
 REQUEST = "rlark.io/restart-request"
-OPERATOR_REQUEST = "station.rlark.io/operator-command-restart"
+OPERATOR_REQUEST = kube.OPERATOR_PREFIX + "restart"
 OPERATOR_RESTART = "station.rlark.io/operator-restart"
 OPERATOR_COMPLETED = "station.rlark.io/operator-restart-completed"
 OPERATOR_EXPIRED = "station.rlark.io/operator-restart-expired"
@@ -27,16 +27,11 @@ class Answer(NamedTuple):
 
 def operator_restart(metadata, live_at=None):
     """The operator's restart request issued for this Node instance (and unexpired at ``live_at`` if given), or ''."""
-    if not metadata.get("uid") or metadata.get("deletionTimestamp"):  # a watch's ERROR event is of no Node
-        return ""
-    labels = metadata.get("labels", {})
-    request = labels.get(OPERATOR_REQUEST, "")
-    for_this_node = labels.get(OPERATOR_REQUEST + "-uid") == metadata["uid"]
-    ours = labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor"
-    if not for_this_node or not ours or not re.fullmatch("operator-[0-9a-f]{20}", request):
+    request = kube.issued(metadata, "restart")  # "" too for a watch's ERROR event, which is of no Node
+    if not kube.operator_target(metadata) or not re.fullmatch("operator-[0-9a-f]{20}", request):
         return ""
     if live_at is not None:
-        expires = labels.get(OPERATOR_REQUEST + "-expires", "")
+        expires = metadata["labels"].get(OPERATOR_REQUEST + "-expires", "")
         if not re.fullmatch("[0-9]{1,11}", expires) or not live_at < int(expires) <= live_at + OPERATOR_SECONDS:
             return ""
     return request

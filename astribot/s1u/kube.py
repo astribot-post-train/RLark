@@ -1,4 +1,5 @@
-"""What the s1u-robot containers share: the API server with the Pod's service account, and the node profile.
+"""What the s1u-robot containers share: the API server with the Pod's service account, the station operator's commands on
+the Node, and the node profile.
 Standard library only (Python 3.8: the image's /usr/bin/python3 and ROS noetic's)."""
 import json
 import os
@@ -8,6 +9,7 @@ from http.client import HTTPException
 from urllib.request import Request, urlopen
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
+OPERATOR_PREFIX = "station.rlark.io/operator-command-"
 
 
 def api_server():
@@ -56,6 +58,19 @@ def watch_node(unwatched):
             print("%s: %s" % (unwatched, error), flush=True)
             time.sleep(pause)
             pause = min(pause * 2, 5.0)
+
+
+def operator_target(metadata):
+    """Whether an operator may command the robot of this Node instance: an S1U its vendor does not hold."""
+    labels = metadata.get("labels", {})
+    return (bool(metadata.get("uid")) and not metadata.get("deletionTimestamp")
+            and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
+
+
+def issued(metadata, kind):
+    """The operator's ``kind`` label when it was issued for this Node instance, else ""."""
+    labels, uid, key = metadata.get("labels", {}), metadata.get("uid"), OPERATOR_PREFIX + kind
+    return labels.get(key, "") if uid and labels.get(key + "-uid") == uid else ""
 
 
 def event(component, reason, message, kind="Normal"):

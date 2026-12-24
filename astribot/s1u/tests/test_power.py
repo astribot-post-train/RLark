@@ -24,6 +24,7 @@ import host  # noqa: E402
 import monitor  # noqa: E402
 import power  # noqa: E402
 import pose as home_pose  # noqa: E402
+import kube  # noqa: E402
 import node_link  # noqa: E402
 import power_service  # noqa: E402
 import vendor_control  # noqa: E402
@@ -1533,8 +1534,8 @@ def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypat
 def test_operator_power_only_changes_current_node_and_respects_newer_legacy_intent(monkeypatch):
     monkeypatch.setattr(power.time, "time", lambda: 20.0)
     labels = {
-        node_link.OPERATOR_PREFIX + "power": "off.19000",
-        node_link.OPERATOR_PREFIX + "power-uid": "original",
+        kube.OPERATOR_PREFIX + "power": "off.19000",
+        kube.OPERATOR_PREFIX + "power-uid": "original",
     }
     assert node_link.operator_power(dict(uid="original", labels=labels), "ready.18000") == "off.19000"
     assert node_link.operator_power(dict(uid="replacement", labels=labels), "ready.18000") == "ready.18000"
@@ -1548,8 +1549,8 @@ def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
     labels = {
         "rlark.io/robot-model": "s1u",
         node_link.WANTED: "ready.18000",
-        node_link.OPERATOR_PREFIX + "power": "off.19000",
-        node_link.OPERATOR_PREFIX + "power-uid": "original",
+        kube.OPERATOR_PREFIX + "power": "off.19000",
+        kube.OPERATOR_PREFIX + "power-uid": "original",
     }
     watched = {"uid": "original", "labels": dict(labels)}
     live = {"uid": "replacement", "labels": dict(labels)}
@@ -1572,8 +1573,8 @@ def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypa
     monkeypatch.setattr(node_link.time, "time", lambda: 20.0)
     labels = {
         "rlark.io/robot-model": "s1u",
-        node_link.OPERATOR_PREFIX + "pose": "stop.19000",
-        node_link.OPERATOR_PREFIX + "pose-uid": "original",
+        kube.OPERATOR_PREFIX + "pose": "stop.19000",
+        kube.OPERATOR_PREFIX + "pose-uid": "original",
     }
     live = {"uid": "replacement", "resourceVersion": "9", "labels": labels, "annotations": {}}
     calls = []
@@ -1605,7 +1606,7 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
     monkeypatch.setattr(node_link.time, "time", lambda: wall[0])
     monkeypatch.setattr(home_pose.time, "time", lambda: wall[0])
     monkeypatch.setattr(home_pose.time, "monotonic", lambda: tick[0])
-    labels = {"rlark.io/robot-model": "s1u", node_link.OPERATOR_PREFIX + "hold-uid": "current"}
+    labels = {"rlark.io/robot-model": "s1u", kube.OPERATOR_PREFIX + "hold-uid": "current"}
     md = dict(uid="current", labels=labels, resourceVersion="6", annotations={})
     calls = []
 
@@ -1632,17 +1633,17 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
 
     monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
     pose = Pose()
-    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
+    labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
     node_link.operator_hold(pose, md)
     assert calls == ["gesture"] and home_pose.Pose.unwanted(pose) == ""
     tick[0] += 1
     node_link.operator_hold(pose, md)
     assert pose.movement.hold.deadline == 63
     wall[0] += 1
-    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
+    labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
     node_link.operator_hold(pose, md)
     assert pose.movement.hold.deadline == 64
-    labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
+    labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
     node_link.operator_hold(pose, md)
     assert pose.movement.hold.deadline == 64
     tick[0] = 64.1

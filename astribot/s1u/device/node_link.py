@@ -15,7 +15,6 @@ from host import maintenance
 from pose import HOLD_SECONDS
 from threads import vital
 
-OPERATOR_PREFIX = "station.rlark.io/operator-command-"
 OPERATOR_READY = "station.rlark.io/operator-power-pose"
 OPERATOR_HOLD_READY = "station.rlark.io/operator-hold"
 OPERATOR_HOLD_HANDLED = "station.rlark.io/operator-hold-handled"
@@ -33,15 +32,9 @@ OPERATOR_POSE_SECONDS = 45
 SERVICE_SECONDS = 5.0  # after a failure of the vendor's service
 
 
-def issued(metadata, kind):
-    """The operator's ``kind`` label when it was issued for this Node instance, else ""."""
-    labels, uid, key = metadata.get("labels", {}), metadata.get("uid"), OPERATOR_PREFIX + kind
-    return labels.get(key, "") if uid and labels.get(key + "-uid") == uid else ""
-
-
 def operator_command(metadata, kind, allowed):
     """(the operator's ``kind`` command "<action>.<ms>", its time in ms) issued for this Node instance, else ("", 0)."""
-    command = re.fullmatch(r"([a-z]+)\.([0-9]{1,14})", issued(metadata, kind))
+    command = re.fullmatch(r"([a-z]+)\.([0-9]{1,14})", kube.issued(metadata, kind))
     if not command or command[1] not in allowed or int(command[2]) > (time.time() + 5) * 1000:
         return "", 0
     return command[0], int(command[2])
@@ -54,13 +47,6 @@ def operator_power(metadata, wanted):
     return command if at > (int(set_at[1]) if set_at else 0) else wanted
 
 
-def operator_target(metadata):
-    """Whether an operator may command the robot of this Node instance: an S1U its vendor does not hold."""
-    labels = metadata.get("labels", {})
-    return (bool(metadata.get("uid")) and not metadata.get("deletionTimestamp")
-            and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
-
-
 def check_operator_power(metadata, wanted, verified):
     """The desired state: the operator's power command where it is newer than ``wanted``; None (no step) while the
     Node it was issued for may not be commanded or changed before the live re-read. ``verified``: the (uid, desired
@@ -70,9 +56,9 @@ def check_operator_power(metadata, wanted, verified):
     if desired == wanted:
         return wanted
     if (uid, desired) == verified:
-        return desired if operator_target(metadata) else None
+        return desired if kube.operator_target(metadata) else None
     live = kube.node_metadata(timeout=3)
-    if not operator_target(live) or live.get("uid") != uid:
+    if not kube.operator_target(live) or live.get("uid") != uid:
         return None
     return desired if operator_power(live, live.get("labels", {}).get(WANTED, "")) == desired else None
 
@@ -80,9 +66,9 @@ def check_operator_power(metadata, wanted, verified):
 def operator_hold(pose, metadata):
     """An operator's hold-to-move ("<request>.<revision>.<deadline in ms>"): started once per request, its marker written
     first on the Node instance as watched (a conditional write), then kept only while renewed."""
-    asked = re.fullmatch(r"([^.]{1,32})\.([0-9]{13})\.([0-9]|[0-9]{13})", issued(metadata, "hold"))
+    asked = re.fullmatch(r"([^.]{1,32})\.([0-9]{13})\.([0-9]|[0-9]{13})", kube.issued(metadata, "hold"))
     request, revision, until = (asked[1], int(asked[2]), int(asked[3])) if asked else ("", 0, 0)
-    remaining, commandable, held = until / 1000 - time.time(), operator_target(metadata), pose.movement.hold
+    remaining, commandable, held = until / 1000 - time.time(), kube.operator_target(metadata), pose.movement.hold
     if held.request:
         return held.renew(request, revision, remaining, commandable)
     handled = metadata.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request
@@ -99,7 +85,7 @@ def operator_pose(pose, metadata):
     command, at = operator_command(metadata, "pose", ("stop",))
     handled = metadata.get("annotations", {}).get(OPERATOR_POSE_HANDLED) == command
     late = time.time() * 1000 - at > OPERATOR_POSE_SECONDS * 1000
-    if not command or late or handled or not operator_target(metadata):
+    if not command or late or handled or not kube.operator_target(metadata):
         return
     # A conditional marker is recorded before the one-shot begins. A lost
     # reply must not start an untracked movement or replay a previous one.
@@ -211,7 +197,7 @@ def converge(power, label):
     next look."""
     if label is None:
         power.convergence.waiting = ("the operator's power command is not verified" if "labels" in power.node else
-                         "the Node has not been read: the desired state is not known")
+                                     "the Node has not been read: the desired state is not known")
         return LOOK_SECONDS
     try:
         # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
