@@ -11,6 +11,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -104,7 +105,7 @@ func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint clust
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: nodeagent.Name}, &daemonSet); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return clusterupgrade.VerifyManagedNodeCompletion(&cluster, &daemonSet, d.child, checkpoint), nil
+	return nodeimage.VerifyCompletion(&cluster, &daemonSet, d.child, checkpoint), nil
 }
 
 // noState stands for an rlark-state that an attempt has no part in.

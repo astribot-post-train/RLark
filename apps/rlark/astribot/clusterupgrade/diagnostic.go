@@ -16,6 +16,12 @@ type Diagnostic struct {
 	Holder string `json:"holder,omitempty"`
 }
 
+// A member's broker refuses an attempt with these.
+var (
+	ErrBatchAuthority  = errors.New("member can write upgrade approval resources or its permissions could not be verified")
+	ErrManagedBaseline = errors.New("node Agent baseline has not converged")
+)
+
 var fieldName = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,79}$`)
 var holderName = regexp.MustCompile(`^(` + upgradeJobHolder + `|` + ReleaseHolder + `)[a-f0-9-]{36}$`)
 

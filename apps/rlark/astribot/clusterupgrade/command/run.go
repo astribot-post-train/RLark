@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/upgrade"
 	"k8s.io/client-go/kubernetes"
@@ -26,7 +27,7 @@ const (
 
 // Run handles an Astribot execution mode and returns whether it selected one.
 func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
-	brokerConfig := os.Getenv(clusterupgrade.BrokerConfigEnv)
+	brokerConfig := os.Getenv(nodeimage.BrokerConfigEnv)
 	locked := os.Getenv(clusterupgrade.StockLockEnv) == "1"
 	switch {
 	case brokerConfig != "":
@@ -43,7 +44,7 @@ func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
 }
 
 func serveBroker(ctx context.Context, configPath string) int {
-	if err := clusterupgrade.ServeNodeImageBroker(ctx, configPath); err != nil {
+	if err := nodeimage.Serve(ctx, configPath); err != nil {
 		log.GetLogger().Error(err, "node image broker stopped")
 		return ExitPrecheckFailed
 	}
@@ -75,7 +76,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	}
 	member, reader, err := inClusterClients()
 	if err == nil {
-		err = clusterupgrade.RunImageJob(ctx, member, reader, request)
+		err = clusterupgrade.RunImageJob(ctx, member, reader, request, nodeimage.Connect)
 	}
 	if err != nil {
 		return fail(ctx, err, "image-only upgrade completed with an error", exitCode(err))

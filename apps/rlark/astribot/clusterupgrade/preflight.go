@@ -7,6 +7,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 const DriverStock = "stock"
@@ -59,7 +60,19 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 	return nil
 }
 
-// selectTargets has the upstream controller's precedence: names win over the selector.
+// BatchSelects reports whether the batch asks for the cluster: names win over the selector, as in the upstream controller.
+func BatchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
+	if len(spec.ClusterNames) > 0 {
+		return slices.Contains(spec.ClusterNames, cluster.Name)
+	}
+	if spec.ClusterSelector == nil {
+		return true
+	}
+	selector, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector)
+	return err == nil && selector.Matches(labels.Set(cluster.Labels))
+}
+
+// selectTargets keeps the names that match no cluster, for Preflight to report.
 func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]string, error) {
 	if len(spec.ClusterNames) > 0 {
 		return spec.ClusterNames, nil
@@ -69,7 +82,7 @@ func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]strin
 	}
 	var targets []string
 	for _, cluster := range clusters {
-		if batchSelects(spec, cluster) {
+		if BatchSelects(spec, cluster) {
 			targets = append(targets, cluster.Name)
 		}
 	}

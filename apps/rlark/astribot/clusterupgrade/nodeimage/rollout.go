@@ -1,4 +1,4 @@
-package clusterupgrade
+package nodeimage
 
 import (
 	"context"

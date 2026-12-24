@@ -50,7 +50,10 @@ func readExecutor(ctx context.Context, member kubernetes.Interface, identity Exe
 	if !livePod || owner == nil {
 		return nil, nil, ErrUnverifiedExecutor
 	}
-	if executorImage(pod) != approved.image {
+	runsApprovedImage := slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool {
+		return c.Name == ExecutorContainer && c.Image == approved.image
+	})
+	if !runsApprovedImage {
 		return nil, nil, fmt.Errorf("%w: %w", ErrUnverifiedExecutor, errUntrustedImage)
 	}
 	job, err := member.BatchV1().Jobs(Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
@@ -77,15 +80,6 @@ func controllingJob(pod *corev1.Pod, names ...string) *metav1.OwnerReference {
 
 func leaseExecutor(pod *corev1.Pod) string {
 	return pod.Name + "/" + string(pod.UID) + "/" + string(metav1.GetControllerOf(pod).UID)
-}
-
-func executorImage(pod *corev1.Pod) string {
-	for _, container := range pod.Spec.Containers {
-		if container.Name == ExecutorContainer {
-			return container.Image
-		}
-	}
-	return ""
 }
 
 // VerifyExecutor authenticates the projected Pod-bound token on the intended

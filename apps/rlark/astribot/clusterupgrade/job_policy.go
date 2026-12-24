@@ -2,8 +2,10 @@ package clusterupgrade
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
@@ -33,7 +35,27 @@ type JobPolicy struct {
 	ExecutorImage string
 	Deployment    string
 	Mode          string
-	broker        *brokerConnection
+	// Broker is set in ManagedNodeMode only.
+	Broker BrokerTrust
+}
+
+// BrokerTrust is the node image broker that a member policy trusts.
+type BrokerTrust struct {
+	Origin *url.URL
+	Roots  *x509.CertPool
+}
+
+func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
+	parsed, err := url.Parse(origin)
+	bareHTTPS := err == nil && parsed.Hostname() != "" && *parsed == url.URL{Scheme: "https", Host: parsed.Host}
+	if !bareHTTPS {
+		return BrokerTrust{}, errors.New("a valid HTTPS origin is required for the node image broker")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
+		return BrokerTrust{}, errors.New("a trusted CA is required for the node image broker")
+	}
+	return BrokerTrust{Origin: parsed, Roots: roots}, nil
 }
 
 // ResolveJobPolicy returns a nil policy when the member has neither the Astribot
@@ -67,7 +89,7 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 	}
 	policy := &JobPolicy{ExecutorImage: image, Deployment: config.Data["deployment"], Mode: mode}
 	if mode == ManagedNodeMode {
-		if policy.broker, err = newBrokerConnection(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
+		if policy.Broker, err = parseBrokerTrust(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
 			return nil, err
 		}
 	}

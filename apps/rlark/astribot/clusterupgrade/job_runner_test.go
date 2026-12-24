@@ -2,7 +2,10 @@ package clusterupgrade
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -62,19 +65,19 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
 	req := JobRequest{ExecutorIdentity: ExecutorIdentity{ChildUID: childUID, PodName: pod.Name, PodUID: "wrong"}, Mode: ClusterOnlyMode, Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
-	if err := RunImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, reader, req, nil); err == nil || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	req.PodUID = string(pod.UID)
 	otherImage := policy.DeepCopy()
 	otherImage.Data["executorImage"] = "registry.example/other@" + digest
-	if err := RunImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req, nil); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with an image the policy does not approve: %v", err)
 	}
 	withNodeAgents := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: Namespace},
 	}).Build()
-	if err := RunImageJob(t.Context(), members, withNodeAgents, req); err == nil || !strings.Contains(err.Error(), "node Agents") {
+	if err := RunImageJob(t.Context(), members, withNodeAgents, req, nil); err == nil || !strings.Contains(err.Error(), "node Agents") {
 		t.Fatalf("cluster-only Job on a member with node Agents: %v", err)
 	}
 	refusedLease, err := members.CoordinationV1().Leases(Namespace).Get(t.Context(), LeaseName, metav1.GetOptions{})
@@ -99,7 +102,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	if err := RunImageJob(t.Context(), members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, reader, req, nil); !errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("interrupted image-only attempt: %v", err)
 	}
 	held, err := members.CoordinationV1().Leases(Namespace).Get(t.Context(), LeaseName, metav1.GetOptions{})
@@ -121,7 +124,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := RunImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+		if err := RunImageJob(ctx, members, reader, req, nil); !errors.Is(err, ErrExecutorInterrupted) {
 			t.Fatalf("completion failure must preserve this Job's retry: %v", err)
 		}
 		leases := members.CoordinationV1().Leases(Namespace)
@@ -163,10 +166,10 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return kube.List(ctx, list, options...)
 		}})
-		if err := RunImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+		if err := RunImageJob(ctx, members, reader, req, nil); !errors.Is(err, ErrExecutorInterrupted) {
 			t.Fatalf("a read refused before the Lease must preserve this Job's retry: %v", err)
 		}
-		if err := RunImageJob(ctx, members, reader, req); err != nil || unavailable {
+		if err := RunImageJob(ctx, members, reader, req, nil); err != nil || unavailable {
 			t.Fatalf("replacement Job Pod could not confirm completion: %v", err)
 		}
 	})
@@ -264,5 +267,22 @@ func TestVanishedUpgradePodUsesOriginalJobEvidence(t *testing.T) {
 				t.Fatalf("allowed = %v, err = %v", ok, err)
 			}
 		})
+	}
+}
+
+func TestBrokerTrustRequiresABareHTTPSOrigin(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	for origin, valid := range map[string]bool{
+		"https://broker.example": true, "https://10.0.0.1:8443": true, "https://[fd00::1]:8443": true, "HTTPS://broker.example": true,
+		"": false, "broker.example": false, "http://broker.example": false, "https://": false, "https://:8443": false,
+		"https:broker.example": false, "https://user@broker.example": false, "https://@broker.example": false,
+		"https://broker.example/": false, "https://broker.example/path": false, "https://broker.example?": false,
+		"https://broker.example?a=b": false, "https://broker.example#part": false,
+	} {
+		if _, err := parseBrokerTrust(origin, ca); (err == nil) != valid {
+			t.Errorf("origin %q: %v", origin, err)
+		}
 	}
 }

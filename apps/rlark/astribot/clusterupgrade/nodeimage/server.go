@@ -1,4 +1,4 @@
-package clusterupgrade
+package nodeimage
 
 import (
 	"context"
@@ -22,10 +22,10 @@ type brokerMember struct {
 	client kubernetes.Interface
 }
 
-// ServeNodeImageBroker loads a trusted explicit member inventory and runs the
-// broker on an internal TLS listener. It never uses the release kubeconfig
-// implicitly and cannot enroll a member using data received over HTTP.
-func ServeNodeImageBroker(ctx context.Context, configFile string) error {
+// Serve runs the broker of a configured member inventory on an internal TLS
+// listener. It never uses the release kubeconfig implicitly and cannot enroll a
+// member using data received over HTTP.
+func Serve(ctx context.Context, configFile string) error {
 	config, err := loadBrokerConfig(configFile)
 	if err != nil {
 		return err
@@ -34,12 +34,12 @@ func ServeNodeImageBroker(ctx context.Context, configFile string) error {
 	if err != nil {
 		return fmt.Errorf("load node image broker management identity: %w", err)
 	}
-	broker, err := newNodeImageBroker(config, mgmtConfig)
+	handler, err := newBroker(config, mgmtConfig)
 	if err != nil {
 		return err
 	}
 	server := &http.Server{
-		Addr: config.Listen, Handler: broker, ReadHeaderTimeout: 5 * time.Second,
+		Addr: config.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second,
 		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -47,36 +47,32 @@ func ServeNodeImageBroker(ctx context.Context, configFile string) error {
 	return httpdrain.Serve(ctx, server, 5*time.Second, func() error { return server.ListenAndServeTLS(config.TLSCert, config.TLSKey) })
 }
 
-// newNodeImageBroker binds the management client and the explicit member
-// inventory; batch grants are issued only when the operator enables them.
-func newNodeImageBroker(config brokerServerConfig, mgmtConfig *rest.Config) (NodeImageBroker, error) {
+func newBroker(config brokerServerConfig, mgmtConfig *rest.Config) (broker, error) {
 	scheme := runtime.NewScheme()
 	if err := rlark.AddToScheme(scheme); err != nil {
-		return NodeImageBroker{}, err
+		return broker{}, err
 	}
 	management, err := client.New(mgmtConfig, client.Options{Scheme: scheme})
 	if err != nil {
-		return NodeImageBroker{}, err
+		return broker{}, err
 	}
 	members := make(map[string]brokerMember, len(config.Members))
 	for name, member := range config.Members {
 		conf, err := loadBrokerKubeconfig(member.Kubeconfig)
 		if err != nil {
-			return NodeImageBroker{}, fmt.Errorf("load verifier identity for %s: %w", name, err)
+			return broker{}, fmt.Errorf("load verifier identity for %s: %w", name, err)
 		}
 		memberClient, err := kubernetes.NewForConfig(conf)
 		if err != nil {
-			return NodeImageBroker{}, err
+			return broker{}, err
 		}
 		members[name] = brokerMember{brokerMemberConfig: member, client: memberClient}
 	}
-	broker := NodeImageBroker{management: management, members: members}
+	served := broker{management: management, members: members}
 	if config.AutoIssueBatchGrants {
-		authorizer, err := kubernetes.NewForConfig(mgmtConfig)
-		if err != nil {
-			return NodeImageBroker{}, err
+		if served.authorizer, err = kubernetes.NewForConfig(mgmtConfig); err != nil {
+			return broker{}, err
 		}
-		broker.issuer = &batchGrantIssuer{management: management, authorizer: authorizer}
 	}
-	return broker, nil
+	return served, nil
 }

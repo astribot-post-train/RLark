@@ -1,4 +1,4 @@
-package clusterupgrade
+package nodeimage
 
 import (
 	"context"
@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,24 +18,25 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-const NodeImageBrokerPath = "/internal/upgrade/node-image"
+const brokerPath = "/internal/upgrade/node-image"
 
-type nodeImageRequest struct {
-	Cluster  string           `json:"cluster"`
-	Executor ExecutorIdentity `json:"executor"`
-	Action   NodeImageAction  `json:"action"`
+type imageRequest struct {
+	Cluster  string                          `json:"cluster"`
+	Executor clusterupgrade.ExecutorIdentity `json:"executor"`
+	Action   imageAction                     `json:"action"`
 }
 
-func (r nodeImageRequest) valid() bool {
-	subdomain := func(name string) bool { return len(validation.IsDNS1123Subdomain(name)) == 0 }
-	uid := func(value string) bool { return len(validation.IsDNS1123Label(value)) == 0 }
-	return subdomain(r.Cluster) && subdomain(r.Executor.ChildName) && uid(r.Executor.ChildUID) && subdomain(r.Executor.PodName) && uid(r.Executor.PodUID)
+func (r imageRequest) valid() bool {
+	badName := func(name string) bool { return len(validation.IsDNS1123Subdomain(name)) > 0 }
+	badUID := func(value string) bool { return len(validation.IsDNS1123Label(value)) > 0 }
+	return !slices.ContainsFunc([]string{r.Cluster, r.Executor.ChildName, r.Executor.PodName}, badName) &&
+		!slices.ContainsFunc([]string{r.Executor.ChildUID, r.Executor.PodUID}, badUID)
 }
 
 // ServeHTTP is served on an internal HTTPS listener only. The only credential
 // accepted here is the audience-restricted token of the verified member Pod.
-func (b NodeImageBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != NodeImageBrokerPath || r.Method != http.MethodPost {
+func (b broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != brokerPath || r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
 	}
@@ -42,14 +45,14 @@ func (b NodeImageBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upgrade executor authentication required", http.StatusUnauthorized)
 		return
 	}
-	var request nodeImageRequest
+	var request imageRequest
 	if httpjson.Decode(w, r, 4096, &request) != nil || !request.valid() {
 		http.Error(w, "invalid node image operation", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	result, err := b.Execute(ctx, request.Cluster, request.Executor, token, request.Action)
+	result, err := b.Execute(ctx, request, token)
 	if err != nil {
 		writeBrokerError(w, err)
 		return
@@ -65,20 +68,20 @@ var brokerRefusals = []struct {
 	status  int
 	message string
 }{
-	{ErrBatchAuthority, http.StatusPreconditionFailed, "member upgrade authority could not be verified"},
-	{ErrManagedBaseline, http.StatusUnprocessableEntity, "node Agent baseline has not converged"},
-	{ErrUnverifiedExecutor, http.StatusUnauthorized, "upgrade executor authentication failed"},
-	{ErrNodeImageGrant, http.StatusForbidden, "no active node image grant"},
-	{ErrTargetChanged, http.StatusConflict, "node image operation conflicted"},
+	{clusterupgrade.ErrBatchAuthority, http.StatusPreconditionFailed, "member upgrade authority could not be verified"},
+	{clusterupgrade.ErrManagedBaseline, http.StatusUnprocessableEntity, "node Agent baseline has not converged"},
+	{clusterupgrade.ErrUnverifiedExecutor, http.StatusUnauthorized, "upgrade executor authentication failed"},
+	{errNoGrant, http.StatusForbidden, "no active node image grant"},
+	{clusterupgrade.ErrTargetChanged, http.StatusConflict, "node image operation conflicted"},
 }
 
 func writeBrokerError(w http.ResponseWriter, err error) {
-	var conflict *LeaseConflict
+	var conflict *clusterupgrade.LeaseConflict
 	switch {
 	case apierrors.IsNotFound(err):
-		err = ErrNodeImageGrant
+		err = errNoGrant
 	case errors.As(err, &conflict), errors.Is(err, nodeagent.ErrImageDeclarationChanged), apierrors.IsConflict(err):
-		err = ErrTargetChanged
+		err = clusterupgrade.ErrTargetChanged
 	}
 	for _, refusal := range brokerRefusals {
 		if errors.Is(err, refusal.err) {

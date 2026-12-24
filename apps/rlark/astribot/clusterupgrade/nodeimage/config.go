@@ -1,4 +1,4 @@
-package clusterupgrade
+package nodeimage
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -58,7 +59,7 @@ func loadBrokerConfig(path string) (brokerServerConfig, error) {
 		if member.ClusterUID == "" || member.Kubeconfig == "" {
 			return config, fmt.Errorf("member %s requires an identity and verification kubeconfig", name)
 		}
-		if config.AutoIssueBatchGrants && ValidatePinnedImage(member.ExecutorImage) != nil {
+		if config.AutoIssueBatchGrants && clusterupgrade.ValidatePinnedImage(member.ExecutorImage) != nil {
 			return config, fmt.Errorf("member %s requires a digest-pinned approved executor for batch grants", name)
 		}
 	}

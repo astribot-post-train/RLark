@@ -66,11 +66,9 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		if ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return BatchPlan{}, errors.New("managed executorImage must be pinned by sha256 digest")
 		}
-		images, err := ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode)
-		if err != nil {
+		if plan.managedImages, err = ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode); err != nil {
 			return BatchPlan{}, fmt.Errorf("managed DeployConfig: %w", err)
 		}
-		plan.managedImages = images
 	}
 	return plan, nil
 }

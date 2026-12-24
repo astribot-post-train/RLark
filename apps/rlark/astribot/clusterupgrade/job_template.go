@@ -20,6 +20,9 @@ const (
 	PodUIDEnv          = "POD_UID"
 )
 
+// BrokerTokenMount holds the token with which a managed attempt calls the node image broker.
+const BrokerTokenMount = "/var/run/rlark-upgrade/broker"
+
 // ConfigureExecutor applies the member policy to the launcher's single-container
 // image-only Job. The launcher sets a deadline and attaches only the immutable
 // DeployConfig volume.

@@ -1,17 +1,15 @@
-package clusterupgrade
+package nodeimage
 
 import (
 	"context"
-	"errors"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
-
-var ErrBatchAuthority = errors.New("member can write upgrade approval resources or its permissions could not be verified")
 
 // Effective permissions can differ from the role templates. Old Agents must
 // refresh their roles before the management plane can trust child provenance.
@@ -37,7 +35,7 @@ func verifyBatchWriters(ctx context.Context, management kubernetes.Interface, na
 				return err
 			}
 			if sar.Status.Allowed || sar.Status.EvaluationError != "" {
-				return ErrBatchAuthority
+				return clusterupgrade.ErrBatchAuthority
 			}
 		}
 	}
