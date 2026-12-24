@@ -71,23 +71,19 @@ func stationPeerProbe(ctx context.Context, address string) (time.Duration, *time
 	}
 	connect := time.Since(started)
 	defer func() { _ = connection.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
-	defer stop()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = connection.SetDeadline(deadline)
-	}
+	deadline, _ := ctx.Deadline()
+	_ = connection.SetDeadline(deadline)
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/healthz", nil)
 	request.Close = true
 	started = time.Now()
 	if err := request.Write(connection); err != nil {
 		return connect, nil, nil
 	}
-	reader := bufio.NewReader(io.LimitReader(connection, 16<<10))
-	if response, err := http.ReadResponse(reader, request); err == nil && response.StatusCode == http.StatusOK {
-		elapsed := time.Since(started)
-		if elapsed <= stationidentity.PeerProbeBudget {
-			return connect, &elapsed, nil
-		}
+	answer, err := http.ReadResponse(bufio.NewReader(io.LimitReader(connection, 16<<10)), request)
+	// Station API refuses the whole report, and the node's heartbeat with it, for a longer response than the budget.
+	elapsed := time.Since(started)
+	if err != nil || answer.StatusCode != http.StatusOK || elapsed > stationidentity.PeerProbeBudget {
+		return connect, nil, nil
 	}
-	return connect, nil, nil
+	return connect, &elapsed, nil
 }
