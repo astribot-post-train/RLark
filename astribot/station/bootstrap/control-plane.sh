@@ -41,6 +41,13 @@
 #   held                    the static pods a handover took from the kubelet
 #   handed-over             when it was handed over; last-snapshot is what the snapshot service said then
 #
+# What a step leaves in the shell for the ones after it:
+#   ADDRESS                 the machine's tunnel address (preflight_tunnel)
+#   SOCKET                  the runtime the kubelet uses (preflight_runtime; own_runtime where there was none)
+#   preflight               the check kubeadm is to skip on this machine (install_kubelet)
+#   spec                    what the node says it was installed from (annotations)
+#   changed                 what the run changed last
+#
 # Nothing of the control plane knows the machine by an address of its own
 # network: the machine can be carried to another network, and comes back as
 # the same control plane when its tunnel does. The machine's swap, its docker,
@@ -85,7 +92,7 @@ S=/var/lib/rlark/control-plane K=/etc/kubernetes
 # Where the snapshot of the control plane handed over to this node is put.
 HANDOVER=/var/lib/rlark/control-plane-handover
 OLD=$S/old-cluster
-# What this run changed last; empty at the end of one that found everything as it is to be.
+# Empty at the end of one that found everything as it is to be.
 changed=
 : "${WORKLOADS:=no}" "${TUNNEL_INTERFACE:=st-wg0}" "${POD_MTU:=1360}"
 : "${ETCD_SNAPSHOT_DIR:=/var/backups/rlark-etcd}" "${ETCD_SNAPSHOT_KEEP:=14}"

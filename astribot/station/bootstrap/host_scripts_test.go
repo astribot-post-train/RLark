@@ -22,7 +22,6 @@ func newHost(t *testing.T) host {
 	for _, command := range []string{"systemctl", "kubeadm", "kubelet", "kubectl", "ip", "mount", "umount", "sleep", "mkfs.ext4", "debugfs", "ctr", "findmnt", "numfmt", "modprobe"} {
 		h.command(command, "")
 	}
-	h.command("id", "echo 0")
 	h.write("var/lib/rlark/bootstrap/import.log", "")
 	h.write("var/lib/rlark/bootstrap/cni/bridge", "")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
@@ -102,6 +101,30 @@ func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
 kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// A machine leaves the cluster it is a node of without a drain only for that cluster's own control plane: the one that
+// hands over to it, or a snapshot with the CA it trusts.
+func TestAMachineKnowsItsOwnClustersControlPlane(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/kubernetes/pki/ca.crt", "own")
+	for _, cluster := range []string{"own", "other"} {
+		h.write(cluster+"/pki/ca.crt", cluster)
+		if output, err := h.run("tar -cf " + h.path(cluster+"/pki.tar") + " -C " + h.path(cluster) + " pki/ca.crt"); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+	}
+	for setting, want := range map[string]string{
+		"FROM_CONTROL_PLANE=198.18.99.1":       "yes from " + h.path("var/lib/rlark/control-plane-handover"),
+		"FROM_SNAPSHOT=" + h.path("own"):       "yes from " + h.path("own"),
+		"FROM_SNAPSHOT=" + h.path("other"):     " from " + h.path("other"),
+		"CONTROL_PLANE_NAME=cp.rlark.internal": " from ",
+	} {
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; echo "$own_cluster from $snapshots_from"`, setting)
+		if err != nil || output != want+"\n" {
+			t.Errorf("%s: %q %v, want %q", setting, output, err, want)
+		}
 	}
 }
 
