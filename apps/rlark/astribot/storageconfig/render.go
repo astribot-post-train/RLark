@@ -406,7 +406,7 @@ func renderKey(data map[string][]byte) (string, bool) {
 }
 
 // S3SecretTemplate is the rclone remote config rendered into the StorageClass
-// Secret from a CreateStorageClassRequest.
+// Secret from a ClassRequest.
 const S3SecretTemplate = `
 [s3]
 type = s3

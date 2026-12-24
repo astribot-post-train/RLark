@@ -24,7 +24,7 @@ import (
 )
 
 func TestRenderStorageClassReplication(t *testing.T) {
-	req := CreateStorageClassRequest{
+	req := storageconfig.ClassRequest{
 		Name: "object-storage", Description: "test storage", Clusters: []string{"rlark-cluster-a", "rlark-cluster-b"},
 		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
 	}
@@ -82,7 +82,7 @@ func TestRenderStorageClassReplication(t *testing.T) {
 }
 
 func TestRenderStorageClassReplicationSkipsInvalidNameAnnotation(t *testing.T) {
-	req := CreateStorageClassRequest{
+	req := storageconfig.ClassRequest{
 		Name: "invalid name", Clusters: []string{"rlark-cluster-a"},
 		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeySecret: "secret", Bucket: "bucket",
 	}
@@ -110,7 +110,7 @@ func TestRenderStorageClassReplicationSkipsInvalidNameAnnotation(t *testing.T) {
 
 func TestListStorageClassReadsReplicationDeclarations(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	req := CreateStorageClassRequest{
+	req := storageconfig.ClassRequest{
 		Name: "object-storage", Description: "test storage", Clusters: []string{"rlark-cluster-a", "rlark-cluster-b"},
 		Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
 	}
@@ -151,14 +151,14 @@ func TestListStorageClassReadsReplicationDeclarations(t *testing.T) {
 
 func TestUpdateStorageClassTreatsMaskedAccessKeyIDAsUnchanged(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	initial, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
 	})
 	require.NoError(t, err)
 	originalValidate := validateStorageClassCredentials
-	var validated storedStorageClass
-	validateStorageClassCredentials = func(_ context.Context, stored storedStorageClass) error {
+	var validated storageconfig.StoredClass
+	validateStorageClassCredentials = func(_ context.Context, stored storageconfig.StoredClass) error {
 		validated = stored
 		return nil
 	}
@@ -192,14 +192,14 @@ func TestUpdateStorageClassTreatsMaskedAccessKeyIDAsUnchanged(t *testing.T) {
 
 func TestUpdateStorageClassRetainsStoredAccessSecret(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	initial, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
 	})
 	require.NoError(t, err)
 	originalValidate := validateStorageClassCredentials
-	var validated storedStorageClass
-	validateStorageClassCredentials = func(_ context.Context, stored storedStorageClass) error {
+	var validated storageconfig.StoredClass
+	validateStorageClassCredentials = func(_ context.Context, stored storageconfig.StoredClass) error {
 		validated = stored
 		return nil
 	}
@@ -235,8 +235,8 @@ func TestUpdateStorageClassRetainsStoredAccessSecret(t *testing.T) {
 func TestCreateStorageClassValidatesCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	originalValidate := validateStorageClassCredentials
-	var validated storedStorageClass
-	validateStorageClassCredentials = func(_ context.Context, stored storedStorageClass) error {
+	var validated storageconfig.StoredClass
+	validateStorageClassCredentials = func(_ context.Context, stored storageconfig.StoredClass) error {
 		validated = stored
 		return nil
 	}
@@ -265,7 +265,7 @@ func TestCreateStorageClassValidatesCredentials(t *testing.T) {
 func TestCreateStorageClassRejectsInvalidCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	originalValidate := validateStorageClassCredentials
-	validateStorageClassCredentials = func(context.Context, storedStorageClass) error {
+	validateStorageClassCredentials = func(context.Context, storageconfig.StoredClass) error {
 		return errors.New("access denied")
 	}
 	t.Cleanup(func() { validateStorageClassCredentials = originalValidate })
@@ -290,7 +290,7 @@ func TestCreateStorageClassRejectsInvalidCredentials(t *testing.T) {
 
 func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	initial, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
 	})
@@ -298,7 +298,7 @@ func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 	secret, err := storageconfig.RenderReplication("management", "sc-0123456789abcdef", initial)
 	require.NoError(t, err)
 	originalValidate := validateStorageClassCredentials
-	validateStorageClassCredentials = func(context.Context, storedStorageClass) error {
+	validateStorageClassCredentials = func(context.Context, storageconfig.StoredClass) error {
 		return errors.New("access denied")
 	}
 	t.Cleanup(func() { validateStorageClassCredentials = originalValidate })
@@ -330,7 +330,7 @@ func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 
 func TestUpdateStorageClassReportsStructuredRequiredFieldErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	initial, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	initial, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
 	})
@@ -359,14 +359,14 @@ func TestUpdateStorageClassReportsStructuredRequiredFieldErrors(t *testing.T) {
 func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 	cases := []struct {
 		name          string
-		req           CreateStorageClassRequest
+		req           storageconfig.ClassRequest
 		wantProvider  string
 		wantEndpoint  string
 		wantPathStyle bool
 	}{
 		{
 			name: "derives the regional endpoint when omitted",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
 				Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket",
 			},
@@ -374,7 +374,7 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 		},
 		{
 			name: "keeps the caller endpoint without embedding the bucket",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
 				Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing",
 				AccessKeySecret: "secret", Bucket: "bucket",
@@ -383,7 +383,7 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 		},
 		{
 			name: "rewrites a legacy display name to the canonical value",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Aliyun OSS",
 				Region: "cn-beijing", AccessKeySecret: "secret", Bucket: "bucket",
 			},
@@ -391,7 +391,7 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 		},
 		{
 			name: "forces virtual-hosted addressing for providers that reject path style",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
 				Region: "cn-beijing", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket",
 			},
@@ -399,7 +399,7 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 		},
 		{
 			name: "keeps path style for generic S3 backends",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "minio", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 				Endpoint: "minio.example.com", PathStyle: true, AccessKeySecret: "secret", Bucket: "bucket",
 			},
@@ -421,32 +421,32 @@ func TestNormalizeStorageClassResolvesProviderAndEndpoint(t *testing.T) {
 func TestNormalizeStorageClassRejectsInvalidProviderAndEndpoint(t *testing.T) {
 	cases := []struct {
 		name string
-		req  CreateStorageClassRequest
+		req  storageconfig.ClassRequest
 	}{
 		{
 			name: "unknown provider",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba Cloud OSS",
 				Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket",
 			},
 		},
 		{
 			name: "empty provider",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"},
 				Endpoint: "https://oss-cn-beijing.aliyuncs.com", AccessKeySecret: "secret", Bucket: "bucket",
 			},
 		},
 		{
 			name: "missing endpoint and region",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "oss", Clusters: []string{"rlark-cluster-a"}, Provider: "Alibaba",
 				AccessKeySecret: "secret", Bucket: "bucket",
 			},
 		},
 		{
 			name: "missing endpoint for a generic backend",
-			req: CreateStorageClassRequest{
+			req: storageconfig.ClassRequest{
 				Name: "minio", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 				AccessKeySecret: "secret", Bucket: "bucket",
 			},
@@ -461,7 +461,7 @@ func TestNormalizeStorageClassRejectsInvalidProviderAndEndpoint(t *testing.T) {
 }
 
 func TestGetStorageClientDoesNotRequireConfiguredCluster(t *testing.T) {
-	stored, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	stored, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "secret", Bucket: "bucket",
 	})
@@ -482,7 +482,7 @@ func TestGetStorageClientDoesNotRequireConfiguredCluster(t *testing.T) {
 func TestStorageClassFromSecretCanonicalizesLegacyRecords(t *testing.T) {
 	// 旧版 UI 提交的是展示名, 并且允许把 path_style 置为 true, 这里验证读取
 	// 路径会把两者修正为与新写入记录一致的形式.
-	stored := storedStorageClass{
+	stored := storageconfig.StoredClass{
 		Version: storageconfig.DeclarationVersion, Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
 		Provider: "Aliyun OSS", Endpoint: "https://oss-cn-beijing.aliyuncs.com", Region: "cn-beijing",
 		Bucket: "bucket", PathStyle: true,

@@ -18,7 +18,7 @@ import (
 
 func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 	options := []string{"s3-chunk-size=64Mi", "s3-upload-concurrency=2", "low-level-retries=30"}
-	s, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret", MountProfile: "archive", MountOptions: &options})
+	s, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret", MountProfile: "archive", MountOptions: &options})
 	require.NoError(t, err)
 	require.Equal(t, "off", s.VFSCacheMode)
 	declaration, err := storageconfig.RenderReplication("default", "sc-0123456789abcdef", s)
@@ -33,7 +33,7 @@ func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 }
 
 func TestStorageClassRemoteNameIsStable(t *testing.T) {
-	archive, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	archive, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com",
 		Bucket: "bucket", AccessKeySecret: "archive-secret", MountProfile: "archive",
 	})
@@ -67,7 +67,7 @@ func parseStorageClassObjects(t *testing.T, secret *v1.Secret) []*unstructured.U
 func TestStorageClassCredentialsFromExistingStorage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	original := validateStorageClassCredentials
-	validateStorageClassCredentials = func(context.Context, storedStorageClass) error { return nil }
+	validateStorageClassCredentials = func(context.Context, storageconfig.StoredClass) error { return nil }
 	t.Cleanup(func() { validateStorageClassCredentials = original })
 	g := &Gateway{config: Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}}, rawClient: fake.NewSimpleClientset()}
 	router := gin.New()

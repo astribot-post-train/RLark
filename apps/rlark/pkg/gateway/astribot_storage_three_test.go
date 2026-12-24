@@ -25,7 +25,7 @@ func newStorageTestGateway(t *testing.T) (*Gateway, *gin.Engine) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	original := validateStorageClassCredentials
-	validateStorageClassCredentials = func(context.Context, storedStorageClass) error { return nil }
+	validateStorageClassCredentials = func(context.Context, storageconfig.StoredClass) error { return nil }
 	t.Cleanup(func() { validateStorageClassCredentials = original })
 	g := &Gateway{config: Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}}, rawClient: fake.NewSimpleClientset(), storageClients: map[string]*storage.Client{}}
 	router := gin.New()

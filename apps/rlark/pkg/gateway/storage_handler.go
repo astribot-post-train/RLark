@@ -7,17 +7,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 )
 
 // StorageClassData 定义StorageClass的响应数据结构.
@@ -79,29 +75,6 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "success": true})
 }
 
-func storageClassData(secret *corev1.Secret, id string, stored storedStorageClass, clusters []string, view storageconfig.ClassView) *StorageClassData {
-	accessKeyID := ""
-	if stored.Type == storageref.TypeS3 {
-		accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
-	}
-	return &StorageClassData{
-		Name:             stored.Name,
-		Description:      stored.Description,
-		StorageClassName: id,
-		Clusters:         clusters,
-		Provider:         stored.Provider,
-		Endpoint:         stored.Endpoint,
-		Bucket:           stored.Bucket,
-		Region:           stored.Region,
-		PathStyle:        stored.PathStyle,
-		AccessKeyId:      accessKeyID,
-		TenantID:         tenant.IDOf(secret),
-		CreatedBy:        secret.Annotations[tenant.CreatedByAnnotation],
-		CreatedAt:        secret.CreationTimestamp.UTC().Format(time.RFC3339),
-		ClassView:        view,
-	}
-}
-
 func parseStorageClassClusters(value string) map[string]struct{} {
 	clusters := map[string]struct{}{}
 	for _, cluster := range strings.Split(value, ",") {
@@ -140,14 +113,10 @@ func (g *Gateway) listProvider(c *gin.Context) {
 
 const CodeStorageClassRequiredFields = "STORAGE_CLASS_REQUIRED_FIELDS"
 
-type storedStorageClass = storageconfig.StoredClass
-
-type CreateStorageClassRequest = storageconfig.ClassRequest
-
 // createStorageClass stores a Replication declaration. The Replication and
 // Delivery controllers apply the StorageClass bundle to selected clusters.
 func (g *Gateway) createStorageClass(c *gin.Context) {
-	var req CreateStorageClassRequest
+	var req storageconfig.ClassRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
 		return
@@ -186,7 +155,7 @@ func (g *Gateway) createStorageClass(c *gin.Context) {
 // name route while retaining its stable internal identity.
 func (g *Gateway) updateStorageClass(c *gin.Context) {
 	name := c.Param("name")
-	var req CreateStorageClassRequest
+	var req storageconfig.ClassRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
 		return
@@ -208,11 +177,7 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 		return
 	}
 	if err := storageconfig.UpdateClass(c.Request.Context(), g.rawClient, identity, stored); err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("update storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "update", err)
 		return
 	}
 	if !g.storageDeclarationWritten(c, identity, &stored, name, stored.Name) {
@@ -227,19 +192,11 @@ func (g *Gateway) deleteStorageClass(c *gin.Context) {
 	name := c.Param("name")
 	secret, err := storageconfig.ClassSecretByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "get", err)
 		return
 	}
 	if err := storageconfig.DeleteClass(c.Request.Context(), g.rawClient, secret); err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("delete storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "delete", err)
 		return
 	}
 	if !g.storageDeclarationWritten(c, secret, nil, name) {

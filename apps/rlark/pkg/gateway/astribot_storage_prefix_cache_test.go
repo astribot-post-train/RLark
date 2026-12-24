@@ -11,7 +11,7 @@ import (
 )
 
 func TestStorageClassPrefixAndVFSCacheMode(t *testing.T) {
-	base := CreateStorageClassRequest{
+	base := storageconfig.ClassRequest{
 		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"}, Provider: "Other",
 		Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia",
 		AccessKeyId: "access", AccessKeySecret: "secret",
@@ -51,7 +51,7 @@ func TestStorageClassPrefixAndVFSCacheMode(t *testing.T) {
 }
 
 func TestNormalizeStorageClassRejectsInvalidPrefixAndCacheMode(t *testing.T) {
-	base := CreateStorageClassRequest{
+	base := storageconfig.ClassRequest{
 		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"}, Provider: "Other",
 		Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia",
 		AccessKeySecret: "secret",

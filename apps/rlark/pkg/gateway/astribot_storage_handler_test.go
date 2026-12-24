@@ -17,12 +17,12 @@ import (
 )
 
 func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
-	object, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	object, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
 		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
 	})
 	require.NoError(t, err)
-	share, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	share, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "share", Clusters: []string{"rlark-cluster-a"},
 		Type: "smb", Host: "nas.example.com", Share: "group", Username: "user", Password: "stored-password",
 	})
