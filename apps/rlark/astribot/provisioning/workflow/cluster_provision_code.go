@@ -73,26 +73,28 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
 		}
 		if err == nil {
 			lastCode = time.Now()
-			progress, ended := codeProgress(&admission)
-			if ended != nil {
-				return "", ended
-			}
-			r.line(ctx, stageControlPlane, progress)
-			continue
 		}
-		waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
-		if !apierrors.IsNotFound(err) {
-			waiting, late = "reading the code again: "+err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
+		progress, ended := codeProgress(&admission, err, time.Since(lastCode) > time.Hour)
+		if ended != nil {
+			return "", ended
 		}
-		if time.Since(lastCode) > time.Hour {
-			return "", late
-		}
-		r.line(ctx, stageControlPlane, waiting)
+		r.line(ctx, stageControlPlane, progress)
 	}
 }
 
-// codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.
-func codeProgress(admission *stationv1alpha1.NodeAdmission) (string, error) {
+// codeProgress says what is waited for, or why nothing is any longer: the admission of the code was read, or err says why
+// it was not; overdue, none was for an hour.
+func codeProgress(admission *stationv1alpha1.NodeAdmission, err error, overdue bool) (string, error) {
+	switch {
+	case apierrors.IsNotFound(err) && overdue:
+		return "", errors.New("no code was given out in an hour: retry, then give one out")
+	case apierrors.IsNotFound(err):
+		return "waiting for a code to be given out", nil
+	case err != nil && overdue:
+		return "", fmt.Errorf("the code could not be read for an hour: %w", err)
+	case err != nil:
+		return "reading the code again: " + err.Error(), nil
+	}
 	view := nodeadmission.ViewOf(admission, time.Now())
 	switch view.State {
 	case nodeadmission.StateExpired:
