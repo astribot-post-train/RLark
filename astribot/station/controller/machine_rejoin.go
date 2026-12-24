@@ -5,16 +5,13 @@ import (
 	"context"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // rejoin brings a joined robot back under the node and the tunnel identity it
 // has, through its existing NodeAdmission and the class's accounts.
-func (r *MachineReconciler) rejoin(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
-) error {
-	status, requestID := &machine.Status, machine.Spec.RejoinRequestID
-	retried, err := r.rejoinStopped(ctx, status, node.namespace)
+func (p machinePass) rejoin(ctx context.Context) error {
+	status, requestID := &p.machine.Status, p.machine.Spec.RejoinRequestID
+	retried, err := p.rejoinStopped(ctx)
 	if err != nil {
 		return err
 	}
@@ -27,25 +24,26 @@ func (r *MachineReconciler) rejoin(
 	switch {
 	case !isNode || !joined:
 		return refuse("machine is not an existing joined node")
-	case node.admission == nil:
+	case p.node.admission == nil:
 		return refuse("the existing NodeAdmission is missing")
-	case !admitsRobot(node.admission.Spec, status, class.Name):
+	case !admitsRobot(p.node.admission.Spec, status, p.class.Name):
 		return refuse("the existing NodeAdmission identity does not match this Robot Machine")
 	}
 	// The rejoin is of the Node instance the robot's record names: the install
 	// check refuses a member Node of another UID.
-	enrollment, err := readEnrollment(ctx, r.Reader, node.namespace, status.NodeName)
-	if apierrors.IsNotFound(err) {
-		return refuse("the existing node's record names no Node UID")
-	} else if err != nil {
+	enrollment, err := orNone(readEnrollment(ctx, p.Reader, p.node.namespace, status.NodeName))
+	if err != nil {
 		return err
 	}
-	status.Entry.HostKeyFingerprint = entryLoginKey(machine, node.ownKey)
+	if enrollment == nil {
+		return refuse("the existing node's record names no Node UID")
+	}
+	status.Entry.HostKeyFingerprint = entryLoginKey(p.machine, p.node.ownKey)
 	// It names no holder: the robot keeps the one it has.
-	if err := r.startJoinRequest(ctx, machine, class, node.namespace, joinRequest{
+	if err := p.startJoinRequest(ctx, p.node.namespace, joinRequest{
 		id:        stationv1alpha1.RejoinRequestPrefix + requestID,
 		operation: stationv1alpha1.RejoinOperationName(status.NodeName, requestID),
-		by:        cmp.Or(machine.Spec.RejoinRequestedBy, "station-controller"),
+		by:        cmp.Or(p.machine.Spec.RejoinRequestedBy, "station-controller"),
 		nodeUID:   enrollment.Spec.NodeUID,
 	}); err != nil {
 		return err
@@ -55,11 +53,12 @@ func (r *MachineReconciler) rejoin(
 }
 
 // rejoinStopped says whether the machine's last rejoin ended without the node: it can be asked for again.
-func (r *MachineReconciler) rejoinStopped(ctx context.Context, status *stationv1alpha1.MachineStatus, namespace string) (bool, error) {
+func (p machinePass) rejoinStopped(ctx context.Context) (bool, error) {
+	status := &p.machine.Status
 	if status.Phase != stationv1alpha1.MachineAdmitted || status.RejoinRequestID == "" || status.Operation == "" {
 		return false, nil
 	}
-	previous, err := readOperation(ctx, r.Reader, namespace, status.Operation)
+	previous, err := readOperation(ctx, p.Reader, p.node.namespace, status.Operation)
 	if err != nil {
 		return false, err
 	}

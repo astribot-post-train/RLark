@@ -15,51 +15,32 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// networkAnswers is what compute says beside the enrollments' own answers: the
-// SiteNetwork's status with its Ready and FullyConnected conditions, and the
-// documents of the members an admission declares.
-type networkAnswers struct {
-	status      stationv1alpha1.SiteNetworkStatus
-	conditions  []metav1.Condition
-	admitted    map[string]stationv1alpha1.NodeAdmissionStatus
-	joinConfigs map[string]string
-}
-
-// compute computes the network and completes the answer of every enrollment.
-func (p *networkPass) compute(topology network.Topology, previous stationv1alpha1.SiteNetworkStatus, now time.Time) networkAnswers {
-	answers := networkAnswers{
-		status: *previous.DeepCopy(), admitted: map[string]stationv1alpha1.NodeAdmissionStatus{}, joinConfigs: map[string]string{},
-	}
-	answers.status.Members, answers.status.Unreachable, answers.status.Declared = 0, nil, nil
-	result, err := network.Compute(topology, p.members.list)
+// compute computes the network and completes the answer of every node. It
+// brings the SiteNetwork's status to it, and answers its Ready and FullyConnected conditions.
+func (p *networkPass) compute(topology network.Topology, status *stationv1alpha1.SiteNetworkStatus, now time.Time) []metav1.Condition {
+	status.Members, status.Unreachable, status.Declared = 0, nil, nil
+	result, err := network.Compute(topology, p.members)
 	if err != nil {
 		p.keepLastAnswers(err)
-		answers.conditions = []metav1.Condition{
+		return []metav1.Condition{
 			{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()},
 			{Type: "FullyConnected", Status: metav1.ConditionUnknown, Reason: "InvalidTopology",
 				Message: "no paths are computed for an invalid SiteNetwork"},
 		}
-		return answers
 	}
-	p.answerMembers(result, &answers, now)
-	unreachable := p.unreachablePairs(result)
-	if len(unreachable) > 0 {
-		answers.status.Unreachable = unreachable[:min(32, len(unreachable))]
-	}
-	answers.conditions = []metav1.Condition{p.readyCondition(), connectedCondition(len(unreachable))}
-	return answers
-}
-
-// unreachablePairs leaves out the tunnels codes are redeemed through: one is to reach Station API, not every member.
-func (p *networkPass) unreachablePairs(result network.Result) []string {
-	return slices.DeleteFunc(result.Unreachable, func(pair string) bool {
-		from, to, _ := strings.Cut(pair, " -> ")
-		return p.members.joining[from] != nil || p.members.joining[to] != nil
+	p.answerMembers(result, status, now)
+	// A tunnel a code is redeemed through is to reach Station API, not every member.
+	unreachable := slices.DeleteFunc(result.Unreachable, func(pair network.Pair) bool {
+		return p.joinTunnels[pair.From] != nil || p.joinTunnels[pair.To] != nil
 	})
+	for _, pair := range unreachable[:min(32, len(unreachable))] { // the field's limit
+		status.Unreachable = append(status.Unreachable, pair.From+" -> "+pair.To)
+	}
+	return []metav1.Condition{p.readyCondition(), connectedCondition(len(unreachable))}
 }
 
 func (p *networkPass) readyCondition() metav1.Condition {
-	if taken := p.members.addressTaken; len(taken) > 0 {
+	if taken := p.addressTaken; len(taken) > 0 {
 		return metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "AddressTaken",
 			Message: strings.Join(taken, "; ") + ": left out"}
 	}
@@ -78,11 +59,11 @@ func connectedCondition(unreachable int) metav1.Condition {
 
 // keepLastAnswers answers the enrollments under a SiteNetwork that is invalid.
 func (p *networkPass) keepLastAnswers(invalid error) {
-	for _, member := range p.members.list {
-		if p.members.declaredOnly[member.ID] {
+	for _, node := range p.nodes {
+		if node.membership != enrolledMember {
 			continue
 		}
-		answer, last := p.members.answerOf[member.ID], p.members.enrollmentOf[member.ID].Status
+		answer, last := node.answer, node.enrollment.Status
 		answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentPending, "the SiteNetwork is invalid: "+invalid.Error()
 		// An enrolled node keeps the document it has until the declaration is valid again: it may have to fetch it.
 		if last.Phase == stationv1alpha1.NetworkEnrollmentEnrolled {
@@ -93,58 +74,58 @@ func (p *networkPass) keepLastAnswers(invalid error) {
 }
 
 // answerMembers gives every member its computed document.
-func (p *networkPass) answerMembers(result network.Result, answers *networkAnswers, now time.Time) {
+func (p *networkPass) answerMembers(result network.Result, status *stationv1alpha1.SiteNetworkStatus, now time.Time) {
 	memberOfKey := map[string]string{}
-	for _, member := range p.members.list {
+	for _, member := range p.members {
 		memberOfKey[member.PublicKey] = member.ID
 	}
-	for _, member := range p.members.list {
+	for _, member := range p.members {
 		config, configured := result.Configs[member.ID]
-		if p.members.declaredOnly[member.ID] {
+		node := p.node(member.ID)
+		if node.membership != enrolledMember {
 			if configured {
-				p.answerDeclared(member, config, answers)
+				p.answerDeclared(member, config, status)
 			}
 			continue
 		}
-		answer := p.members.answerOf[member.ID]
+		answer := node.answer
 		answer.Problems, answer.Relay = result.Problems[member.ID], result.Relays[member.ID]
 		if !configured {
 			answer.Reason = "the node is not configurable: " + fmt.Sprint(answer.Problems)
 			continue
 		}
 		p.answerEnrolled(member, config, memberOfKey, now)
-		answers.status.Members++
+		status.Members++
 	}
 }
 
 // answerDeclared gives a member declared ahead of its enrollment its document:
 // in the SiteNetwork's status, or for its admission's.
-func (p *networkPass) answerDeclared(member network.Member, config network.NodeConfig, answers *networkAnswers) {
+func (p *networkPass) answerDeclared(member network.Member, config network.NodeConfig, status *stationv1alpha1.SiteNetworkStatus) {
 	data, hash := document(config)
-	if p.members.joining[member.ID] != nil {
-		answers.joinConfigs[member.ID] = data
+	if joining := p.joinTunnels[member.ID]; joining != nil {
+		joining.joinConfig = data
 		return
 	}
-	answers.status.Members++
-	if p.members.keyDeclared[member.ID] {
-		node := p.nodes.declared[member.ID]
-		answers.status.Declared = append(answers.status.Declared, stationv1alpha1.SiteNetworkDeclaredConfig{
-			ClusterID: node.ClusterID, NodeName: node.NodeName, Config: data, ConfigHash: hash,
+	status.Members++
+	node := p.node(member.ID)
+	if node.membership == declaredMember {
+		status.Declared = append(status.Declared, stationv1alpha1.SiteNetworkDeclaredConfig{
+			ClusterID: node.declared.ClusterID, NodeName: node.declared.NodeName, Config: data, ConfigHash: hash,
 		})
 	}
-	if p.nodes.admissions[member.ID] != nil {
-		answers.admitted[member.ID] = stationv1alpha1.NodeAdmissionStatus{Config: data, ConfigHash: hash, PublicKey: member.PublicKey}
-	}
+	node.computed = stationv1alpha1.NodeAdmissionStatus{Config: data, ConfigHash: hash, PublicKey: member.PublicKey}
 }
 
 // answerEnrolled gives a member its document in its enrollment's answer; a
 // leaf's also says what its hubs see of it.
 func (p *networkPass) answerEnrolled(member network.Member, config network.NodeConfig, memberOfKey map[string]string, now time.Time) {
-	answer := p.members.answerOf[member.ID]
+	node := p.node(member.ID)
+	answer := node.answer
 	answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentEnrolled, ""
 	// Until the node reports the declared key it is off the tunnel: either
 	// it is being rekeyed or the declaration is stale; say so either way.
-	if answer.PublicKey != p.members.enrollmentOf[member.ID].Spec.PublicKey {
+	if answer.PublicKey != node.enrollment.Spec.PublicKey {
 		answer.Reason = "the SiteNetwork declares another key: the node is rekeyed and must start with it"
 	}
 	answer.Config, answer.ConfigHash = document(config)

@@ -55,8 +55,8 @@ spec:
               action:
                 description: |-
                   Return gives a robot RLark holds back to its vendor: its node leaves the
-                  cluster, what RLark placed on it is taken back, it restarts, and its
-                  tunnel stays.
+                  cluster, its components stay on it, stopped, and its tunnel stays. The
+                  robot is not restarted.
                 enum:
                 - Join
                 - Remove
@@ -259,11 +259,9 @@ spec:
                 type: integer
               phase:
                 enum:
-                - Pending
                 - Running
                 - Blocked
                 - Succeeded
-                - Failed
                 type: string
               stage:
                 description: Stage names the last verified step, not an instruction

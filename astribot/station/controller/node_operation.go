@@ -23,7 +23,7 @@ import (
 // NodeOperationExecutor must observe the requested effect before taking action.
 // It returns done only after the effect has been independently verified.
 type NodeOperationExecutor interface {
-	Execute(context.Context, *stationv1alpha1.NodeOperation, string) (done bool, nodeUID string, err error)
+	Execute(context.Context, *stationv1alpha1.NodeOperation, OperationStage) (done bool, nodeUID string, err error)
 }
 
 type NodeOperationReconciler struct {
@@ -48,14 +48,9 @@ const verifyPatience = 5 * time.Minute
 const handoverPoll = 500 * time.Millisecond
 
 func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	op := &stationv1alpha1.NodeOperation{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, op); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read node operation: %w", err)
-	}
-	if op.DeletionTimestamp != nil {
-		return reconcile.Result{}, nil
+	op, err := orNone(readOperation(ctx, r.Reader, req.Namespace, req.Name))
+	if op == nil || err != nil || op.DeletionTimestamp != nil {
+		return reconcile.Result{}, err
 	}
 	// Blocked is terminal: the stage stopped with a recorded reason. An
 	// administrator retries by asking for a new operation (a new request ID),
@@ -71,13 +66,13 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if clusterID != op.Spec.ClusterID {
 		return reconcile.Result{}, ErrInvalidRegistration
 	}
-	stages, ok := operationStages(op)
-	if !ok {
+	stages, supported := stagesOfKind[kindOf(op)]
+	if !supported {
 		return reconcile.Result{}, errors.New("unsupported node operation action")
 	}
 	next := 0 // the stage after the last one done
 	if op.Status.Stage != "" {
-		if next = slices.Index(stages, op.Status.Stage) + 1; next == 0 {
+		if next = slices.Index(stageNames(kindOf(op)), op.Status.Stage) + 1; next == 0 {
 			return reconcile.Result{}, errors.New("unknown node operation stage")
 		}
 	}
@@ -88,7 +83,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 }
 
 // runStage takes the operation's next stage one pass further.
-func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (reconcile.Result, error) {
+func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage) (reconcile.Result, error) {
 	// A removal named by the node's name alone is of the Node its Preflight
 	// found, or, when it found none, of what RLark keeps of the name.
 	target := op.DeepCopy()
@@ -97,7 +92,7 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	}
 	done, uid, err := r.Executor.Execute(ctx, target, stage)
 	if err != nil {
-		return r.stageFailed(ctx, op, stage, err)
+		return r.stageFailed(ctx, op, stage.Name, err)
 	}
 	r.unanswered.Delete(op.UID)
 	if !done {
@@ -108,9 +103,9 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 			return reconcile.Result{}, ErrNodeIdentityChanged
 		}
 	}
-	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage,
+	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage.Name,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
-	if err := r.recordStage(ctx, target, stage, uid); err != nil {
+	if err := r.recordStage(ctx, target, stage.Name, uid); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{Requeue: true}, nil
@@ -190,16 +185,12 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, target *stati
 
 // writeStatus changes the status of the operation as it was read; another writer's change since is a conflict.
 func (r *NodeOperationReconciler) writeStatus(
-	ctx context.Context, read *stationv1alpha1.NodeOperation, what string, change func(*stationv1alpha1.NodeOperationStatus),
+	ctx context.Context, op *stationv1alpha1.NodeOperation, what string, change func(*stationv1alpha1.NodeOperationStatus),
 ) error {
-	updated := read.DeepCopy()
-	updated.Status.ObservedGeneration = read.Generation
-	change(&updated.Status)
-	patch := client.MergeFromWithOptions(read, client.MergeFromWithOptimisticLock{})
-	if err := r.Client.Status().Patch(ctx, updated, patch); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
-	}
-	return nil
+	return patchStatus(ctx, r.Client, what, op, func() {
+		op.Status.ObservedGeneration = op.Generation
+		change(&op.Status)
+	}, client.MergeFromWithOptimisticLock{})
 }
 
 func (r *NodeOperationReconciler) SetupWithManager(mgr ctrl.Manager) error {

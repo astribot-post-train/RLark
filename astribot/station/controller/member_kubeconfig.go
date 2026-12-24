@@ -19,40 +19,30 @@ import (
 // recording a Blocked condition.
 const memberAPITimeout = 30 * time.Second
 
-// SecretKubeconfigSource reads verified member credentials from the management API.
-// It never reads a host path or writes credentials to disk.
-type SecretKubeconfigSource struct {
+// MemberClients makes and keeps the clients of the member clusters' APIs, TLS-verified by client-go, from the
+// credentials in the management Secrets of Namespace. It never reads a host path or writes credentials to disk.
+type MemberClients struct {
 	Reader    client.Reader
 	Namespace string
+	clients   memberclient.Cache
 }
 
-func (s SecretKubeconfigSource) Kubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
+func (m *MemberClients) kubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
 	secret := &corev1.Secret{}
-	key := types.NamespacedName{Namespace: s.Namespace, Name: memberclient.SecretName(clusterID)}
-	if err := s.Reader.Get(ctx, key, secret); err != nil {
+	key := types.NamespacedName{Namespace: m.Namespace, Name: memberclient.SecretName(clusterID)}
+	if err := m.Reader.Get(ctx, key, secret); err != nil {
 		return nil, fmt.Errorf("read member kubeconfig Secret: %w", err)
 	}
 	return memberclient.Kubeconfig(secret, clusterID)
 }
 
-// KubeconfigNodeReader makes and keeps the clients of the member clusters' APIs, TLS-verified by client-go, from the
-// kubeconfigs its source reads from the management Secrets.
-type KubeconfigNodeReader struct {
-	source  SecretKubeconfigSource
-	clients memberclient.Cache
-}
-
-func NewKubeconfigNodeReader(source SecretKubeconfigSource) *KubeconfigNodeReader {
-	return &KubeconfigNodeReader{source: source}
-}
-
 // Client resolves a verified member API client and refreshes it on credential rotation.
-func (r *KubeconfigNodeReader) Client(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
-	kubeconfig, err := r.source.Kubeconfig(ctx, clusterID)
+func (m *MemberClients) Client(ctx context.Context, clusterID string) (kubernetes.Interface, error) {
+	kubeconfig, err := m.kubeconfig(ctx, clusterID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve member Kubernetes credentials: %w", err)
 	}
-	return r.clients.Client(clusterID, kubeconfig, newMemberClient)
+	return m.clients.Client(clusterID, kubeconfig, newMemberClient)
 }
 
 func newMemberClient(kubeconfig []byte) (kubernetes.Interface, error) {

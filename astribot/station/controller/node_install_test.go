@@ -121,9 +121,9 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission, enrollment).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: op.Spec.NodeName, UID: types.UID("node-uid")}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
+	executor := &NodeLifecycleExecutor{Reader: management, Management: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
 
-	if done, uid, err := driver.Execute(ctx, op, "Preflight"); !done || uid != "node-uid" || err != nil {
+	if done, uid, err := stageRejoin.run(executor, ctx, op); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("rejoin with original identity: done=%v uid=%q err=%v", done, uid, err)
 	}
 	if len(robot.nodeScripts) != 1 || robot.nodeScripts[0] != config || !slices.ContainsFunc(robot.commands, func(command string) bool { return strings.Contains(command, "systemctl restart rlark-station-gateway") }) {
@@ -149,7 +149,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return robot.observation, 0
 	}
-	if _, _, err := driver.Execute(ctx, op, "Preflight"); !errors.Is(err, ErrRejoinStateUnavailable) {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local WireGuard identity must block rejoin: %v", err)
 	}
 	if len(robot.nodeScripts) != 0 {
@@ -161,7 +161,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	failedOperation.UID = "rejoin-failed-uid"
 	failedOperation.Spec.RequestID = "rejoin-missing-identity"
 	statusClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(failedOperation).WithObjects(class, accounts, admission, enrollment, failedOperation).Build()
-	driver.Reader, driver.Writer = statusClient, statusClient
+	executor.Reader, executor.Management = statusClient, statusClient
 	robot.nodeScripts = nil
 	robot.node.run = func(command string, stdin []byte) (string, uint32) {
 		if command == "sudo -n true" {
@@ -169,7 +169,6 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return robot.observation, 0
 	}
-	executor := &NodeLifecycleExecutor{Members: installMembers{member}, Installer: driver}
 	reconciler := &NodeOperationReconciler{Client: asStationController(t, statusClient), Reader: statusClient, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(failedOperation)}); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local identity should stop the asynchronous operation: %v", err)
@@ -187,7 +186,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return "DwjZS7W8Yab4SZN62rtBuvKzrzWwoa6nHwObl1Ck2XM=\n", 0
 	}
-	if _, _, err := driver.Execute(ctx, op, "Preflight"); !errors.Is(err, ErrRejoinStateUnavailable) || !strings.Contains(err.Error(), "does not match NodeAdmission") {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) || !strings.Contains(err.Error(), "does not match NodeAdmission") {
 		t.Fatalf("mismatched local identity must block without replacing records: %v", err)
 	}
 	if len(robot.nodeScripts) != 0 {
@@ -198,7 +197,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	if err := member.CoreV1().Nodes().Delete(ctx, op.Spec.NodeName, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := driver.Execute(ctx, op, "Preflight"); !errors.Is(err, ErrRejoinStateUnavailable) {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing member Node must block rejoin: %v", err)
 	}
 }
@@ -229,26 +228,28 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission).Build()
-	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
-		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt"), Now: time.Now}
-	stage := func(name string) (bool, string, error) { return driver.Execute(ctx, op, name) }
+	member := memberSelectingPods(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
+	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member}, Now: time.Now, Installer: &Installer{
+		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt")}}
+	stage := func(stage OperationStage) (bool, string, error) {
+		return stage.run(executor, ctx, op)
+	}
 
-	if done, _, err := stage("Preflight"); !done || err != nil {
+	if done, _, err := stage(stageInstallable); !done || err != nil {
 		t.Fatalf("Preflight: %v %v", done, err)
 	}
-	if done, _, err := stage("Uplink"); !done || err != nil || len(robot.entryScripts) != 1 || robot.entryScripts[0] != "echo let the x86 out\n" {
+	if done, _, err := stage(stageUplink); !done || err != nil || len(robot.entryScripts) != 1 || robot.entryScripts[0] != "echo let the x86 out\n" {
 		t.Fatalf("Uplink runs the class's setup on the entry device: %v %v %q", done, err, robot.entryScripts)
 	}
-	if done, _, err := stage("Push"); done || err != nil || string(robot.received) != "the installer" {
+	if done, _, err := stage(stagePush); done || err != nil || string(robot.received) != "the installer" {
 		t.Fatalf("Push sends the installer: %v %v %q", done, err, robot.received)
 	}
-	if done, _, err := stage("Push"); !done || err != nil {
+	if done, _, err := stage(stagePush); !done || err != nil {
 		t.Fatalf("Push is done once the machine holds the file: %v %v", done, err)
 	}
 
 	// The installer is started with a code that only the machine and the admission's hash know.
-	if done, _, err := stage("Install"); done || err != nil || len(robot.nodeScripts) != 2 {
+	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != 2 {
 		t.Fatalf("Install starts the installer: %v %v %d scripts", done, err, len(robot.nodeScripts))
 	}
 	start := robot.nodeScripts[1]
@@ -272,32 +273,36 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 
 	// While it runs, and when its end is not known, nothing is started again.
 	robot.observation = "operation=op-uid\nunit=active\nresult=\ncertificate=\nfailed=\n"
-	if done, _, err := stage("Install"); done || err != nil {
+	if done, _, err := stage(stageInstall); done || err != nil {
 		t.Fatalf("a running installer: %v %v", done, err)
 	}
 	robot.observation = "operation=op-uid\nunit=inactive\nresult=\ncertificate=\nfailed=\n"
-	if _, _, err := stage("Install"); !errors.Is(err, ErrJoinOutcomeUnknown) {
+	if _, _, err := stage(stageInstall); !errors.Is(err, ErrJoinOutcomeUnknown) {
 		t.Fatalf("an installer whose end is unknown: %v", err)
 	}
 	robot.observation = "operation=op-uid\nunit=inactive\nresult=1\ncertificate=\nfailed=12:00:00 FAILED: no peer has answered through the tunnel after 2 min\n"
-	if _, _, err := stage("Install"); !errors.Is(err, ErrInstallerFailed) || !strings.Contains(err.Error(), "no peer has answered") {
+	if _, _, err := stage(stageInstall); !errors.Is(err, ErrInstallerFailed) || !strings.Contains(err.Error(), "no peer has answered") {
 		t.Fatalf("a failed installer says why: %v", err)
 	}
+	robot.observation = "operation=op-uid\nunit=inactive\nresult=0\ncertificate=\nfailed=\n"
+	if _, _, err := stage(stageInstall); !errors.Is(err, ErrInstallerFailed) {
+		t.Fatalf("an installer that ended well and left no node is not started again: %v", err)
+	}
 	robot.observation = "operation=op-uid\nunit=inactive\nresult=0\ncertificate=" + kubeletCertificate(t, "s1u-03-x86") + "\nfailed=\n"
-	if done, uid, err := stage("Install"); !done || uid != "node-uid" || err != nil || len(robot.nodeScripts) != 2 {
+	if done, uid, err := stage(stageInstall); !done || uid != "node-uid" || err != nil || len(robot.nodeScripts) != 2 {
 		t.Fatalf("a finished installer: %v %q %v, %d scripts", done, uid, err, len(robot.nodeScripts))
 	}
 	// A machine that is this node already is not installed: its join only finishes what is left.
 	robot.observation = "operation=\nunit=inactive\nresult=\ncertificate=" + kubeletCertificate(t, "s1u-03-x86") + "\nfailed=\n"
-	if done, uid, err := stage("Install"); !done || uid != "node-uid" || err != nil || len(robot.nodeScripts) != 2 {
+	if done, uid, err := stage(stageInstall); !done || uid != "node-uid" || err != nil || len(robot.nodeScripts) != 2 {
 		t.Fatalf("a machine that is the node already: %v %q %v", done, uid, err)
 	}
 	robot.received = nil
-	if done, _, err := stage("Push"); !done || err != nil || robot.received != nil {
+	if done, _, err := stage(stagePush); !done || err != nil || robot.received != nil {
 		t.Fatalf("a machine that is the node already is sent no installer: %v %v %q", done, err, robot.received)
 	}
 	robot.observation = "operation=\nunit=inactive\nresult=\ncertificate=" + kubeletCertificate(t, "another") + "\nfailed=\n"
-	if _, _, err := stage("Install"); !errors.Is(err, ErrNodeAlreadyConfigured) {
+	if _, _, err := stage(stageInstall); !errors.Is(err, ErrNodeAlreadyConfigured) {
 		t.Fatalf("a machine that is another node: %v", err)
 	}
 
@@ -305,7 +310,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	op.Status.NodeUID = "node-uid"
 	class.Spec.Addons = []string{"s1u-robot"}
 	_ = c.Update(ctx, class)
-	if done, _, err := stage("VerifyAddons"); done || err != nil {
+	if done, _, err := stage(stageVerifyAddons); done || err != nil {
 		t.Fatalf("an Addon that is not installed: %v %v", done, err)
 	}
 	selector := map[string]string{"app.kubernetes.io/name": "s1u-robot"}
@@ -317,22 +322,22 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	}
 	_, _ = member.CoreV1().Pods("rlark-system").Create(ctx, pod("on-another-robot", "s1u-01-x86", corev1.ConditionTrue), metav1.CreateOptions{})
 	_, _ = member.CoreV1().Pods("rlark-system").Create(ctx, pod("starting", "s1u-03-x86", corev1.ConditionFalse), metav1.CreateOptions{})
-	if done, _, err := stage("VerifyAddons"); done || err != nil {
+	if done, _, err := stage(stageVerifyAddons); done || err != nil {
 		t.Fatalf("an Addon whose pod on this node is not ready, and is ready on another: %v %v", done, err)
 	}
 	_, _ = member.CoreV1().Pods("rlark-system").UpdateStatus(ctx, pod("starting", "s1u-03-x86", corev1.ConditionTrue), metav1.UpdateOptions{})
-	if done, uid, err := stage("VerifyAddons"); !done || uid != "node-uid" || err != nil {
+	if done, uid, err := stage(stageVerifyAddons); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("an Addon with a ready pod on this node: %v %v", done, err)
 	}
 	class.Spec.Addons = nil
 	_ = c.Update(ctx, class)
-	if done, _, err := stage("VerifyAddons"); !done || err != nil {
+	if done, _, err := stage(stageVerifyAddons); !done || err != nil {
 		t.Fatalf("a class that names no Addon: %v %v", done, err)
 	}
 
 	// The entry device's new key is written down before the device shows it.
 	next := "SHA256:" + strings.Repeat("n", 43)
-	if done, _, err := stage("RotateEntryHostKey"); done || err != nil {
+	if done, _, err := stage(stageRotateEntryHostKey); done || err != nil {
 		t.Fatalf("RotateEntryHostKey: %v %v", done, err)
 	}
 	_ = c.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, stored)
@@ -343,12 +348,12 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	// The device now shows a key; only the one that was written down ends the stage.
 	robot.entry.setKey(newTestSSHKey(t))
 	var mismatch *sshlogin.HostKeyMismatchError
-	if _, _, err := stage("RotateEntryHostKey"); !errors.As(err, &mismatch) {
+	if _, _, err := stage(stageRotateEntryHostKey); !errors.As(err, &mismatch) {
 		t.Fatalf("an entry device with a key nobody wrote down: %v", err)
 	}
 	stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation] = robot.entry.fingerprint()
 	_ = c.Update(ctx, stored)
-	if done, uid, err := stage("RotateEntryHostKey"); !done || uid != "node-uid" || err != nil {
+	if done, uid, err := stage(stageRotateEntryHostKey); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("an entry device that shows its written-down key: %v %v", done, err)
 	}
 
@@ -358,11 +363,11 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	op.Spec.SSH.Jump.HostKeyFingerprint = robot.entry.fingerprint()
 	robot.observation = "operation=an-earlier-join\nunit=inactive\nresult=0\ncertificate=" + kubeletCertificate(t, "s1u-03-x86") + "\nfailed=\n"
 	robot.received = nil
-	if done, _, err := stage("Push"); done || err != nil || string(robot.received) != "the installer" {
+	if done, _, err := stage(stagePush); done || err != nil || string(robot.received) != "the installer" {
 		t.Fatalf("a machine whose node was removed is sent the installer: %v %v %q", done, err, robot.received)
 	}
 	scripts := len(robot.nodeScripts)
-	if done, _, err := stage("Install"); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript+kubeadmResetScript {
+	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript+kubeadmResetScript {
 		t.Fatalf("a machine whose node was removed is reset first: %v %v %q", done, err, robot.nodeScripts[scripts:])
 	}
 }
@@ -384,7 +389,7 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
-	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
+	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}
 	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)

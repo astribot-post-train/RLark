@@ -185,8 +185,8 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if err != nil {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 	}
-	_, classModel := class.Identity()
-	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot && classModel == "" {
+	classModel := class.Spec.Model
+	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
 	// An older NodeAdmission may name no model; the Machine's own admission does.

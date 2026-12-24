@@ -19,7 +19,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var (
@@ -36,17 +35,13 @@ var (
 	ErrRejoinStateUnavailable = errors.New("existing node rejoin state is unavailable")
 )
 
-// InstallerJoinDriver joins a machine of a NodeClass without anybody at the
-// machine: it logs in through the machine's entry device with the accounts
-// of the class, lets the machine out (the class's uplink setup), sends the
-// installer and runs it with a code it gives the machine's NodeAdmission.
+// Installer is what a machine of a NodeClass is joined with without anybody
+// at the machine: it is logged in to through its entry device with the
+// accounts of the class, let out (the class's uplink setup), sent the
+// installer, which runs with a code the machine's NodeAdmission is given.
 // From the redemption on the machine is admitted exactly as one whose
 // operator typed the command.
-type InstallerJoinDriver struct {
-	Reader  client.Reader
-	Writer  client.Client
-	Access  NodeClassAccess
-	Members NodeMemberClientSource
+type Installer struct {
 	// BundleFile is the installer as a tar (bootstrap/build.sh).
 	BundleFile string
 	// AddonsDirs hold what the addons publish, one directory per addon: the built-in addons' as this program's
@@ -55,67 +50,45 @@ type InstallerJoinDriver struct {
 	// StationAPI is the URL the machine reaches Station API at before it has
 	// a tunnel, CAFile the certificate it verifies it with.
 	StationAPI, CAFile string
-	Now                func() time.Time
 
-	// digests are those of the installer with its images and without them.
-	mu      sync.Mutex
-	digests map[bool]string
+	mu                          sync.Mutex
+	digest, digestWithoutImages string // of the installer; empty until computed
 }
 
 // machineStage is one pass of a stage that logs in to the operation's machine.
 type machineStage struct {
-	*InstallerJoinDriver
+	*NodeLifecycleExecutor
 	classMachine
 	op *stationv1alpha1.NodeOperation
 }
 
-type machineStageRun func(machineStage, context.Context) (done bool, nodeUID string, err error)
+// onMachine is a stage on the operation's machine, with the accounts of its class.
+func onMachine(run func(machineStage, context.Context) (done bool, nodeUID string, err error)) stageRun {
+	return func(e *NodeLifecycleExecutor, ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
+		machine, err := e.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
+			Entry:        op.Spec.SSH.Jump.Address,
+			EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint,
+			Via:          op.Spec.SSH.Jump.Via,
+			NodeHostKey:  op.Spec.SSH.HostKeyFingerprint,
+		})
+		if err != nil {
+			return false, "", err
+		}
+		defer machine.accounts.clear()
+		return run(machineStage{NodeLifecycleExecutor: e, classMachine: machine, op: op}, ctx)
+	}
+}
 
-// onNode is a stage that is logged in to the computer behind the entry device throughout.
-func onNode(run func(machineStage, context.Context, *ssh.Client, []byte) (done bool, nodeUID string, err error)) machineStageRun {
-	return func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
+// onNode is onMachine for a stage that is logged in to the computer behind the entry device throughout.
+func onNode(run func(machineStage, context.Context, *ssh.Client, []byte) (done bool, nodeUID string, err error)) stageRun {
+	return onMachine(func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
 		node, sudo, _, err := s.dialNode(ctx)
 		if err != nil {
 			return false, "", err
 		}
 		defer node.Close()
 		return run(s, ctx, node, sudo)
-	}
-}
-
-// machineStages are the stages that log in to the operation's machine or need its class.
-var machineStages = map[string]machineStageRun{
-	stagePreflight:          machineStage.preflight,
-	stageUplink:             machineStage.uplink,
-	stagePush:               machineStage.push,
-	stageInstall:            onNode(machineStage.install),
-	stageVerifyAddons:       machineStage.verifyAddons,
-	stageRotateEntryHostKey: machineStage.rotateEntryHostKey,
-	stageIdle:               onRobot(machineStage.idle),
-	stageResume:             onRobot(machineStage.resume),
-	stageDeclare:            machineStage.declare,
-	stageSettle:             onRobot(machineStage.settle),
-	stagePark:               onRobot(machineStage.park),
-}
-
-func (d *InstallerJoinDriver) Execute(
-	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string,
-) (done bool, nodeUID string, err error) {
-	run, known := machineStages[stage]
-	if !known {
-		return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
-	}
-	machine, err := d.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
-		Entry:        op.Spec.SSH.Jump.Address,
-		EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint,
-		Via:          op.Spec.SSH.Jump.Via,
-		NodeHostKey:  op.Spec.SSH.HostKeyFingerprint,
 	})
-	if err != nil {
-		return false, "", err
-	}
-	defer machine.accounts.clear()
-	return run(machineStage{InstallerJoinDriver: d, classMachine: machine, op: op}, ctx)
 }
 
 func (s machineStage) admissionName() types.NamespacedName {
@@ -126,14 +99,7 @@ func (s machineStage) admission(ctx context.Context) (*stationv1alpha1.NodeAdmis
 	return readAdmission(ctx, s.Reader, s.op.Namespace, s.op.Spec.Admission)
 }
 
-// preflight checks that the installer can run on the machine; of a rejoin it is the whole operation.
-func (s machineStage) preflight(ctx context.Context) (done bool, nodeUID string, err error) {
-	if isRejoin(s.op) {
-		return s.rejoin(ctx)
-	}
-	return onNode(machineStage.canInstall)(s, ctx)
-}
-
+// canInstall checks that the installer can run on the machine.
 func (s machineStage) canInstall(ctx context.Context, node *ssh.Client, sudo []byte) (done bool, nodeUID string, err error) {
 	const check = "command -v tar >/dev/null && command -v systemd-run >/dev/null && modprobe wireguard"
 	if _, err := RunNodeSudoScript(ctx, node, check, sudo); err != nil {
@@ -148,7 +114,7 @@ func (s machineStage) uplink(ctx context.Context) (done bool, nodeUID string, er
 		return true, "", nil
 	}
 	setup := s.class.Spec.Uplink.Setup
-	script, err := s.published(setup.Addon, setup.Path)
+	script, err := s.Installer.published(setup.Addon, setup.Path)
 	if err != nil {
 		return false, "", fmt.Errorf("read the uplink setup %s of addon %s: %w", setup.Path, setup.Addon, err)
 	}
@@ -164,8 +130,8 @@ func (s machineStage) uplink(ctx context.Context) (done bool, nodeUID string, er
 }
 
 // published reads a file an addon publishes, in the first of the directories that holds it.
-func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
-	for _, directory := range d.AddonsDirs {
+func (i *Installer) published(addon, name string) ([]byte, error) {
+	for _, directory := range i.AddonsDirs {
 		root, err := os.OpenRoot(directory)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -184,7 +150,7 @@ func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
 
 // push sends the installer to the machine unless it has it; done when it has.
 func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err error) {
-	file, digest, err := s.bundle(s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor)
+	file, digest, err := s.Installer.bundle(s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor)
 	if err != nil {
 		return false, "", err
 	}
@@ -193,11 +159,10 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 		return false, "", err
 	}
 	defer node.Close()
-	have, err := RunNodeSudoScript(ctx, node, sshlogin.Assign("WITH_INSTALLER", "true")+installObservationScript, sudo)
+	seen, err := observeInstall(ctx, node, sudo, true)
 	if err != nil {
 		return false, "", fmt.Errorf("read the installer on the machine: %w", err)
 	}
-	seen := parseInstallObservation(have)
 	if seen.Installer == digest {
 		return true, "", nil
 	}
@@ -222,15 +187,14 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 // install runs the installer once. What the machine says of an installer
 // that has run is read; a run whose end is unknown is never started again.
 func (s machineStage) install(ctx context.Context, node *ssh.Client, sudo []byte) (done bool, nodeUID string, err error) {
-	output, err := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
+	seen, err := observeInstall(ctx, node, sudo, false)
 	if err != nil {
 		return false, "", fmt.Errorf("read the machine's installation: %w", err)
 	}
-	seen := parseInstallObservation(output)
-	ranHere := seen.Operation == string(s.op.UID)
+	ranHere, isNode := seen.Operation == string(s.op.UID), seen.Node == s.op.Spec.NodeName
 	succeeded := ranHere && seen.Result == "0"
+	stopped := ranHere && !succeeded                                    // or it is not known how it ended
 	staysVendors := s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor // it becomes no node: its installer's end is the stage's
-	isNode := seen.Node == s.op.Spec.NodeName
 	switch {
 	case seen.Running:
 		return false, "", nil
@@ -238,7 +202,7 @@ func (s machineStage) install(ctx context.Context, node *ssh.Client, sudo []byte
 		return true, "", nil
 	case seen.Node != "" && !isNode:
 		return false, "", fmt.Errorf("%w: it is node %s", ErrNodeAlreadyConfigured, seen.Node)
-	case isNode && !staysVendors && (succeeded || !ranHere):
+	case isNode && !staysVendors && !stopped:
 		return s.existingNode(ctx, node, sudo, seen)
 	case ranHere && seen.Result != "":
 		return false, "", fmt.Errorf("%w: %s", ErrInstallerFailed, seen.Failed)
@@ -273,7 +237,7 @@ func (s machineStage) existingNode(
 // startInstaller gives the node's admission a new code and starts the
 // installer with it on the machine.
 func (s machineStage) startInstaller(ctx context.Context, node *ssh.Client, sudo []byte) error {
-	ca, err := os.ReadFile(s.CAFile)
+	ca, err := os.ReadFile(s.Installer.CAFile)
 	if err != nil {
 		return fmt.Errorf("read Station API's CA: %w", err)
 	}
@@ -285,7 +249,7 @@ func (s machineStage) startInstaller(ctx context.Context, node *ssh.Client, sudo
 	// stdin: it is in no command line and no log.
 	start := sshlogin.Assign(
 		"OPERATION", string(s.op.UID),
-		"RLARK_SERVER", s.StationAPI,
+		"RLARK_SERVER", s.Installer.StationAPI,
 		"RLARK_CODE", code,
 		"RLARK_HOLDER", s.op.Spec.Holder,
 		"STATION_API_CA", strings.TrimRight(string(ca), "\n"),
@@ -308,7 +272,7 @@ func (s machineStage) issueCode(ctx context.Context) (string, error) {
 	spec.CodeHash, spec.ExpiresAt = hex.EncodeToString(hash[:]), metav1.NewTime(now.Add(time.Hour))
 	spec.PublicKey, spec.RedeemedAt = "", nil
 	spec.IssuedBy, spec.IssuedAt = s.op.Spec.RequestedBy, &now
-	if err := s.Writer.Update(ctx, admission); err != nil {
+	if err := s.Management.Update(ctx, admission); err != nil {
 		return "", fmt.Errorf("give NodeAdmission %s its code: %w", s.op.Spec.Admission, err)
 	}
 	return code, nil

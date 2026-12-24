@@ -32,31 +32,24 @@ var nodeResetScript string
 //go:embed scripts/kubeadm-reset.sh
 var kubeadmResetScript string
 
-// InClusterNodeReset resets a removed node from inside its cluster, with no
-// login to its machine: a pod Kubernetes places on that very Node starts
-// kubeadm reset on the host. A node whose kubelet no longer reports is not
-// reset now; its machine clears what it kept when it joins again (the
-// installer, and the join of a NodeClass machine).
-type InClusterNodeReset struct{ Members NodeMemberClientSource }
-
 func nodeResetPodName(op *stationv1alpha1.NodeOperation) string {
 	return "rlark-node-reset-" + string(op.UID)
 }
 
 func nodeReady(node *corev1.Node) bool {
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
+	return slices.ContainsFunc(node.Status.Conditions, func(condition corev1.NodeCondition) bool {
+		return condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue
+	})
 }
 
-// Reset is done once the kubelet has stopped reporting: after the reset pod
-// has run, or at once on a node whose kubelet was gone before. A container
-// node gets no reset pod: its reports end with its tunnel.
-func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, node, err := memberNode(ctx, r.Members, op, "node before reset")
+// reset resets a removed node from inside its cluster, with no login to its
+// machine: a pod Kubernetes places on that very Node starts kubeadm reset on
+// the host. It is done once the kubelet has stopped reporting: after the pod
+// has run, or at once on a node whose kubelet was gone before, whose machine
+// clears what it kept when it joins again (the installer, and the join of a
+// NodeClass machine). A container node gets no pod: its reports end with its tunnel.
+func (e *NodeLifecycleExecutor) reset(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	member, node, err := memberNode(ctx, e.Members, op, "node before reset")
 	if err != nil {
 		return false, err
 	}
@@ -69,9 +62,7 @@ func (r InClusterNodeReset) Reset(ctx context.Context, op *stationv1alpha1.NodeO
 	if started && pod.Status.Phase == corev1.PodFailed {
 		return false, fmt.Errorf("the reset could not be started on the node: %s %s", pod.Status.Reason, pod.Status.Message)
 	}
-	// A kubelet that stopped reporting cannot run the reset pod. The machine
-	// clears what it kept when it joins again, so a pod left Pending on the
-	// node must not hold the operation Running forever.
+	// A pod left Pending on such a node must not hold the operation Running forever.
 	if !nodeReady(node) {
 		return true, nil
 	}
@@ -96,9 +87,9 @@ func nodeAgent(ctx context.Context, member kubernetes.Interface, clusterID strin
 	if err != nil {
 		return nil, fmt.Errorf("find the RLark node agent: %w", err)
 	}
-	for _, set := range slices.Backward(sets.Items) {
+	for _, set := range sets.Items {
 		spec := &set.Spec.Template.Spec
-		if len(spec.Containers) > 0 && slices.Contains(spec.Containers[0].Args, "--mode=node") {
+		if slices.Contains(spec.Containers[0].Args, "--mode=node") {
 			return spec, nil
 		}
 	}

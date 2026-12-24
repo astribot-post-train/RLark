@@ -100,10 +100,13 @@ type Result struct {
 	Relays map[string]string
 	// Problems are per-member findings that did not stop the computation.
 	Problems map[string][]string
-	// Unreachable lists ordered pairs "from -> to" with no path at the
-	// target's address. Ray needs this list to be empty for a Run's nodes.
-	Unreachable []string
+	// Unreachable are the pairs with no path at the target's address. Ray
+	// needs this list to be empty for a Run's nodes.
+	Unreachable []Pair
 }
+
+// Pair is an ordered pair of members, by ID.
+type Pair struct{ From, To string }
 
 // Compute returns the configuration of every member. An invalid topology is an
 // error; an invalid member is skipped and reported in Problems. What the
@@ -133,7 +136,7 @@ func Compute(topology Topology, members []Member) (Result, error) {
 	for _, from := range nodes {
 		for _, to := range nodes {
 			if from != to && !reaches(result.Configs, nodes, from, to) {
-				result.Unreachable = append(result.Unreachable, from.ID+" -> "+to.ID)
+				result.Unreachable = append(result.Unreachable, Pair{from.ID, to.ID})
 			}
 		}
 	}

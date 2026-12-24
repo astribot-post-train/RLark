@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,12 +30,6 @@ func (m testRegistrations) ClusterOfNamespace(_ context.Context, namespace strin
 	return clusterID, nil
 }
 
-type testNodeReadiness struct{ ready bool }
-
-func (r testNodeReadiness) Ready(context.Context, string, string) (bool, error) {
-	return r.ready, nil
-}
-
 // testNode is the record of node-a as station-api leaves it after a report of nodeUID at the given time.
 func testNode(recordedUID, reportedUID string, at time.Time) *stationv1alpha1.NetworkEnrollment {
 	return &stationv1alpha1.NetworkEnrollment{
@@ -53,8 +48,12 @@ func newNodeTest(t *testing.T, now *time.Time, objects ...client.Object) (func()
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NetworkEnrollment{}).WithObjects(objects...).Build()
-	r := &NodeReconciler{Client: asStationController(t, c), Reader: c, Readiness: testNodeReadiness{ready: true}, Now: func() time.Time { return *now }}
+	if err := rlarkv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NetworkEnrollment{}).
+		WithObjects(objects...).WithObjects(readyManagementNode(testNamespace, "node-a")).Build()
+	r := &NodeReconciler{Client: asStationController(t, c), Reader: c, Now: func() time.Time { return *now }}
 	key := types.NamespacedName{Namespace: testNamespace, Name: "node-a"}
 	return func() (reconcile.Result, *stationv1alpha1.NetworkEnrollment) {
 		t.Helper()

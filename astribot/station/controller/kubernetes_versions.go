@@ -45,9 +45,9 @@ func (r *KubernetesVersionReporter) Start(ctx context.Context) error {
 
 // Report reads every registered cluster's versions once.
 func (r *KubernetesVersionReporter) Report(ctx context.Context) error {
-	clusters := &rlarkv1alpha1.ClusterList{}
-	if err := r.Reader.List(ctx, clusters); err != nil {
-		return fmt.Errorf("list RLark Clusters: %w", err)
+	clusters, err := listRecords(ctx, r.Reader, "RLark Clusters", &rlarkv1alpha1.ClusterList{})
+	if err != nil {
+		return err
 	}
 	var errs []error
 	for i := range clusters.Items {
@@ -59,9 +59,9 @@ func (r *KubernetesVersionReporter) Report(ctx context.Context) error {
 }
 
 func (r *KubernetesVersionReporter) reportCluster(ctx context.Context, cluster *rlarkv1alpha1.Cluster) error {
-	nodes := &rlarkv1alpha1.NodeList{}
-	if err := r.Reader.List(ctx, nodes, client.InNamespace(cluster.Spec.AgentNamespace)); err != nil {
-		return fmt.Errorf("list RLark Nodes: %w", err)
+	nodes, err := listRecords(ctx, r.Reader, "RLark Nodes", &rlarkv1alpha1.NodeList{}, client.InNamespace(cluster.Spec.AgentNamespace))
+	if err != nil {
+		return err
 	}
 	version, kubelets, reason, readErr := r.readMember(ctx, cluster.Name)
 	var errs []error
@@ -104,10 +104,9 @@ func (r *KubernetesVersionReporter) readMember(
 
 // annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
 func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv1alpha1.Node, values map[string]string) error {
-	current := object.Annotations
 	changes := map[string]any{}
 	for key, value := range values {
-		existing, ok := current[key]
+		existing, ok := object.Annotations[key]
 		switch {
 		case value == "" && ok:
 			changes[key] = nil

@@ -9,7 +9,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -52,11 +51,9 @@ func machineIsNode(machine *stationv1alpha1.Machine, clusterID, nodeName string)
 }
 
 func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	machine := &stationv1alpha1.Machine{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, machine); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read Machine: %w", err)
+	machine, err := orNone(readRecord(ctx, r.Reader, "Machine", req.Namespace, req.Name, &stationv1alpha1.Machine{}))
+	if machine == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	if r.candidateExpired(machine) {
 		return r.collectCandidate(ctx, machine)
@@ -105,7 +102,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		status.Problem, status.Message = "", ""
 		return reconcile.Result{RequeueAfter: machineCandidateTTL}, nil
 	}
-	class, refusal, err := r.class(ctx, machine, className)
+	class, refusal, err := r.readClass(ctx, machine, className)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -117,30 +114,41 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	pass := machinePass{MachineReconciler: r, machine: machine, class: class, node: node}
 	if requestID := machine.Spec.RejoinRequestID; requestID != "" && requestID != status.RejoinRequestID {
-		return reconcile.Result{}, r.rejoin(ctx, machine, class, node)
+		return reconcile.Result{}, pass.rejoin(ctx)
 	}
 	// Station API creates a Machine and then says where it saw it.
 	if status.Entry.Address == "" {
 		return reconcile.Result{}, nil
 	}
-	return r.reconcileSeen(ctx, machine, class, node)
+	return pass.reconcileSeen(ctx)
+}
+
+// machinePass is one reconcile of a machine of a class, with the node it is as far as it is one.
+type machinePass struct {
+	*MachineReconciler
+	machine *stationv1alpha1.Machine
+	class   *stationv1alpha1.NodeClass
+	node    machineNode
+}
+
+// showsFactoryKey says whether the machine's entry device shows the key its class left the factory with.
+func (p machinePass) showsFactoryKey() bool {
+	return slices.Contains(p.class.Spec.Discovery.HostKeyFingerprints, p.machine.Status.Entry.HostKeyFingerprint)
 }
 
 // reconcileSeen takes a machine of a class, seen at an address, on from where it is: it follows its join, leaves a
 // joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
-func (r *MachineReconciler) reconcileSeen(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
-) (reconcile.Result, error) {
-	status, factory := &machine.Status, class.Spec.Discovery.HostKeyFingerprints
-	useOwnEntryKey(status, factory, node.ownKey)
-	factoryKey := slices.Contains(factory, status.Entry.HostKeyFingerprint)
-	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(machine, node.ownKey)
+func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error) {
+	status := &p.machine.Status
+	p.useOwnEntryKey()
+	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(p.machine, p.node.ownKey)
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
-		return r.follow(ctx, machine, class, node)
+		return p.follow(ctx)
 	case stationv1alpha1.MachineJoined:
-		if kept, err := r.keepJoined(ctx, machine, class, node, factoryKey && showsLoginKey); kept {
+		if kept, err := p.keepJoined(ctx, showsLoginKey && p.showsFactoryKey()); kept {
 			return reconcile.Result{}, err
 		}
 	}
@@ -150,24 +158,22 @@ func (r *MachineReconciler) reconcileSeen(
 		status.Message = "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
 		return reconcile.Result{}, nil
 	}
-	if refusedAsStranger(machine) {
+	if refusedAsStranger(p.machine) {
 		return reconcile.Result{}, nil
 	}
-	if r.needsInspection(machine) {
-		return r.inspect(ctx, machine, class, node.ownKey, factoryKey)
+	if p.needsInspection() {
+		return p.inspect(ctx)
 	}
-	return r.admit(ctx, machine, class)
+	return p.admit(ctx)
 }
 
 // keepJoined leaves a joined machine as it is, or starts the change of hands asked of a robot. One whose node was
 // removed, or that was set up anew, does not stay: it is looked at anew.
-func (r *MachineReconciler) keepJoined(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode, setUpAnew bool,
-) (kept bool, err error) {
-	status := &machine.Status
-	hands, err := r.handsOf(ctx, machine, node)
-	if err == nil && hands == handsNotTracked && (node.removed() || setUpAnew) {
-		if node.removed() {
+func (p machinePass) keepJoined(ctx context.Context, setUpAnew bool) (kept bool, err error) {
+	status := &p.machine.Status
+	hands, err := p.handsOf(ctx)
+	if err == nil && hands == handsNotTracked && (p.node.removed() || setUpAnew) {
+		if p.node.removed() {
 			noNode(status) // it can be admitted again
 		}
 		status.InspectedAt = nil
@@ -176,7 +182,7 @@ func (r *MachineReconciler) keepJoined(
 	// Nobody looks at it anew: a problem its class had goes here once the class is repaired.
 	status.Problem, status.Message = "", ""
 	if hands == handsToChange {
-		err = r.startJoin(ctx, machine, class, node.namespace, machine.Spec.Admit.RequestedBy)
+		err = p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)
 	}
 	return true, err
 }
@@ -199,12 +205,14 @@ func refusedAsStranger(machine *stationv1alpha1.Machine) bool {
 // last written of it; one turned away for showing a key is looked at by that
 // one again. A joined machine written with its class's factory key is looked
 // at by that key: set up anew, it shows it.
-func useOwnEntryKey(status *stationv1alpha1.MachineStatus, factory []string, ownKey string) {
+func (p machinePass) useOwnEntryKey() {
+	status, ownKey := &p.machine.Status, p.node.ownKey
 	if ownKey == "" || ownKey == status.Entry.HostKeyFingerprint {
 		return
 	}
-	joined := status.Phase == stationv1alpha1.MachineJoined && !slices.Contains(factory, status.Entry.HostKeyFingerprint)
-	if joined || status.Problem == stationv1alpha1.MachineHostKeyChanged {
+	joinedWithIt := status.Phase == stationv1alpha1.MachineJoined && !p.showsFactoryKey()
+	turnedAway := status.Problem == stationv1alpha1.MachineHostKeyChanged
+	if joinedWithIt || turnedAway {
 		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
 	}
 }
@@ -217,15 +225,16 @@ func noNode(status *stationv1alpha1.MachineStatus) {
 // machineRefusal is why a Machine cannot be admitted, as its status says it.
 type machineRefusal struct{ problem, message string }
 
-// class reads a Machine's class, or why the Machine cannot be admitted with it.
-func (r *MachineReconciler) class(
+// readClass reads a Machine's class, or why the Machine cannot be admitted with it.
+func (r *MachineReconciler) readClass(
 	ctx context.Context, machine *stationv1alpha1.Machine, name string,
 ) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
-	class := &stationv1alpha1.NodeClass{}
-	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, class); apierrors.IsNotFound(err) {
+	class, err := orNone(readNodeClass(ctx, r.Reader, name))
+	if err != nil {
+		return nil, nil, err
+	}
+	if class == nil {
 		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + name + " does not exist"}, nil
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("read NodeClass %s: %w", name, err)
 	}
 	if registered, err := robotModelRegistered(ctx, r.Reader, class.Spec.Model); err != nil {
 		return nil, nil, fmt.Errorf("validate RobotModel for NodeClass %s: %w", name, err)
@@ -240,17 +249,11 @@ func (r *MachineReconciler) class(
 
 // classRefusal is why a class admits no Machine, or not the one admitted so; nil when it does.
 func classRefusal(admit *stationv1alpha1.MachineAdmit, class *stationv1alpha1.NodeClass) *machineRefusal {
-	kind, model := class.Identity()
-	if kind == stationv1alpha1.MachineCategoryServer {
+	if class.Spec.Kind == stationv1alpha1.MachineCategoryServer {
 		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}
 	}
-	if admit != nil {
-		if admit.Type == stationv1alpha1.MachineCategoryRobot && kind != stationv1alpha1.MachineCategoryRobot {
-			return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "the selected NodeClass is not a Robot class"}
-		}
-		if admit.Model != "" && model != "" && admit.Model != model {
-			return &machineRefusal{stationv1alpha1.MachineUnknownModel, "the selected model does not match the NodeClass model"}
-		}
+	if admit != nil && admit.Model != "" && admit.Model != class.Spec.Model {
+		return &machineRefusal{stationv1alpha1.MachineUnknownModel, "the selected model does not match the NodeClass model"}
 	}
 	if class.Spec.Access == nil || class.Spec.Discovery == nil {
 		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + class.Name + " declares no access or no discovery"}
@@ -280,11 +283,9 @@ func (r *MachineReconciler) nodeOf(ctx context.Context, status *stationv1alpha1.
 	if err != nil {
 		return machineNode{}, fmt.Errorf("resolve cluster %s: %w", status.ClusterID, err)
 	}
-	admission, err := readAdmission(ctx, r.Reader, namespace, status.NodeName)
-	if apierrors.IsNotFound(err) {
-		return machineNode{namespace: namespace}, nil
-	} else if err != nil {
-		return machineNode{}, err
+	admission, err := orNone(readAdmission(ctx, r.Reader, namespace, status.NodeName))
+	if admission == nil || err != nil {
+		return machineNode{namespace: namespace}, err
 	}
 	return machineNode{namespace: namespace, admission: admission, ownKey: admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation]}, nil
 }

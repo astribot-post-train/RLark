@@ -20,31 +20,22 @@ var receiveInstallerScript string
 // bundle is the installer to send and its digest; without its container
 // images, nine tenths of it, for a machine that runs no containers. A release
 // names BundleFile by the installer's digest, so a digest is computed once.
-func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, sum string, err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	file = d.BundleFile
-	if withoutImages {
-		file = filepath.Join(os.TempDir(), "installer-without-images.tar")
-	}
-	if sum = d.digests[withoutImages]; sum != "" {
-		return file, sum, nil
-	}
-	if withoutImages {
-		sum, err = writeWithoutImages(file, d.BundleFile)
-	} else {
-		if sum, err = digest.File(d.BundleFile); err != nil {
-			err = fmt.Errorf("the installer: %w", err)
+func (i *Installer) bundle(withoutImages bool) (file, sum string, err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !withoutImages {
+		if i.digest == "" {
+			if i.digest, err = digest.File(i.BundleFile); err != nil {
+				err = fmt.Errorf("the installer: %w", err)
+			}
 		}
+		return i.BundleFile, i.digest, err
 	}
-	if err != nil {
-		return "", "", err
+	file = filepath.Join(os.TempDir(), "installer-without-images.tar")
+	if i.digestWithoutImages == "" {
+		i.digestWithoutImages, err = writeWithoutImages(file, i.BundleFile)
 	}
-	if d.digests == nil {
-		d.digests = map[bool]string{}
-	}
-	d.digests[withoutImages] = sum
-	return file, sum, nil
+	return file, i.digestWithoutImages, err
 }
 
 // writeWithoutImages writes the installer without its container images to file and answers that file's digest.

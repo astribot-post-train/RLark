@@ -46,17 +46,11 @@ func (r *MachineReconciler) ofRobotModel(ctx context.Context, object client.Obje
 	if err := r.Reader.List(ctx, classes); err != nil {
 		return nil
 	}
-	classNames := map[string]struct{}{}
+	named := map[string]bool{}
 	for i := range classes.Items {
-		_, model := classes.Items[i].Identity()
-		if model == object.GetName() {
-			classNames[classes.Items[i].Name] = struct{}{}
-		}
+		named[classes.Items[i].Name] = classes.Items[i].Spec.Model == object.GetName()
 	}
-	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool {
-		_, referenced := classNames[machineClassName(machine)]
-		return referenced
-	})
+	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool { return named[machineClassName(machine)] })
 }
 
 func (r *MachineReconciler) ofAdmission(ctx context.Context, object client.Object) []reconcile.Request {

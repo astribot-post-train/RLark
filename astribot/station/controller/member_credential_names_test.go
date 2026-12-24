@@ -35,7 +35,7 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 	siteNetwork.Spec.Names = []stationv1alpha1.SiteNetworkName{{Name: "robots.rlark.internal", Address: "10.254.240.5"}}
 	// robot-01 is reached by a declared name, at the address the name had
 	// before; robot-02 by a name nothing declares.
-	reconciler, c := newNetworkTest(t, siteNetwork,
+	network, c := newNetworkTest(t, siteNetwork,
 		credential("robot-01", "https://10.254.240.9:6443", "robots.rlark.internal"),
 		credential("robot-02", "https://10.254.240.8:6443", "elsewhere.example"),
 		// The release's, named its own way, without the cluster's annotation.
@@ -43,7 +43,7 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 		// One nobody can read, listed first, holds up neither the others nor the network.
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "a-broken-one"}, Data: map[string][]byte{memberclient.KubeconfigKey: []byte("{")}},
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "credentials", Name: "not-a-credential"}, Data: map[string][]byte{"token": []byte("x")}})
-	reconciler.MemberCredentialNamespaces = []string{"credentials"}
+	credentials := &MemberCredentialReconciler{Client: asStationController(t, c.(client.WithWatch)), Reader: c, Network: testNetworkKey, Namespaces: []string{"credentials"}}
 	server := func(cluster string) (string, string) {
 		var secret corev1.Secret
 		if err := c.Get(context.Background(), client.ObjectKey{Namespace: "credentials", Name: memberclient.SecretName(cluster)}, &secret); err != nil {
@@ -59,9 +59,10 @@ func TestMemberCredentialFollowsTheDeclaredName(t *testing.T) {
 		return config.Clusters["member"].Server, secret.ResourceVersion
 	}
 	pass := func() {
-		if _, err := reconciler.Reconcile(context.Background(), reconcile.Request{NamespacedName: testNetworkKey}); err != nil {
-			t.Fatal(err)
+		if result, err := credentials.Reconcile(context.Background(), reconcile.Request{NamespacedName: testNetworkKey}); err != nil || result.RequeueAfter == 0 {
+			t.Fatalf("%+v %v", result, err)
 		}
+		reconcileNetwork(t, network)
 	}
 	pass()
 	moved, version := server("robot-01")

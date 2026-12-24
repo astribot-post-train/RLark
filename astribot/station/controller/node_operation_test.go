@@ -27,21 +27,23 @@ type nodeExecutorStub struct {
 	err   error
 }
 
-func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
-	s.calls = append(s.calls, stage)
+func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
+	s.calls = append(s.calls, stage.Name)
 	return s.done, s.uid, s.err
 }
 
+const installerStages = "Preflight Uplink Push Install VerifyNode VerifyRLark VerifyAddons RotateEntryHostKey"
+
 func TestRejoinUsesOnlyIdentityRecoveryStages(t *testing.T) {
 	rejoin := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "rejoin-request-1"}}
-	stages, ok := operationStages(rejoin)
+	stages := stageNames(kindOf(rejoin))
 	want := []string{"Preflight", "VerifyNode", "VerifyRLark"}
-	if !ok || strings.Join(stages, " ") != strings.Join(want, " ") {
-		t.Fatalf("rejoin stages=%v ok=%v want=%v", stages, ok, want)
+	if strings.Join(stages, " ") != strings.Join(want, " ") {
+		t.Fatalf("rejoin stages=%v want=%v", stages, want)
 	}
 	ordinary := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "machine-1"}}
-	stages, ok = operationStages(ordinary)
-	if !ok || strings.Join(stages, " ") != strings.Join(installerStages, " ") {
+	stages = stageNames(kindOf(ordinary))
+	if strings.Join(stages, " ") != installerStages {
 		t.Fatalf("ordinary Join stage sequence changed: %v", stages)
 	}
 }
@@ -119,7 +121,7 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	if stored.Status.Phase != "Succeeded" || stored.Status.CompletedAt == nil {
 		t.Fatalf("not complete: %+v", stored.Status)
 	}
-	if strings.Join(stub.calls, " ") != "Preflight Uplink Uplink "+strings.Join(installerStages, " ") {
+	if strings.Join(stub.calls, " ") != "Preflight Uplink Uplink "+installerStages {
 		t.Fatalf("unexpected calls: %v", stub.calls)
 	}
 }
@@ -134,7 +136,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
 		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: stationv1alpha1.RobotHeldRLark},
-		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall}}
+		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall.Name}}
 	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
 	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op.DeepCopy()).Build()
@@ -159,7 +161,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 			t.Fatalf("%v: %+v %v, phase %s", lost, result, err, status().Phase)
 		}
 		stub.err, stub.done, stub.uid = nil, true, "node-uid"
-		if _, err := pass(); err != nil || status().Stage != stageVerifyNode {
+		if _, err := pass(); err != nil || status().Stage != stageVerifyNode.Name {
 			t.Fatalf("the API answers again after %v: %v, stage %s", lost, err, status().Stage)
 		}
 	}
@@ -236,8 +238,8 @@ func TestNodeOperationFailureConditionsAreStableAndDoNotExposeInternalErrors(t *
 // operationWritingExecutor writes to the operation during a stage, as Resume does.
 type operationWritingExecutor struct{ client client.Client }
 
-func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
-	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage+`"}}}`)))
+func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
+	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage.Name+`"}}}`)))
 }
 
 func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {

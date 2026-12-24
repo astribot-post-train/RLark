@@ -19,7 +19,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -41,9 +40,6 @@ type NetworkReconciler struct {
 	reader  client.Reader
 	network types.NamespacedName
 	now     func() time.Time
-	// MemberCredentialNamespaces hold the Secrets the management plane
-	// reaches the member clusters' APIs with.
-	MemberCredentialNamespaces []string
 }
 
 const (
@@ -105,61 +101,56 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request
 }
 
 func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, error) {
-	var siteNetwork stationv1alpha1.SiteNetwork
-	if err := r.reader.Get(ctx, r.network, &siteNetwork); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read SiteNetwork: %w", err)
+	siteNetwork, err := orNone(readSiteNetwork(ctx, r.reader, r.network))
+	if siteNetwork == nil || err != nil {
+		return reconcile.Result{}, err
 	}
-	var enrollments stationv1alpha1.NetworkEnrollmentList
-	if err := r.reader.List(ctx, &enrollments); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NetworkEnrollments: %w", err)
+	enrollments, err := listRecords(ctx, r.reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	var admissionList stationv1alpha1.NodeAdmissionList
-	if err := r.reader.List(ctx, &admissionList); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
+	admissions, err := listRecords(ctx, r.reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{})
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	slices.SortFunc(admissionList.Items, func(a, b stationv1alpha1.NodeAdmission) int {
+	slices.SortFunc(admissions.Items, func(a, b stationv1alpha1.NodeAdmission) int {
 		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
 	})
 	slices.SortFunc(enrollments.Items, func(a, b stationv1alpha1.NetworkEnrollment) int {
 		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
 	})
 	spec := siteNetwork.Spec
-	// The network does not wait for a credential that cannot be kept; it is tried again with the next pass.
-	if err := r.keepMemberCredentials(ctx, spec); err != nil {
-		log.FromContext(ctx).Error(err, "keep the member credentials")
-	}
 	topology, sites, err := r.topology(ctx, spec)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	nodes, err := r.allocateAddresses(ctx, spec, admissionList.Items)
-	if err != nil {
+	pass := &networkPass{
+		spec: spec, sites: sites, nodes: map[string]*networkNode{}, holderOf: map[string]string{}, joinTunnels: map[string]*networkNode{},
+	}
+	if err := r.allocateAddresses(ctx, pass, admissions.Items); err != nil {
 		return reconcile.Result{}, err
 	}
-	pass := &networkPass{spec: spec, sites: sites, nodes: nodes, members: newNetworkMembers()}
 	pass.enrollmentMembers(enrollments.Items)
 	pass.declaredMembers()
 	r.admissionMembers(pass)
-	slices.SortFunc(pass.members.list, func(a, b network.Member) int { return strings.Compare(a.ID, b.ID) })
-	now := r.now()
-	answers := pass.compute(topology, siteNetwork.Status, now)
+	slices.SortFunc(pass.members, func(a, b network.Member) int { return strings.Compare(a.ID, b.ID) })
+	now, status := r.now(), siteNetwork.Status.DeepCopy()
+	conditions := pass.compute(topology, status, now)
 	if err := r.answerEnrollments(ctx, pass, enrollments.Items); err != nil {
 		return reconcile.Result{}, err
 	}
-	if err := r.answerAdmissions(ctx, pass, answers); err != nil {
+	if err := r.answerAdmissions(ctx, pass, now); err != nil {
 		return reconcile.Result{}, err
 	}
-	return reconcile.Result{RequeueAfter: linkInterval}, r.writeStatus(ctx, &siteNetwork, answers, now)
+	return reconcile.Result{RequeueAfter: linkInterval}, r.writeStatus(ctx, siteNetwork, *status, conditions, now)
 }
 
 // writeStatus writes the SiteNetwork's status with its conditions, and the
 // Gateway relay's where a site has discovery, if it changed.
 func (r *NetworkReconciler) writeStatus(
-	ctx context.Context, siteNetwork *stationv1alpha1.SiteNetwork, answers networkAnswers, now time.Time,
+	ctx context.Context, siteNetwork *stationv1alpha1.SiteNetwork, status stationv1alpha1.SiteNetworkStatus,
+	conditions []metav1.Condition, now time.Time,
 ) error {
-	status, conditions := answers.status, answers.conditions
 	if relay, enabled := r.gatewayRelayCondition(ctx, siteNetwork.Spec); enabled {
 		conditions = append(conditions, relay)
 	} else {
@@ -187,7 +178,7 @@ func (r *NetworkReconciler) answerEnrollments(
 ) error {
 	for i := range enrollments {
 		enrollment := &enrollments[i]
-		answer := pass.members.answerOf[memberID(enrollment.Spec.ClusterID, enrollment.Name)]
+		answer := pass.node(memberID(enrollment.Spec.ClusterID, enrollment.Name)).answer
 		// The report, the node's state and its clock are their writers', who write them
 		// with every heartbeat: the answer carries them as they are, and the
 		// patch holds the network's fields alone, whatever version the record has.
@@ -195,10 +186,11 @@ func (r *NetworkReconciler) answerEnrollments(
 		if reflect.DeepEqual(*answer, enrollment.Status) {
 			continue
 		}
-		base := enrollment.DeepCopy()
-		enrollment.Status = *answer
-		if err := r.client.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-			return fmt.Errorf("answer NetworkEnrollment %s/%s: %w", enrollment.Namespace, enrollment.Name, err)
+		what := "answer NetworkEnrollment " + enrollment.Namespace + "/" + enrollment.Name
+		if err := patchStatus(ctx, r.client, what, enrollment, func() {
+			enrollment.Status = *answer
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

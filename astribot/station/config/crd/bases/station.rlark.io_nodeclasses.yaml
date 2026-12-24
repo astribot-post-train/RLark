@@ -187,9 +187,7 @@ spec:
                     x-kubernetes-list-type: set
                 type: object
               kind:
-                description: |-
-                  Kind is the onboarding category. Empty is inferred from the class's
-                  rlark.io/node-category and rlark.io/robot-model labels.
+                description: Kind is the onboarding category.
                 enum:
                 - Robot
                 - Server
@@ -207,10 +205,9 @@ spec:
                 maxProperties: 32
                 type: object
               model:
-                description: |-
-                  Model references RobotModel.metadata.name. Empty is inferred from the
-                  rlark.io/robot-model label.
+                description: Model references RobotModel.metadata.name.
                 maxLength: 63
+                minLength: 1
                 type: string
               naming:
                 description: |-
@@ -291,7 +288,12 @@ spec:
                 required:
                 - setup
                 type: object
+            required:
+            - kind
             type: object
+            x-kubernetes-validations:
+            - message: a Robot class names its RobotModel
+              rule: self.kind != 'Robot' || has(self.model)
         required:
         - spec
         type: object

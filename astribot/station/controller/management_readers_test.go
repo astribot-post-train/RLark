@@ -20,6 +20,11 @@ func newManagementReader(objects ...client.Object) client.Client {
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
+func readyManagementNode(namespace, name string) *rlarkv1alpha1.Node {
+	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Status: rlarkv1alpha1.NodeStatus{Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}}}
+}
+
 func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *testing.T) {
 	cluster := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "agent-a"}}
 	resolver := ManagementClusterResolver{Reader: newManagementReader(cluster)}
@@ -48,41 +53,38 @@ func TestManagementClusterResolverUsesAgentNamespaceAndRejectsDuplicates(t *test
 	}
 }
 
-func TestManagementNodeReadinessUsesConditionAndScope(t *testing.T) {
-	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "agent-a"},
-		Status: rlarkv1alpha1.NodeStatus{Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}}}
-	reader := ManagementNodeReadiness{Reader: newManagementReader(node)}
-	ready, err := reader.Ready(context.Background(), "agent-a", "worker-a")
+func TestManagementNodeReadyUsesConditionAndScope(t *testing.T) {
+	reader := newManagementReader(readyManagementNode("agent-a", "worker-a"))
+	ready, err := managementNodeReady(context.Background(), reader, "agent-a", "worker-a")
 	if err != nil || !ready {
 		t.Fatalf("ready node returned %t, %v", ready, err)
 	}
-	ready, err = reader.Ready(context.Background(), "other-agent", "worker-a")
+	ready, err = managementNodeReady(context.Background(), reader, "other-agent", "worker-a")
 	if err != nil || ready {
 		t.Fatalf("cross-namespace Node read returned %t, %v", ready, err)
 	}
 }
 
-func TestStationJoinedReadinessIsOfTheNodesOwnRecord(t *testing.T) {
+func TestJoinedNodeReadyIsOfTheNodesOwnRecord(t *testing.T) {
 	ctx := context.Background()
 	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "ns"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster", NodeUID: "uid"},
 		Status: stationv1alpha1.NetworkEnrollmentStatus{Node: &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound}}}
-	c := tunnelFixture(t, enrollment)
-	reader := StationJoinedReadiness{Reader: c, Nodes: testNodeReadiness{ready: true}}
-	if ready, err := reader.Ready(ctx, "ns", "worker", "uid"); err != nil || !ready {
+	c := tunnelFixture(t, enrollment, readyManagementNode("ns", "worker"))
+	if ready, err := joinedNodeReady(ctx, c, "ns", "worker", "uid"); err != nil || !ready {
 		t.Fatalf("matched: %v %v", ready, err)
 	}
 	// The record is still of the name's earlier Node, or of no node yet: waited for.
-	if ready, err := reader.Ready(ctx, "ns", "worker", "other"); err != nil || ready {
+	if ready, err := joinedNodeReady(ctx, c, "ns", "worker", "other"); err != nil || ready {
 		t.Fatalf("a record of the earlier Node: %v %v", ready, err)
 	}
-	if ready, err := reader.Ready(ctx, "other", "worker", "uid"); err != nil || ready {
+	if ready, err := joinedNodeReady(ctx, c, "other", "worker", "uid"); err != nil || ready {
 		t.Fatalf("other namespace: %v %v", ready, err)
 	}
 	enrollment.Status.Node.State = stationv1alpha1.NodeStateConflict
 	if err := c.Status().Update(ctx, enrollment); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.Ready(ctx, "ns", "worker", "other"); !errors.Is(err, ErrNodeIdentityChanged) {
+	if _, err := joinedNodeReady(ctx, c, "ns", "worker", "other"); !errors.Is(err, ErrNodeIdentityChanged) {
 		t.Fatalf("a record in Conflict: %v", err)
 	}
 }

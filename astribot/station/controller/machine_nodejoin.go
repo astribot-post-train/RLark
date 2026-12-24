@@ -2,25 +2,29 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
+func (r *MachineReconciler) nodeJoins(ctx context.Context, machine *stationv1alpha1.Machine) ([]rlarkv1alpha1.NodeJoin, error) {
+	ofMachine := client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}
+	joins, err := listRecords(ctx, r.Reader, "NodeJoins for Machine "+machine.Name, &rlarkv1alpha1.NodeJoinList{}, ofMachine)
+	return joins.Items, err
+}
+
 // projectNodeJoin says on a Server Machine how the NodeJoin the Gateway made for it goes.
 func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *stationv1alpha1.Machine) error {
 	status, admit := &machine.Status, machine.Spec.Admit
-	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
-		return fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
+	joins, err := r.nodeJoins(ctx, machine)
+	if err != nil {
+		return err
 	}
-	ofMachine := slices.DeleteFunc(joins.Items, func(join rlarkv1alpha1.NodeJoin) bool {
+	ofMachine := slices.DeleteFunc(joins, func(join rlarkv1alpha1.NodeJoin) bool {
 		otherCluster := admit != nil && join.Spec.ClusterID != admit.ClusterID
 		otherNode := status.NodeName != "" && join.Spec.NodeName != status.NodeName
 		return otherCluster || otherNode
@@ -63,17 +67,14 @@ func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.
 
 // collectCandidate removes a candidate that expired, unless a NodeJoin is of it.
 func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stationv1alpha1.Machine) (reconcile.Result, error) {
-	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
-		return reconcile.Result{}, fmt.Errorf("check NodeJoins before collecting Machine %s: %w", machine.Name, err)
+	joins, err := r.nodeJoins(ctx, machine)
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	if len(joins.Items) != 0 {
+	if len(joins) != 0 {
 		return reconcile.Result{RequeueAfter: time.Hour}, nil
 	}
 	// A concurrent admission or a fresh sighting must win over collection.
 	unchanged := client.Preconditions{UID: &machine.UID, ResourceVersion: &machine.ResourceVersion}
-	if err := r.Client.Delete(ctx, machine, unchanged); err != nil && !apierrors.IsNotFound(err) {
-		return reconcile.Result{}, fmt.Errorf("collect expired Machine %s: %w", machine.Name, err)
-	}
-	return reconcile.Result{}, nil
+	return reconcile.Result{}, deleteRecord(ctx, r.Client, "collect expired Machine "+machine.Name, machine, unchanged)
 }

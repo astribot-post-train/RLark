@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestSecretKubeconfigSourceChecksOwnershipAndCopiesData(t *testing.T) {
+func TestMemberClientsCheckOwnershipAndCopiesData(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -29,8 +29,8 @@ func TestSecretKubeconfigSourceChecksOwnershipAndCopiesData(t *testing.T) {
 		Data:       map[string][]byte{memberclient.KubeconfigKey: []byte("kubeconfig")},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	source := SecretKubeconfigSource{Reader: c, Namespace: "station-system"}
-	data, err := source.Kubeconfig(context.Background(), "cluster-a")
+	members := &MemberClients{Reader: c, Namespace: "station-system"}
+	data, err := members.kubeconfig(context.Background(), "cluster-a")
 	if err != nil || string(data) != "kubeconfig" {
 		t.Fatalf("read kubeconfig=%q err=%v", data, err)
 	}
@@ -38,12 +38,12 @@ func TestSecretKubeconfigSourceChecksOwnershipAndCopiesData(t *testing.T) {
 	if string(secret.Data[memberclient.KubeconfigKey]) != "kubeconfig" {
 		t.Fatal("returned kubeconfig aliases Secret data")
 	}
-	if _, err := source.Kubeconfig(context.Background(), "cluster-b"); err == nil {
+	if _, err := members.kubeconfig(context.Background(), "cluster-b"); err == nil {
 		t.Fatal("accepted an absent or foreign-owned member Secret")
 	}
 }
 
-func TestKubeconfigNodeReaderUsesVerifiedTLSAndRefreshesRotatedCredentials(t *testing.T) {
+func TestMemberClientsUseVerifiedTLSAndRefreshRotatedCredentials(t *testing.T) {
 	currentUID := "node-uid-a"
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/nodes/node-a" {
@@ -77,9 +77,9 @@ func TestKubeconfigNodeReaderUsesVerifiedTLSAndRefreshesRotatedCredentials(t *te
 		Data:       map[string][]byte{memberclient.KubeconfigKey: data},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	reader := NewKubeconfigNodeReader(SecretKubeconfigSource{Reader: c, Namespace: "station-system"})
+	members := &MemberClients{Reader: c, Namespace: "station-system"}
 	nodeUID := func() (string, error) {
-		member, err := reader.Client(context.Background(), "cluster-a")
+		member, err := members.Client(context.Background(), "cluster-a")
 		if err != nil {
 			return "", err
 		}

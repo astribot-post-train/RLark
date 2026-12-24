@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"sync"
@@ -55,13 +54,13 @@ func (r *ClockReporter) Start(ctx context.Context) error {
 }
 
 func (r *ClockReporter) report(ctx context.Context) error {
-	network := &stationv1alpha1.SiteNetwork{}
-	if err := r.Reader.Get(ctx, r.Network, network); err != nil {
-		return fmt.Errorf("read SiteNetwork: %w", err)
+	network, err := readSiteNetwork(ctx, r.Reader, r.Network)
+	if err != nil {
+		return err
 	}
-	enrollments := &stationv1alpha1.NetworkEnrollmentList{}
-	if err := r.Reader.List(ctx, enrollments); err != nil {
-		return fmt.Errorf("list NetworkEnrollments: %w", err)
+	enrollments, err := listRecords(ctx, r.Reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
+	if err != nil {
+		return err
 	}
 	inTunnel := slices.DeleteFunc(enrollments.Items, func(enrollment stationv1alpha1.NetworkEnrollment) bool {
 		enrolled := !enrollment.Spec.Retired && enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled
@@ -117,12 +116,9 @@ func (r *ClockReporter) record(
 	if clock == nil {
 		return nil
 	}
-	base := enrollment.DeepCopy()
-	enrollment.Status.Clock = clock
-	if err := r.Writer.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-		return fmt.Errorf("write the clock of %s: %w", name, err)
-	}
-	return nil
+	return patchStatus(ctx, r.Writer, "write the clock of "+name.String(), enrollment, func() {
+		enrollment.Status.Clock = clock
+	})
 }
 
 // clockOf is what a measurement makes of a node's clock, nil when there is nothing new to write.
@@ -138,14 +134,10 @@ func clockOf(
 		return clock
 	}
 	clock.Since = before.Since
-	if measured.failure != nil {
-		// A node may go from one failure to another, as from no answer to Contested: its reason follows.
-		if clock.Reason == before.Reason {
-			return nil
-		}
-		return clock
-	}
-	if before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh {
+	// A node may go from one failure to another, as from no answer to Contested: its reason follows.
+	sameFailure := measured.failure != nil && clock.Reason == before.Reason
+	measuredLately := measured.failure == nil && before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh
+	if sameFailure || measuredLately {
 		return nil
 	}
 	return clock

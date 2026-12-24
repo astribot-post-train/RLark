@@ -9,13 +9,13 @@ import (
 	"strconv"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/jobsecret"
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 )
 
 // classHostKeyAlgorithms is the one type of host key a machine of a class is
@@ -51,27 +51,20 @@ func (a classAccounts) clear() {
 	clear(a.sudo)
 }
 
-// secretValue reads one value of a secret kept in RLark. The declaration is a
-// Secret named js-<name>-replication whose manifests hold the delivery, whose
-// manifests hold the Secret every selected cluster gets (apps/rlark/pkg/gateway,
-// job secrets).
+// secretValue reads one value of a secret kept in RLark.
 func (s NodeClassAccess) secretValue(ctx context.Context, value stationv1alpha1.SecretValue) ([]byte, error) {
 	declaration := &corev1.Secret{}
-	name := types.NamespacedName{Namespace: s.Namespace, Name: "js-" + value.Secret + "-replication"}
+	name := types.NamespacedName{Namespace: s.Namespace, Name: jobsecret.DeclarationName(value.Secret)}
 	if err := s.Reader.Get(ctx, name, declaration); apierrors.IsNotFound(err) {
 		return nil, fmt.Errorf("%w: secret %s", ErrClassAccessUnconfigured, value.Secret)
 	} else if err != nil {
 		return nil, fmt.Errorf("read secret %s: %w", value.Secret, err)
 	}
-	secret := declaration
-	for range 2 { // the delivery in the declaration, then the Secret in the delivery
-		var manifests []corev1.Secret
-		if err := yaml.Unmarshal(secret.Data["manifests"], &manifests); err != nil || len(manifests) != 1 {
-			return nil, fmt.Errorf("secret %s: its declaration is not one RLark wrote", value.Secret)
-		}
-		secret = &manifests[0]
+	values, err := jobsecret.Values(declaration)
+	if err != nil { // its text may quote a value
+		return nil, fmt.Errorf("secret %s: its declaration is not one RLark wrote", value.Secret)
 	}
-	found := secret.StringData[value.Key]
+	found := values[value.Key]
 	if found == "" {
 		return nil, fmt.Errorf("%w: secret %s has no %s", ErrClassAccessUnconfigured, value.Secret, value.Key)
 	}
@@ -98,9 +91,9 @@ type classMachine struct {
 
 // machine reads the class and its accounts, which the caller clears.
 func (s NodeClassAccess) machine(ctx context.Context, className string, at MachineAddress) (classMachine, error) {
-	class := &stationv1alpha1.NodeClass{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Name: className}, class); err != nil {
-		return classMachine{}, fmt.Errorf("read NodeClass %s: %w", className, err)
+	class, err := readNodeClass(ctx, s.Reader, className)
+	if err != nil {
+		return classMachine{}, err
 	}
 	if class.Spec.Access == nil {
 		return classMachine{}, fmt.Errorf("NodeClass %s declares no access", className)

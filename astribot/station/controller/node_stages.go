@@ -1,37 +1,52 @@
 package controller
 
-import stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+import (
+	"context"
 
-// The stages of the operations, as a NodeOperation's status names them.
-const (
-	stagePreflight          = "Preflight"
-	stageUplink             = "Uplink"
-	stagePush               = "Push"
-	stageInstall            = "Install"
-	stageVerifyNode         = "VerifyNode"
-	stageVerifyRLark        = "VerifyRLark"
-	stageVerifyAddons       = "VerifyAddons"
-	stageRotateEntryHostKey = "RotateEntryHostKey"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+)
 
-	stagePowerOff      = "PowerOff"
-	stageDrain         = "Drain"
-	stageRemovePeer    = "RemovePeer"
-	stageReset         = "Reset"
-	stageDeleteNode    = "DeleteNode"
-	stageVerifyRemoval = "VerifyRemoval"
+// OperationStage is a stage of an operation: its name, as a NodeOperation's status has it, and what does it.
+type OperationStage struct {
+	Name string
+	run  stageRun
+}
+
+type stageRun func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error)
+
+// Those of onMachine, onNode and onRobot run on the operation's machine or need its class; the others act on the
+// records of the clusters.
+var (
+	stageInstallable        = OperationStage{"Preflight", onNode(machineStage.canInstall)}
+	stageRejoin             = OperationStage{"Preflight", onMachine(machineStage.rejoin)}
+	stageRemovable          = OperationStage{"Preflight", (*NodeLifecycleExecutor).removable}
+	stageUplink             = OperationStage{"Uplink", onMachine(machineStage.uplink)}
+	stagePush               = OperationStage{"Push", onMachine(machineStage.push)}
+	stageInstall            = OperationStage{"Install", onNode(machineStage.install)}
+	stageVerifyNode         = OperationStage{"VerifyNode", (*NodeLifecycleExecutor).verifyNode}
+	stageVerifyRLark        = OperationStage{"VerifyRLark", (*NodeLifecycleExecutor).verifyRLark}
+	stageVerifyAddons       = OperationStage{"VerifyAddons", onMachine(machineStage.verifyAddons)}
+	stageRotateEntryHostKey = OperationStage{"RotateEntryHostKey", onMachine(machineStage.rotateEntryHostKey)}
+
+	stagePowerOff      = OperationStage{"PowerOff", ofLiveNode((*NodeLifecycleExecutor).powerOff)}
+	stageDrain         = OperationStage{"Drain", ofLiveNode((*NodeLifecycleExecutor).drain)}
+	stageRemovePeer    = OperationStage{"RemovePeer", ofNode((*NodeLifecycleExecutor).removePeer)}
+	stageReset         = OperationStage{"Reset", ofLiveNode((*NodeLifecycleExecutor).reset)}
+	stageDeleteNode    = OperationStage{"DeleteNode", ofNode((*NodeLifecycleExecutor).deleteNode)}
+	stageVerifyRemoval = OperationStage{"VerifyRemoval", ofNode((*NodeLifecycleExecutor).verifyRemoval)}
 
 	// The change of a robot's hands (handover.go).
-	stageIdle        = "Idle"
-	stageResume      = "Resume"
-	stageDeclare     = "Declare"
-	stageSettle      = "Settle"
-	stageSchedulable = "Schedulable"
-	stagePark        = "Park"
-	stageHold        = "Hold"
+	stageIdle        = OperationStage{"Idle", onRobot(machineStage.idle)}
+	stageResume      = OperationStage{"Resume", onRobot(machineStage.resume)}
+	stageDeclare     = OperationStage{"Declare", onMachine(machineStage.declare)}
+	stageSettle      = OperationStage{"Settle", onRobot(machineStage.settle)}
+	stageSchedulable = OperationStage{"Schedulable", (*NodeLifecycleExecutor).schedulable}
+	stagePark        = OperationStage{"Park", onRobot(machineStage.park)}
+	stageHold        = OperationStage{"Hold", ofNode((*NodeLifecycleExecutor).hold)}
 )
 
 // verifyStages only read the member API and what RLark has of the node.
-var verifyStages = []string{stageVerifyNode, stageVerifyRLark}
+var verifyStages = []string{stageVerifyNode.Name, stageVerifyRLark.Name}
 
 // operationKind is what an operation does, which its action alone does not say: each kind has stages of its own.
 type operationKind string
@@ -39,7 +54,7 @@ type operationKind string
 const (
 	// kindJoin installs a machine by the installer an operator's typed command runs.
 	kindJoin operationKind = "Join"
-	// kindRejoin brings a joined robot back as the node it is; its Preflight is the whole of it (node_rejoin.go).
+	// kindRejoin brings a joined robot back as the node it is; all it does on the machine is its Preflight (node_rejoin.go).
 	kindRejoin operationKind = "Rejoin"
 	// kindVendorJoin installs a robot that stays its vendor's, and becomes no node.
 	kindVendorJoin operationKind = "VendorJoin"
@@ -53,23 +68,30 @@ const (
 	kindRemove        operationKind = "Remove"
 )
 
-var installerStages = []string{
-	stagePreflight, stageUplink, stagePush, stageInstall, stageVerifyNode, stageVerifyRLark, stageVerifyAddons, stageRotateEntryHostKey,
-}
-
-var stagesOfKind = map[operationKind][]string{
-	kindJoin:       installerStages,
-	kindRejoin:     {stagePreflight, stageVerifyNode, stageVerifyRLark},
-	kindVendorJoin: {stagePreflight, stageUplink, stagePush, stageInstall},
+var stagesOfKind = map[operationKind][]OperationStage{
+	kindJoin: {
+		stageInstallable, stageUplink, stagePush, stageInstall,
+		stageVerifyNode, stageVerifyRLark, stageVerifyAddons, stageRotateEntryHostKey,
+	},
+	kindRejoin:     {stageRejoin, stageVerifyNode, stageVerifyRLark},
+	kindVendorJoin: {stageInstallable, stageUplink, stagePush, stageInstall},
 	// The entry device keeps its keys in both: what the vendor's software trusts of it stays.
 	kindTakeover: {
-		stageIdle, stagePreflight, stageUplink, stagePush, stageInstall,
+		stageIdle, stageInstallable, stageUplink, stagePush, stageInstall,
 		stageVerifyNode, stageVerifyRLark, stageSettle, stageVerifyAddons, stageSchedulable,
 	},
 	kindResume:        {stageResume, stageVerifyNode, stageDeclare, stageVerifyRLark, stageSchedulable},
-	kindReturn:        {stagePreflight, stagePark, stageDrain, stageDeleteNode, stageHold},
-	kindOfflineReturn: {stagePreflight, stageDrain, stageDeleteNode, stageHold},
-	kindRemove:        {stagePreflight, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode, stageVerifyRemoval},
+	kindReturn:        {stageRemovable, stagePark, stageDrain, stageDeleteNode, stageHold},
+	kindOfflineReturn: {stageRemovable, stageDrain, stageDeleteNode, stageHold},
+	kindRemove:        {stageRemovable, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode, stageVerifyRemoval},
+}
+
+func stageNames(kind operationKind) []string {
+	var names []string
+	for _, stage := range stagesOfKind[kind] {
+		names = append(names, stage.Name)
+	}
+	return names
 }
 
 // kindOf is empty for an action this program does not know.
@@ -94,15 +116,10 @@ func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
 		return kindRejoin
 	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Annotations[robotKeptOperation] != "":
+	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Annotations[RobotKeptAnnotation] != "":
 		return kindResume
 	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark:
 		return kindTakeover
 	}
 	return kindJoin
-}
-
-func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
-	stages, ok := stagesOfKind[kindOf(op)]
-	return stages, ok
 }

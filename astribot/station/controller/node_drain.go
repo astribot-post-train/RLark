@@ -17,7 +17,6 @@ import (
 var ErrNodeIdentityChanged = errors.New("node identity changed")
 var ErrNodeDrainBlocked = errors.New("node drain blocked")
 
-// controlPlaneLabel marks a control-plane node, which is never drained.
 const controlPlaneLabel = "node-role.kubernetes.io/control-plane"
 
 // DrainWorker performs one retryable drain pass against the exact Node instance that was read.
@@ -41,19 +40,22 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, node *corev1.
 			return false, fmt.Errorf("%w: pod %s/%s has no verified controller or UID", ErrNodeDrainBlocked, pod.Namespace, pod.Name)
 		}
 	}
+	if len(pods) == 0 {
+		return true, nil
+	}
+	// The pods were listed by the node's name: they are this Node's if it still has the name. An eviction is by the pod's UID.
+	if _, err := exactNode(ctx, client, node.Name, node.UID, "recheck node before eviction"); err != nil {
+		return false, err
+	}
 	for _, pod := range pods {
 		if pod.DeletionTimestamp != nil {
 			continue
-		}
-		// Evictions are requests one after another: a Node that took the name meanwhile is not emptied.
-		if _, err := exactNode(ctx, client, node.Name, node.UID, "recheck node before eviction"); err != nil {
-			return false, err
 		}
 		if err := evict(ctx, client, pod); err != nil {
 			return false, err
 		}
 	}
-	return len(pods) == 0, nil
+	return false, nil
 }
 
 func evict(ctx context.Context, client kubernetes.Interface, pod corev1.Pod) error {
@@ -124,7 +126,26 @@ func isInstance(node *corev1.Node, uid string) bool {
 	return string(node.UID) == uid && node.DeletionTimestamp == nil
 }
 
+// mayBeInstance is isInstance for an operation that learns the UID of its Node from the one it finds: with none yet it
+// may be any Node that is not going.
+func mayBeInstance(node *corev1.Node, uid string) bool {
+	return isInstance(node, uid) || (uid == "" && node.DeletionTimestamp == nil)
+}
+
+// refuseControlPlane is why a control-plane node is neither removed nor drained.
+func refuseControlPlane(node *corev1.Node) error {
+	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
+		return fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
+	}
+	return nil
+}
+
+// cordon begins a drain. Preflight refused a control-plane node some passes ago; the label looked at here is of the
+// Node that is drained now.
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
+	if err := refuseControlPlane(node); err != nil {
+		return err
+	}
 	if node.Spec.Unschedulable {
 		return nil
 	}
@@ -135,17 +156,25 @@ func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node)
 	return nil
 }
 
+// podsOnNode are the pods of a namespace on the node, those the label selector picks.
+func podsOnNode(ctx context.Context, client kubernetes.Interface, namespace, node, labels string) ([]corev1.Pod, error) {
+	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + node, LabelSelector: labels})
+	if err != nil {
+		return nil, err
+	}
+	return pods.Items, nil
+}
+
 // podsToDrain are the node's pods a drain moves: all but DaemonSet and mirror pods.
 func podsToDrain(ctx context.Context, client kubernetes.Interface, name string) ([]corev1.Pod, error) {
-	pods, err := client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + name})
+	pods, err := podsOnNode(ctx, client, metav1.NamespaceAll, name, "")
 	if err != nil {
 		return nil, fmt.Errorf("list node pods: %w", err)
 	}
-	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool {
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		owner := metav1.GetControllerOf(&pod)
 		daemon := owner != nil && owner.Kind == "DaemonSet"
 		mirror := metav1.HasAnnotation(pod.ObjectMeta, corev1.MirrorPodAnnotationKey)
-		// The field selector again: a pod of another node must never be evicted or deleted.
-		return daemon || mirror || pod.Spec.NodeName != name
+		return daemon || mirror
 	}), nil
 }

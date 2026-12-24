@@ -16,6 +16,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
+	"github.com/rlinf/rlark/astribot/station/jobsecret"
 )
 
 func scopeGateway(t *testing.T) (*Gateway, *gin.Engine) {
@@ -88,7 +89,7 @@ func TestASecretGoesToAnotherClusterWithTheValuesItHas(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	updated := performJSONRequest(t, router, http.MethodPut, "/api/v1/secrets/site-registry", map[string]any{"clusters": []string{"rlark-ksyun-gpu", "rlark-baidu-gpu"}})
 	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
-	replication, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobSecretReplicationName("site-registry"), metav1.GetOptions{})
+	replication, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobsecret.DeclarationName("site-registry"), metav1.GetOptions{})
 	require.NoError(t, err)
 	read, err := readJobSecret(replication)
 	require.NoError(t, err)

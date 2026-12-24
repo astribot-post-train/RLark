@@ -135,20 +135,18 @@ func addControllers(manager ctrl.Manager, o options) {
 	reader, writer := manager.GetAPIReader(), manager.GetClient()
 	// Every operation and Machine reconcile resolves its cluster: Clusters are read from an informer the watch keeps current.
 	registration := controller.ManagementClusterResolver{Reader: manager.GetCache()}
-	readiness := controller.ManagementNodeReadiness{Reader: reader}
 	access := controller.NodeClassAccess{Reader: reader, Namespace: o.secretsNamespace}
 
 	must((&controller.NodeReconciler{
-		Client:    writer,
-		Reader:    reader,
-		Readiness: readiness,
-		Now:       time.Now,
+		Client: writer,
+		Reader: reader,
+		Now:    time.Now,
 	}).SetupWithManager(manager), "register node reconciler")
 	// The Kubernetes version of each member and of its nodes' kubelets, on its RLark Nodes (the console's 集群管理).
 	must(manager.Add(&controller.KubernetesVersionReporter{
 		Reader:  reader,
 		Writer:  writer,
-		Members: controller.NewKubeconfigNodeReader(controller.SecretKubeconfigSource{Reader: reader, Namespace: o.memberCredentials}),
+		Members: &controller.MemberClients{Reader: reader, Namespace: o.memberCredentials},
 		Every:   time.Minute,
 	}), "register Kubernetes version reporter")
 	must((&controller.MachineReconciler{
@@ -163,7 +161,7 @@ func addControllers(manager ctrl.Manager, o options) {
 		Client:   writer,
 		Reader:   reader,
 		Clusters: registration,
-		Executor: nodeLifecycleExecutor(reader, writer, readiness, access, o),
+		Executor: nodeLifecycleExecutor(reader, writer, access, o),
 	}).SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{
@@ -182,35 +180,31 @@ func addControllers(manager ctrl.Manager, o options) {
 		Synced:  sntp.ClockSynced,
 		Now:     time.Now,
 	}), "register clock reporter")
-	network := controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now)
-	network.MemberCredentialNamespaces = []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials}
-	must(network.SetupWithManager(manager), "register SiteNetwork reconciler")
+	must((&controller.MemberCredentialReconciler{
+		Client:     writer,
+		Reader:     reader,
+		Network:    o.siteNetwork,
+		Namespaces: []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials},
+	}).SetupWithManager(manager), "register member credential reconciler")
+	must(controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now).SetupWithManager(manager), "register SiteNetwork reconciler")
 }
 
 // nodeLifecycleExecutor carries out what a NodeOperation asks: joins, removals and changes of hands.
 func nodeLifecycleExecutor(
-	reader client.Reader, writer client.Client, readiness controller.ManagementNodeReadiness, access controller.NodeClassAccess, o options,
+	reader client.Reader, writer client.Client, access controller.NodeClassAccess, o options,
 ) *controller.NodeLifecycleExecutor {
-	members := controller.NewKubeconfigNodeReader(controller.SecretKubeconfigSource{Reader: reader, Namespace: o.operationCredentials})
 	return &controller.NodeLifecycleExecutor{
-		Members:         members,
-		ResetDriver:     controller.InClusterNodeReset{Members: members},
-		Power:           controller.RobotPowerOff{Members: members, Management: writer, Now: time.Now},
-		Management:      writer,
-		Reader:          reader,
-		Now:             time.Now,
-		PeerCleaner:     controller.StationTunnelRelease{Reader: reader, Writer: writer, Members: members, Network: o.siteNetwork},
-		JoinedReadiness: controller.StationJoinedReadiness{Reader: reader, Nodes: readiness},
-		Installer: &controller.InstallerJoinDriver{
-			Reader:     reader,
-			Writer:     writer,
-			Access:     access,
-			Members:    members,
+		Members:    &controller.MemberClients{Reader: reader, Namespace: o.operationCredentials},
+		Management: writer,
+		Reader:     reader,
+		Now:        time.Now,
+		Network:    o.siteNetwork,
+		Access:     access,
+		Installer: &controller.Installer{
 			BundleFile: o.installerBundle,
 			AddonsDirs: []string{builtInAddonsDirectory, o.addonsDirectory},
 			StationAPI: o.stationAPIBootstrapURL,
 			CAFile:     o.stationAPICAFile,
-			Now:        time.Now,
 		},
 	}
 }

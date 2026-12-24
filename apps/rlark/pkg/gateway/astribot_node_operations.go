@@ -181,7 +181,7 @@ func safeNodeOperation(op *unstructured.Unstructured) map[string]any {
 	metadata := map[string]any{
 		"name": op.GetName(), "namespace": op.GetNamespace(), "uid": op.GetUID(), "creationTimestamp": op.GetCreationTimestamp(),
 	}
-	// What a removal's PowerOff stage found (station-controller, RobotPowerOff).
+	// What a removal's PowerOff stage found (station-controller, powerOff).
 	if note := op.GetAnnotations()[stationv1alpha1.PowerOffAnnotation]; note != "" {
 		metadata["annotations"] = map[string]string{stationv1alpha1.PowerOffAnnotation: note}
 	}

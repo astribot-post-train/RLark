@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -48,9 +47,9 @@ func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.S
 // classDiscovery is what the hubs of every site look for: the factory host
 // keys of every NodeClass, at the SSH ports of their entry devices.
 func (r *NetworkReconciler) classDiscovery(ctx context.Context) (network.Discovery, error) {
-	var classes stationv1alpha1.NodeClassList
-	if err := r.reader.List(ctx, &classes); err != nil {
-		return network.Discovery{}, fmt.Errorf("list NodeClasses: %w", err)
+	classes, err := listRecords(ctx, r.reader, "NodeClasses", &stationv1alpha1.NodeClassList{})
+	if err != nil {
+		return network.Discovery{}, err
 	}
 	looked := network.Discovery{RelayPort: network.DiscoveryRelayPort}
 	for _, class := range classes.Items {
@@ -70,9 +69,9 @@ func (r *NetworkReconciler) classDiscovery(ctx context.Context) (network.Discove
 // known by. A machine that joined was given a key of its own; looked for by
 // it, it is seen at whatever address its lease gives it next.
 func (r *NetworkReconciler) machineHostKeys(ctx context.Context) (map[string][]string, error) {
-	var machines stationv1alpha1.MachineList
-	if err := r.reader.List(ctx, &machines, client.InNamespace(r.network.Namespace)); err != nil {
-		return nil, fmt.Errorf("list Machines: %w", err)
+	machines, err := listRecords(ctx, r.reader, "Machines", &stationv1alpha1.MachineList{}, client.InNamespace(r.network.Namespace))
+	if err != nil {
+		return nil, err
 	}
 	keys := map[string][]string{}
 	for _, machine := range machines.Items {

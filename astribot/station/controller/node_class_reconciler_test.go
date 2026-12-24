@@ -21,7 +21,7 @@ func TestNodeClassReconcilerKeepsNodesAtTheirClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rlarkv1alpha1.AddToScheme(scheme)
-	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "robot-s1u"}, Spec: stationv1alpha1.NodeClassSpec{
+	class := &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: "robot-s1u"}, Spec: stationv1alpha1.NodeClassSpec{Kind: stationv1alpha1.MachineCategoryRobot, Model: "s1u",
 		Labels: map[string]string{"rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot"}, Taints: []string{"rlark.io/node-category=robot:NoSchedule"},
 		Naming: &stationv1alpha1.NodeClassNaming{NodeName: "s1u-%02d-x86", DisplayName: "S1U-%03d"}}}
 	admission := func(name string, labels map[string]string) *stationv1alpha1.NodeAdmission {

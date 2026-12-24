@@ -133,8 +133,6 @@ type MachineClass struct {
 	HasDiscovery        bool                   `json:"hasDiscovery"`
 	HostKeyFingerprints []string               `json:"hostKeyFingerprints,omitempty"`
 	Access              *MachineClassAccess    `json:"access,omitempty"`
-	// RobotModel is the model a Machine of the class is of (NodeClass.Identity); Model is what the class declares.
-	RobotModel string `json:"-"`
 }
 
 type MachineClassAccess struct {
@@ -206,7 +204,7 @@ func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1a
 	if machineType == "" && join != nil {
 		return cmp.Or(join.MachineType, classKind), join.MachineModel
 	}
-	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, class.RobotModel)
+	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, class.Model)
 }
 
 // admission says whether an administrator's request for the Machine is being acted on, and whether it can be admitted
