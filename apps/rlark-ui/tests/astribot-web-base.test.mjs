@@ -5,6 +5,8 @@ import test from "node:test";
 import { landingPath, readNext as readNextAt, servedBase } from "../dist/test/astribot/sign-in/address.js";
 import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
 
+const sharedNginx = await readFile(new URL("../../../astribot/release/rlark-ui.shared.nginx.conf", import.meta.url), "utf8");
+const vendorNginx = await readFile(new URL("../../../astribot/release/rlark-ui.vendor-pages.nginx.conf", import.meta.url), "utf8");
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const caddyfile = await readFile(new URL("../../../astribot/release/rlark-fleet-public.Caddyfile", import.meta.url), "utf8");
@@ -51,7 +53,7 @@ test("the page's own mark, not its prefix, makes a console the public edition", 
 test("the internal server preserves root and legacy prefix paths", () => {
   assert.match(rootNginx, /return 302 \$rlark_login_path\?next=\$request_uri;/);
   assert.match(rootNginx, /Path=\/; Max-Age=0; HttpOnly; SameSite=Lax/);
-  assert.match(rootNginx, /listen 5141;/);
+  assert.match(vendorNginx, /listen 5141;/);
   assert.match(rootNginx, /location \^~ \/rlark\//);
   assert.match(rootNginx, /listen 80;/);
   assert.doesNotMatch(rootNginx, /listen 18081;/);
@@ -104,9 +106,11 @@ test("the public login page ends the session the browser keeps under its __Host-
 });
 
 test("one image starts the internal and VPN-facing servers", () => {
+  assert.match(dockerfile, /rlark-ui\.shared\.nginx\.conf \/etc\/nginx\/templates\/rlark-shared\.conf\.template/);
+  assert.match(dockerfile, /rlark-ui\.vendor-pages\.nginx\.conf \/etc\/nginx\/templates\/rlark-vendor-pages\.conf\.template/);
+  assert.match(dockerfile, /node src\/astribot\/sign-in\/build\.mjs dist/);
   assert.doesNotMatch(dockerfile, /RLARK_WEB_BASE|VITE_BASE/);
   assert.match(dockerfile, /rlark-ui\.nginx\.conf \/etc\/nginx\/templates\/default\.conf\.template/);
-  assert.match(dockerfile, /node src\/astribot\/sign-in\/build\.mjs dist/);
   assert.match(dockerfile, /rlark-ui\.public-server\.nginx\.conf \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
   assert.match(dockerfile, /astribot\/release\/snippets\/ \/etc\/nginx\/snippets\//);
   assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
@@ -123,6 +127,7 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.match(publicNginx, /auth_request \/_iam_admin_api;/);
   assert.match(publicNginx, /proxy_cookie_path \/ \/rlark\//);
   assert.doesNotMatch(publicNginx, /map \$iam_business_route/);
+  assert.match(sharedNginx, /map \$iam_business_route/);
   assert.match(compose, /10\.254\.240\.1:18081:18081/);
 });
 

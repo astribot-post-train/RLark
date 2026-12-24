@@ -22,8 +22,10 @@ FROM ${BASE_IMAGE}
 # astribot/release/control-plane/rlark.compose.yaml). With this the image's entrypoint adds the machine's name servers
 # (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+# One nginx runs the three servers and the maps they share.
+COPY astribot/release/rlark-ui.shared.nginx.conf /etc/nginx/templates/rlark-shared.conf.template
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
-# The VPN-facing server, beside the internal one in the same nginx.
+COPY astribot/release/rlark-ui.vendor-pages.nginx.conf /etc/nginx/templates/rlark-vendor-pages.conf.template
 COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/templates/99-rlark-public-server.conf.template
 COPY astribot/release/snippets/ /etc/nginx/snippets/
 # The sign-in page's pictures, copied out of dist to the names without a hash that login.html refers to.
