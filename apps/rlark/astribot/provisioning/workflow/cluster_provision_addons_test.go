@@ -10,6 +10,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,7 +39,7 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 				meta.Name, meta.Version = addon, version
 				return meta, 0, nil
 			}
-			release := provisionRelease{Name: "r", Addons: map[string]releaseAddon{"nvidia-gpu": {Version: c.release, Values: map[string]string{"toolkitImage": "t"}}}}
+			release := provisionRelease{Name: "r", Addons: map[string]release.RecordedAddon{"nvidia-gpu": {Version: c.release, Values: map[string]string{"toolkitImage": "t"}}}}
 			if _, err := g.installProvisionAddon(context.Background(), "rlark-shenzhen-gpu", release, provisionAddon{name: "nvidia-gpu"}); err != nil {
 				t.Fatal(err)
 			}

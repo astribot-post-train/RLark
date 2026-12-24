@@ -34,16 +34,11 @@ const (
 	releaseFileReleaseMemberRBAC = "release-member-rbac.yaml"
 )
 
-type releaseAddon struct {
-	Version string            `json:"version"`
-	Values  map[string]string `json:"values,omitempty"`
-}
-
 type provisionRelease struct {
 	Name     string
 	Registry string
 	Images   map[string]string
-	Addons   map[string]releaseAddon
+	Addons   map[string]release.RecordedAddon
 	Files    map[string]string
 }
 
