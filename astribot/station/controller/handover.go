@@ -79,12 +79,12 @@ func (d *InstallerJoinDriver) runHandover(ctx context.Context, class *stationv1a
 // is: nothing is lowered or raised. A machine joined for RLark straight away is
 // no Node yet and is wanted ready, as any robot that just joined.
 func (d *InstallerJoinDriver) idle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	robot, err := d.dialRobot(ctx, op, class, accounts, at)
 	if err != nil {
 		return false, "", err
 	}
-	defer node.Close()
-	_, err = d.take(ctx, op, class, node, sudo)
+	defer robot.close()
+	_, err = d.take(ctx, op, class, robot.node, robot.sudo)
 	return err == nil, "", err
 }
 
@@ -111,16 +111,16 @@ func (d *InstallerJoinDriver) take(ctx context.Context, op *stationv1alpha1.Node
 // resume takes over a robot that kept its components. One that has them no
 // longer is joined in full the next time it is asked for.
 func (d *InstallerJoinDriver) resume(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	robot, err := d.dialRobot(ctx, op, class, accounts, at)
 	if err != nil {
 		return false, "", err
 	}
-	defer node.Close()
-	power, err := d.take(ctx, op, class, node, sudo)
+	defer robot.close()
+	power, err := d.take(ctx, op, class, robot.node, robot.sudo)
 	if err != nil {
 		return false, "", err
 	}
-	said, err := d.runHandover(ctx, class, node, sudo, "POWER="+power+"\n", "resume.sh")
+	said, err := d.runHandover(ctx, class, robot.node, robot.sudo, "POWER="+power+"\n", "resume.sh")
 	if err != nil {
 		return false, "", err
 	}
@@ -155,36 +155,36 @@ func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.N
 
 // settle is done when the robot's kubelet runs with what its model's Addon made of the machine.
 func (d *InstallerJoinDriver) settle(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, _, err := d.dialRobot(ctx, op, class, accounts, at)
+	robot, err := d.dialRobot(ctx, op, class, accounts, at)
 	if err != nil {
 		return false, "", err
 	}
-	defer node.Close()
-	said, err := d.runHandover(ctx, class, node, sudo, "", "settle.sh")
+	defer robot.close()
+	said, err := d.runHandover(ctx, class, robot.node, robot.sudo, "", "settle.sh")
 	return err == nil && said["wait"] == "", op.Status.NodeUID, err
 }
 
 // park gives both of the robot's computers back to its vendor.
 func (d *InstallerJoinDriver) park(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, entryConfig, err := d.dialRobot(ctx, op, class, accounts, at)
+	robot, err := d.dialRobot(ctx, op, class, accounts, at)
 	if err != nil {
 		return false, "", err
 	}
-	defer node.Close()
-	entry, err := DialNodeSSH(ctx, entryConfig)
+	defer robot.close()
+	entry, err := DialNodeSSH(ctx, robot.entry)
 	if err != nil {
 		return false, "", err
 	}
 	defer entry.Close()
 	entrySudo := sudoPassword(ctx, entry, accounts.entry)
 	// What uses the robot keeps it, and the entry device's part with it: the computer first.
-	if _, err := d.runHandover(ctx, class, node, sudo, "", "release.sh"); err != nil {
+	if _, err := d.runHandover(ctx, class, robot.node, robot.sudo, "", "release.sh"); err != nil {
 		return false, "", err
 	}
 	if _, err := d.runHandover(ctx, class, entry, entrySudo, "", "release-entry.sh"); err != nil {
 		return false, "", err
 	}
-	if _, err := d.runHandover(ctx, class, node, sudo, "", "vendor.sh", "restore.sh"); err != nil {
+	if _, err := d.runHandover(ctx, class, robot.node, robot.sudo, "", "vendor.sh", "restore.sh"); err != nil {
 		return false, "", err
 	}
 	return true, "", nil

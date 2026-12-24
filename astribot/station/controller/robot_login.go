@@ -18,59 +18,69 @@ import (
 // entry device that answers does so well within it, and one that left its address takes the relay's whole timeout to say so.
 const entryHeadStart = 1500 * time.Millisecond
 
-// robotLogin is a login to a robot's computer, and how its entry device is reached beside it.
+// robotLogin is a login to a robot's computer, and how its entry device is reached beside it. It has passwords of its
+// own (accounts): another login may still be under way when the stage that uses this one ends and clears its own.
 type robotLogin struct {
-	node  *ssh.Client
-	sudo  []byte
-	entry NodeSSHConfig
-	err   error
+	node     *ssh.Client
+	sudo     []byte
+	entry    NodeSSHConfig
+	accounts classAccounts
+	err      error
+}
+
+func (l robotLogin) close() {
+	if l.err == nil {
+		l.node.Close()
+	}
+	l.accounts.clear()
 }
 
 // dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot
 // whose entry device no longer answers on the site's network (it took another address there) is reached through its
 // tunnel, which it keeps in either hands, and the entry device through the computer, whose default route it is.
-func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (*ssh.Client, []byte, NodeSSHConfig, error) {
+func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (robotLogin, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // the login that is still under way sends no password any more
 	logins, pending := make(chan robotLogin, 2), 2
-	go func() {
-		node, sudo, _, err := dialNode(ctx, class, accounts, at)
-		logins <- robotLogin{node, sudo, entryConfig(class, accounts, at), err}
-	}()
+	go func(login robotLogin) {
+		login.entry = entryConfig(class, login.accounts, at)
+		login.node, login.sudo, _, login.err = dialNode(ctx, class, login.accounts, at)
+		logins <- login
+	}(robotLogin{accounts: accounts.clone()})
 	var failed error
 	select {
 	case login := <-logins:
-		// It is in, or was refused. A site's hub that does not answer says nothing of the robot, whose tunnel may.
+		if login.err == nil {
+			return login, nil
+		}
+		login.close()
+		// A site's hub that does not answer says nothing of the robot, whose tunnel may.
 		if !errors.Is(login.err, ErrSSHJumpUnreachable) && !errors.Is(login.err, ErrSSHRelayUnreachable) {
-			return login.node, login.sudo, login.entry, login.err
+			return robotLogin{}, login.err
 		}
 		failed, pending = login.err, 1
 	case <-time.After(entryHeadStart):
 	}
-	go func() {
-		entry := entryConfig(class, accounts, at)
-		node, sudo, err := d.dialNodeTunnel(ctx, op, class, accounts, at, &entry)
-		logins <- robotLogin{node, sudo, entry, err}
-	}()
+	go func(login robotLogin) {
+		login.entry = entryConfig(class, login.accounts, at)
+		login.node, login.sudo, login.err = d.dialNodeTunnel(ctx, op, class, login.accounts, at, &login.entry)
+		logins <- login
+	}(robotLogin{accounts: accounts.clone()})
 	for ; pending > 0; pending-- {
 		login := <-logins
 		if login.err == nil {
 			if pending == 2 {
-				go closeLateLogin(logins)
+				go func() { (<-logins).close() }()
 			}
-			return login.node, login.sudo, login.entry, nil
+			return login, nil
 		}
+		login.close()
 		// The entry device's own refusal says more than a dead route.
 		if failed == nil || !errors.Is(login.err, ErrSSHJumpUnreachable) {
 			failed = login.err
 		}
 	}
-	return nil, nil, NodeSSHConfig{}, failed
-}
-
-// closeLateLogin ends the login that comes after the one in use.
-func closeLateLogin(logins <-chan robotLogin) {
-	if late := <-logins; late.err == nil {
-		late.node.Close()
-	}
+	return robotLogin{}, failed
 }
 
 // dialNodeTunnel logs in to the computer at its tunnel address and points entry at the entry device behind it.

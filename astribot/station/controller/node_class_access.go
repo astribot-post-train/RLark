@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,10 @@ var ErrClassAccessUnconfigured = errors.New("a password of the NodeClass has not
 // classAccounts are the passwords of a class: the entry device's account,
 // the node's account, and the node's sudo.
 type classAccounts struct{ entry, node, sudo []byte }
+
+func (a classAccounts) clone() classAccounts {
+	return classAccounts{entry: bytes.Clone(a.entry), node: bytes.Clone(a.node), sudo: bytes.Clone(a.sudo)}
+}
 
 func (a classAccounts) clear() {
 	clear(a.entry)
