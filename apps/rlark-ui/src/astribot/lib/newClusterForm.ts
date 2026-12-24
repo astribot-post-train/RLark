@@ -14,6 +14,11 @@ type Bilingual = ReturnType<typeof bilingual>;
 
 const label = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
+// The cluster's name: the one given, or the default of its site and type; "" before both are there.
+function clusterNameOf(form: NewClusterForm, site: string): string {
+  return form.cluster.trim() || (form.clusterType && site ? defaultClusterName(site, form.clusterType) : "");
+}
+
 // What is wrong with each field of the form; empty when it can be sent.
 export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): NewClusterProblems {
   const problems: NewClusterProblems = {};
@@ -21,8 +26,8 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): NewCl
   if (!form.clusterType) problems.clusterType = t("选择集群类型：GPU 集群或机器人集群", "Choose the cluster type: GPU or robot");
   const site = form.site.trim();
   if (!label.test(site)) problems.site = t("场地名只能用小写字母、数字和 -", "The site is lower-case letters, digits and -");
-  // The name given, or the default one once the site is valid (a long site makes it too long).
-  const cluster = form.cluster.trim() || (form.clusterType && !problems.site ? defaultClusterName(site, form.clusterType) : "");
+  // A default name is judged once its site is valid (a long site makes it too long).
+  const cluster = clusterNameOf(form, problems.site ? "" : site);
   if (cluster && (!cluster.startsWith("rlark-") || !label.test(cluster)))
     problems.cluster = t(
       "集群名以 rlark- 开头，只用小写字母、数字和 -",
@@ -63,24 +68,26 @@ export function firstNewClusterProblem(problems: NewClusterProblems): NewCluster
   return pageOrder.find((field) => problems[field]);
 }
 
-export function newClusterSummary(form: NewClusterForm, lang: Lang) {
-  const problems = newClusterFieldProblems(form, lang);
-  // A machine that joins by a code is given a name only: what was typed for SSH before is not sent.
-  const address = form.joinBy === "code" ? "" : form.address.trim();
+// How the first machine is reached. One that joins by a code is given a name only: what was typed for SSH before is
+// not sent.
+function firstMachineSummary(form: NewClusterForm) {
+  if (form.joinBy === "code") return { machine: form.nodeName.trim() || "—", port: "", tunnelEndpoint: "—" };
+  const address = form.address.trim();
   return {
-    clusterType:
-      form.clusterType || bilingual(lang === "zh")("未选择", "Not selected"),
-    site: form.site.trim() || "—",
-    cluster:
-      form.cluster.trim() ||
-      (form.clusterType
-        ? defaultClusterName(form.site.trim() || "<site>", form.clusterType)
-        : "—"),
-    machine: (form.joinBy === "code" ? form.nodeName.trim() : address) || "—",
+    machine: address || "—",
     port: address && form.port,
-    tunnelEndpoint:
-      (form.joinBy !== "code" && form.tunnelEndpoint.trim()) || (address ? `${address}:51820` : "—"),
-    remaining: Object.keys(problems).length,
+    tunnelEndpoint: form.tunnelEndpoint.trim() || (address ? `${address}:51820` : "—"),
+  };
+}
+
+export function newClusterSummary(form: NewClusterForm, lang: Lang) {
+  const site = form.site.trim();
+  return {
+    clusterType: form.clusterType || bilingual(lang === "zh")("未选择", "Not selected"),
+    site: site || "—",
+    cluster: clusterNameOf(form, site || "<site>") || "—",
+    ...firstMachineSummary(form),
+    remaining: Object.keys(newClusterFieldProblems(form, lang)).length,
   };
 }
 
