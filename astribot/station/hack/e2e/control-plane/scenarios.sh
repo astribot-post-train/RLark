@@ -32,7 +32,6 @@ spec:
         env:
         - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
         - {name: STATION_GATEWAY_COMPUTED_CONFIG, value: "/documents/\$(NODE_NAME).json"}
-        - {name: STATION_GATEWAY_PRUNE_ROUTES, value: "true"}
         - {name: STATION_GATEWAY_HOSTS_FILE, value: /host/etc/hosts}
         securityContext: {runAsUser: 0, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
         volumeMounts:

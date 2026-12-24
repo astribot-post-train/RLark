@@ -132,8 +132,6 @@ spec:
           value: /var/run/station-observation/identity.json
         - name: STATION_GATEWAY_COMPUTED_CONFIG
           value: /var/run/station-network/config.json
-        - name: STATION_GATEWAY_PRUNE_ROUTES
-          value: "true"
         - name: STATION_GATEWAY_HOSTS_FILE
           value: /host/etc/hosts
         - name: STATION_GATEWAY_RESOLV_FILE
