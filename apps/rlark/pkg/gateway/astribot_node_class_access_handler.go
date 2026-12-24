@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -56,14 +55,10 @@ func (r setNodeClassAccessRequest) validate() error {
 
 // jobSecretValues are the values of a job secret, none of one that does not exist.
 func (g *Gateway) jobSecretValues(ctx context.Context, name string) (map[string]string, error) {
-	declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+	_, stored, err := g.storedJobSecretOf(ctx, name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	stored, err := readJobSecret(declaration)
 	return stored.Data, err
 }
 
@@ -166,11 +161,8 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	}
 	ctx, name, actor := c.Request.Context(), class.Name, c.GetString(authSubjectKey)
 	writes, patch := nodePasswordWrites(class.Spec.Access.Node, request)
-	if missing, err := g.storeNodeClassPasswords(ctx, name, actor, writes); missing != "" {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "secret "+missing+", which the NodeClass names, does not exist; create it with the entry device's password first")
-		return
-	} else if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "secret request failed")
+	if refused := g.storeNodeClassPasswords(ctx, name, actor, writes); refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	set, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
@@ -216,30 +208,22 @@ func nodePasswordWrites(host stationv1alpha1.NodeClassHost, request setNodeClass
 }
 
 // storeNodeClassPasswords writes the values into the job secrets that exist, by secret and key, leaving their other
-// values as they are. missing is a secret that does not exist.
-func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) (missing string, err error) {
+// values as they are.
+func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) *refusal {
 	for secret, values := range writes {
-		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(secret), metav1.GetOptions{})
-			if err != nil {
-				return err
-			}
-			stored, err := readJobSecret(declaration)
-			if err != nil {
-				return err
-			}
+		err := g.changeJobSecret(ctx, secret, func(stored *jobSecretRequest) bool {
 			maps.Copy(stored.Data, values)
-			return replaceJobSecret(ctx, g.rawClient, declaration, stored)
+			return true
 		})
 		if apierrors.IsNotFound(err) {
-			return secret, nil
+			return refuseConflict("secret " + secret + ", which the NodeClass names, does not exist; create it with the entry device's password first")
 		}
 		if err != nil {
 			log.FromContext(ctx).Error(err, "write the passwords of a NodeClass", "class", class, "secret", secret)
-			return "", err
+			return refuseUnavailable("secret request failed")
 		}
 		log.FromContext(ctx).WithName("audit").Info("node class access", "action", "set", "actor", actor, "class", class, "secret", secret,
 			"keys", strings.Join(slices.Collect(maps.Keys(values)), ","))
 	}
-	return "", nil
+	return nil
 }

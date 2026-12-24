@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
@@ -98,7 +100,7 @@ func (req jobSecretRequest) declared() (storedJobSecret, error) {
 func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secret, error) {
 	declared, err := req.declared()
 	if err != nil {
-		return nil, err
+		return nil, &jobSecretInvalid{err}
 	}
 	labels := map[string]string{jobSecretLabel: "true"}
 	apply := distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
@@ -130,13 +132,13 @@ func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secr
 func putJobSecret(ctx context.Context, client kubernetes.Interface, namespace, subject string, req jobSecretRequest, replace bool) error {
 	secret, err := buildJobSecretReplication(namespace, req)
 	if err != nil {
-		return &jobSecretInvalid{err}
+		return err
 	}
 	secrets := client.CoreV1().Secrets(namespace)
 	if replace {
 		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
 		if err == nil {
-			return replaceJobSecret(ctx, client, current, req)
+			return replaceJobSecret(ctx, client, current, secret)
 		}
 		if !errors.IsNotFound(err) {
 			return err
@@ -147,14 +149,10 @@ func putJobSecret(ctx context.Context, client kubernetes.Interface, namespace, s
 	return err
 }
 
-// replaceJobSecret writes req over the declaration it was made from: a change of it since it was read is a Conflict.
-func replaceJobSecret(ctx context.Context, client kubernetes.Interface, current *v1.Secret, req jobSecretRequest) error {
-	secret, err := buildJobSecretReplication(current.Namespace, req)
-	if err != nil {
-		return &jobSecretInvalid{err}
-	}
-	current.Data = secret.Data
-	_, err = client.CoreV1().Secrets(current.Namespace).Update(ctx, current, metav1.UpdateOptions{})
+// replaceJobSecret gives the declaration that was read the data of the new one: a change of it since is a Conflict.
+func replaceJobSecret(ctx context.Context, client kubernetes.Interface, current, declaration *v1.Secret) error {
+	current.Data = declaration.Data
+	_, err := client.CoreV1().Secrets(current.Namespace).Update(ctx, current, metav1.UpdateOptions{})
 	return err
 }
 
@@ -196,7 +194,8 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 		return
 	}
 	req.Name = c.Param("name")
-	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(c.Request.Context(), jobSecretReplicationName(req.Name), metav1.GetOptions{})
+	ctx := c.Request.Context()
+	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(req.Name), metav1.GetOptions{})
 	if err != nil {
 		g.respondJobSecretError(c, err)
 		return
@@ -207,11 +206,14 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "the stored secret cannot be read")
 			return
 		}
-		if req.Data = stored.Data; req.Description == "" {
-			req.Description = stored.Description
-		}
+		req.Data = stored.Data
+		req.Description = cmp.Or(req.Description, stored.Description)
 	}
-	if err := replaceJobSecret(c.Request.Context(), g.rawClient, current, req); err != nil {
+	declaration, err := buildJobSecretReplication(current.Namespace, req)
+	if err == nil {
+		err = replaceJobSecret(ctx, g.rawClient, current, declaration)
+	}
+	if err != nil {
 		g.respondJobSecretError(c, err)
 		return
 	}
@@ -231,7 +233,7 @@ func (g *Gateway) listJobSecrets(c *gin.Context) {
 			continue
 		}
 		stored.CreatedBy = secrets.Items[i].Annotations[tenant.CreatedByAnnotation]
-		stored.CreatedAt = secrets.Items[i].CreationTimestamp.UTC().Format("2006-01-02T15:04:05Z")
+		stored.CreatedAt = stations.TimeText(&secrets.Items[i].CreationTimestamp)
 		items = append(items, stored)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
@@ -263,20 +265,40 @@ func readJobSecret(declaration *v1.Secret) (jobSecretRequest, error) {
 	return jobSecretRequest{Name: stored.Name, Description: stored.Description, Clusters: stored.Clusters, Data: delivered[0].StringData}, nil
 }
 
-// distributeJobSecret delivers one of RLark's secret objects to one more cluster, its values as they are.
-func (g *Gateway) distributeJobSecret(ctx context.Context, name, cluster string) error {
-	// Clusters provisioned at the same time add themselves to the same secret.
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+// storedJobSecretOf is the declaration of the job secret name and the request it was built from.
+func (g *Gateway) storedJobSecretOf(ctx context.Context, name string) (*v1.Secret, jobSecretRequest, error) {
+	declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+	if err != nil {
+		return nil, jobSecretRequest{}, err
+	}
+	stored, err := readJobSecret(declaration)
+	return declaration, stored, err
+}
+
+// changeJobSecret changes a job secret that exists, anew from what is stored when somebody else wrote it meanwhile.
+// Nothing is written when change reports false.
+func (g *Gateway) changeJobSecret(ctx context.Context, name string, change func(stored *jobSecretRequest) bool) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, stored, err := g.storedJobSecretOf(ctx, name)
+		if err != nil || !change(&stored) {
+			return err
+		}
+		declaration, err := buildJobSecretReplication(current.Namespace, stored)
 		if err != nil {
 			return err
 		}
-		stored, err := readJobSecret(current)
-		if err != nil || slices.Contains(stored.Clusters, cluster) {
-			return err
+		return replaceJobSecret(ctx, g.rawClient, current, declaration)
+	})
+}
+
+// distributeJobSecret delivers one of RLark's secret objects to one more cluster, its values as they are.
+func (g *Gateway) distributeJobSecret(ctx context.Context, name, cluster string) error {
+	err := g.changeJobSecret(ctx, name, func(stored *jobSecretRequest) bool {
+		if slices.Contains(stored.Clusters, cluster) {
+			return false
 		}
 		stored.Clusters = append(stored.Clusters, cluster)
-		return replaceJobSecret(ctx, g.rawClient, current, stored)
+		return true
 	})
 	if err != nil {
 		return fmt.Errorf("RLark's secret object %s: %w", name, err)

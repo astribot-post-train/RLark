@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -187,12 +188,9 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 		want.Clusters = append(want.Clusters, cluster.Name)
 	}
 	sort.Strings(want.Clusters)
-	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(robotSSHKeysSecret), metav1.GetOptions{})
-	if err == nil {
-		if stored, err := readJobSecret(current); err == nil && stored.Data[robotSSHKeysKey] == want.Data[robotSSHKeysKey] &&
-			strings.Join(stored.Clusters, ",") == strings.Join(want.Clusters, ",") {
-			return nil
-		}
+	_, stored, err := g.storedJobSecretOf(ctx, robotSSHKeysSecret)
+	if err == nil && stored.Data[robotSSHKeysKey] == want.Data[robotSSHKeysKey] && slices.Equal(stored.Clusters, want.Clusters) {
+		return nil
 	}
 	return putJobSecret(ctx, g.rawClient, g.managementNamespace(), "rlark:ssh-keys", want, true)
 }
