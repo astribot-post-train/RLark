@@ -36,31 +36,45 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	if !found {
 		return
 	}
-	ctx := c.Request.Context()
-	facts := p.Status.Facts
-	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
-	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		g.respondProvisionError(c, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage "+
-			stageControlPlane+"): this is "+p.Status.Stage))
-		return
-	}
-	// The admission stands where the cluster's agent will be.
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Name}}
-	namespaces := g.rawClient.CoreV1().Namespaces()
-	if _, err := namespaces.Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		g.http.RespondKubeError(c, "make the cluster's namespace: "+err.Error(), err)
-		return
-	}
-	issued, status, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &stationidentity.IssueAdmissionRequest{
-		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: req.TTLSeconds, Public: true,
-		ControlPlane: &stationidentity.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
-	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
-	if refused != nil {
+	issued, status, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
+	if refused := (*stationidentity.AdmissionError)(nil); errors.As(err, &refused) {
 		c.JSON(refused.Status, gin.H{"error": refused.Error()})
+		return
+	}
+	if err != nil {
+		g.respondProvisionError(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, issued)
+}
+
+// issueProvisionCode gives out the code of a making that waits for its machine, with the HTTP status of a new admission or
+// of one that was there.
+func (g *Service) issueProvisionCode(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, actor string, ttlSeconds int64,
+) (stationidentity.IssuedAdmission, int, error) {
+	var none stationidentity.IssuedAdmission
+	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
+	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
+		return none, 0, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
+			stageControlPlane + "): this is " + p.Status.Stage)
+	}
+	// The admission stands where the cluster's agent will be.
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Name}}
+	_, err := g.rawClient.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return none, 0, fmt.Errorf("make the cluster's namespace: %w", err)
+	}
+	facts := p.Status.Facts
+	issued, status, refused := g.admissionService().Issue(ctx, actor, p.Name, &stationidentity.IssueAdmissionRequest{
+		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: ttlSeconds, Public: true,
+		ControlPlane: &stationidentity.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
+	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
+	if refused != nil {
+		return none, 0, refused
+	}
+	return issued, status, nil
 }
 
 // handedOver is what the machine that became the control plane by its code handed over.

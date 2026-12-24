@@ -158,7 +158,13 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	if facts.CacheVolume {
 		steps = append(steps, func() (string, error) { return r.siteCache(ctx, p, release) })
 	}
-	steps = append(steps, func() (string, error) { return r.siteStorage(ctx, p) })
+	steps = append(steps, func() (string, error) {
+		// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
+		if p.Spec.Machine == nil {
+			return "no storage was given to the cluster: its machine joined by a code", nil
+		}
+		return r.g.addClusterToSiteStorage(ctx, p.Name)
+	})
 	var readback []string
 	for _, step := range steps {
 		done, err := step()
@@ -233,7 +239,7 @@ func (r *provisionRun) siteCache(
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err
 	}
-	_, port, err := net.SplitHostPort(release.Registry)
+	host, port, err := net.SplitHostPort(release.Registry)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +256,6 @@ func (r *provisionRun) siteCache(
 	if err != nil {
 		return "", err
 	}
-	host, _, _ := net.SplitHostPort(release.Registry)
 	if err := r.g.pointSiteName(ctx, p.Spec.Site, host, facts.PrivateAddress); err != nil {
 		return "", fmt.Errorf("point %s of site %s to its cache: %w", host, p.Spec.Site, err)
 	}
@@ -273,15 +278,6 @@ func (g *Service) pointSiteName(ctx context.Context, site, name, address string)
 		return nil
 	})
 	return err
-}
-
-// siteStorage gives the new cluster the site's storage. A storage goes to a cluster with its credential: to a machine
-// RLark does not log in to, an administrator gives it.
-func (r *provisionRun) siteStorage(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	if p.Spec.Machine == nil {
-		return "no storage was given to the cluster: its machine joined by a code", nil
-	}
-	return r.g.addClusterToSiteStorage(ctx, p.Name)
 }
 
 // addClusterToSiteStorage gives the new cluster every S3 storage every other cluster has. A storage a cloud's
