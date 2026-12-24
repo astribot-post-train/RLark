@@ -67,7 +67,7 @@ func newNetworkTest(t *testing.T, objects ...client.Object) (*NetworkReconciler,
 	c := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&stationv1alpha1.SiteNetwork{}, &stationv1alpha1.NetworkEnrollment{}, &stationv1alpha1.NodeAdmission{}).
 		WithObjects(objects...).Build()
-	reconciler := NewNetworkReconciler(asStationController(t, c), c, testNetworkKey, func() time.Time { return time.Unix(1_800_000_000, 0) })
+	reconciler := &NetworkReconciler{Client: asStationController(t, c), Reader: c, Network: testNetworkKey, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }}
 	return reconciler, c
 }
 
@@ -720,7 +720,7 @@ func TestNetworkSaysWhatTheHubsSeeOfALeaf(t *testing.T) {
 	objects = append(objects, testMember("robot-01", "s1u-01-x86", "key-robot-1", "192.168.0.10")...)
 	r, c := newNetworkTest(t, objects...)
 	clock := time.Unix(1_800_000_000, 0)
-	r.now = func() time.Time { return clock }
+	r.Now = func() time.Time { return clock }
 	// Thirty seconds pass, the named hubs report, and the network is reconciled.
 	step := func(handshake time.Time, received int64, hubs ...string) (stationv1alpha1.NetworkEnrollmentStatus, bool) {
 		t.Helper()

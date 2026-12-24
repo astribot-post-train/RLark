@@ -25,7 +25,7 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 		enabled = true
 		secret := &corev1.Secret{}
 		name := stationv1alpha1.RelayTokenSecretName(site.Name)
-		err := r.reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret)
+		err := r.Reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret)
 		switch {
 		case apierrors.IsNotFound(err):
 			missing = append(missing, name)

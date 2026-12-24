@@ -186,7 +186,9 @@ func addControllers(manager ctrl.Manager, o options) {
 		Network:    o.siteNetwork,
 		Namespaces: []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials},
 	}).SetupWithManager(manager), "register member credential reconciler")
-	must(controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now).SetupWithManager(manager), "register SiteNetwork reconciler")
+	must((&controller.NetworkReconciler{
+		Client: writer, Reader: reader, Network: o.siteNetwork, Now: time.Now,
+	}).SetupWithManager(manager), "register SiteNetwork reconciler")
 }
 
 // nodeLifecycleExecutor carries out what a NodeOperation asks: joins, removals and changes of hands.

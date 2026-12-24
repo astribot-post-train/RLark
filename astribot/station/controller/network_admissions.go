@@ -44,7 +44,7 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 		}
 		if admission.Status.Address != address || admission.Status.JoinAddress != joinAddress {
 			admission.Status.Address, admission.Status.JoinAddress = address, joinAddress
-			if err := r.client.Status().Update(ctx, admission); err != nil {
+			if err := r.Client.Status().Update(ctx, admission); err != nil {
 				return fmt.Errorf("record the address of NodeAdmission %s/%s: %w", admission.Namespace, admission.Name, err)
 			}
 		}
@@ -136,7 +136,7 @@ func (r *NetworkReconciler) answerAdmissions(ctx context.Context, p *networkPass
 			continue
 		}
 		admission.Status = answer
-		if err := r.client.Status().Update(ctx, admission); err != nil {
+		if err := r.Client.Status().Update(ctx, admission); err != nil {
 			return fmt.Errorf("answer NodeAdmission %s/%s: %w", admission.Namespace, admission.Name, err)
 		}
 	}
@@ -260,7 +260,7 @@ func (r *NetworkReconciler) joins(admission *stationv1alpha1.NodeAdmission) bool
 		return false
 	}
 	if redeemed := admission.Spec.PublicKey != ""; !redeemed {
-		return r.now().Before(admission.Spec.ExpiresAt.Time)
+		return r.Now().Before(admission.Spec.ExpiresAt.Time)
 	}
 	return !redemptionAnswered(admission) || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
 }
