@@ -22,7 +22,11 @@ else
     sleep 10
   done
   # A part left by an earlier installer makes another file: it goes, and the line is run again.
-  echo "$want  $bundle" | sha256sum -c --status - || { rm -f $bundle; echo "the installer loaded is not of sha256 $want: run the line again" >&2; exit 1; }
+  if ! echo "$want  $bundle" | sha256sum -c --status -; then
+    rm -f $bundle
+    echo "the installer loaded is not of sha256 $want: run the line again" >&2
+    exit 1
+  fi
   rm -f $B/bundle.sha256
   tar -xf $bundle -C $B
   echo "$want" > $B/bundle.sha256
