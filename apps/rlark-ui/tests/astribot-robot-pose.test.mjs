@@ -33,7 +33,7 @@ const load = (file, modules, globals = {}) => {
 };
 
 // The page's asks without React, and the calls they make.
-function loadAsks() {
+function loadAsks(globals) {
   const calls = [];
   const asks = load("useRobotPose.ts", {
     react: { useEffect: () => {}, useState: (value) => [value, () => {}], useSyncExternalStore: (_, read) => read() },
@@ -46,7 +46,7 @@ function loadAsks() {
     }) } },
     "../lib/robotPose": robotPose,
     "../lib/robotPower": robotPower,
-  });
+  }, globals);
   return { ...asks, calls, said: (robots) => asks.usePoseViews(robots, false).map((view) => view?.text) };
 }
 
@@ -85,10 +85,23 @@ test("what was asked is said until the robot reports after it", () => {
 
 test("a movement nothing is heard of for 30 s is of unknown state", () => {
   const moving = robot("silent", { pose: report("moving") });
-  assert.equal(robotPoseView(moving, undefined, NOW, false).text, "Moving");
-  assert.equal(robotPoseView(moving, undefined, NOW + 30000, false).text, "Moving");
-  assert.deepEqual(robotPoseView(moving, undefined, NOW + 30001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
-  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW + 30002, false).text, "At home");
+  assert.equal(robotPoseView(moving, undefined, NOW, NOW, false).text, "Moving");
+  assert.equal(robotPoseView(moving, undefined, NOW, NOW + 30000, false).text, "Moving");
+  assert.deepEqual(robotPoseView(moving, undefined, NOW, NOW + 30001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
+  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW, NOW + 30002, false).text, "At home");
+});
+
+test("the page counts a robot's silence from the last new thing it heard of it", () => {
+  const clock = { now: NOW };
+  const { said } = loadAsks({ Date: { now: () => clock.now } });
+  const moving = (at) => [robot("silent", { pose: report("moving", "", at) })];
+  const after = (ms, robots) => { clock.now = NOW + ms; return said(robots)[0]; };
+  assert.equal(after(0, moving(1)), "Moving");
+  assert.equal(after(30000, moving(1)), "Moving");
+  assert.equal(after(30001, moving(1)), "Unknown state: press the emergency stop");
+  assert.equal(after(30002, moving(2)), "Moving");
+  assert.equal(after(60002, moving(2)), "Moving");
+  assert.equal(after(60003, moving(2)), "Unknown state: press the emergency stop");
 });
 
 test("a reason is said in words, a self-collision with what to do about it", () => {

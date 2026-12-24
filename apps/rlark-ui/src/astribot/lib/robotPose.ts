@@ -120,21 +120,23 @@ export function poseView(
   return told;
 }
 
-const seen = new Map<string, { mark: string; at: number }>();
+// What is known of a robot's movement, as one mark: while it stays the same nothing new was heard of the robot.
+export function poseMark(robot: ControlledRobot, ask: PoseAsk | undefined): string {
+  const report = robotPowerNote(robot.powerNote).pose;
+  return [ask?.action, ask?.status, report?.phase, report?.at].join();
+}
 
-// poseView of a robot, saying so when it has been moving for longer than a movement takes without another word of it.
+// poseView of a robot whose poseMark has been the same since heardAt, saying so when it has been moving for longer than
+// a movement takes without another word of it.
 export function robotPoseView(
   robot: ControlledRobot,
   ask: PoseAsk | undefined,
+  heardAt: number,
   now: number,
   zh: boolean,
 ): PoseView | undefined {
-  const report = robotPowerNote(robot.powerNote).pose;
-  const view = poseView(ask, report, now, zh);
-  const mark = [ask?.action, ask?.status, report?.phase, report?.at].join();
-  if (seen.get(robot.key)?.mark !== mark)
-    seen.set(robot.key, { mark, at: now });
-  return view?.tone === "moving" && now - seen.get(robot.key)!.at > STALE_MS
+  const view = poseView(ask, robotPowerNote(robot.powerNote).pose, now, zh);
+  return view?.tone === "moving" && now - heardAt > STALE_MS
     ? { text: text("stateUnknown", zh), tone: "emergency", moving: true }
     : view;
 }
