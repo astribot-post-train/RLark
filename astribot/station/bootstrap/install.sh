@@ -13,7 +13,7 @@
 #   kubelet.service                     reads drop-ins from /etc/kubernetes/kubelet.conf.d
 #   /etc/hosts                          the site's names, kept by the tunnel service (lines ending in "# rlark names")
 #   /etc/rlark/station/resolv.conf      the site's name servers, likewise, for the kubelet to give to pods
-#   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, from its admission), each mounted at its
+#   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, else the ones it kept), each mounted at its
 #                                       path by a mount unit before the runtime and the kubelet start (lib-volumes.sh)
 # and on its Node the annotations rlark.io/node-install-spec, -state and rlark.io/node-volumes (lib.sh).
 set -eu

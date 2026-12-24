@@ -37,7 +37,8 @@ type answer struct {
 	} `json:"control_plane"`
 	Labels string `json:"labels"`
 	Taints string `json:"taints"`
-	// The node's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh).
+	// The node's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh). Station API names none, and a machine keeps the
+	// ones it has; the isolated run's stand-in (hack/e2e/stationstub) does.
 	Volumes string `json:"volumes"`
 }
 
@@ -179,18 +180,17 @@ func redeem(client *http.Client, server, code, publicKey string) answer {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
 			_ = json.Unmarshal(body, &granted)
-			if granted.State == "ready" {
-				return granted
-			}
 			reason := granted.Reason
-			switch response.StatusCode {
-			case http.StatusAccepted:
+			switch status := response.StatusCode; {
+			case granted.State == "ready":
+				return granted
+			case status == http.StatusAccepted:
 				heard = time.Now()
-			case http.StatusServiceUnavailable, http.StatusTooManyRequests:
-				reason = fmt.Sprintf("Station API answers %d: %s", response.StatusCode, bytes.TrimSpace(body))
+			case status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests:
+				reason = fmt.Sprintf("Station API answers %d: %s", status, bytes.TrimSpace(body))
 				err = errors.New(reason)
 			default:
-				log.Fatalf("the code was refused (%d): %s", response.StatusCode, body)
+				log.Fatalf("the code was refused (%d): %s", status, body)
 			}
 			if reason != said {
 				said = reason
