@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { useAutoRefresh } from "../../hooks";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { stationsApi, type StationItem, type StationSummary } from "../api";
+import { useLatestRead } from "../components/useAbortableRead";
 import { useNodeEvents } from "../components/useNodeEvents";
 import { bilingual } from "../i18n";
 import { indexNodes } from "../lib/stationKeys";
@@ -87,45 +88,13 @@ function useNodesByKey(publicInventory: boolean) {
   return { nodesByKey, updateNodes, nodeAt, nodeOf };
 }
 
-// One read of the page at a time: a new one, or cancel, drops the one that runs.
-function useLatestLoad(
-  read: (signal: AbortSignal) => Promise<void>,
-  errorText: (reason: Error) => string,
-) {
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const activeRequest = useRef<AbortController | null>(null);
-  const cancel = useCallback(() => activeRequest.current?.abort(), []);
-
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    cancel();
-    const controller = new AbortController();
-    const { signal } = controller;
-    activeRequest.current = controller;
-    try {
-      await read(signal);
-    } catch (reason) {
-      if (!signal.aborted) setError(errorText(reason as Error));
-    } finally {
-      if (!signal.aborted) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  };
-  return { status: { loading, refreshing, setRefreshing, error }, load, cancel };
-}
-
-const publicErrorText = (reason: Error, zh: boolean) =>
-  reason instanceof ApiError
+const readErrorText = (reason: unknown, publicInventory: boolean, zh: boolean) =>
+  publicInventory && reason instanceof ApiError
     ? bilingual(zh)(
         `场站列表加载失败（HTTP ${reason.status}）`,
         `Station list failed to load (HTTP ${reason.status})`,
       )
-    : reason.message;
+    : (reason as Error).message;
 
 export function useStationsData({
   clusterID,
@@ -165,9 +134,17 @@ export function useStationsData({
     void loadSiteNodes(latest.clusters, signal);
   };
 
-  const { status, load, cancel } = useLatestLoad(
-    (signal) => (publicInventory ? loadPublicInventory(signal) : loadManagedStations(signal)),
-    (reason) => (publicInventory ? publicErrorText(reason, zh) : reason.message),
+  // Set by the page's refresh button, until the read it asked for is over.
+  const [refreshing, setRefreshing] = useState(false);
+  const { loading, error, load, cancel } = useLatestRead(
+    async (signal) => {
+      try {
+        await (publicInventory ? loadPublicInventory(signal) : loadManagedStations(signal));
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
+      }
+    },
+    { errorText: (reason) => readErrorText(reason, publicInventory, zh) },
   );
   useEffect(() => {
     setServerSummary(undefined);
@@ -176,5 +153,7 @@ export function useStationsData({
   // What waits minutes before it reloads (a restart) still reads the cluster chosen by then.
   const { refresh } = useAutoRefresh(load, 30000, [clusterID]);
 
-  return { items, clusters, ...nodes, serverSummary, ...site, ...status, now, load: refresh };
+  return {
+    items, clusters, ...nodes, serverSummary, ...site, loading, refreshing, setRefreshing, error, now, load: refresh,
+  };
 }

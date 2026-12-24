@@ -1,9 +1,9 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
-import { useAutoRefresh } from "../../hooks";
 import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, type ClusterType } from "../api";
 import { useAction } from "../components/useAction";
+import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
 import type { ClusterProvision, NewClusterForm } from "../lib/clusterProvision";
 import {
@@ -34,24 +34,20 @@ const emptyForm: NewClusterForm = {
 function useClusterProvisions() {
   const [provisions, setProvisions] = useState<ClusterProvision[]>([]);
   const [selected, setSelected] = useState("");
-  const [loadError, setLoadError] = useState("");
   const current = provisions.find((p) => p.metadata.name === selected) ?? provisions[0];
 
-  const refresh = useCallback(async () => {
-    try {
+  const { error: loadError, refresh } = usePolledRead(
+    async () => {
       const latest = await clusterProvisionsApi.list();
       setProvisions(latest);
-      setLoadError("");
       setSelected((value) =>
         value && latest.some((item) => item.metadata.name === value)
           ? value
           : (latest[0]?.metadata.name ?? ""),
       );
-    } catch (reason) {
-      setLoadError((reason as Error).message);
-    }
-  }, []);
-  useAutoRefresh(refresh, current?.status?.phase === "Running" ? 3000 : 20000, [refresh]);
+    },
+    current?.status?.phase === "Running" ? 3000 : 20000,
+  );
 
   return { provisions, current, loadError, refresh, setSelected };
 }

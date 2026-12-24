@@ -4,6 +4,7 @@ import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
+import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
 import { joinCodeRequest, newJoinCodeForm, readJoinCodeForm, type JoinCodeForm } from "../lib/joinCodeForm";
 import type { NodeClasses } from "../lib/nodeClass";
@@ -17,18 +18,11 @@ import { IssuedJoinCode, MethodGuide, MethodPanel } from "./JoinMethodShared";
 function useRobotProfiles() {
   const [models, setModels] = useState<RobotModelItem[]>([]);
   const [classes, setClasses] = useState<NodeClasses>({});
-  const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
-    try {
-      const [modelList, machineList] = await Promise.all([robotModelsApi.list(), machinesApi.list()]);
-      setModels(modelList.items);
-      setClasses(machineList.classes);
-      setError("");
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  }, []);
-  useAutoRefresh(refresh, 10000);
+  const { error } = usePolledRead(async () => {
+    const [modelList, machineList] = await Promise.all([robotModelsApi.list(), machinesApi.list()]);
+    setModels(modelList.items);
+    setClasses(machineList.classes);
+  }, 10000);
   return { models, classes, error };
 }
 

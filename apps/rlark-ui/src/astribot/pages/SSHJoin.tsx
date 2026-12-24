@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, ShieldCheck, Terminal } from "lucide-react";
-import { useAutoRefresh } from "../../hooks";
 import { nodeJoinsApi } from "../api";
 import { ClearedSteps } from "../components/ClearedSteps";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
+import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
 import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";
 import { MethodGuide, MethodPanel } from "./JoinMethodShared";
@@ -80,7 +80,6 @@ function JoinMessages({
 
 // The cluster's SSH joins, polled, and the one that is open.
 function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { record: string }) {
-  const [pollError, setPollError] = useState("");
   const [joins, setJoins] = useState<NodeJoin[]>([]);
   const [selected, setSelected] = useState(initial ?? "");
   // Once a record was opened or closed by hand, a poll no longer opens the running one.
@@ -97,20 +96,18 @@ function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { 
     setSelected(selectedOperation.record);
   }, [selectedOperation]);
 
-  const refresh = useCallback(async () => {
-    try {
+  const { error: pollError, refresh } = usePolledRead(
+    async () => {
       const list = await nodeJoinsApi.list(clusterID);
       setJoins(list);
-      setPollError("");
       if (!chosen.current) {
         chosen.current = true;
         setSelected(list.find((j) => j.status?.phase === "Running")?.metadata.name ?? "");
       }
-    } catch (reason) {
-      setPollError((reason as Error).message);
-    }
-  }, [clusterID]);
-  useAutoRefresh(refresh, 3000, [refresh]);
+    },
+    3000,
+    [clusterID],
+  );
 
   return { joins, pollError, selected, choose, refresh };
 }

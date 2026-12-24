@@ -8,6 +8,7 @@ import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
+import * as nodeClass from "../../dist/test/astribot/lib/nodeClass.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
@@ -41,6 +42,7 @@ const useActionOf = (react) => (errorText = (reason) => reason.message) => {
   };
 };
 
+const usePolledReadOf = (react, hooks) => loadPage("../components/usePolledRead.ts", { react, "../../hooks": hooks });
 const useAbortableReadOf = (react) => loadPage("../components/useAbortableRead.ts", { react });
 const useActionModule = (react) => ({ useAction: useActionOf(react) });
 const errorNotice = loadPage("../components/ErrorNotice.tsx", { "react/jsx-runtime": jsxRuntime });
@@ -58,7 +60,7 @@ test("a record opened from the lists stays collapsed through the polls", async (
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./JoinMethodShared": shared, "./SSHJoinRecords": { SSHJoinRecords },
     "../api": { nodeJoinsApi: { list: async () => [...joins] } },
     "../components/useAction": { useAction: useActionOf(react) },
-    "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    "../components/usePolledRead": usePolledReadOf(react, { useAutoRefresh: (fetcher) => { poll = fetcher; return { refresh: fetcher }; } }),
   });
   let selectedOperation = { record: "a" };
   const rows = () => {
@@ -74,6 +76,37 @@ test("a record opened from the lists stays collapsed through the polls", async (
   assert.deepEqual(expanded(), [false, true]);
   selectedOperation = { record: "a" };
   assert.deepEqual(expanded(), [true, false], "opening the same record again shows it");
+});
+
+test("a polled read keeps its failure until a later read succeeds, and reads for the deps chosen now", async () => {
+  const { react, render } = hookRuntime();
+  const { useAutoRefresh } = loadPage("../../hooks.ts", { react }, {
+    window: { setInterval() {}, clearInterval() {} }, console: { warn() {} },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+  });
+  const { usePolledRead } = usePolledReadOf(react, { useAutoRefresh });
+  let down = true;
+  const asked = [];
+  const poll = (cluster) => render(() => usePolledRead(async () => {
+    asked.push(cluster);
+    if (down) throw new Error("502");
+  }, 1000, [cluster]));
+  const { refresh } = poll("a");
+  await settle();
+  assert.equal(poll("a").error, "502");
+  down = false;
+  poll("b");
+  await settle();
+  assert.equal(poll("b").error, "");
+  await refresh();
+  assert.deepEqual(asked, ["a", "b", "b"]);
+});
+
+test("a NodeClass select offers the robot classes alone, worded by the form", () => {
+  const classes = { s1u: { kind: "Robot", labels: { "rlark.io/robot-model": "s1u" } }, gpu: { kind: "Server", model: "h20" } };
+  const offered = nodeClass.nodeClassChoices(nodeClass.robotClasses(classes), false, nodeClass.nodeClassLabel);
+  assert.deepEqual(offered, [["", "Select NodeClass"], ["s1u", "S1U"]]);
+  assert.deepEqual(nodeClass.nodeClassChoices([["s1u", { model: "s1u" }]], false)[1], ["s1u", "s1u · s1u"]);
 });
 
 test("each SSH advanced setting is tied to its label, its help and its problem", () => {
@@ -245,6 +278,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
       stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
     },
+    "../components/useAbortableRead": useAbortableReadOf(react),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "../i18n": i18n,
     "../lib/stationDisplay": { clusterForStation: (list, namespace) => list.find((cluster) => cluster.agentNamespace === namespace) },
@@ -275,6 +309,7 @@ test("a reload asked for before the cluster filter changed reads the cluster cho
   const { useStationsData } = loadPage("useStationsData.ts", {
     react, "../../hooks": { useAutoRefresh }, "../../api": { ApiError }, "../i18n": i18n, "../lib/stationKeys": stationKeys,
     "../api": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [] }; } } },
+    "../components/useAbortableRead": useAbortableReadOf(react),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "./useSiteNodes": { useSiteNodes: () => ({ setSiteDataState() {} }) },
   });
