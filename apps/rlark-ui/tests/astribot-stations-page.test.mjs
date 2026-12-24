@@ -180,8 +180,9 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(card, /RobotPoseButton/);
   // A disabled action explains the state that blocks it; the note line says it visibly.
   assert.match(card, /robotPowerActionBlocked\(action, powerNow, zh\)/);
-  assert.match(card, /power\.press\(action, label\)/);
-  assert.match(card, /robotPowerStateNote\(powerNow, zh\)/);
+  assert.match(card, /onPress=\{power\.press\}/);
+  assert.match(card, /onPress\(action, label\)/);
+  assert.match(card, /robotPowerStateNote\(tile\.power, zh\)/);
   assert.match(card, /station-tile-action-note/);
   assert.match(cardsStyles, /station-tile-action-group/);
   assert.match(cardsStyles, /station-tile-action-note/);
@@ -230,9 +231,13 @@ test("a power request reports sending, acceptance and the robot's own observatio
   assert.match(cardsStyles, /stations-power-spinner/);
 });
 
-test("a faulted power state and the Node's power note are visible", () => {
+test("a faulted power state and the Node's power note are visible", async () => {
   assert.match(robotPowerLib, /fault:\s*\["硬件报错"/);
-  assert.match(card, /robotPowerShortLabel\(powerNow, zh\)/);
+  const { actualPowerPill } = await import("../dist/test/astribot/lib/stationTile.js");
+  assert.deepEqual(actualPowerPill({ power: "fault", offline: false }, true), { tone: "alert", text: "硬件报错" });
+  assert.deepEqual(actualPowerPill({ power: "", offline: false }, true), { tone: "none", text: "未上报" });
+  assert.deepEqual(actualPowerPill({ power: "ready", offline: true }, true), { tone: "offline", text: "离线" });
+  assert.match(card, /actualPowerPill\(tile, zh\)/);
   assert.match(controls, /回位不可用/);
   assert.match(panel, /powerNote/);
   assert.match(page, /rlark\.io\/power/);

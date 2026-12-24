@@ -10,6 +10,7 @@ import {
 } from "../lib/cameras";
 import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
+import type { StationRestart } from "../lib/nodeRestart";
 import { desiredPoseView } from "../lib/robotPose";
 import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
@@ -22,7 +23,7 @@ import { stationCardNameID } from "../lib/stationElementIDs";
 import { stationTileState, type StationTileState } from "../lib/stationTile";
 import { CameraWall } from "./CameraWall";
 import { StationControlRow } from "./StationControlRow";
-import { StationTileActions, type StationPower, type StationRestart } from "./StationTileActions";
+import { StationTileActions, type StationPower } from "./StationTileActions";
 import { StationTileOverlay } from "./StationTileOverlay";
 import { StationTileRecovery, type StationRecheck, type StationRejoinControl } from "./StationTileRecovery";
 import { StationTileStatus } from "./StationTileStatus";

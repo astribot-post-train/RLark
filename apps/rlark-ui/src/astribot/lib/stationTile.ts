@@ -1,6 +1,7 @@
 import type { StationItem } from "../api.js";
+import { bilingual } from "../i18n.js";
 import {
-  robotPowerDesired, robotPowerState, vendorHolds, type RobotPowerDesired, type RobotPowerState,
+  robotPowerDesired, robotPowerShortLabel, robotPowerState, vendorHolds, type RobotPowerDesired, type RobotPowerState,
 } from "./robotPower.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 
@@ -27,5 +28,16 @@ export function stationTileState(station: StationItem, labels?: Record<string, s
     offline: phase !== "Bound" && !held,
     power: robotPowerState(labels),
     desired: robotPowerDesired(labels),
+  };
+}
+
+// The pill of the power a robot reports, on its card and its table row; tone "none" is a robot that has not reported.
+export function actualPowerPill({ power, offline }: StationTileState, zh: boolean): { tone: string; text: string } {
+  const t = bilingual(zh);
+  if (offline) return { tone: "offline", text: t("离线", "Offline") };
+  const alert = power === "fault" || power === "estop";
+  return {
+    tone: alert ? "alert" : power || "none",
+    text: robotPowerShortLabel(power, zh) || t("未上报", "No report"),
   };
 }

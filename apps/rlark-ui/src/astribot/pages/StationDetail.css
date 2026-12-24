@@ -253,7 +253,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 11px 26px;
   }
-  .stations-page .station-detail-column .station-detail-fields .station-detail-field.is-wide { grid-column: 1 / -1; }
 }
 
 @media (max-width: 760px) {

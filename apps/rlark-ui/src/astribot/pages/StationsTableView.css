@@ -16,10 +16,7 @@
   display: grid;
   grid-template-columns:
     32px minmax(124px, 1.3fr) minmax(80px, 0.8fr) minmax(116px, 1fr)
-    minmax(97px, 0.85fr) minmax(78px, 0.7fr) minmax(105px, 0.9fr) minmax(
-      224px,
-      2fr
-    );
+    minmax(97px, 0.85fr) minmax(78px, 0.7fr) minmax(105px, 0.9fr) minmax(224px, 2fr);
   gap: 8px;
   min-width: 945px;
   align-items: center;
@@ -53,9 +50,7 @@
 .stations-table-row:focus-within {
   background: var(--canvas);
 }
-.stations-table-row[data-severity="1"]::before,
-.stations-table-row[data-severity="2"]::before,
-.stations-table-row[data-severity="3"]::before {
+.stations-table-row:is([data-severity="1"], [data-severity="2"], [data-severity="3"])::before {
   content: "";
   position: absolute;
   inset: 5px auto 5px 0;
@@ -87,7 +82,7 @@
   font-variant-numeric: tabular-nums;
 }
 .stations-table-row input {
-  accent-color: var(--primary, var(--ink));
+  accent-color: var(--ink);
 }
 .stations-table-alert,
 .stations-table-row > [role="cell"] > .stations-table-alert {

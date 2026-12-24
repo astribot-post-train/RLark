@@ -61,6 +61,17 @@ export interface NodeRestartProgress {
   doneAt?: string;
 }
 
+// The whole-machine restart of a station as its card shows and starts it.
+export interface StationRestart {
+  available: boolean;
+  pending: boolean;
+  blocked?: string;
+  request?: NodeRestartProgress;
+  outstanding?: NodeRestartOutstanding;
+  observation?: NodeRestartObservation;
+  start: () => void;
+}
+
 // The restart records of a Node as its GET returns them, from labels and annotations only.
 export function readNodeRestart(
   labels?: Record<string, string>,
