@@ -71,9 +71,7 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
   onOverlay: (layer: OverlayLayerName) => void;
 }) {
   const t = bilingual(lang === "zh");
-  // The overview lists the nodes of every cluster, whatever the scope.
   const { cluster } = state.scope;
-  const scopeNodes = cluster ? nodes.filter((node) => node.clusterId === cluster) : nodes;
   const scopeParts = [clusterName && `${t("集群", "Cluster")} ${clusterName}`, nodeName && `${t("节点", "Node")} ${nodeName}`]
     .filter(Boolean);
   return (
@@ -96,11 +94,11 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
             <select
               aria-label={t("节点范围", "Node scope")}
               value={state.scope.node}
-              disabled={scopeNodes.length === 0}
+              disabled={nodes.length === 0}
               onChange={(event) => onScope({ cluster, node: event.target.value })}
             >
               <option value="">{t("全部节点", "All nodes")}</option>
-              <NodeOptions nodes={scopeNodes} />
+              <NodeOptions nodes={nodes} />
             </select>
           </label>
           {backToGlobal}
