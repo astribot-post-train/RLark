@@ -53,16 +53,21 @@ type progress struct {
 	// addonVersions are the Addons ("<cluster>/<addon>") whose version the walk has written, and the version: the
 	// checks of every later stage take an Addon at that version as the run made it.
 	addonVersions map[string]string
-	// notReadyAddons are the Addons ("<cluster>/<addon>") the walk does not wait for (keepNotReadyAddons).
-	notReadyAddons []string
-	// notReadyBefore are, when a run goes back, those that were not Ready before the run it takes back.
-	notReadyBefore []string
+	// notAwaited are the Addons ("<cluster>/<addon>") the walk does not wait for, and notAwaitedUntilWritten those it
+	// waits for only once it has written them itself (keepNotReadyAddons).
+	notAwaited             []string
+	notAwaitedUntilWritten map[string]bool
 	// stockDeferred is why each member whose stock upgrades are left for a later run is.
 	stockDeferred map[string]string
 }
 
 func newProgress() progress {
-	return progress{addonVersions: map[string]string{}, stockDeferred: map[string]string{}}
+	return progress{addonVersions: map[string]string{}, notAwaitedUntilWritten: map[string]bool{}, stockDeferred: map[string]string{}}
+}
+
+// awaits says whether the walk waits for an Addon to be ready.
+func (p *progress) awaits(addon string) bool {
+	return !slices.Contains(p.notAwaited, addon) && !p.notAwaitedUntilWritten[addon]
 }
 
 // StageError is a run stopped at a stage, with what it read there.

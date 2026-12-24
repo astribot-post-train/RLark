@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -922,6 +923,48 @@ func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
 	}
 	if !slices.Contains(s.writes, "addon lab/s1u-robot v1.3.9") {
 		t.Errorf("the Addon after it is not written: %v", s.writes)
+	}
+}
+
+// Which Addons a run waits for, by what was not Ready before it, before the run it goes on from, and what it writes.
+func TestTheAddonsARunWaitsFor(t *testing.T) {
+	baseline := Snapshot{Addons: map[string]Addon{"lab/old": {Phase: "Failed"}, "lab/new": {Phase: "Upgrading"}, "lab/ready": {Phase: "Ready"}}}
+	for name, test := range map[string]struct {
+		kept             string
+		back             bool
+		before, written  []string
+		keptAfterReading string
+	}{
+		"a first run":            {before: []string{"lab/ready"}, written: []string{"lab/ready"}, keptAfterReading: `["lab/new","lab/old"]`},
+		"a run that goes on":     {kept: `["lab/old"]`, before: []string{"lab/new", "lab/ready"}, written: []string{"lab/new", "lab/ready"}, keptAfterReading: `["lab/old"]`},
+		"a run back":             {kept: `["lab/old"]`, back: true, before: []string{"lab/ready"}, written: []string{"lab/new", "lab/ready"}, keptAfterReading: `["lab/old"]`},
+		"a run back of one done": {back: true, before: []string{"lab/ready"}, written: []string{"lab/new", "lab/old", "lab/ready"}, keptAfterReading: `["lab/new","lab/old"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "not-ready-addons.json")
+			if test.kept != "" {
+				if err := os.WriteFile(path, []byte(test.kept), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := &Run{Back: test.back, log: logTo{out: io.Discard}, progress: newProgress()}
+			if err := run.keepNotReadyAddons(path, baseline); err != nil {
+				t.Fatal(err)
+			}
+			awaited := func() []string {
+				return slices.DeleteFunc([]string{"lab/new", "lab/old", "lab/ready"}, func(id string) bool { return !run.progress.awaits(id) })
+			}
+			if got := awaited(); !slices.Equal(got, test.before) {
+				t.Errorf("before its writes it waits for %v", got)
+			}
+			clear(run.progress.notAwaitedUntilWritten)
+			if got := awaited(); !slices.Equal(got, test.written) {
+				t.Errorf("after its writes it waits for %v", got)
+			}
+			if kept := mustReadFile(t, path); kept != test.keptAfterReading {
+				t.Errorf("kept for the next run: %s", kept)
+			}
+		})
 	}
 }
 
