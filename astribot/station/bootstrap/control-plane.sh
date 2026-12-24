@@ -263,6 +263,7 @@ install_runtime() {
 
 # --- the bundle's kubelet, and what it leaves to the system
 install_kubelet() {
+  changed_before=$changed changed=
   kubelet_unit
   preflight=$(cgroup_v1)
   cat > "$B/20-rlark-control-plane.conf" <<CONF
@@ -272,12 +273,10 @@ systemReserved:
   cpu: "$SYSTEM_RESERVED_CPU"
   memory: $SYSTEM_RESERVED_MEMORY
 CONF
-  if ! cmp -s "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then
-    cp "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf
-    changed=reservation
-  fi
+  if update_file "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then changed=reservation; fi
   # A kubelet that is running reads its unit and its drop-ins when it starts.
-  case $changed in kubelet|reservation) ! initialized || systemctl restart kubelet ;; esac
+  if [ -n "$changed" ] && initialized; then systemctl restart kubelet; fi
+  changed=${changed:-$changed_before}
 }
 
 # --- the control plane's name, which this machine resolves by a line of its own.
@@ -470,12 +469,15 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-  if cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot &&
-    cmp -s "$B/rlark-etcd-snapshot.service" /etc/systemd/system/rlark-etcd-snapshot.service &&
-    cmp -s "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/rlark-etcd-snapshot.timer &&
-    systemctl is-enabled rlark-etcd-snapshot.timer >/dev/null 2>&1; then return 0; fi
-  install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
-  cp "$B/rlark-etcd-snapshot.service" "$B/rlark-etcd-snapshot.timer" /etc/systemd/system/
+  rewritten=
+  if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot; then
+    install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
+    rewritten=yes
+  fi
+  for unit in rlark-etcd-snapshot.service rlark-etcd-snapshot.timer; do
+    if update_file "$B/$unit" "/etc/systemd/system/$unit"; then rewritten=yes; fi
+  done
+  if [ -z "$rewritten" ] && systemctl is-enabled rlark-etcd-snapshot.timer >/dev/null 2>&1; then return 0; fi
   systemctl daemon-reload
   systemctl enable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
   systemctl start rlark-etcd-snapshot.service || fail "the first etcd snapshot: journalctl -u rlark-etcd-snapshot"

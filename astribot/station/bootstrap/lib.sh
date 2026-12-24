@@ -20,6 +20,11 @@ logged() {
   log=$1 failure=$2; shift 2
   "$@" > "$log" 2>&1 || { tail -25 "$log" >&2; fail "$failure"; }
 }
+# update_file SOURCE TARGET: TARGET holds what SOURCE does; true if it had to be written.
+update_file() {
+  ! cmp -s "$1" "$2" || return 1
+  cp "$1" "$2" || fail "write $2"
+}
 # replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
 replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
 # restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
@@ -191,9 +196,8 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
-  if cmp -s "$B/rlark-station-gateway.service" /etc/systemd/system/rlark-station-gateway.service &&
+  if ! update_file "$B/rlark-station-gateway.service" /etc/systemd/system/rlark-station-gateway.service &&
     systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 && systemctl is-active rlark-station-gateway >/dev/null 2>&1; then return 0; fi
-  cp "$B/rlark-station-gateway.service" /etc/systemd/system/rlark-station-gateway.service
   systemctl daemon-reload
   systemctl enable rlark-station-gateway >/dev/null 2>&1
   systemctl restart rlark-station-gateway || fail "the tunnel service did not start: journalctl -u rlark-station-gateway"
@@ -330,9 +334,7 @@ memorySwap:
 serializeImagePulls: false
 maxParallelImagePulls: 4
 CONF
-  cmp -s "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf && return 0
-  cp "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf
-  changed=kubelet
+  if update_file "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; then changed=kubelet; fi
 }
 
 # disk [MIN_FREE_PERCENT]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
@@ -414,10 +416,7 @@ Options=loop
 [Install]
 WantedBy=local-fs.target
 UNIT
-  if ! cmp -s "$B/$unit" "/etc/systemd/system/$unit"; then
-    cp "$B/$unit" "/etc/systemd/system/$unit"
-    systemctl daemon-reload
-  fi
+  if update_file "$B/$unit" "/etc/systemd/system/$unit"; then systemctl daemon-reload; fi
   systemctl enable "$unit" >/dev/null 2>&1
   mountpoint -q "$path" && return 0
   install -d "$path"
@@ -479,10 +478,10 @@ EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
 ExecStart=
 ExecStart=/opt/rlark/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS
 UNIT
-  if ! cmp -s "$B/kubelet.service" /etc/systemd/system/kubelet.service ||
-    ! cmp -s "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then
-    cp "$B/kubelet.service" /etc/systemd/system/kubelet.service
-    cp "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf
+  rewritten=
+  if update_file "$B/kubelet.service" /etc/systemd/system/kubelet.service; then rewritten=yes; fi
+  if update_file "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then rewritten=yes; fi
+  if [ -n "$rewritten" ]; then
     systemctl daemon-reload
     changed=kubelet
   fi

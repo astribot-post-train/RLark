@@ -357,3 +357,35 @@ sed -n '/^phase_rollback() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh
 		t.Fatalf("after a rollback: kept %q", got)
 	}
 }
+
+// Run again, the installer restarts the kubelet and takes a snapshot only where it wrote something they read, whatever
+// it changed before them.
+func TestAnotherRunRestartsOnlyWhatItRewrote(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/control-plane/initialized", "")
+	h.write("etc/systemd/system/.keep", "")
+	h.write("opt/rlark/bin/.keep", "")
+	run := func(reserved string) string {
+		t.Helper()
+		h.write("calls", "")
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+ctr_of() { echo ctr; }; SOCKET=/run/c.sock changed=images; install_kubelet; snapshots; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		return output
+	}
+	const kubelet, snapshot = "systemctl restart kubelet\n", "systemctl start rlark-etcd-snapshot.service\n"
+	run("1Gi")
+	if calls := h.calls(); !strings.Contains(calls, kubelet) || !strings.Contains(calls, snapshot) {
+		t.Fatalf("the first run:\n%s", calls)
+	}
+	output := run("1Gi")
+	if calls := h.calls(); strings.Contains(calls, kubelet) || strings.Contains(calls, snapshot) || !strings.Contains(output, "changed: images\n") {
+		t.Fatalf("the same again:\n%s%s", output, calls)
+	}
+	run("2Gi")
+	if calls := h.calls(); !strings.Contains(calls, kubelet) || strings.Contains(calls, snapshot) {
+		t.Fatalf("another reservation:\n%s", calls)
+	}
+}
