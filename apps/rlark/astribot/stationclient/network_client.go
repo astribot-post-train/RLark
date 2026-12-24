@@ -1,11 +1,9 @@
 package stationclient
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -57,23 +55,15 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (station
 		return result, err
 	}
 	body, _ := json.Marshal(stationidentity.NodeNetworkRequest{ClusterID: cluster, NodeName: node})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
-	if err != nil {
+	status, answer, err := PostJSON(ctx, s.http, s.endpoint, token, body)
+	switch {
+	case err != nil:
 		return result, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return result, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
+	case status == http.StatusUnauthorized:
 		return result, ErrNetworkCredentialRejected
-	}
-	if resp.StatusCode != http.StatusOK {
+	case status != http.StatusOK:
 		return result, errors.New("Station network query failed")
 	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 16385)).Decode(&result)
+	err = json.Unmarshal(answer, &result)
 	return result, err
 }

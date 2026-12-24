@@ -3,12 +3,10 @@
 package stationagent
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -167,19 +165,10 @@ func (a *Agent) send(ctx context.Context, path string, body []byte) (int, []byte
 	if err != nil {
 		return 0, nil, errors.New("read projected Station token")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, a.config.RequestLimit)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, strings.TrimRight(a.config.APIURL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	response, err := a.client.Do(request)
+	url := strings.TrimRight(a.config.APIURL, "/") + path
+	status, answer, err := stationclient.PostJSON(ctx, a.client, url, strings.TrimSpace(string(token)), body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("send to Station API: %w", err)
 	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	return response.StatusCode, data, err
+	return status, answer, nil
 }
