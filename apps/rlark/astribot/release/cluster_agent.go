@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -47,17 +48,16 @@ func (r *Run) setAgents(ctx context.Context, _ State) error {
 	return nil
 }
 
-// agentReadyPort is where the cluster agent answers /readyz.
-const agentReadyPort = 10382
-
-// The cluster agent's metrics and pprof, on its node's loopback only (it runs on the host network), and the memory
-// it may hold: past the limit the agent is restarted instead of starving the node's workloads.
+// The memory the cluster agent may hold: past the limit it is restarted instead of starving the node's workloads.
 const (
-	metricsFlag         = "--metrics-bind-address"
-	agentMetricsAddress = "127.0.0.1:10381"
-	agentMemoryLimit    = "4Gi"
-	agentMemoryRequest  = "256Mi"
+	agentMemoryLimit   = "4Gi"
+	agentMemoryRequest = "256Mi"
 )
+
+const metricsFlag = "--metrics-bind-address"
+
+// agentMetricsAddress is the cluster agent's metrics and pprof, on its node's loopback only: it runs on the host network.
+var agentMetricsAddress = fmt.Sprintf("127.0.0.1:%d", constants.AgentMetricsPort)
 
 // agentShape is what setAgent states of the agent besides its images, as Read reads it back.
 var agentShape = agentShapeOf(agentMemoryLimit, agentMetricsAddress)
@@ -84,7 +84,7 @@ func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterStat
 	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}
 	container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryLimit)}
 	container.ReadinessProbe = &corev1.Probe{
-		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(agentReadyPort)}},
+		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort)}},
 		PeriodSeconds: 5, TimeoutSeconds: 3, FailureThreshold: 3,
 	}
 	if deployment.Spec.Template.Spec.HostNetwork {
