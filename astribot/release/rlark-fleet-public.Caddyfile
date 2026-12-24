@@ -75,8 +75,8 @@ https://36.103.180.169:51821 {
 		not method GET HEAD
 		not header Origin *
 	}
-	# The console's addresses written without its prefix.
-	@legacy_document {
+	# The console's entries as the internal console has them, without the prefix.
+	@unprefixed_entry {
 		method GET HEAD
 		path / /overview /admin /admin/ /login
 	}
@@ -100,7 +100,7 @@ https://36.103.180.169:51821 {
 		respond @foreign_api 403
 		respond @websocket_without_origin 403
 		respond @write_without_origin 403
-		redir @legacy_document /rlark/ 302
+		redir @unprefixed_entry /rlark/ 302
 		redir @rlark_entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
 		handle @fleet {
