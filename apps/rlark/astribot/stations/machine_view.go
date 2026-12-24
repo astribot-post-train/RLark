@@ -174,7 +174,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
 	}
 	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, spec.NodeClass, classes[spec.NodeClass], view.Join)
-	// A Machine whose station-controller has not projected status.nodeJoin yet shows its join record's.
+	// station-controller says status.nodeJoin of a Server only: a robot's progress is its join record's.
 	if status.NodeJoin != nil {
 		view.NodeJoin = &MachineNodeJoin{Phase: status.NodeJoin.Phase, Stage: status.NodeJoin.Stage, Reason: status.NodeJoin.Reason}
 	} else if view.Join != nil {
@@ -204,18 +204,33 @@ func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1a
 // may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
 // Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
 func (m Machine) admission() (joining, admissible bool) {
-	discovered := m.Phase == string(stationv1alpha1.MachineDiscovered)
-	requested := m.AdmitClusterID != ""
-	retried := m.Problem == stationv1alpha1.MachineHubUnreachable || m.Problem == stationv1alpha1.MachineInspectFailed
-	refused := discovered && requested && m.Problem != "" && !retried
 	joinEnded := m.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, m.Join.Phase)
-	joining = requested && !refused && !joinEnded && m.Phase != string(stationv1alpha1.MachineJoined)
+	joining = m.AdmitClusterID != "" && !joinEnded
+	switch stationv1alpha1.MachinePhase(m.Phase) {
+	case stationv1alpha1.MachineDiscovered:
+		if m.requestRefused() {
+			return false, true
+		}
+		return joining, !joining && (m.inspected() || m.unrecognised())
+	case stationv1alpha1.MachineAdmitted:
+		joinStopped := m.Problem != ""
+		return joining, !joining && joinStopped && m.Serial != ""
+	case stationv1alpha1.MachineJoined:
+		return false, false
+	}
+	return joining, false // station-controller has not judged it yet
+}
 
-	// Inspected means its entry device let RLark in and the computer behind it answered.
-	inspected := discovered && m.Problem == "" && m.InspectedAt != "" && m.NodeHostKeyFingerprint != ""
-	joinStopped := m.Phase == string(stationv1alpha1.MachineAdmitted) && m.Problem != ""
-	known := m.Serial != "" && (inspected || joinStopped)
-	return joining, !joining && (refused || known || discovered && m.unrecognised())
+// requestRefused says whether the request for a discovered machine stands at a problem of the machine's own, one that
+// station-controller does not retry.
+func (m Machine) requestRefused() bool {
+	retried := m.Problem == stationv1alpha1.MachineHubUnreachable || m.Problem == stationv1alpha1.MachineInspectFailed
+	return m.AdmitClusterID != "" && m.Problem != "" && !retried
+}
+
+// inspected says whether the machine's entry device let RLark in and the computer behind it answered.
+func (m Machine) inspected() bool {
+	return m.Problem == "" && m.Serial != "" && m.InspectedAt != "" && m.NodeHostKeyFingerprint != ""
 }
 
 // unrecognised is a scanned machine of no class, which an administrator may admit by the host key it showed.
