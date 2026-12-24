@@ -30,9 +30,9 @@ const provisionPath = (name: string) => `/api/v1/cluster-provisions/${encodeURIC
 export const clusterProvisionsApi = {
   // Newest first; the Gateway answers by name.
   async list() {
-    const response = await requestJson<{ data?: ClusterProvision[] }>("/api/v1/cluster-provisions");
+    const response = await requestJson<{ data: ClusterProvision[] }>("/api/v1/cluster-provisions");
     const created = (provision: ClusterProvision) => Date.parse(provision.metadata!.creationTimestamp!);
-    return (response.data ?? []).sort((a, b) => created(b) - created(a));
+    return response.data.sort((a, b) => created(b) - created(a));
   },
   // The new cluster's name, left empty, is rlark-<site>-<clusterType>.
   async create(form: NewClusterForm & { clusterType: ClusterType }) {
@@ -66,10 +66,10 @@ export const clusterProvisionsApi = {
   },
   // Takes away a making that stopped, or what the making of a deleted cluster left; answers what it did.
   async clear(name: string, password: string, user: string, machineGone: boolean) {
-    const response = await requestJson<{ steps?: string[] }>(
+    const response = await requestJson<{ steps: string[] }>(
       `${provisionPath(name)}/clear`,
       { method: "POST", body: { password, user: user.trim(), machine_gone: machineGone } },
     );
-    return response.steps ?? [];
+    return response.steps;
   },
 };

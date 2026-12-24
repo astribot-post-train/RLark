@@ -15,7 +15,7 @@ function useRegistryNodeName(enabled: boolean, uid: string): string {
     if (!enabled || !uid) return;
     let current = true;
     void nodesApi.list().then((records) => {
-      const name = records.find((node) => node.metadata?.uid === uid)?.metadata?.name;
+      const name = records.find((node) => node.metadata.uid === uid)?.metadata.name;
       if (current && name) setResolved({ uid, name });
     }).catch(() => undefined);
     return () => { current = false; };
