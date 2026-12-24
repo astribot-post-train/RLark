@@ -104,7 +104,7 @@ func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 			return errors.New("cluster-only upgrade cannot change a member with node Agents")
 		}
 		for _, container := range ds.Spec.Template.Spec.Containers {
-			if _, _, nodeMode := argument(slices.Concat(container.Command, container.Args), "--mode", "node"); nodeMode {
+			if Argument(slices.Concat(container.Command, container.Args), "--mode") == "node" {
 				return errors.New("cluster-only upgrade cannot change a member with node Agents")
 			}
 		}

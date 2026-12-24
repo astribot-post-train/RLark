@@ -118,7 +118,7 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 	if previousHolder == holder && string(job.UID) == jobUID && job.DeletionTimestamp == nil {
 		return true, nil
 	}
-	return upgradeJobTerminal(job), nil
+	return JobTerminal(job), nil
 }
 
 // podProvesJob binds a still-present, finished old Pod to its controlling Job
@@ -165,7 +165,8 @@ func identifyJob(ctx context.Context, member kubernetes.Interface, names []strin
 	return identified, true, nil
 }
 
-func upgradeJobTerminal(job *batchv1.Job) bool {
+// JobTerminal: the Job has completed or failed for good.
+func JobTerminal(job *batchv1.Job) bool {
 	for _, condition := range job.Status.Conditions {
 		if condition.Status == corev1.ConditionTrue && (condition.Type == batchv1.JobComplete || condition.Type == batchv1.JobFailed) {
 			return true

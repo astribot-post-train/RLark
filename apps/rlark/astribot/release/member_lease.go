@@ -15,19 +15,12 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// holdMembers serializes release writes against upgrade jobs on each member.
+// holdMembers serializes release writes against upgrade jobs on each member: a run with a tree states every member of the
+// site (Site.Installed), one that goes back those of its record.
 func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) {
 	work, stop := context.WithCancelCause(ctx)
 	runID := uuid.NewString()
-	members := map[string]ClusterState{}
-	maps.Copy(members, r.Desired.Clusters)
-	// A release with a tree may also update shared member RBAC.
-	if r.Tree != nil {
-		for cluster := range r.Site.Members {
-			members[cluster] = r.Desired.Clusters[cluster]
-		}
-	}
-	r.memberGuards = make(map[string]*clusterupgrade.Guard, len(members))
+	r.memberGuards = map[string]*clusterupgrade.Guard{}
 	release := func() {
 		stop(context.Canceled)
 		defer clear(r.memberGuards)
@@ -40,7 +33,7 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 			cancel()
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(members)) {
+	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		member := r.Site.Members[name]
 		if err := createMemberLease(work, member); err != nil {
 			release()

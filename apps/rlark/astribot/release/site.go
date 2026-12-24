@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -152,14 +153,14 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 // Addons as the management plane declares them.
 func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState, error) {
 	member := s.Members[name]
-	agent, at, err := clusterAgent(ctx, member)
+	agent, at, err := clusterupgrade.ClusterAgent(ctx, member.AppsV1().Deployments(agentNamespace))
 	if err != nil {
 		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
 	}
 	container := agent.Spec.Template.Spec.Containers[at]
 	current := ClusterState{
-		Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"),
-		agentShape: agentShapeOf(container.Resources.Limits.Memory().String(), argument(container.Args, "--metrics-bind-address")),
+		Agent: container.Image, AgentDeployment: agent.Name, Tools: clusterupgrade.Argument(container.Args, "--image"),
+		agentShape: agentShapeOf(container.Resources.Limits.Memory().String(), clusterupgrade.Argument(container.Args, metricsFlag)),
 		Addons:     map[string]AddonState{},
 	}
 	if err := readStationDaemonSets(ctx, member, &current); err != nil {

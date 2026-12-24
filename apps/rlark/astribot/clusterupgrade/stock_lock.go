@@ -99,6 +99,6 @@ func previousStockJobExited(member kubernetes.Interface) func(context.Context, s
 		if string(old.UID) != saved.JobUID {
 			return true, nil
 		}
-		return old.Labels[ChildUIDLabel] == saved.ChildUID && upgradeJobTerminal(old), nil
+		return old.Labels[ChildUIDLabel] == saved.ChildUID && JobTerminal(old), nil
 	}
 }

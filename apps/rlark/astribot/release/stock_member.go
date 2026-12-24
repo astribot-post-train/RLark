@@ -10,7 +10,6 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -58,10 +57,10 @@ func (r *Run) reportStockDeferred() bool {
 	return true
 }
 
-// stockMember is the member's Cluster where this run configures its stock upgrades: the run has a tree and an executor,
-// the member runs the release's agent and its Cluster names the stock driver. nil where it does not.
+// stockMember is the member's Cluster where this run configures its stock upgrades: the run has a tree, whose release
+// names the executor and the agent, and the Cluster names the stock driver. nil where it does not.
 func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, error) {
-	if r.Desired.StockExecutor == "" || r.Tree == nil || r.Desired.Clusters[name].Agent == "" {
+	if r.Tree == nil {
 		return nil, nil
 	}
 	cluster, err := ReadCluster(ctx, r.Site.Management, name)
@@ -220,7 +219,7 @@ func (r *Run) initializeStockMember(ctx context.Context, name string) error {
 	if len(plan.roles) == 0 && !plan.stateMissing && !plan.policyStale(r.Desired.StockExecutor) {
 		return nil
 	}
-	deployment, _, err := clusterAgent(ctx, member)
+	deployment, _, err := clusterupgrade.ClusterAgent(ctx, member.AppsV1().Deployments(agentNamespace))
 	if err != nil {
 		return err
 	}
@@ -290,10 +289,7 @@ func checkNoActiveStockJob(ctx context.Context, member kubernetes.Interface) err
 		return err
 	}
 	for _, job := range jobs.Items {
-		ended := slices.ContainsFunc(job.Status.Conditions, func(c batch.JobCondition) bool {
-			return c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed)
-		})
-		if !ended {
+		if !clusterupgrade.JobTerminal(&job) {
 			return &stockDeferredError{reason: fmt.Sprintf("upgrade Job %s is still active", job.Name)}
 		}
 	}
