@@ -1,7 +1,8 @@
 # Replace the images, endpoint, cluster ID and registry credentials, and first
 # what is the same in both DaemonSets: the station-agent container
-# (station-agent-container.yaml) and the volumes it reads its token and Station
-# API's CA from (station-agent-volumes.yaml).
+# (station-agent-container.yaml; it also defines the entry *station-api-url) and
+# the volumes it reads its token and Station API's CA from
+# (station-agent-volumes.yaml).
 # A node runs the agent its label station.rlark.io/network calls for: enabled
 # (station-agent-network, the gateway in the Pod) or host (station-agent-host,
 # the gateway a service of the host, as the installer leaves it).
@@ -74,11 +75,7 @@ spec:
         - name: STATION_GATEWAY_MACHINE_RESOLV
           value: /host/run/systemd/resolve/resolv.conf,/host/etc/resolv.conf
         # Where a hub reports the machines it finds on its site's network (SiteNetwork, discovery).
-        - name: STATION_API_URL
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: api-url
+        - *station-api-url
         - name: STATION_API_CA_FILE
           value: /var/run/secrets/station-api-ca/ca.crt
         # NET_RAW: iptables reads the tables of a node whose rules are in the legacy backend through a raw socket.
@@ -213,11 +210,7 @@ spec:
         - --station-api-url=$(STATION_API_URL)
         - --station-api-ca=/var/run/secrets/station-api-ca/ca.crt
         env:
-        - name: STATION_API_URL
-          valueFrom:
-            configMapKeyRef:
-              name: station-agent
-              key: api-url
+        - *station-api-url
         readinessProbe:
           exec:
             command:

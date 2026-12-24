@@ -15,7 +15,9 @@
         - --network-identity-file=/var/run/station-observation/identity.json
         - --network-config-file=/var/run/station-network/config.json
         env:
-        - name: STATION_API_URL
+        # Named for the other container of the Pod, which asks Station API too (station-agent.yaml).
+        - &station-api-url
+          name: STATION_API_URL
           valueFrom:
             configMapKeyRef:
               name: station-agent
