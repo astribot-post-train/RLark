@@ -39,22 +39,19 @@ func (r *Run) stockUpgradeChanges(ctx context.Context, _ State) ([]Change, error
 	return changes, nil
 }
 
-// stockChanges are what the stage changes of a member, or that it is deferred, which stays so for the rest of a run.
+// stockChanges are what the stage changes of a member, or that it is deferred, which stays so for the rest of the walk.
+// The plan says already that a member is busy with an upgrade; its writing asks again.
 func (r *Run) stockChanges(ctx context.Context, name string) ([]Change, error) {
-	if reason := r.progress.stockDeferred[name]; reason != "" {
-		return []Change{r.deferStockMember(name, reason)}, nil
+	if r.progress.stockDeferred[name] != "" {
+		return []Change{r.stockDeferral(name)}, nil
 	}
-	changes, err := r.stockPlanChanges(ctx, name)
-	var deferred *stockupgrade.Deferred
-	if errors.As(err, &deferred) {
-		return []Change{r.deferStockMember(name, deferred.Reason)}, nil
-	}
-	return changes, err
-}
-
-// stockPlanChanges say in the plan already that a member is busy with an upgrade; its writing asks again.
-func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, error) {
 	plan, err := r.stockPlan(ctx, name)
+	if err == nil && plan != nil && !plan.Empty() {
+		err = stockupgrade.CheckNoActiveJob(ctx, r.Site.Members[name])
+	}
+	if r.deferStockMember(name, err) {
+		return []Change{r.stockDeferral(name)}, nil
+	}
 	if err != nil || plan == nil {
 		return nil, err
 	}
@@ -62,16 +59,22 @@ func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, erro
 	for _, change := range plan.Changes(short(r.Tree.Commit)) {
 		changes = append(changes, Change{What: name + " " + change.What, From: change.From, To: change.To})
 	}
-	if len(changes) == 0 {
-		return nil, nil
-	}
-	return changes, stockupgrade.CheckNoActiveJob(ctx, r.Site.Members[name])
+	return changes, nil
 }
 
-// deferStockMember leaves the member out of the stage for the rest of the walk.
-func (r *Run) deferStockMember(name, reason string) Change {
-	r.progress.stockDeferred[name] = reason
-	return Change{Stage: stockUpgradeStage, What: name + " stock upgrade initialization", DeferredReason: reason}
+// deferStockMember leaves the member out of the stage for the rest of the walk where err defers it; false for any other
+// error.
+func (r *Run) deferStockMember(name string, err error) bool {
+	var deferred *stockupgrade.Deferred
+	if !errors.As(err, &deferred) {
+		return false
+	}
+	r.progress.stockDeferred[name] = deferred.Reason
+	return true
+}
+
+func (r *Run) stockDeferral(name string) Change {
+	return Change{Stage: stockUpgradeStage, What: name + " stock upgrade initialization", DeferredReason: r.progress.stockDeferred[name]}
 }
 
 // initializeStockMembers initializes every stock member but those deferred; one busy with an upgrade is deferred.
@@ -81,10 +84,9 @@ func (r *Run) initializeStockMembers(ctx context.Context, _ State) error {
 			continue
 		}
 		err := r.initializeStockMember(ctx, cluster)
-		var busy *stockupgrade.Deferred
 		switch {
-		case errors.As(err, &busy):
-			r.log.printf("%s", r.deferStockMember(cluster, busy.Reason))
+		case r.deferStockMember(cluster, err):
+			r.log.printf("%s", r.stockDeferral(cluster))
 		case err != nil:
 			return fmt.Errorf("cluster %s: initialize stock upgrade: %w", cluster, err)
 		}
