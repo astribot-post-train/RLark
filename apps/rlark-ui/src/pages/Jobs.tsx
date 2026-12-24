@@ -2,7 +2,7 @@ import { storageMountLabel } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
-import { PublicJobName } from "../astribot/components/PublicJobName";
+import { JobListDescription, JobListName } from "../astribot/components/PublicJobList";
 import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
 import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
@@ -55,7 +55,6 @@ import { copyText } from "../utils/clipboard";
 import { crdToJob, describeVolumeSource } from "../utils/crd";
 import { listJobs } from "../astribot/lib/jobList";
 import { publicEdition } from "../astribot/lib/webBase";
-import { bilingual } from "../astribot/i18n";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";
@@ -238,7 +237,7 @@ export function JobsPage({
         .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
         .join(",");
       const [jobs, tags] = await Promise.all([
-        listJobs({ tagSelector: tagSelector || undefined }, publicSummary),
+        listJobs({ tagSelector: tagSelector || undefined }),
         jobsApi.listTags(),
       ]);
       setRealJobs(jobs);
@@ -598,16 +597,13 @@ export function JobsPage({
             {adminMode ? (zh ? "任务管理" : "Job management") : c.jobs.title}
           </h2>
           <p>
-            {publicSummary
-              ? bilingual(zh)(
-                  "查看任务摘要。这里没有工作负载、详情和操作。",
-                  "Review job summaries. Workload, detail, and actions are not shown.",
-                )
-              : adminMode
+            <JobListDescription zh={zh}>
+              {adminMode
                 ? zh
                   ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
                   : "Review platform jobs and perform stop, restart, and delete operations."
                 : c.jobs.desc}
+            </JobListDescription>
           </p>
         </div>
         {!adminMode && (
@@ -739,9 +735,7 @@ export function JobsPage({
                 <tr key={job.id}>
                   <td>
                     <div className="job-id-cell-wrap">
-                      {publicSummary ? (
-                        <PublicJobName job={job} />
-                      ) : (
+                      <JobListName job={job}>
                         <button
                           className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
                           title={job.id}
@@ -749,7 +743,7 @@ export function JobsPage({
                         >
                           <strong>{job.displayName}</strong>
                         </button>
-                      )}
+                      </JobListName>
                       <button
                         type="button"
                         className="plain-button job-id-copy"

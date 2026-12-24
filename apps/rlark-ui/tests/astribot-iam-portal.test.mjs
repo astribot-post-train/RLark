@@ -389,6 +389,6 @@ test("the overview and admin account menus use the authenticated IAM username", 
   const admin = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
   assert.match(gate, /const userName = state\.status === "authenticated" \? state\.userName : undefined;/);
   assert.match(app, /const userName = portal\?\.userName \?\? standaloneUserName;/);
-  assert.match(app, /portalUserName=\{portal\?\.userName\}/);
-  assert.match(admin, /portalUserName \?\? standaloneUserName/);
+  assert.match(app, /<AdminApp portal=\{portal\} \/>/);
+  assert.match(admin, /const userName = portal\?\.userName \?\? standaloneUserName;/);
 });

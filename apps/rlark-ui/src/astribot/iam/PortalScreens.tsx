@@ -1,6 +1,7 @@
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { bilingual } from "../i18n";
 import { withWebBase } from "../lib/webBase";
+import { addressPath, returnToPortal } from "./portal";
 
 const screenStyle: CSSProperties = {
   display: "grid",
@@ -21,6 +22,14 @@ export function PortalStatus({ message }: { message: string }) {
       <span>{message}</span>
     </div>
   );
+}
+
+// Shown when the session ended while the page was open: it leaves for /login and comes back to this address.
+export function PortalDeparture({ zh }: { zh: boolean }) {
+  useEffect(() => {
+    void returnToPortal(addressPath(window.location));
+  }, []);
+  return <PortalStatus message={bilingual(zh)("正在前往统一登录…", "Redirecting to sign in…")} />;
 }
 
 export function PortalError({ zh, reason, onRetry }: { zh: boolean; reason: string; onRetry: () => void }) {

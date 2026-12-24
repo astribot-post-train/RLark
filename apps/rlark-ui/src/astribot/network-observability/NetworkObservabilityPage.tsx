@@ -32,7 +32,7 @@ import { PathTable } from "./PathTable";
 function useNetworkObservability() {
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
   const [controller] = useState(() =>
-    new NetworkObservabilityController(networkObservabilityApi, parseNetworkObservabilityScope()),
+    new NetworkObservabilityController(networkObservabilityApi, parseNetworkObservabilityScope(window.location.search)),
   );
   const [state, setState] = useState<NetworkObservabilityState>(() => controller.getState());
 

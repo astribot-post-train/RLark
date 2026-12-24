@@ -12,8 +12,9 @@ const pageGate = await snippet("page-gate");
 const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGate.tsx", import.meta.url), "utf8");
+const mainSource = await readFile(new URL("../src/main.tsx", import.meta.url), "utf8");
+const portalScreensSource = await readFile(new URL("../src/astribot/iam/PortalScreens.tsx", import.meta.url), "utf8");
 const adminAppSource = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
-const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.meta.url), "utf8");
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
 const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
@@ -176,7 +177,7 @@ test("the portal page is always fetched, so that it can end the browser's sessio
 });
 
 test("every startup state is answered before a native form can be rendered", () => {
-  assert.match(portalGateSource, /import \{\s+portalHomeRedirect,\s+resolvePortalView,[\s\S]*?\} from "\.\/portal";/);
+  assert.match(portalGateSource, /import \{\s+addressPath,\s+portalHomeRedirect,\s+resolvePortalView,[\s\S]*?\} from "\.\/portal";/);
   assert.match(portalGateSource, /const view = state && resolvePortalView\(state, window\.location\.pathname\);/);
   // The three states that must not reach a form each have their own screen, and the App shows it before anything else.
   assert.match(portalGateSource, /case "error":\s+return \{[^}]*screen: <PortalError/);
@@ -187,7 +188,7 @@ test("every startup state is answered before a native form can be rendered", () 
   assert.match(portalGateSource, /const target = view && portalHomeRedirect\(view\);/);
   assert.match(portalGateSource, /window\.location\.replace\(target\)/);
   assert.match(portalGateSource, /admin: view\.kind === "admin"/);
-  assert.match(appSource, /<AdminApp\s+portalRole=\{portal\?\.admin \? "admin" : undefined\}/);
+  assert.match(appSource, /<AdminApp portal=\{portal\} \/>/);
 });
 
 test("the native user form is mounted only outside portal mode", () => {
@@ -197,20 +198,24 @@ test("the native user form is mounted only outside portal mode", () => {
 
 test("the admin console never mounts its native form behind the portal", () => {
   assert.equal(adminAppSource.match(/<AdminLogin/g)?.length, 1);
-  assert.match(adminAppSource, /const portal = iamPortalEnabled\(\) \|\| portalRole !== undefined;/);
-  assert.match(adminAppSource, /if \(!loggedIn\) \{\s+if \(portal\)\s+return <PortalStatus/);
-  assert.match(adminAppSource, /if \(portal && !loggedIn\) void returnToPortal\(addressPath\(window\.location\)\)/);
-  assert.match(adminAppSource, /if \(portal\) \{\s+void signOutOfConsole\(addressPath\(window\.location\)\)/);
+  assert.match(adminAppSource, /portal\s+\? portal\.admin\s+:/);
+  assert.match(adminAppSource, /if \(!loggedIn\) \{\s+if \(portal\) return <PortalDeparture/);
+  assert.match(portalScreensSource, /export function PortalDeparture[^]*?void returnToPortal\(addressPath\(window\.location\)\);[^]*?return <PortalStatus/);
 });
 
 test("the account menu of both consoles signs out through the portal", () => {
   for (const source of [appSource, adminAppSource])
-    assert.match(source, /onLogout=\{\(\) => \{\s+if \(portal(?:View)?\) \{\s+void signOutOfConsole\(addressPath\(window\.location\)\);\s+return;/);
+    assert.match(source, /onLogout=\{\(\) => \{\s+if \(portal\) return portal\.signOut\(\);/);
+  assert.match(portalGateSource, /const signOut = \(\) => void signOutOfConsole\(addressPath\(window\.location\)\);/);
 });
 
-test("both native forms switch themselves off in the portal build", () => {
-  assert.match(userLoginSource, /if \(iamPortalEnabled\(\)\) return null;/);
-  assert.match(adminAppSource, /if \(iamPortalEnabled\(\)\) return null;/);
+test("the portal build decides before the first render, so neither native form is ever reached", () => {
+  // The App has a portal state from its first render, and the gate never gives one up.
+  assert.match(mainSource, /if \(iamPortalEnabled\(\)\) \{[^}]*render\(\{ status: "loading" \}\);/);
+  assert.match(portalGateSource, /useState\(iamState\)/);
+  assert.match(portalGateSource, /if \(iamState\) setState\(iamState\);/);
+  assert.match(portalGateSource, /if \(next\) setState\(next\);/);
+  assert.match(portalGateSource, /if \(!state \|\| !view\) return undefined;/);
 });
 
 test("the IAM page never mounts its own credentials form behind the portal", () => {

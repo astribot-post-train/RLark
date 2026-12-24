@@ -38,18 +38,11 @@ import {
   hasAuthSession,
   storeAuthSession,
   UNAUTHORIZED_EVENT,
-  type AuthRole,
 } from "../api";
 import { authApi } from "../backend";
-import { bilingual } from "../astribot/i18n";
-import { PortalStatus } from "../astribot/iam/PortalScreens";
+import { PortalDeparture } from "../astribot/iam/PortalScreens";
+import type { PortalGate } from "../astribot/iam/usePortalGate";
 import { RemovalProgressProvider } from "../astribot/components/RemovalProgress";
-import {
-  addressPath,
-  iamPortalEnabled,
-  returnToPortal,
-  signOutOfConsole,
-} from "../astribot/iam/portal";
 
 export function AdminLogin({
   lang,
@@ -75,9 +68,6 @@ export function AdminLogin({
     const timer = window.setTimeout(() => setError(""), 4000);
     return () => window.clearTimeout(timer);
   }, [error]);
-
-  // The published console signs in through /login only; this form is upstream.
-  if (iamPortalEnabled()) return null;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -221,22 +211,21 @@ export function AdminLogin({
   );
 }
 
-export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole; portalUserName?: string } = {}) {
+export function AdminApp({ portal }: { portal?: PortalGate }) {
   const [lang, setLang] = usePersistentState<Lang>("rlark-language", "zh");
   const [theme, setTheme] = usePersistentState<Theme>("rlark-theme", "light");
   // Behind the portal the server session has already decided the role, and a
   // native admin form is never an option: no session means leave for /login.
-  const portal = iamPortalEnabled() || portalRole !== undefined;
   const [loggedIn, setLoggedIn] = useState(() =>
     portal
-      ? portalRole === "admin"
+      ? portal.admin
       : import.meta.env.DEV ||
         (typeof sessionStorage !== "undefined" && hasAuthSession("admin")),
   );
   const [standaloneUserName, setUserName] = useState(
     () => sessionStorage.getItem("rlark-admin-user-name") || "admin",
   );
-  const userName = portalUserName ?? standaloneUserName;
+  const userName = portal?.userName ?? standaloneUserName;
   const { isMockMode } = useBackendMode();
   const [collapsed, setCollapsed] = usePersistentState(
     "rlark-sidebar-collapsed",
@@ -283,12 +272,8 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
-  useEffect(() => {
-    if (portal && !loggedIn) void returnToPortal(addressPath(window.location));
-  }, [portal, loggedIn]);
   if (!loggedIn) {
-    if (portal)
-      return <PortalStatus message={bilingual(zh)("正在前往统一登录…", "Redirecting to sign in…")} />;
+    if (portal) return <PortalDeparture zh={zh} />;
     return (
       <AdminLogin
         copy={c}
@@ -407,10 +392,7 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
           userName={userName}
           onCreate={() => navigate("create-cluster")}
           onLogout={() => {
-            if (portal) {
-              void signOutOfConsole(addressPath(window.location));
-              return;
-            }
+            if (portal) return portal.signOut();
             clearAuthSession();
             setLoggedIn(false);
           }}

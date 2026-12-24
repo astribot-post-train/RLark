@@ -2,18 +2,23 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { bilingual } from "../i18n";
 import { PortalError, PortalStatus } from "./PortalScreens";
 import {
+  addressPath,
   portalHomeRedirect,
   resolvePortalView,
   retryIamSession,
+  signOutOfConsole,
   type PortalAuthState,
 } from "./portal";
 
-interface PortalGate {
+export interface PortalGate {
   admin: boolean;
   userName?: string;
+  signOut: () => void;
   // What is shown in place of the console until the server session lets the page through.
   screen?: ReactNode;
 }
+
+const signOut = () => void signOutOfConsole(addressPath(window.location));
 
 // The portal's say over the page; undefined in a console that is not behind the portal.
 export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean): PortalGate | undefined {
@@ -43,13 +48,14 @@ export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean
   const userName = state.status === "authenticated" ? state.userName : undefined;
   switch (view.kind) {
     case "error":
-      return { admin: false, userName, screen: <PortalError zh={zh} reason={view.reason} onRetry={retry} /> };
+      return { admin: false, userName, signOut, screen: <PortalError zh={zh} reason={view.reason} onRetry={retry} /> };
     case "pending":
-      return { admin: false, userName, screen: <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} /> };
+      return { admin: false, userName, signOut, screen: <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} /> };
     case "home":
       return {
         admin: false,
         userName,
+        signOut,
         screen: (
           <PortalStatus
             message={t(
@@ -60,6 +66,6 @@ export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean
         ),
       };
     default:
-      return { admin: view.kind === "admin", userName };
+      return { admin: view.kind === "admin", userName, signOut };
   }
 }
