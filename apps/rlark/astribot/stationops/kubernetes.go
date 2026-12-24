@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/utils/ptr"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -199,7 +200,7 @@ func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool,
 // readCommand is the command a record holds and when it was issued; not ok when the record is not one Submit made.
 func readCommand(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
 	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
-	if err != nil || record.Immutable == nil || !*record.Immutable {
+	if err != nil || !ptr.Deref(record.Immutable, false) {
 		return command, issued, false
 	}
 	err = json.Unmarshal([]byte(record.Data[commandDataKey]), &command)

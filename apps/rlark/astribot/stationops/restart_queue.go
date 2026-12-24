@@ -94,8 +94,7 @@ func (q RestartQueue) reserveFirst(ctx context.Context, name string, next *resta
 	}
 	labels := node.Labels
 	marker, markedUID := labels[stationLabelPrefix+"restart"], labels[stationLabelPrefix+"restart-uid"]
-	ended := labels[restartCompletedLabel] == marker || labels[restartExpiredLabel] == marker
-	if marker != "" && markedUID == next.Command.NodeUID && !ended {
+	if marker != "" && markedUID == next.Command.NodeUID && !restartReported(labels, marker) {
 		return errRestartPending
 	}
 	_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
@@ -129,7 +128,7 @@ func (q RestartQueue) released(ctx context.Context, previous restartReservation)
 	}
 	token := restartToken(cmd.NodeUID, cmd.ID)
 	labels := node.Labels
-	if labels[restartCompletedLabel] == token || labels[restartExpiredLabel] == token {
+	if restartReported(labels, token) {
 		return true, nil
 	}
 	// Allow recovery after a reservation that never reached the Node. The

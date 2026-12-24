@@ -54,7 +54,7 @@ func (r MemberRobot) read(ctx context.Context) (*corev1.Node, error) {
 
 // operableS1U is a live S1U robot RLark drives (not handed to the vendor).
 func operableS1U(node *corev1.Node) bool {
-	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels["rlark.io/robot-model"], "s1u") &&
+	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stations.RobotModelLabel], "s1u") &&
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
 }
 
@@ -89,6 +89,11 @@ func commandIntent(command Command, issued time.Time) (intent, error) {
 func restartToken(uid, requestID string) string {
 	digest := sha256.Sum256([]byte(uid + "\x00" + requestID))
 	return "operator-" + hex.EncodeToString(digest[:10])
+}
+
+// restartReported says whether the device reported the end of the restart: booted again, or expired unclaimed.
+func restartReported(labels map[string]string, token string) bool {
+	return labels[restartCompletedLabel] == token || labels[restartExpiredLabel] == token
 }
 
 type patchOperation struct {
@@ -168,8 +173,7 @@ func checkOrder(labels map[string]string, uid string, next intent) (unchanged bo
 	}
 	switch next.kind {
 	case "restart":
-		reported := labels[restartCompletedLabel] == existing || labels[restartExpiredLabel] == existing
-		if ours && !reported {
+		if ours && !restartReported(labels, existing) {
 			return false, ErrConflict
 		}
 	case "hold":

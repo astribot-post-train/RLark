@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/utils/ptr"
 )
 
 type OperationStatus struct {
@@ -27,8 +26,7 @@ func (h OperationStatus) Register(mux *http.ServeMux) {
 func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	request := Request{ID: r.PathValue("id"), Target: requestedTarget(r)}
-	actor, _ := ctx.Value(actorKey{}).(string)
-	if !request.valid() || actor == "" {
+	if !request.valid() {
 		http.Error(w, "invalid station operation", http.StatusBadRequest)
 		return
 	}
@@ -41,8 +39,8 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	command, issued, recorded := issuedCommand(record)
-	if !recorded || command.Request != request || command.Actor != actor {
+	command, issued, recorded := readCommand(record)
+	if !recorded || command.Request != request || command.Actor != actorOf(ctx) {
 		http.NotFound(w, r)
 		return
 	}
@@ -74,13 +72,6 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		state = deliveredOperation(command, issued, delivery)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"state": state})
-}
-
-// issuedCommand reads a command's immutable record, and when it was issued.
-func issuedCommand(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
-	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
-	ok = err == nil && ptr.Deref(record.Immutable, false) && json.Unmarshal([]byte(record.Data[commandDataKey]), &command) == nil
-	return command, issued, ok
 }
 
 // deliveredOperation is the state of a command the device has not reported on yet.
