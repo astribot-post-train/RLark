@@ -39,8 +39,8 @@ type ControlRoutes struct {
 // Register mounts the station operations with the caller’s shared operator middleware.
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
-	nodes.PUT("/:name/robot-call", requireOperator, r.setCall)
-	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setCallMute)
+	nodes.PUT("/:name/robot-call", requireOperator, r.setSwitch(robotCall, "active"))
+	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setSwitch(robotCallMute, "muted"))
 	nodes.PUT("/:name/robot-pose", requireOperator, r.setPose)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
