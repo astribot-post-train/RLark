@@ -3,12 +3,12 @@ package discovery
 import (
 	"bufio"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -16,13 +16,14 @@ import (
 
 // relayService is the relay this hub runs, as the document last declared it.
 type relayService struct {
-	serving  *site
+	declared string       // the discovery it serves, as JSON
 	listener net.Listener // nil while none is declared, or it could not listen
 }
 
 // follow makes the relay serve what is declared at the address, none for nil.
 func (r *relayService) follow(declared *site, at string) error {
-	if r.listener != nil && (r.listener.Addr().String() != at || !reflect.DeepEqual(r.serving, declared)) {
+	content, _ := json.Marshal(declared)
+	if r.listener != nil && (r.listener.Addr().String() != at || r.declared != string(content)) {
 		_ = r.listener.Close()
 		r.listener = nil
 	}
@@ -33,7 +34,7 @@ func (r *relayService) follow(declared *site, at string) error {
 	if err != nil {
 		return fmt.Errorf("the relay cannot listen at %s: %w", at, err)
 	}
-	r.serving, r.listener = declared, listener
+	r.declared, r.listener = string(content), listener
 	go declared.serve(listener)
 	return nil
 }
