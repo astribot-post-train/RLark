@@ -183,6 +183,7 @@ func TestUpdateSiteDiscoveryValidationAndErrors(t *testing.T) {
 		{"ipv6", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["2001:db8::/32"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"short prefix", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/21"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"invalid prefix", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["bad"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
+		{"interval zero", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"intervalSeconds":0,"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"from non hub", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"worker-a"}}}`, 400},
 		{"from non member", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"missing"}}}`, 400},
 		{"from unregistered cluster", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-c","nodeName":"hub-c"}}}`, 400},

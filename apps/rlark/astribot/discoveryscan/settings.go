@@ -24,8 +24,8 @@ type SettingsRequest struct {
 }
 
 // Settings are the discovery asked for the site: nil (null) takes the site's discovery away. enabled is required,
-// intervalSeconds is 30 unless given, and each range is written as its network. The bounds of both and of the ports are
-// the SiteNetwork's schema's to check.
+// intervalSeconds is 30 unless given, and each range is written as its network. The other bounds of both
+// and of the ports are the SiteNetwork's schema's to check.
 func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
 	switch {
 	case r.ResourceVersion == "":
@@ -37,10 +37,11 @@ func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDisc
 	case string(r.Discovery) == "null":
 		return nil, nil
 	}
-	// enabled takes the place of the settings' own, to tell what was left out from false.
+	// These two take the place of the settings' own, to tell what was left out from false and 0.
 	var value struct {
 		stationv1alpha1.SiteNetworkDiscovery
-		Enabled *bool `json:"enabled"`
+		Enabled         *bool  `json:"enabled"`
+		IntervalSeconds *int32 `json:"intervalSeconds"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(r.Discovery))
 	decoder.DisallowUnknownFields()
@@ -51,13 +52,17 @@ func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDisc
 		return nil, refuse.Invalid("discovery.enabled is required")
 	}
 	discovery := &value.SiteNetworkDiscovery
-	discovery.Enabled, discovery.IntervalSeconds = *value.Enabled, cmp.Or(discovery.IntervalSeconds, 30)
+	discovery.Enabled, discovery.IntervalSeconds = *value.Enabled, *cmp.Or(value.IntervalSeconds, new(int32(30)))
 	for i, raw := range discovery.Ranges {
 		prefix, err := netip.ParsePrefix(raw)
 		if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 22 {
 			return nil, refuse.Invalid("ranges must be 1 to 8 different IPv4 prefixes of /22 or smaller (/22 to /32)")
 		}
 		discovery.Ranges[i] = prefix.Masked().String()
+	}
+	// The schema would never see a 0: it is left out of the written object and defaulted.
+	if discovery.IntervalSeconds == 0 {
+		return nil, refuse.Invalid("intervalSeconds must be between 10 and 3600")
 	}
 	return discovery, nil
 }
