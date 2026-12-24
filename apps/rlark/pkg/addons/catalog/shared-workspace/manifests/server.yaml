@@ -39,6 +39,7 @@ spec:
           command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
           args:
             - |
+              @shared mount-unit.sh
               @shared shared-workspace-volume.sh
             - make-volume
             - {{ .Values.volumeGroup | printf "%q" }}

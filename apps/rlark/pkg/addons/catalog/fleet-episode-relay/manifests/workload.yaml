@@ -32,20 +32,25 @@ spec:
       # Its send to the next hop in flight ends with the process; the package stays on the volume.
       terminationGracePeriodSeconds: 30
       initContainers:
-        # The data directory as a volume of its own on the node (volume.sh), made and mounted where it is not yet, as
-        # the node's systemd mounts it (systemctl does nothing from a chroot): episodes that wait for the uplink fill
-        # this volume, never the disk the node itself runs on.
+        # The data directory as a volume of its own on the node, made and mounted where it is not yet, as the node's
+        # systemd mounts it (systemctl does nothing from a chroot): episodes that wait for the uplink fill this volume,
+        # never the disk the node itself runs on.
         - name: make-volume
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
-          command: [sh, -c, 'nsenter -t 1 -m -u -i -n -p -- /bin/sh -s $(basename {{ .Values.dataDir }}) {{ .Values.volumeSize }} {{ .Values.dataDir }} < /etc/fleet-episode-relay/volume.sh']
+          command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
+          args:
+            - |
+              @shared mount-unit.sh
+              @shared node-volume.sh
+            - make-volume
+            - {{ .Values.volumeSize | printf "%q" }}
+            - {{ .Values.dataDir | printf "%q" }}
           securityContext:
             privileged: true
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 64Mi}
-          volumeMounts:
-            - {name: scripts, mountPath: /etc/fleet-episode-relay}
       containers:
         - name: relay
           image: {{ .Values.image }}
@@ -72,9 +77,6 @@ spec:
             # inference readings pace the relay, is a name the site network keeps there, and is followed when it moves.
             - {name: hosts, mountPath: /etc/hosts, readOnly: true}
       volumes:
-        - name: scripts
-          configMap:
-            name: {{ .AddonName }}
         - name: data
           hostPath: {path: {{ .Values.dataDir }}, type: DirectoryOrCreate}
         - name: token

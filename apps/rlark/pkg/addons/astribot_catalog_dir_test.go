@@ -346,11 +346,11 @@ func TestFleetEpisodeRelayRenders(t *testing.T) {
 	pod := deployment.Spec.Template.Spec
 	relay, volume := pod.Containers[0], pod.InitContainers[0]
 	if !pod.HostNetwork || pod.NodeSelector["kubernetes.io/hostname"] != "cache" || len(pod.ImagePullSecrets) != 0 ||
-		!strings.Contains(volume.Command[2], " 60G /var/lib/rlark/fleet-episode-relay <") ||
+		!slices.Equal(volume.Args[2:], []string{"60G", "/var/lib/rlark/fleet-episode-relay"}) ||
 		!slices.Equal(relay.Command, []string{"/opt/fleet/bin/python", "-m", "fleet.workers.relay_service", "--config", "configs/workers/site_relay.yaml"}) ||
 		relay.ReadinessProbe.HTTPGet.Path != "/health" || relay.ReadinessProbe.HTTPGet.Port.IntValue() != 8030 ||
 		relay.Env[0].Value != "/var/lib/fleet/site_token" || relay.VolumeMounts[1].MountPath != relay.Env[0].Value || relay.VolumeMounts[1].SubPath != "site_token" ||
-		relay.VolumeMounts[0].MountPath != "/var/lib/fleet/relay" || pod.Volumes[1].HostPath.Path != "/var/lib/rlark/fleet-episode-relay" || pod.Volumes[2].Secret.SecretName != "fleet-site-token" {
+		relay.VolumeMounts[0].MountPath != "/var/lib/fleet/relay" || pod.Volumes[0].HostPath.Path != "/var/lib/rlark/fleet-episode-relay" || pod.Volumes[1].Secret.SecretName != "fleet-site-token" {
 		t.Fatalf("relay %+v", pod)
 	}
 }

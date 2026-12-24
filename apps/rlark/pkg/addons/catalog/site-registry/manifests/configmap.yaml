@@ -87,7 +87,3 @@ data:
     http:
       addr: {{ .Values.localListen }}
   {{- end }}
-  {{- if .Values.volumeSize }}
-  volume.sh: |
-    @shared node-volume.sh
-  {{- end }}

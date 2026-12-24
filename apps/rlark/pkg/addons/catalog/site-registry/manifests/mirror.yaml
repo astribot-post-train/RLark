@@ -1,3 +1,4 @@
+@shared site-registry-container.yaml
 {{- if eq .Values.role "mirror" }}
 # A read-only cache on every node, straight from the object store: no volume, no account, no relay.
 apiVersion: apps/v1
@@ -34,17 +35,10 @@ spec:
           env:
             - name: OTEL_TRACES_EXPORTER
               value: none
-            - name: REGISTRY_STORAGE_S3_ACCESSKEY
-              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: s3-accesskey}}
-            - name: REGISTRY_STORAGE_S3_SECRETKEY
-              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: s3-secretkey}}
+            {{- template "s3-login" . }}
             - name: REGISTRY_HTTP_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: http-secret}}
-          readinessProbe:
-            tcpSocket:
-              host: {{ index (splitList ":" .Values.listen) 0 | printf "%q" }}
-              port: {{ index (splitList ":" .Values.listen) 1 }}
-            periodSeconds: 10
+          {{- template "ready-at" .Values.listen }}
           resources:
             requests:
               cpu: 100m
