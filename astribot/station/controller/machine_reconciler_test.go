@@ -343,7 +343,7 @@ func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
 		t.Fatal(err)
 	}
-	stages, _ := operationStages(operation)
+	stages := stagesOfKind[kindOf(operation)]
 	if operation.Spec.Holder != stationv1alpha1.RobotHeldVendor || stages[len(stages)-1] != "Install" || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor ||
 		!strings.Contains(admission.Annotations[stationv1alpha1.MachineOwnLabelsAnnotation], stationv1alpha1.RobotHolderLabel) {
 		t.Fatalf("the join of a machine its vendor holds: %+v %v %+v", operation.Spec, stages, admission)
@@ -412,7 +412,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	finish("Succeeded")
 	// Asked to be RLark's, it is joined for it, and stays its vendor's until the vendor's software lets go.
 	ask(stationv1alpha1.RobotHeldRLark)
-	if stages, _ := operationStages(operation); operation.Spec.Action != "Join" || operation.Spec.Holder != stationv1alpha1.RobotHeldRLark || stages[0] != "Idle" || slices.Contains(stages, "RotateEntryHostKey") ||
+	if stages := stagesOfKind[kindOf(operation)]; operation.Spec.Action != "Join" || operation.Spec.Holder != stationv1alpha1.RobotHeldRLark || stages[0] != "Idle" || slices.Contains(stages, "RotateEntryHostKey") ||
 		admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("the takeover: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
@@ -437,7 +437,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	}
 	// Asked to be its vendor's again, it is returned, and is RLark's until that is done.
 	ask(stationv1alpha1.RobotHeldVendor)
-	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldRLark ||
+	if stages := stagesOfKind[kindOf(operation)]; operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldRLark ||
 		slices.Contains(stages, "PowerOff") {
 		t.Fatalf("the return: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
@@ -447,7 +447,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	finish("Succeeded")
 	// It kept its components: taken over again they are only started.
 	ask(stationv1alpha1.RobotHeldRLark)
-	if stages, _ := operationStages(operation); stages[0] != "Resume" || slices.Contains(stages, "Install") {
+	if stages := stagesOfKind[kindOf(operation)]; stages[0] != "Resume" || slices.Contains(stages, "Install") {
 		t.Fatalf("a takeover of a robot that kept its components: %v", stages)
 	}
 }
@@ -1145,7 +1145,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 		admit.Holder, admit.Offline = stationv1alpha1.RobotHeldVendor, true
 	})
 	step(false)
-	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || !slices.Equal(stages, []string{"Preflight", "Drain", "DeleteNode", "Hold"}) {
+	if stages := stagesOfKind[kindOf(operation)]; operation.Spec.Action != "Return" || !slices.Equal(stages, []string{"Preflight", "Drain", "DeleteNode", "Hold"}) {
 		t.Fatalf("the return without the robot: %+v %v", operation.Spec, stages)
 	}
 	// Its Hold: the vendor's, the handover owed.
@@ -1167,7 +1167,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	// It answers: HeldRobotReconciler takes the offline back, and the handover is a return with the robot.
 	ask(func(admit *stationv1alpha1.MachineAdmit) { admit.Offline = false })
 	step(false)
-	if stages, _ := operationStages(operation); operation.Name == returned || operation.Spec.Action != "Return" || stages[1] != "Park" {
+	if stages := stagesOfKind[kindOf(operation)]; operation.Name == returned || operation.Spec.Action != "Return" || stages[1] != "Park" {
 		t.Fatalf("the owed handover: %s %+v %v", operation.Name, operation.Spec, stages)
 	}
 }

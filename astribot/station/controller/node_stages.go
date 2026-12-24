@@ -101,8 +101,3 @@ func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
 	}
 	return kindJoin
 }
-
-func operationStages(op *stationv1alpha1.NodeOperation) ([]string, bool) {
-	stages, ok := stagesOfKind[kindOf(op)]
-	return stages, ok
-}

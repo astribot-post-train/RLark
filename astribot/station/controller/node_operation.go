@@ -71,8 +71,8 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if clusterID != op.Spec.ClusterID {
 		return reconcile.Result{}, ErrInvalidRegistration
 	}
-	stages, ok := operationStages(op)
-	if !ok {
+	stages, supported := stagesOfKind[kindOf(op)]
+	if !supported {
 		return reconcile.Result{}, errors.New("unsupported node operation action")
 	}
 	next := 0 // the stage after the last one done
