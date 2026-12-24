@@ -43,40 +43,60 @@ const (
 // CredentialName is the Secret of a cluster's credential in CredentialNamespace.
 func CredentialName(cluster string) string { return "release-" + cluster }
 
-// IssueMemberCredential gives the release its way into a member cluster. As the cluster's administrator (member) it
-// writes what the release may do there (rbac, the tree's releaseMemberRBAC); then it keeps the release's token in the
-// management plane, as a kubeconfig that reaches server and verifies it as serverName (ReachedAs). The Gateway does it
-// for a cluster it makes, rlarkctl release credential for one it did not.
-func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, memberDefinitions dynamic.Interface, management kubernetes.Interface,
-	cluster, server, serverName string, rbac []byte, provisionUID types.UID,
-) error {
-	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
+// ReachedMember is a member cluster as its administrator reaches it (Client, Definitions) and as the release's
+// credential is to: at Server, verified as ServerName (ReachedAs).
+type ReachedMember struct {
+	Cluster            string
+	Client             kubernetes.Interface
+	Definitions        dynamic.Interface
+	Server, ServerName string
+}
+
+// IssueMemberCredential gives the release its way into a member cluster (credential) and keeps it in the management
+// plane, over the one there is: rlarkctl release credential, for a cluster the Gateway did not make.
+func IssueMemberCredential(ctx context.Context, management kubernetes.Interface, member ReachedMember, rbac []byte) error {
+	secret, err := member.credential(ctx, rbac)
 	if err != nil {
 		return err
 	}
-	if err := declared.Apply(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
-		return err
-	}
-	token, err := waitForReleaseToken(ctx, member)
+	return createOrUpdate(ctx, management, management.CoreV1().Secrets(CredentialNamespace), secret)
+}
+
+// IssueProvisionedCredential does it for a cluster the Gateway makes: the Secret belongs to that provision, and one of
+// another writer is not taken over.
+func IssueProvisionedCredential(ctx context.Context, management kubernetes.Interface, member ReachedMember, rbac []byte, provision types.UID) error {
+	secret, err := member.credential(ctx, rbac)
 	if err != nil {
-		return fmt.Errorf("cluster %s: the token of %s/%s: %w", cluster, agentNamespace, releaseAccount, err)
-	}
-	kubeconfig, err := clientcmd.Write(*Kubeconfig(cluster, server, serverName, token.Data["ca.crt"], releaseAccount, string(token.Data["token"])))
-	if err != nil {
 		return err
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: CredentialNamespace, Name: CredentialName(cluster), Labels: map[string]string{ClusterLabel: cluster}},
-		Data:       map[string][]byte{CredentialKey: kubeconfig},
-	}
-	secrets := management.CoreV1().Secrets(CredentialNamespace)
-	if provisionUID == "" {
-		return createOrUpdate(ctx, management, secrets, secret)
 	}
 	if err := createNamespace(ctx, management, CredentialNamespace); err != nil {
 		return err
 	}
-	return ownership.WriteCredential(ctx, secrets, secret, provisionUID)
+	return ownership.WriteCredential(ctx, management.CoreV1().Secrets(CredentialNamespace), secret, provision)
+}
+
+// credential writes what the release may do in the member (rbac, the tree's releaseMemberRBAC) and returns the Secret
+// that holds the release's token there, as a kubeconfig.
+func (m ReachedMember) credential(ctx context.Context, rbac []byte) (*corev1.Secret, error) {
+	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
+	if err != nil {
+		return nil, err
+	}
+	if err := declared.Apply(ctx, m.Definitions, definitions, m.Cluster, nil); err != nil {
+		return nil, err
+	}
+	token, err := waitForReleaseToken(ctx, m.Client)
+	if err != nil {
+		return nil, fmt.Errorf("cluster %s: the token of %s/%s: %w", m.Cluster, agentNamespace, releaseAccount, err)
+	}
+	kubeconfig, err := clientcmd.Write(*Kubeconfig(m.Cluster, m.Server, m.ServerName, token.Data["ca.crt"], releaseAccount, string(token.Data["token"])))
+	if err != nil {
+		return nil, err
+	}
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: CredentialNamespace, Name: CredentialName(m.Cluster), Labels: map[string]string{ClusterLabel: m.Cluster}},
+		Data:       map[string][]byte{CredentialKey: kubeconfig},
+	}, nil
 }
 
 // waitForReleaseToken waits until the member has filled in the Secret of the release's token.

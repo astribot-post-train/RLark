@@ -224,7 +224,8 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 				return err
 			}
 			cmd.SilenceUsage = true
-			if err := release.IssueMemberCredential(cmd.Context(), member, memberDynamic, managementCore, cluster, server, serverName, []byte(tree.Files["release-member-rbac.yaml"]), ""); err != nil {
+			reached := release.ReachedMember{Cluster: cluster, Client: member, Definitions: memberDynamic, Server: server, ServerName: serverName}
+			if err := release.IssueMemberCredential(cmd.Context(), managementCore, reached, []byte(tree.Files["release-member-rbac.yaml"])); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n", cluster, release.CredentialNamespace, release.CredentialName(cluster), server, serverName)

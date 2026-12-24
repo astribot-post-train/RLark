@@ -1526,7 +1526,8 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	// The token the cluster fills in for the ServiceAccount.
 	s.create(s.members["lab"], &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-system", Name: "rlark-release-token"},
 		Data: map[string][]byte{"token": []byte("the-token"), "ca.crt": []byte("the-ca")}})
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "lab", server, serverName, rbac, ""); err != nil {
+	lab := ReachedMember{Cluster: "lab", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: server, ServerName: serverName}
+	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(s.writes, "lab definition clusterroles rlark-release") || !slices.Contains(s.writes, "lab definition secrets rlark-release-token") {
@@ -1544,14 +1545,15 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 		t.Errorf("the credential: %+v %+v", api, config.AuthInfos)
 	}
 	// Issued again (a token replaced): the same Secret, updated.
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "lab", server, serverName, rbac, ""); err != nil {
+	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, _, err := MemberConfigs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
 		t.Errorf("a cluster without its credential: %v", err)
 	}
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "office", "https://10.11.14.128:6443", "", rbac, ""); err != nil {
+	reachedOffice := ReachedMember{Cluster: "office", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: "https://10.11.14.128:6443"}
+	if err := IssueMemberCredential(context.Background(), s.mcore, reachedOffice, rbac); err != nil {
 		t.Fatal(err)
 	}
 	configs, _, err := MemberConfigs(context.Background(), s.management, s.mcore)

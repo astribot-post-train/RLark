@@ -145,7 +145,8 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err := r.g.checkProvisionCluster(ctx, p, clusterUID); err != nil {
 		return readback, err
 	}
-	if err := release.IssueMemberCredential(ctx, m.Client, m.Dynamic, r.g.rawClient, p.Name, admin.Host, p.Status.Facts.ControlPlaneName, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
+	reached := release.ReachedMember{Cluster: p.Name, Client: m.Client, Definitions: m.Dynamic, Server: admin.Host, ServerName: p.Status.Facts.ControlPlaneName}
+	if err := release.IssueProvisionedCredential(ctx, r.g.rawClient, reached, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
 		return readback, fmt.Errorf("the release's credential: %w", err)
 	}
 	return readback + "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
