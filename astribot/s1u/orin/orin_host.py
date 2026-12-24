@@ -24,7 +24,7 @@ def uplink_setup():
     bootstrap/orin-uplink.sh, which ``orin.py --uplink-setup`` prints). Run as root, any number of times."""
     unit = (HERE / UPLINK).read_text()
     return """#!/bin/sh
-# s1u-orin-uplink {digest}: generated from extensions/s1u/orin/{name} (orin.py --uplink-setup).
+# s1u-orin-uplink {digest}: generated from astribot/s1u/orin/{name} (orin.py --uplink-setup).
 set -eu
 unit=/etc/systemd/system/{name}
 new=$(mktemp)
@@ -105,7 +105,7 @@ def start_accessory_monitor(orin, key, read):
     overdue = age >= MONITOR_REGISTERS_SECONDS or age < 0 and uptime >= MONITOR_STARTS_SECONDS
     if registered != "unregistered" or not overdue:
         return []
-    step = orin.login.run(key, "remote/accessory_monitor.sh", orin.login.address, orin.robot_address)
+    step = orin.login.run(key, "remote/start_vendor.sh", "accessory_monitor", orin.login.address, orin.robot_address)
     print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age, flush=True)
     return [step]
 

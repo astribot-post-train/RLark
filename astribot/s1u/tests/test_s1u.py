@@ -1217,7 +1217,8 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
-    assert "python3 - restore 192.168.0.11 192.168.0.10" in sent  # the vendor's camera files back
+    # The vendor's camera files back, and its driver started on them.
+    assert sent.index("sh -s cameras 192.168.0.11 192.168.0.10") == sent.index("python3 - restore") + 1
     assert sent[-1] == "sh -s Documents/system_setup.sh ' rlark-operator:'"  # take_back.sh, which ends the login, last
     assert patched == [{"annotations": {orin.orin_trust.HOST_KEY: None, orin.orin_trust.TRUST: None, orin.orin_trust.SERIAL: None}}]
 
@@ -1746,9 +1747,9 @@ def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_ins
 HANDOVER = CATALOG / "bootstrap/handover"
 
 
-def handover(tmp_path, script, running=(), codes="11000000", before="", stays=False, **environment):
+def handover(tmp_path, script, running=(), codes="11000000", before="", stays=False, commands_run={}, **environment):
     """A handover script with the machine's commands answered: those of ``running`` are found by pgrep, and the vendor's
-    monitor publishes ``codes`` (None: it does not answer)."""
+    monitor publishes ``codes`` (None: it does not answer). ``commands_run``: the bodies of others, instead of theirs."""
     commands = tmp_path / "bin"
     commands.mkdir(exist_ok=True)
     for name, body in {"pgrep": 'for p in %s; do case "$*" in *$p*) [ ! -e %s/ended ] || exit 1; echo 18010; exit 0;; esac; done; exit 1' % (
@@ -1760,14 +1761,15 @@ def handover(tmp_path, script, running=(), codes="11000000", before="", stays=Fa
                        "cset": "exit 0", "udevadm": "exit 0", "systemctl": 'echo "$@" >> %s/systemctl' % tmp_path,
                        "systemd-tmpfiles": "exit 0", "sleep": "exit 0", "chown": "exit 0", "sudo": 'echo "$*" >> %s/sudo' % tmp_path,
                        "getent": "echo robot:x:1:1::%s/home:/bin/sh" % tmp_path,
-                       "bash": "exit 1" if codes is None else "echo 'data: \"%s\"'; echo ---" % codes}.items():
+                       "bash": "exit 1" if codes is None else "echo 'data: \"%s\"'; echo ---" % codes, **commands_run}.items():
         (commands / name).write_text("#!/bin/sh\n%s\n" % body)
         (commands / name).chmod(0o755)
     vendor = (HANDOVER / "vendor.sh").read_text() if script in ("idle.sh", "restore.sh") else ""  # as RLark sends them
     text = before + (vendor + (HANDOVER / script).read_text()).replace("/sys/fs/cgroup", str(tmp_path / "cgroup")).replace(
         "/etc/", "%s/etc/" % tmp_path).replace("/var/lib/", "%s/var/" % tmp_path).replace("/usr/local/sbin/", "%s/sbin/" % tmp_path).replace(
         "/run/rlark-teleoperation.sh", "%s/teleoperation.sh" % tmp_path).replace(
-        "/run/rlark-vendor.sh", "%s/vendor.sh" % tmp_path).replace("/run/rlark", "%s/run" % tmp_path)
+        "/run/rlark-vendor.sh", "%s/vendor.sh" % tmp_path).replace("/run/rlark", "%s/run" % tmp_path).replace(
+        "/tmp/s1u-camera-start.log", "%s/camera-start.log" % tmp_path)
     return subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True, check=True,
                           env={"PATH": "%s:/usr/bin:/bin" % commands, **environment}).stdout
 
@@ -1873,7 +1875,8 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     (home / "rl/quest-bridge/install").write_text("#!/bin/sh\necho $1 > %s/asked\n" % tmp_path)
     (home / "rl/quest-bridge/install").chmod(0o755)
     (home / "rl/.rlark-payloads").write_text("quest-bridge\n")
-    (home / ".ssh/authorized_keys").write_text("ssh-ed25519 A vendor\nssh-ed25519 B s1u-robot\n")
+    keys = "ssh-ed25519 A vendor\nssh-ed25519 PERSON rlark-operator:desk\n"
+    (home / ".ssh/authorized_keys").write_text(keys + "ssh-ed25519 B s1u-robot\n")
     (home / "Documents/system_setup.sh").write_text("#s1u-stopped# python3 led1.py\n")
     import camera_timestamps
     kept = home / camera_timestamps.KEPT.relative_to(Path.home())
@@ -1883,7 +1886,11 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("ours")
         path.chmod(0o755)
-        (kept / name).write_text("vendor's " + name)
+        (kept / name).write_text("# vendor's " + name)
+    scripts = files["debug_low_camera.sh"].parent
+    vendor_start = "env > %s/started.new; mv %s/started.new %s/started\n" % (tmp_path, tmp_path, tmp_path)
+    (kept / "debug_low_camera.sh").write_text(vendor_start)
+    (scripts / "debug_stop_camera.sh").write_text("cat %s > %s/stopped\n" % (scripts / "debug_low_camera.sh", tmp_path))
     ours = hashlib.md5(b"ours").hexdigest()
     (kept / "written.json").write_text(json.dumps(dict.fromkeys(files, ours)))
     files["camera_config.vendor.yaml"].write_text("the vendor's next version")
@@ -1892,23 +1899,32 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     (kept / "uvckeep.so").write_text("ours")
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc/hosts").write_text("127.0.0.1 localhost\n192.168.0.10 ntp.example # s1u-robot\n")
-    handover(tmp_path, "release-entry.sh", SUDO_USER="robot")
-    assert {name: path.read_text() for name, path in files.items()} == {
-        name: "the vendor's next version" if name == "camera_config.vendor.yaml" else "vendor's " + name for name in files}
+    gone = files.pop("camera_params.astribot_camera_parameter_high.json")  # the vendor's software has it no more
+    gone.unlink()
+    (home / ".android/adbkey_rlark").touch()
+    # As the account: what the Orin's own python3 and shells do, in its home.
+    account = 'shift 2; HOME=%s PATH=/usr/bin:/bin exec "$@"' % home
+    handover(tmp_path, "release-entry.sh", SUDO_USER="robot", commands_run=dict(sudo=account))
+    expected = {name: "# vendor's " + name for name in files}
+    expected.update({"camera_config.vendor.yaml": "the vendor's next version", "debug_low_camera.sh": vendor_start})
+    assert {name: path.read_text() for name, path in files.items()} == expected and not gone.exists()
     assert all(path.stat().st_mode & 0o777 == 0o755 for path in files.values()) and not (kept / "uvckeep.so").exists()
     assert not head.exists() and (tmp_path / "etc/hosts").read_text() == "127.0.0.1 localhost\n"
-    while not (tmp_path / "sudo").exists() or "debug_low_camera.sh" not in (tmp_path / "sudo").read_text():
+    while not (tmp_path / "started").exists():
         time.sleep(0.01)  # started on its own
-    stopped, started = (tmp_path / "sudo").read_text().splitlines()
-    assert "debug_stop_camera.sh" in stopped and "ROS_IP=%s ROS_MASTER_URI=http://%s:11311" % (
-        PROFILE["S1U_ORIN_IP_ADDRESS"], PROFILE["S1U_ROS_IP_ADDRESS"]) in started
+    assert (tmp_path / "stopped").read_text() == "ours"  # before the files changed
+    assert {"ROS_IP=" + PROFILE["S1U_ORIN_IP_ADDRESS"], "ROS_MASTER_URI=http://%s:11311" % PROFILE["S1U_ROS_IP_ADDRESS"],
+            "ASTRIBOT_ROS=1", "ASTRIBOT_CAMERA_INSTALL_PATH=%s" % (home / camera_timestamps.DRIVER.relative_to(Path.home()))
+            } <= set((tmp_path / "started").read_text().splitlines())
+    assert not (home / ".android/adbkey_rlark").exists()
     assert (tmp_path / "asked").read_text() == "remove\n"
     assert sorted(path.name for path in (home / "rl").iterdir()) == [
         ".rlark-payloads", "camera-timestamps", "quest-bridge", "quest-bridge.0123456789abcdef"]
-    assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 A vendor\n"
+    assert (home / ".ssh/authorized_keys").read_text() == keys
     assert (home / "Documents/system_setup.sh").read_text() == "python3 led1.py\n"
-    # It says what orin.py's own removal does.
+    # It runs what orin.py's own removal does: RLark's script is the one orin.py prints, byte for byte.
     text = (HANDOVER / "release-entry.sh").read_text()
+    assert text == orin.orin_release.release_entry()
     assert orin.orin_host.CAMERA_RULE in text and PROFILE["S1U_ORIN_STOPPED_LAUNCHER"].split()[0] in text
 
 
@@ -2274,7 +2290,7 @@ def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not
         orin_facts(**there) if remote.startswith("python3 - ") else b""))
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     orin.orin_host.keep_host(robot, "KEY", {})
-    started = [remote for remote in sent if remote == "sh -s 192.168.0.11 192.168.0.10"]
+    started = [remote for remote in sent if remote == "sh -s accessory_monitor 192.168.0.11 192.168.0.10"]
     assert bool(started) == restarted
 
 
@@ -2284,8 +2300,8 @@ def test_the_vendors_accessory_monitor_is_ended_and_started_with_the_vendors_env
     for name, body in (("pkill", 'echo "$*" > $HOME/ended'), ("setsid", "env; pwd; echo \"$*\"")):
         (tmp_path / name).write_text("#!/bin/sh\n%s\n" % body)
         (tmp_path / name).chmod(0o755)
-    script = (ORIN / "remote/accessory_monitor.sh").read_text().replace("/tmp/s1u-accessory-monitor.log", str(log))
-    subprocess.run(["sh", "-s", "192.168.0.11", "192.168.0.10"], input=script + "wait\n", text=True, check=True,
+    script = (ORIN / "remote/start_vendor.sh").read_text().replace("/tmp/s1u-accessory-monitor.log", str(log))
+    subprocess.run(["sh", "-s", "accessory_monitor", "192.168.0.11", "192.168.0.10"], input=script + "wait\n", text=True, check=True,
                    env={"PATH": "%s:/usr/bin:/bin" % tmp_path, "HOME": str(tmp_path)})
     said = log.read_text().splitlines()
     assert {"ROS_MASTER_URI=http://192.168.0.10:11311", "ROS_IP=192.168.0.11", "ROS_HOSTNAME=192.168.0.11", "ASTRIBOT_ROS=1",
@@ -2301,10 +2317,11 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     monkeypatch.setattr(patch, "CONFIG", tmp_path / "camera_config.yaml")
     monkeypatch.setattr(patch, "KEPT", tmp_path / "kept")
     monkeypatch.setattr(patch, "WRITTEN", tmp_path / "kept/written.json")
-    stopped, started = [], []
+    stopped = []
     monkeypatch.setattr(patch, "stop", lambda: stopped.append(True))
     monkeypatch.setattr(patch.subprocess, "run", lambda *arguments, **options: None)
-    monkeypatch.setattr(patch.subprocess, "Popen", lambda command, **options: started.append(options["env"]["ROS_IP"]))
+    started = []
+    monkeypatch.setattr(patch.subprocess, "Popen", lambda command, **options: started.append(command))
     # A build: the receive-time call at 0x100, the code segment ending at 0x1f0 and zero padding after it.
     vendor = bytearray(0x400)
     struct.pack_into("<QQ", vendor, 0x60, 0x1f0, 0x1f0)
@@ -2390,8 +2407,8 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert all(path.read_text().count("LD_PRELOAD") == 1 for path in patch.STARTS)
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
-    patch.restore("192.168.0.11", "192.168.0.10")
-    assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and started == ["192.168.0.11"]
+    patch.restore()
+    assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and not started
     assert not own.exists() and (tmp_path / patch.D405).read_text() == d405
     assert not patch.UVCKEEP.exists() and all(
         path.read_text() == vendor_start and path.stat().st_mode & 0o777 == 0o755 for path in patch.STARTS)
@@ -2413,7 +2430,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == newer
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
     patch.CONFIG.write_text(config + "# newer\n")
-    patch.restore("192.168.0.11", "192.168.0.10")
+    patch.restore()
     assert patch.LIBRARY.read_bytes() == newer and patch.CONFIG.read_text() == config + "# newer\n"
     assert (tmp_path / patch.D405).read_text() == d405 + "  Gain: 1\n"
     patch.CONFIG.write_text(config)

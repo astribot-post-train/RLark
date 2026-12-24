@@ -13,11 +13,11 @@ sharpen it (the vendor's color is 640x360 with depth and sharpness 100). The ven
 keeper (uvckeep.c) into the driver, unless the Addon's headStreamKeeper is off.
 
     python3 - apply HEAD_CONFIG [uvckeep]
-    python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
+    python3 - restore
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
 driver lock (camera_switch.py), so nothing starts it twice. restore, run when the Addon leaves the robot and that
-container with it, starts it the vendor's way.
+container with it, leaves it stopped too: remote/start_vendor.sh starts it the vendor's way.
 """
 import contextlib
 import fcntl
@@ -115,10 +115,15 @@ def replace(path, data):
     os.replace(staged, path)  # the running driver keeps the file it mapped
 
 
+def stop_driver():
+    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def stop():
     """The vendor's stop, then a USB reset of the Bolt: the Orbbec SDK leaves it bound to uvcvideo without its video
     devices, and it does not re-enumerate by itself. A UVC driver started before they are back runs without the head."""
-    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stop_driver()
     for device in Path("/sys/bus/usb/devices").iterdir():
         if (device / "product").exists() and "Femto Bolt" in (device / "product").read_text():
             node = "/dev/bus/usb/%03d/%03d" % (int((device / "busnum").read_text()), int((device / "devnum").read_text()))
@@ -204,22 +209,16 @@ def apply(head, uvckeep=""):
     stop()  # last: whatever starts the driver next starts it on these files
 
 
-def restore(orin, robot):
-    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def restore():
+    stop_driver()
     written = last_written()
     for path, kept in FILES.items():
-        # One the vendor has replaced since is newer than the kept one and stays.
-        if (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
+        # One the vendor has replaced since is newer than the kept one and stays; one it has no more is not made again.
+        if path.exists() and (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
             replace(path, (KEPT / kept).read_bytes())
     (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
     UVCKEEP.unlink(missing_ok=True)
-    environment = dict(os.environ, ASTRIBOT_ROS="1", ASTRIBOT_ROS_INSTALL_PATH="/opt/ros/noetic", ROS_IP=orin,
-                       ROS_MASTER_URI="http://%s:11311" % robot, ASTRIBOT_CAMERA_INFO_PATH="/etc/config/camera_info.json",
-                       ASTRIBOT_CAMERA_INSTALL_PATH=str(DRIVER))
-    with open("/tmp/s1u-camera-start.log", "w") as log:
-        subprocess.Popen(["bash", str(SCRIPTS / "debug_low_camera.sh")], env=environment, stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
 
 if __name__ == "__main__":
-    apply(*sys.argv[2:]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    {"apply": apply, "restore": restore}[sys.argv[1]](*sys.argv[2:])

@@ -14,7 +14,8 @@ astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
 - the camera service's requests (orin_cameras.py) and VR headset adb probe (orin_vr.py).
 
 What the Orin's system must have is orin_host.py's, its account's keys orin_keys.py's, what it switches to under the
-lease orin_payloads.py's; the programs that run on the Orin itself are camera_timestamps.py and those in remote/.
+lease orin_payloads.py's; the programs that run on the Orin itself are camera_timestamps.py and those in remote/, which
+the robot's return to its vendor runs there as well (orin_release.py).
 
 The login (orin_ssh.py) is the Addon's secret orinAccessSecret at /orin-access. The Orin's host key (orin_trust.py) is
 trusted on first use and kept on the Node (s1u.rlark.io/orin-host-key); a changed one stops everything until a person
@@ -37,6 +38,7 @@ import orin_cameras  # noqa: E402
 import orin_host  # noqa: E402
 import orin_keys  # noqa: E402
 import orin_payloads  # noqa: E402
+import orin_release  # noqa: E402
 import orin_ssh  # noqa: E402
 import orin_trust  # noqa: E402
 import orin_vr  # noqa: E402
@@ -142,8 +144,11 @@ class Orin:
             return dict(label="removed", error=None, waiting=None)
         declared = self.login.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs"))["declared"].split()
         steps = [step for name in declared for step in orin_payloads.drop(self, key, name)]
+        restored = self.login.run(key, "camera_timestamps.py", "restore")
+        steps.append(restored)
+        if not restored.returncode:
+            steps.append(self.login.run(key, "remote/start_vendor.sh", "cameras", self.login.address, self.robot_address))
         steps += [
-            self.login.run(key, "camera_timestamps.py", "restore", self.login.address, self.robot_address),
             self.login.sudo(key, script("take_back_system.sh", orin_host.CAMERA_RULE)),
             self.login.run(key, "remote/take_back.sh", self.launcher, orin_keys.OPERATOR)]
         failed = next((step for step in steps if step.returncode), None)
@@ -181,6 +186,9 @@ class Orin:
 def main():
     if "--uplink-setup" in sys.argv:
         print(orin_host.uplink_setup(), end="")
+        return
+    if "--release-entry" in sys.argv:
+        print(orin_release.release_entry(), end="")
         return
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     kube.leave_the_robots_cpus(profile)
