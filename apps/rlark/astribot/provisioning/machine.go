@@ -48,7 +48,13 @@ echo "kernel=$(uname -r)"
 [ -d /run/systemd/system ] && echo systemd=yes
 command -v tar >/dev/null && echo tar=yes
 modprobe wireguard 2>/dev/null && echo wireguard=yes
-command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name --format=csv,noheader | sed 's/^/gpu=/'
+if command -v nvidia-smi >/dev/null; then
+  if models=$(nvidia-smi --query-gpu=name --format=csv,noheader); then
+    [ -z "$models" ] || echo "$models" | sed 's/^/gpu=/'
+  else
+    echo "gpufault=nvidia-smi failed: $(echo "$models" | head -n 1)"
+  fi
+fi
 echo "diskfree=$(df -B1 --output=avail /var/lib | tail -1 | tr -d ' ')"
 dev=$(ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')
 [ -n "$dev" ] && ip -4 -o addr show dev "$dev" | awk '{split($4, a, "/"); print "address=" a[1]; exit}'
@@ -69,6 +75,7 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 	}
 	seen := map[string]bool{}
 	gpus := map[string]int32{}
+	gpuFault := ""
 	var free int64
 	for _, line := range strings.Split(out, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
@@ -85,6 +92,8 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 			facts.Kernel = value
 		case "gpu":
 			gpus[strings.TrimSpace(value)]++
+		case "gpufault":
+			gpuFault = " (" + value + ")"
 		case "diskfree":
 			free, _ = strconv.ParseInt(value, 10, 64)
 		case "address":
@@ -106,7 +115,7 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 	facts.Routes = slices.Compact(facts.Routes)
 	facts.DiskFree = fmt.Sprintf("%d GiB", free>>30)
 	facts.CacheVolume = free >= provisionCacheFloor
-	readback := fmt.Sprintf("%s, %s, kernel %s; %s; /var/lib %s free; private address %s", facts.NodeName, facts.OS, facts.Kernel, DescribeGPUs(facts.GPUs), facts.DiskFree, facts.PrivateAddress)
+	readback := fmt.Sprintf("%s, %s, kernel %s; %s%s; /var/lib %s free; private address %s", facts.NodeName, facts.OS, facts.Kernel, DescribeGPUs(facts.GPUs), gpuFault, facts.DiskFree, facts.PrivateAddress)
 
 	var missing []string
 	for key, what := range map[string]string{"systemd": "systemd", "tar": "tar", "wireguard": "the wireguard kernel module", "curl": "curl (apt-get could not install it)"} {
