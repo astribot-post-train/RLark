@@ -106,7 +106,6 @@ export class NetworkObservabilityController {
   private started = false;
   private activeAbort: AbortController | null = null;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
-  private requestSeq = 0;
   // Scope the cached overview was read for; a scope change forces a new overview.
   private overviewScope: NetworkObservabilityScope | null = null;
   // Table query the shown paths were read for; another one leaves the paths to be read by whichever cycle comes next.
@@ -155,7 +154,6 @@ export class NetworkObservabilityController {
 
   stop() {
     this.started = false;
-    this.requestSeq += 1;
     this.clearPollTimer();
     this.abortInFlight();
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
@@ -184,11 +182,7 @@ export class NetworkObservabilityController {
 
   async setTableQuery(next: Partial<NetworkTableQuery>) {
     // Any change but a page turn starts again from the first page.
-    const filterChanged = Object.values(next).some((value) => value !== undefined);
-    const tableQuery = this.state.tableQuery;
-    this.update({
-      tableQuery: { ...tableQuery, ...next, cursor: next.cursor ?? (filterChanged ? "" : tableQuery.cursor) },
-    });
+    this.update({ tableQuery: { ...this.state.tableQuery, cursor: "", ...next } });
     await this.runCycle("paths");
   }
 
@@ -318,26 +312,28 @@ export class NetworkObservabilityController {
     if (this.state.disabled) return;
     this.clearPollTimer();
     this.abortInFlight();
-    const seq = ++this.requestSeq;
+    // Whatever supersedes this cycle (a newer one, a stop, a pause, a hidden tab) aborts it.
     const controller = new AbortController();
+    const { signal } = controller;
     this.activeAbort = controller;
-    const superseded = () => seq !== this.requestSeq || controller.signal.aborted;
     const { overview, scope, tableQuery } = this.state;
     const settled = { loading: false, refreshing: false, error: null };
 
     this.update({ loading: overview === null, refreshing: overview !== null });
     try {
-      const loaded = await this.load(from, controller.signal);
-      if (superseded()) return;
+      const loaded = await this.load(from, signal);
+      if (signal.aborted) return;
       if (loaded.overview) this.overviewScope = scope;
       if (loaded.paths) this.pathsQuery = tableQuery;
       this.update({ ...settled, ...loaded });
     } catch (error) {
-      if (superseded()) return;
+      if (signal.aborted) return;
       this.update(isStatusError(error, 404) ? { ...settled, disabled: true } : { ...settled, error: toObservabilityError(error) });
     } finally {
-      if (this.activeAbort === controller) this.activeAbort = null;
-      if (seq === this.requestSeq) this.scheduleNextPoll();
+      if (!signal.aborted) {
+        this.activeAbort = null;
+        this.scheduleNextPoll();
+      }
     }
   }
 }
