@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -51,7 +52,7 @@ func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan Di
 // DiscoveryScanHubSite returns the site of an enrolled Hub with a tunnel.
 func DiscoveryScanHubSite(hub *v1alpha1.NetworkEnrollment) string {
 	status := hub.Status
-	if status.Role != hubRole || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" {
+	if status.Role != string(stationnetwork.RoleHub) || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" {
 		return ""
 	}
 	return status.Site

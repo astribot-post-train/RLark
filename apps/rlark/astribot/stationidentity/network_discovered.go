@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -40,7 +41,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	}
 	// A scan that failed is said so once, at its end, with no hosts.
 	failure := request.Final && len(request.Hosts) == 0
-	if request.ScanID == "" || request.Failed && !failure {
+	if request.ScanID == "" || (request.Failed && !failure) {
 		writeError(w, http.StatusBadRequest, "invalid discovery scan result")
 		return
 	}
@@ -88,7 +89,7 @@ func (d *NetworkDocuments) discovered(ctx context.Context, hosts []nodeapi.Host,
 	if err != nil {
 		return false, err
 	}
-	machines, now := d.Client.Resource(MachineGVR).Namespace(stationNamespace), d.Now()
+	machines, now := d.Client.Resource(MachineGVR).Namespace(identity.StationNamespace), d.Now()
 	for _, host := range hosts {
 		left, err := index.keep(ctx, machines, host, now)
 		if err != nil {

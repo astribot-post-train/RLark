@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -43,7 +44,7 @@ func (x *keyCache[V]) Lookup(ctx context.Context, keys ...string) (map[string]V,
 		return !found
 	})
 	age := now.Sub(x.listed)
-	if age > 30*time.Second || lacksOne && age > 5*time.Second {
+	if age > 30*time.Second || (lacksOne && age > 5*time.Second) {
 		byKey, err := x.list(ctx)
 		if err != nil {
 			return nil, err
@@ -77,7 +78,7 @@ func enrolledHolder(enrollment *v1alpha1.NetworkEnrollment) *KeyHolder {
 		enrolled: true, namespace: enrollment.Namespace, name: enrollment.Name, clusterID: enrollment.Spec.ClusterID,
 		publicKey: status.PublicKey, config: status.Config, configHash: status.ConfigHash,
 	}
-	if status.Role == hubRole {
+	if status.Role == string(stationnetwork.RoleHub) {
 		holder.hubSite = status.Site
 	}
 	return holder

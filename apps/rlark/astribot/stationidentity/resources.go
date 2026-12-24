@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -23,17 +24,11 @@ var (
 	SiteNetworkGVR       = v1alpha1.GroupVersion.WithResource("sitenetworks")
 )
 
-// stationNamespace holds the SiteNetwork and the Machines on the management plane.
-const stationNamespace = "station-system"
-
-// hubRole is the role station-controller gives the members others dial (NetworkEnrollment status.role).
-const hubRole = "Hub"
-
 // The rlinf.io resources Station API reads.
 var (
-	RLarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
-	rlarkNodeGVR    = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "nodes"}
-	addonGVR        = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "addons"}
+	RLarkClusterGVR = rlarkv1alpha1.GroupVersion.WithResource("clusters")
+	rlarkNodeGVR    = rlarkv1alpha1.GroupVersion.WithResource("nodes")
+	addonGVR        = rlarkv1alpha1.GroupVersion.WithResource("addons")
 )
 
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.
@@ -74,7 +69,7 @@ func setAnnotation(object metav1.Object, key, value string) {
 
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
 func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*unstructured.Unstructured, error) {
-	network, err := station.Resource(SiteNetworkGVR).Namespace(stationNamespace).Get(ctx, "default", metav1.GetOptions{})
+	network, err := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace).Get(ctx, "default", metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return &unstructured.Unstructured{Object: map[string]interface{}{}}, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -76,7 +77,7 @@ func (x *discoveryIndex) updates(machine *v1alpha1.Machine, host nodeapi.Host, i
 func (x *discoveryIndex) create(ctx context.Context, machines dynamic.ResourceInterface, name, class string) (*v1alpha1.Machine, error) {
 	object, err := machines.Create(ctx, untyped(&v1alpha1.Machine{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: stationNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: identity.StationNamespace},
 		Spec:       v1alpha1.MachineSpec{Site: x.site, Source: discoverySource, NodeClass: class},
 	}), metav1.CreateOptions{})
 	if err == nil && class == "" {

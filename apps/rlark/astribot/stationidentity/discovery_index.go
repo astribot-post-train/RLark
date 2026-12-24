@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -60,7 +61,7 @@ func (d *NetworkDocuments) discoveryIndex(ctx context.Context, scan *pendingScan
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	index.indexAdmissions(admissions.Items)
-	machines, err := listed[v1alpha1.MachineList](ctx, d.Client, MachineGVR, stationNamespace)
+	machines, err := listed[v1alpha1.MachineList](ctx, d.Client, MachineGVR, identity.StationNamespace)
 	if err != nil {
 		return nil, fmt.Errorf("list Machines: %w", err)
 	}
