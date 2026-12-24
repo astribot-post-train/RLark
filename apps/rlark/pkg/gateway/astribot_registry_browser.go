@@ -107,8 +107,7 @@ func registryHostAllowed(allowed []string, authority, hostname string) bool {
 
 func registryBrowseResponse(c *gin.Context, response *http.Response, err error) bool {
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable,
-			"registry unavailable or browsing not enabled; check Gateway allowlist, network and TLS trust")
+		respondUnavailable(c, "registry unavailable or browsing not enabled; check Gateway allowlist, network and TLS trust")
 		return false
 	}
 	if response.StatusCode != http.StatusOK {
@@ -117,7 +116,7 @@ func registryBrowseResponse(c *gin.Context, response *http.Response, err error) 
 		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 			message = "registry authentication or permission denied; token authentication is not supported"
 		}
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, message)
+		respondUnavailable(c, message)
 		return false
 	}
 	return true
@@ -197,14 +196,14 @@ func readRegistryPage(
 	defer response.Body.Close()
 	names, err = list.decode(response.Body)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+list.label+" response")
+		respondUnavailable(c, "invalid registry "+list.label+" response")
 		return nil, "", false
 	}
 	if !strings.Contains(response.Header.Get("Link"), `rel="next"`) {
 		return names, "", true
 	}
 	if len(names) == 0 || names[len(names)-1] == last {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+list.label+" cursor")
+		respondUnavailable(c, "invalid registry "+list.label+" cursor")
 		return nil, "", false
 	}
 	return names, names[len(names)-1], true
@@ -247,7 +246,7 @@ func (g *Gateway) handleRegistryManifest(c *gin.Context) {
 	defer response.Body.Close()
 	digest := response.Header.Get("Docker-Content-Digest")
 	if !registry.ValidDigest(digest) {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "registry did not return a supported manifest digest")
+		respondUnavailable(c, "registry did not return a supported manifest digest")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"digest": digest})

@@ -35,7 +35,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 		return
 	}
 	if stations.HasNodeUIDConflict(&record) {
@@ -53,7 +53,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	if err != nil && !apierrors.IsNotFound(err) {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 		return
 	}
 	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
@@ -69,7 +69,7 @@ func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.Netw
 	}
 	_, err := g.rlarkNodes(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
-		return refuse.Unavailable("Station API request failed")
+		return refuse.Unavailable(stationRequestFailed)
 	}
 	if err == nil || phase == "Bound" {
 		return refuse.Conflict("the node is in the cluster: remove it first")
@@ -95,7 +95,7 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 	case errors.Is(err, stations.ErrEnrollmentChanged):
 		respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
 	case err != nil:
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 	default:
 		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
 			"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)

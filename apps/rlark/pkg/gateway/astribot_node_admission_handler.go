@@ -26,7 +26,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
+		respondUnavailable(c, "NodeAdmission request failed")
 		return
 	}
 	joins, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)

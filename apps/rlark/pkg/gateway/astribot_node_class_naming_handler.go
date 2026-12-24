@@ -38,7 +38,7 @@ func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass changed meanwhile; try again")
 	case err != nil:
 		log.FromContext(ctx).Error(err, "set the naming of a NodeClass", "class", name)
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
+		respondUnavailable(c, nodeClassRequestFailed)
 	default:
 		answer, _, _ := unstructured.NestedMap(class.Object, "spec", "naming")
 		c.JSON(http.StatusOK, answer)

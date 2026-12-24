@@ -44,7 +44,7 @@ func (g *Gateway) cameraWHEPSource(c *gin.Context) (string, string, bool) {
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Cluster API request failed")
+		respondUnavailable(c, "Cluster API request failed")
 		return "", "", false
 	}
 	if !slices.ContainsFunc(clusters, func(cluster rlarkv1alpha1.Cluster) bool { return cluster.Spec.AgentNamespace == namespace }) {

@@ -12,6 +12,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
+// Messages more than one handler answers with.
+const (
+	stationRequestFailed   = "Station API request failed"
+	nodeClassRequestFailed = "NodeClass request failed"
+)
+
 // refusalCodes are the codes of the refusals whose status says it all.
 var refusalCodes = map[int]string{
 	http.StatusBadRequest: CodeInvalidRequest,
@@ -22,6 +28,11 @@ var refusalCodes = map[int]string{
 
 func respondRefusal(c *gin.Context, refused *refuse.Refusal) {
 	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.KubeReason, refused.Message, nil)
+}
+
+// respondUnavailable answers a failure of what the request needs asked.
+func respondUnavailable(c *gin.Context, message string) {
+	respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, message)
 }
 
 // respondFailure answers a refusal as it says, and any other error as the management API's, with the message.

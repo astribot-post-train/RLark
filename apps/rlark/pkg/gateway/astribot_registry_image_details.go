@@ -31,13 +31,11 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 	work := make(chan int)
 	var wg sync.WaitGroup
 	for range min(registryDetailsConcurrency, len(tags)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range work {
 				details[i] = g.describeRegistryTag(c.Request.Context(), browser, credential, repository, tags[i])
 			}
-		}()
+		})
 	}
 	for i := range tags {
 		if c.Request.Context().Err() != nil {
@@ -48,7 +46,7 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 	close(work)
 	wg.Wait()
 	if err := c.Request.Context().Err(); err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "registry request canceled")
+		respondUnavailable(c, "registry request canceled")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": details, "next": next})
@@ -89,7 +87,6 @@ func (g *Gateway) describeRegistryTag(
 	if info.Created != nil {
 		detail.Created = info.Created.UTC().Format(time.RFC3339)
 	}
-	detail.Size = info.Size
-	detail.Platforms = info.Platforms
+	detail.Size, detail.Platforms = info.Size, info.Platforms
 	return detail
 }

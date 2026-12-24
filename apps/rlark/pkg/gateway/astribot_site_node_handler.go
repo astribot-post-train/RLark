@@ -227,7 +227,7 @@ func (g *Gateway) siteNodesOfRequest(c *gin.Context) ([]siteNode, bool) {
 	}
 	results, err := g.siteNodes(c, clusterID, namespace)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 		return nil, false
 	}
 	c.Header("Cache-Control", "no-store")
