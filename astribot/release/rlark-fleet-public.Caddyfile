@@ -84,6 +84,7 @@ https://36.103.180.169:51821 {
 		method GET HEAD
 		path /fleet/login
 	}
+	@camera_video path_regexp ^/(fleet/api/robots/[^/]+|rlark/api/v1/rlinf[.]io/v1alpha1/nodes/[^/]+)/cameras/[^/]+/video$
 	@fleet {
 		path /fleet /fleet/*
 	}
@@ -99,6 +100,12 @@ https://36.103.180.169:51821 {
 		redir @legacy_document /rlark/ 302
 		redir @rlark_entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
+		# Video as a WebSocket, of both consoles: the relay asks each of them whether this session may watch.
+		handle @camera_video {
+			reverse_proxy http://10.254.240.2:8890 {
+				import rlark_session
+			}
+		}
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
 				import rlark_session

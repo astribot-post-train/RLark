@@ -10,9 +10,9 @@ import numpy
 
 from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS, VIEWS
 
-CELL = (128, 72)
+CELL = (320, 180)
 FPS_SECONDS = 5  # the rate that is reported
-STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
+STALE_SECONDS = 5.0  # for the ladder, the wall and the streams: a frame this old is none
 
 
 def jpeg_of(raw):
@@ -117,14 +117,19 @@ class Cameras:
         return None if received is None else round(max(0.0, now - received), 2)
 
     def jpeg(self, view):
-        """(the newest JPEG, its age, its sequence), JPEG and age None before the camera's first frame."""
+        """(the newest JPEG, its age), both None before the camera's first frame."""
         with self.lock:
             frame = self.frames[view]
-            return (None if frame["raw"] is None else jpeg_of(frame["raw"])), self.age(view, self.clock()), frame["sequence"]
+            return (None if frame["raw"] is None else jpeg_of(frame["raw"])), self.age(view, self.clock())
+
+    def live(self, view):
+        """Whether ``view`` still sends; for the wall, whether any view does."""
+        states = self.states(self.clock())
+        return any(states[name] in ("ok", "slow") for name in (self.views if view == "wall" else (view,)))
 
     def next(self, view, sequence):
         """(JPEG, age, sequence, capture timestamp) of the newest frame after ``sequence``; a camera that
-        stopped gives its last frame again each second, so a viewer sees its age grow."""
+        stopped gives its last frame again each second, so a viewer sees its age grow, until it is not live."""
         with self.lock:
             frame = self.frames[view]
             self.framed.wait_for(lambda: frame["sequence"] != sequence, timeout=1)

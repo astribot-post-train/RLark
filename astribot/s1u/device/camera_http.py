@@ -1,11 +1,9 @@
-"""What the cameras' port serves (cameras.py lists it): the report, each view's JPEG and stream, the wall, the body's
-state and the H.264 publisher's lease."""
-import hmac
+"""What the cameras' port serves (cameras.py lists it): the report, each view's JPEG and stream, the wall and the body's
+state."""
 import json
 import re
 import threading
 import time
-import uuid
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
@@ -42,34 +40,6 @@ class CameraHandler(BaseHTTPRequestHandler):
     def log_message(self, *arguments):
         pass
 
-    def do_PUT(self):
-        self.change_source_lease()
-
-    def do_DELETE(self):
-        self.change_source_lease()
-
-    def change_source_lease(self):
-        match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9-]{36})", self.path)
-        if self.source_lease is None or not match or match[1] not in self.cameras.views:
-            return self.refuse(404, "Not found")
-        supplied = self.headers.get("X-RLark-Camera-Source-Key", "").encode()
-        if not self.source_key or not hmac.compare_digest(supplied, self.source_key.encode()):
-            return self.refuse(403, "Forbidden")
-        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-            return self.refuse(400, "Unexpected request body")
-        view, raw_id = match.groups()
-        try:
-            reader = str(uuid.UUID(raw_id))
-        except ValueError:
-            return self.refuse(400, "Invalid reader lease")
-        if self.headers.get("X-RLark-Camera-Source-Path") != self.source_lease.path + "/" + view:
-            return self.refuse(409, "Publisher path does not match this robot")
-        if self.command == "DELETE":
-            self.source_lease.release(view, reader)
-        elif not self.source_lease.renew(view, reader):
-            return self.refuse(409, "A different camera publisher is active or stopping")
-        self.answer(204, "text/plain", b"")
-
     def answer(self, status, kind, body, **headers):
         self.send_response(status)
         self.send_header("Content-Type", kind)
@@ -95,12 +65,13 @@ class CameraHandler(BaseHTTPRequestHandler):
         view, kind = match.groups()
         if kind == ".jpg" and view == "wall":
             return self.answer(200, "image/jpeg", self.cameras.wall())
-        if view != "wall":
-            jpeg, age, _ = self.cameras.jpeg(view)
+        if kind == ".jpg":
+            jpeg, age = self.cameras.jpeg(view)
             if jpeg is None:
                 return self.refuse(503, "no frame of %s yet" % view)
-            if kind == ".jpg":
-                return self.answer(200, "image/jpeg", jpeg, X_Age_Seconds=age)
+            return self.answer(200, "image/jpeg", jpeg, X_Age_Seconds=age)
+        if not self.cameras.live(view):
+            return self.refuse(503, "no new frame of %s" % view)
         self.answer_stream(view, parse_qs(url.query))
 
     def answer_body_state(self):
@@ -141,7 +112,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")  # the console's nginx passes each part on as it comes
         self.end_headers()
         sequence = None
-        while True:
+        while self.cameras.live(view):
             began = time.monotonic()
             if view == "wall":
                 jpeg, aged = self.cameras.wall(), ""
@@ -159,7 +130,7 @@ class CameraHandler(BaseHTTPRequestHandler):
             time.sleep(max(0.0, spacing - (time.monotonic() - began)))
 
 
-def handler(cameras, recovery, wall=time.time, body_state=lambda: None, source_lease=None, source_key=""):
+def handler(cameras, recovery, wall=time.time, body_state=lambda: None):
     return type("Handler", (CameraHandler,), dict(
         cameras=cameras, recovery=recovery, wall=staticmethod(wall), body_state=staticmethod(body_state),
-        source_lease=source_lease, source_key=source_key, open_streams=threading.Semaphore(STREAMS)))
+        open_streams=threading.Semaphore(STREAMS)))

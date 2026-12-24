@@ -8,8 +8,8 @@ server's proxy of this Pod:
     GET /cameras/<view>.jpg            the newest JPEG (X-Age-Seconds)
     GET /cameras/<view>/stream?fps=N&scale=S&kbps=K    multipart JPEGs, optionally re-encoded at 1/S, capped at K kbit/s
     GET /cameras/wall.jpg, /cameras/wall/stream        the four views in one image
+                                       (a stream ends once its last frame is 5 s old)
     GET /body-state                    the read-only body observer's snapshot (body_observer.py)
-    PUT, DELETE /cameras/<view>/h264-lease/<reader>    the H.264 publisher's lease (camera_rtsp.py)
 
 A camera is ok | slow | stale | absent. Every camera silent at once is a driver that is gone: it is started (revive).
 A camera down for SETTLE_SECONDS climbs a ladder (camera_recovery.Recovery), each step an Event on the Node. The state
@@ -33,7 +33,6 @@ from camera_driver import SERVICE, restart_camera_driver  # noqa: E402
 from camera_frames import Cameras  # noqa: E402
 from camera_http import SILENT_SECONDS, handler, report  # noqa: E402
 from camera_recovery import SETTLE_SECONDS, VENDOR, Recovery  # noqa: E402
-from camera_rtsp import SourceLease  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
 TOPIC = "/astribot_camera/%s/color_compress/compressed"
@@ -109,22 +108,6 @@ def answered(call, value):
         caller.shutdown(wait=False)
 
 
-def source_lease(cameras, node, source_key):
-    """The H.264 publisher's lease, or None where the publisher is not configured or its path is not this robot's."""
-    target = os.environ.get("S1U_CAMERA_RTSP_PREFIX", "")
-    user, password = os.environ.get("S1U_CAMERA_RTSP_USER", ""), os.environ.get("S1U_CAMERA_RTSP_PASSWORD", "")
-    if not target:
-        return None
-    if len(source_key.encode()) < 32 or not user or not password:
-        print("Camera H.264 publisher disabled: source key or RTSP credentials are not configured", flush=True)
-        return None
-    try:
-        return SourceLease(cameras.jpeg, target, node, user, password)
-    except ValueError:
-        print("Camera H.264 publisher disabled: invalid RTSP path", flush=True)
-        return None
-
-
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     # On the device layer's CPUs, off the SDK command thread's core.
@@ -151,10 +134,7 @@ def main():
 
     recovery = Recovery(cameras, lambda: restart_camera_driver(call), os.environ["S1U_CAMERA_DIRECTORY"], event)
     # The port first: with the robot's master down the cameras are absent, the service is not missing.
-    source_key = os.environ.get("S1U_CAMERA_SOURCE_KEY", "")
-    server = ThreadingHTTPServer((address, PORT), handler(
-        cameras, recovery, body_state=lambda: body_state(), source_lease=source_lease(cameras, node, source_key),
-        source_key=source_key))
+    server = ThreadingHTTPServer((address, PORT), handler(cameras, recovery, body_state=lambda: body_state()))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     vital(follow, cameras, recovery)

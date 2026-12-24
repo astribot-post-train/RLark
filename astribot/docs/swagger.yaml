@@ -2196,8 +2196,8 @@ paths:
           required: true
           schema: {type: string, enum: [head.jpg, torso.jpg, wrist_left.jpg, wrist_right.jpg, wall.jpg]}
           description: >-
-            <view>.jpg: the camera's own newest JPEG; wall.jpg: the body's views as one 256 x 144 image of 2 x 2
-            cells of 128 x 72 (head, torso / wrist_left, wrist_right), a view without a fresh frame (or that the body
+            <view>.jpg: the camera's own newest JPEG; wall.jpg: the body's views as one 640 x 360 image of 2 x 2
+            cells of 320 x 180 (head, torso / wrist_left, wrist_right), a view without a fresh frame (or that the body
             lacks) black.
       responses:
         '200':
@@ -2210,56 +2210,34 @@ paths:
         '404': {description: No such Node, no s1u-robot Pod on it, a view the robot's body lacks, or no such camera}
         '502': {description: The cluster or the robot did not answer}
         '503': {description: The camera has sent no frame yet, or the API server does not reach the robot's Pod}
-  /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras/{camera}/whep:
-    post:
-      summary: Open an administrator-only pilot H.264 playback session
-      operationId: openRobotCameraWHEP
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras/{camera}/video:
+    get:
+      tags: [Node]
+      summary: Where a camera's H.264 is, for the video relay (administrators, operators and viewers)
+      description: >-
+        A plain request answers whether the caller may watch and where the robot is; the video relay (the Addon
+        video-relay) asks it with a viewer's session before it sends the video, and every 10 s while it does. The console opens the same
+        path as a WebSocket, which the relay answers with fragmented MP4 before the request reaches the Gateway.
       parameters:
-        - {in: path, name: name, required: true, schema: {type: string}}
-        - {in: path, name: camera, required: true, schema: {type: string, enum: [head, torso, wrist_left, wrist_right]}}
-        - {in: query, name: namespace, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/sdp:
-            schema: {type: string}
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+        - name: camera
+          in: path
+          required: true
+          schema: {type: string, enum: [head, torso, wrist_left, wrist_right, wall]}
       responses:
-        '201':
-          description: SDP answer and a same-origin lease URL
-          headers:
-            Location:
-              schema: {type: string}
+        '200':
+          description: The caller may watch
           content:
-            application/sdp:
-              schema: {type: string}
-        '403': {description: Administrator access required}
-        '404': {description: Pilot disabled or camera resource unavailable}
-        '409': {description: The agent namespace does not have a unique cluster owner}
-        '429': {description: Concurrent WHEP reader limit reached}
-        '503': {description: Robot publisher unavailable}
-  /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras/{camera}/whep/{session}:
-    put:
-      summary: Renew the administrator's playback lease
-      operationId: renewRobotCameraWHEP
-      parameters: &cameraWHEPSessionParameters
-        - {in: path, name: name, required: true, schema: {type: string}}
-        - {in: path, name: camera, required: true, schema: {type: string}}
-        - {in: path, name: session, required: true, schema: {type: string}}
-        - {in: query, name: namespace, required: true, schema: {type: string}}
-      responses:
-        '204': {description: Lease renewed}
-        '403': {description: Administrator access required}
-        '404': {description: No matching session for this owner}
-        '410': {description: The lease expired or is closing}
-        '503': {description: Robot publisher unavailable}
-    delete:
-      summary: Request server-side teardown of the administrator's playback session
-      operationId: closeRobotCameraWHEP
-      parameters: *cameraWHEPSessionParameters
-      responses:
-        '202': {description: Session closing}
-        '403': {description: Administrator access required}
-        '404': {description: No matching session for this owner}
+            application/json:
+              schema:
+                type: object
+                required: [source]
+                properties:
+                  source: {type: string, description: The Node's InternalIP}
+        '403': {description: The caller's role may not watch}
+        '404': {description: No such Node or no such camera}
+        '503': {description: The Node has no address, or cannot be read}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/cameras/{camera}/stream:
     get:
       tags: [Node]
@@ -2267,7 +2245,7 @@ paths:
       description: >-
         multipart/x-mixed-replace of JPEGs, each part as the robot sends it (a view's parts are the camera's own
         JPEGs with X-Age-Seconds and X-Camera-Capture-Ms when the ROS capture timestamp is valid). A camera
-        that stopped sends its last frame again each second. Passed on part by part, never buffered; usable as an <img> source (the console's session cookie
+        that stopped sends its last frame again each second, and the stream ends once that frame is over 5 s old. Passed on part by part, never buffered; usable as an <img> source (the console's session cookie
         authenticates it). A WebSocket request is answered with one binary message per frame instead: the part's headers,
         an empty line and the JPEG. The viewer answers each frame it has taken with any message; at most three are
         unanswered, and one that is behind gets the newest frame next. The robot serves at most 16 streams at a time.
@@ -2292,7 +2270,7 @@ paths:
           description: At most this many kbit/s, each part held back as long as it needs (default 0, no cap)
       responses:
         '200':
-          description: The stream, until the viewer leaves
+          description: The stream, until the viewer leaves or the camera stops
           content:
             multipart/x-mixed-replace:
               schema: {type: string, format: binary}
@@ -2301,7 +2279,7 @@ paths:
         '403': {description: A WebSocket request from a page of another origin}
         '404': {description: No such Node, no s1u-robot Pod on it, a view the robot's body lacks, or no such camera}
         '502': {description: The cluster or the robot did not answer}
-        '503': {description: The camera has sent no frame yet, the robot serves 16 streams already, or the API server does not reach the robot's Pod}
+        '503': {description: The camera has sent no frame for 5 s, the robot serves 16 streams already, or the API server does not reach the robot's Pod}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name:
     put:
       tags: [Node]

@@ -43,6 +43,7 @@ api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:nam
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view/stream,allow
+api,operator viewer,GET,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view/video,allow
 api,operator,PUT DELETE,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-claim,allow
 api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-call,allow
 api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-call-mute,allow
