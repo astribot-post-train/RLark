@@ -53,13 +53,7 @@ func attached() []netip.Prefix {
 			continue
 		}
 		assigned, _ := link.Addrs()
-		for _, entry := range assigned {
-			if network, ok := entry.(*net.IPNet); ok {
-				address, _ := netip.AddrFromSlice(network.IP)
-				bits, _ := network.Mask.Size()
-				interfaces[link.Name] = append(interfaces[link.Name], netip.PrefixFrom(address.Unmap(), bits))
-			}
-		}
+		interfaces[link.Name] = ipv4Prefixes(assigned)
 	}
 	return attachedOf(interfaces)
 }
@@ -68,15 +62,25 @@ func attached() []netip.Prefix {
 // never another machine on the site's network.
 func ownAddresses() []netip.Addr {
 	var own []netip.Addr
-	entries, _ := net.InterfaceAddrs()
-	for _, entry := range entries {
-		if network, ok := entry.(*net.IPNet); ok {
-			if address, ok := netip.AddrFromSlice(network.IP); ok && address.Unmap().Is4() {
-				own = append(own, address.Unmap())
-			}
-		}
+	assigned, _ := net.InterfaceAddrs()
+	for _, prefix := range ipv4Prefixes(assigned) {
+		own = append(own, prefix.Addr())
 	}
 	return own
+}
+
+// ipv4Prefixes are the IPv4 addresses among those assigned to interfaces, each
+// with the length of its network.
+func ipv4Prefixes(assigned []net.Addr) []netip.Prefix {
+	var prefixes []netip.Prefix
+	for _, entry := range assigned {
+		if network, ok := entry.(*net.IPNet); ok && network.IP.To4() != nil {
+			address, _ := netip.AddrFromSlice(network.IP.To4())
+			bits, _ := network.Mask.Size()
+			prefixes = append(prefixes, netip.PrefixFrom(address, bits))
+		}
+	}
+	return prefixes
 }
 
 // addresses are the host addresses of the networks, each once.
@@ -106,12 +110,26 @@ type sshObservation struct {
 	Fingerprint string
 }
 
-type bufferedConn struct {
+// replayedConn is a connection whose first bytes were read already and are read again from reader.
+type replayedConn struct {
 	net.Conn
-	reader *bufio.Reader
+	reader io.Reader
 }
 
-func (c bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+func (c replayedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// readBanner reads the line an SSH server begins with, and returns with it the
+// connection as it was before; "" when the host does not speak SSH.
+func readBanner(conn net.Conn) (string, net.Conn) {
+	reader := bufio.NewReaderSize(conn, 512)
+	read, err := reader.ReadSlice('\n')
+	line := string(read)
+	if err != nil || len(line) > 255 || !strings.HasPrefix(line, "SSH-") {
+		return "", nil
+	}
+	banner := strings.TrimSpace(line)
+	return banner[:min(len(banner), 200)], replayedConn{conn, io.MultiReader(strings.NewReader(line), reader)}
+}
 
 // hostKey returns the banner and host key the host at the address shows,
 // empty if none answers there in time. The host is not asked to authenticate
@@ -126,23 +144,18 @@ func hostKey(ctx context.Context, address string, algorithms []string) sshObserv
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
-	reader := bufio.NewReaderSize(conn, 512)
-	banner, err := reader.ReadSlice('\n')
-	if err != nil || len(banner) > 255 || !strings.HasPrefix(string(banner), "SSH-") {
+	banner, replayed := readBanner(conn)
+	if banner == "" {
 		return sshObservation{}
 	}
-	observed := sshObservation{Banner: strings.TrimSpace(string(banner))}
-	if len(observed.Banner) > 200 {
-		observed.Banner = observed.Banner[:200]
-	}
-	replay := bufio.NewReader(io.MultiReader(strings.NewReader(string(banner)), reader))
+	observed := sshObservation{Banner: banner}
 	config := &ssh.ClientConfig{HostKeyAlgorithms: algorithms,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			observed.Algorithm = key.Type()
 			observed.Fingerprint = ssh.FingerprintSHA256(key)
 			return errKeyRead
 		}}
-	_, _, _, _ = ssh.NewClientConn(bufferedConn{Conn: conn, reader: replay}, address, config)
+	_, _, _, _ = ssh.NewClientConn(replayed, address, config)
 	return observed
 }
 
