@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check } from "lucide-react";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
@@ -108,6 +108,7 @@ function StationDetail({
   actions,
   readError,
   cameraActive,
+  toastHost,
   onClose,
   onRefresh,
 }: {
@@ -116,13 +117,14 @@ function StationDetail({
   // Why the page could not be read last time.
   readError: string;
   cameraActive: boolean;
+  toastHost: Ref<HTMLDivElement>;
   onClose: () => void;
   onRefresh: () => void;
 }) {
   const { item, key } = station;
   const { actionError, admissionPending } = actions;
   return (
-    <StationDetailDialog labelledBy={`${stationDetailsID(item)}-title`} onClose={onClose}>
+    <StationDetailDialog labelledBy={`${stationDetailsID(item)}-title`} toastHost={toastHost} onClose={onClose}>
       <StationDetailPanel
         key={`panel-${key}`}
         station={item}
@@ -181,6 +183,7 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           cell={zoom.cell}
           zh={zh}
           fps={fps}
+          toastHost={overlayState.setZoomToastHost}
           onDismiss={overlayState.closeZoom}
         />
       )}
@@ -190,6 +193,7 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           actions={actions}
           readError={data.error}
           cameraActive={!zoom}
+          toastHost={overlayState.setDetailToastHost}
           onClose={() => overlayState.closePanel(detail.item)}
           onRefresh={() => void data.load()}
         />

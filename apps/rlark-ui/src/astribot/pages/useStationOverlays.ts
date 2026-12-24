@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { StationItem } from "../api";
 import { useConfirmHost } from "../components/ConfirmDialog";
 import {
@@ -71,32 +71,6 @@ function useStationZoom() {
   return { zoom, openZoom, closeZoom };
 }
 
-// The toasts' place in the open dialog, which is in the document two frames after the state changed.
-function useToastHost(openKey: string, zoom: StationZoomState | undefined) {
-  const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!openKey && !zoom) {
-      setToastHost(null);
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setToastHost(
-          document.querySelector(
-            ".station-detail-dialog[open] > .station-toast-host, .station-camera-dialog[open] .station-toast-host",
-          ),
-        );
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
-  }, [openKey, zoom]);
-  return toastHost;
-}
-
 const focusExpander = (item: StationItem) =>
   window.requestAnimationFrame(() =>
     document.getElementById(stationExpanderID(item))?.focus(),
@@ -107,7 +81,10 @@ export function useStationOverlays() {
   const [showNodeOperations, setShowNodeOperations] = useState(false);
   const [openKey, setOpenKey] = useOpenStationKey();
   const { zoom, openZoom, closeZoom } = useStationZoom();
-  const toastHost = useToastHost(openKey, zoom);
+  // The toasts' place in each open dialog, which covers the page's own; the camera dialog is above the details.
+  const [detailToastHost, setDetailToastHost] = useState<HTMLElement | null>(null);
+  const [zoomToastHost, setZoomToastHost] = useState<HTMLElement | null>(null);
+  const toastHost = zoomToastHost ?? detailToastHost;
   const confirmHost = useConfirmHost();
   const stopHost = confirmHost ?? toastHost;
 
@@ -130,6 +107,8 @@ export function useStationOverlays() {
     setShowNodeOperations,
     openKey,
     zoom,
+    setDetailToastHost,
+    setZoomToastHost,
     toastHost,
     stopHost,
     closePanel,

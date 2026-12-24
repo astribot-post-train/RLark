@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useRef, type Ref, type RefObject } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
 import { StatusPill } from "../components/StatusPill";
@@ -144,6 +144,8 @@ type CameraPreviewDialogProps = {
   allowWhep?: boolean;
   mediaClient?: CameraMediaClient;
   nodeUID?: string;
+  // The slot the page's toasts move into while the dialog covers them.
+  toastHost?: Ref<HTMLDivElement>;
 };
 
 // Open a single stream for the selected camera at the page's preview rate. A page with its own media client and no
@@ -159,6 +161,7 @@ export function CameraPreviewDialog({
   allowWhep = true,
   mediaClient,
   nodeUID,
+  toastHost,
 }: CameraPreviewDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const whepVideo = useRef<HTMLVideoElement>(null);
@@ -204,7 +207,7 @@ export function CameraPreviewDialog({
         onLoad={media.measurePaint}
       />
       <PreviewFooter cell={cell} present={present} media={media} zh={zh} />
-      <div className="station-toast-host" aria-live="polite" />
+      <div ref={toastHost} className="station-toast-host" aria-live="polite" />
     </dialog>
   );
 }
