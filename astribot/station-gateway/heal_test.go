@@ -25,7 +25,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 		l.observe(answered, at(d))
 		step := l.step(at(d))
 		if step != "" {
-			h.take(step, "st-test-none", keepUplink, at(d))
+			h.perform(step, "st-test-none", keepUplink, at(d))
 		}
 		return step
 	}
@@ -90,7 +90,7 @@ func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
 		l.observe(false, start.Add(d))
 		if step := l.step(start.Add(d)); step != "" {
-			h.take(step, "st-test-none", "whole", start.Add(d))
+			h.perform(step, "st-test-none", "whole", start.Add(d))
 		}
 	}
 	var unowned []nodeapi.LinkAction
@@ -119,14 +119,14 @@ func TestLinkKeepsTheLastActions(t *testing.T) {
 func TestLinkHearsStationAPI(t *testing.T) {
 	started := time.Unix(1_800_000_000, 0)
 	var l link
-	l.heard(false, time.Time{}, started.Add(time.Hour), started)
+	l.noteStationAPI(false, time.Time{}, started.Add(time.Hour), started)
 	if len(l.Actions) != 0 {
 		t.Fatalf("not asked: %+v", l)
 	}
-	l.heard(true, time.Time{}, started.Add(time.Minute), started)
-	l.heard(true, time.Time{}, started.Add(4*time.Minute), started)
-	l.heard(true, time.Time{}, started.Add(5*time.Minute), started)
-	l.heard(true, started.Add(6*time.Minute), started.Add(6*time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(4*time.Minute), started)
+	l.noteStationAPI(true, time.Time{}, started.Add(5*time.Minute), started)
+	l.noteStationAPI(true, started.Add(6*time.Minute), started.Add(6*time.Minute), started)
 	if len(l.Actions) != 2 || l.RLarkLost || l.RLark != started.Add(6*time.Minute).Unix() || l.Actions[1].Result != "Station API answers again" {
 		t.Fatalf("heard: %+v", l)
 	}

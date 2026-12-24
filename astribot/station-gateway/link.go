@@ -72,9 +72,9 @@ func (l *link) restartDue(now time.Time) bool {
 	return l.Restart == nil || now.Sub(time.Unix(l.Restart.At, 0)) >= l.restartWait()
 }
 
-// heard keeps what the node knows of Station API: answered at reached (zero:
+// noteStationAPI keeps what the node knows of Station API: answered at reached (zero:
 // not yet), asked at all (a node without station-api.json is not).
-func (l *link) heard(asked bool, reached, now, started time.Time) {
+func (l *link) noteStationAPI(asked bool, reached, now, started time.Time) {
 	if !asked {
 		return
 	}

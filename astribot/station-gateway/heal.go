@@ -71,22 +71,28 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 		return // a hub, or too soon after this program started to tell
 	}
 	hub := dialled[0].Endpoint.IP
-	url, reached := h.api.LastAsked()
-	h.heard(url != "", reached, now, h.started)
-	answered := current != nil && tunnelAnswers(d, current, url, now)
-	whole := wholeUplink(hub)
-	if whole != "" && answered {
-		h.Uplink = whole // whole and answered, it is the one remembered
-	}
-	h.RestartOwner = holder.RestartOwner(filepath.Dir(h.path))
-	h.observe(answered, now)
+	uplink := wholeUplink(hub)
+	h.look(d, current, uplink, now)
 	if step := h.step(now); step != "" {
-		h.take(step, d.Interface, uplinkKept(whole, hub), now)
+		h.perform(step, d.Interface, uplinkKept(uplink, hub), now)
 	}
 	data, _ := json.Marshal(h.link)
 	if err := nodefile.Replace(h.path, bytes.NewReader(data), 0644); err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
+}
+
+// look brings the record up to what the node sees now. uplink is the one that
+// is whole, "" when it is not: whole and answered over, it is the one remembered.
+func (h *healer) look(d *desired, current *wgtypes.Device, uplink string, now time.Time) {
+	url, reached := h.api.LastAsked()
+	h.noteStationAPI(url != "", reached, now, h.started)
+	answered := current != nil && tunnelAnswers(d, current, url, now)
+	if uplink != "" && answered {
+		h.Uplink = uplink
+	}
+	h.RestartOwner = holder.RestartOwner(filepath.Dir(h.path))
+	h.observe(answered, now)
 }
 
 // tunnelAnswers is whether the peer on the way to Station API at url has
@@ -102,9 +108,9 @@ func tunnelAnswers(d *desired, current *wgtypes.Device, url string, now time.Tim
 	})
 }
 
-// take does the step, or asks for it, and records what came of it.
+// perform does the step, or asks for it, and records what came of it.
 // keepUplink, when not "", is why the uplink is not taken up again.
-func (h *healer) take(step, device, keepUplink string, now time.Time) {
+func (h *healer) perform(step, device, keepUplink string, now time.Time) {
 	switch {
 	case step == stepUplink && keepUplink != "":
 		h.record(now, step, "skipped: "+keepUplink)
