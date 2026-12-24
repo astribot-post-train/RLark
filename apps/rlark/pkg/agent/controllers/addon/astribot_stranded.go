@@ -34,7 +34,8 @@ func (r *pullReconciler) replaceOutdatedPodsWithoutImage(ctx context.Context, mg
 		return err
 	}
 	for _, ds := range daemonSets.Items {
-		if ds.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || rollout.Rolled(&ds) {
+		keepsPods := ds.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType && !rollout.Rolled(&ds)
+		if !keepsPods {
 			continue
 		}
 		pods, err := r.podsOf(ctx, ds.Namespace, ds.Spec.Selector)
@@ -43,7 +44,8 @@ func (r *pullReconciler) replaceOutdatedPodsWithoutImage(ctx context.Context, mg
 		}
 		for i := range pods {
 			pod := &pods[i]
-			if pod.DeletionTimestamp != nil || !rollout.Outdated(pod, &ds) || !runsNothingWithoutImage(pod) {
+			stranded := pod.DeletionTimestamp == nil && rollout.Outdated(pod, &ds) && runsNothingWithoutImage(pod)
+			if !stranded {
 				continue
 			}
 			if err := r.replacePod(ctx, pod, "replacing an outdated Pod that cannot pull its image"); err != nil {
