@@ -2,6 +2,7 @@ import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } fro
 import { nodeJoinsApi } from "../api";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
+import { isPort } from "../lib/networkInput";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
@@ -24,8 +25,6 @@ type FieldBinding = (field: keyof SSHJoinFormState) => {
   disabled: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 };
-
-const isPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
 
 // The request of a filled form: what was left empty or at its default is not sent.
 function joinRequest(clusterID: string, form: SSHJoinFormState) {

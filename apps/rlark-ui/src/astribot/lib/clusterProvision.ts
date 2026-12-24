@@ -1,6 +1,7 @@
 import type { IClusterProvision } from "../../generated/rlark/rlinf.io/v1alpha1/ClusterProvision.js";
 import type { ClusterType } from "../api.js";
 import { bilingual } from "../i18n.js";
+import { ipv4Octets, isPort } from "./networkInput.js";
 
 export type ClusterProvision = IClusterProvision;
 
@@ -43,10 +44,8 @@ export const provisionStages: Stage[] = [
 ];
 
 function isIPv4Endpoint(value: string): boolean {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(value);
-  if (!match) return false;
-  const [port, ...octets] = match.slice(1).map(Number).reverse();
-  return octets.every((octet) => octet <= 255) && port >= 1 && port <= 65535;
+  const match = /^([\d.]+):(\d{1,5})$/.exec(value);
+  return match !== null && ipv4Octets(match[1]) !== undefined && isPort(Number(match[2]));
 }
 
 // A tunnel endpoint is empty (the machine's IP at UDP 51820) or an IPv4 ip:port: for machines behind one public

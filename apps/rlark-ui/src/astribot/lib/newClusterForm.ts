@@ -8,6 +8,7 @@ import {
   type NewClusterForm,
 } from "./clusterProvision.js";
 import { dnsLabel } from "./dnsLabel.js";
+import { isPort } from "./networkInput.js";
 
 export type NewClusterField = keyof NewClusterForm;
 export type NewClusterProblems = Partial<Record<NewClusterField, string>>;
@@ -47,9 +48,7 @@ function sshJoinProblems(form: NewClusterForm, lang: Lang, t: Bilingual): NewClu
   const isIPv6 = /^[0-9a-fA-F:]+$/.test(address);
   if (!address || (/[\s/@:]/.test(address) && !isIPv6))
     problems.address = t("填机器的 IP 或主机名", "Give the machine's IP address or host name");
-  const port = Number(form.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    problems.port = t("SSH 端口是 1-65535", "The SSH port is 1-65535");
+  if (!isPort(Number(form.port))) problems.port = t("SSH 端口是 1-65535", "The SSH port is 1-65535");
   const credentials = t("填 SSH 账号和密码", "Give the SSH account and password");
   if (!form.user.trim()) problems.user = credentials;
   if (!form.password) problems.password = credentials;
