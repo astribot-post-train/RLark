@@ -42,6 +42,9 @@ func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 }
 
 func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
+	if request.HealthTimeout <= 0 {
+		return errors.New("invalid image-only upgrade executor timeout")
+	}
 	policy, err := ResolveJobPolicy(ctx, reader)
 	if err != nil {
 		return executorInterrupted(ctx, err)

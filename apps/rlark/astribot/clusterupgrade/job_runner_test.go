@@ -66,6 +66,11 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	req.PodUID = string(pod.UID)
+	withoutHealthWait := req
+	withoutHealthWait.HealthTimeout = 0
+	if err := runImageJob(t.Context(), members, reader, withoutHealthWait); err == nil || !strings.Contains(err.Error(), "executor timeout") {
+		t.Fatalf("Job without time for a health wait: %v", err)
+	}
 	otherImage := policy.DeepCopy()
 	otherImage.Data["executorImage"] = "registry.example/other@" + digest
 	if err := runImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
