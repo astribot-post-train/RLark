@@ -37,3 +37,12 @@ func (r *Reconciler) placeTask(ctx context.Context, job *rlarkv1alpha1.Job, t *r
 	}
 	return r.resolveTaskNamespace(ctx, t)
 }
+
+// declaredCategory is a category an administrator set on the management Node; it goes before what the node reports.
+func declaredCategory(node *rlarkv1alpha1.Node, key string) (string, bool) {
+	if !rlarkv1alpha1.IsNodeCategoryKey(key) {
+		return "", false
+	}
+	value, declared := node.Annotations[key]
+	return value, declared
+}

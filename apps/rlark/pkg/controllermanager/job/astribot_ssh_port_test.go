@@ -37,4 +37,9 @@ func TestSSHEnvironmentKeepsADeclaredPort(t *testing.T) {
 	if got := read(declared); got.Port != 2224 || len(got.AuthorizedKeys) != 1 || got.AuthorizedKeys[0] != "ssh-ed25519 job" {
 		t.Fatalf("declared port: %+v", got)
 	}
+	declared.Environments[0].Parameters.Raw = []byte(`{"port":70000}`)
+	setSSHEnvironment(&declared, "ssh-ed25519 job")
+	if got := read(declared); got.Port != 2222 {
+		t.Fatalf("not a port: %+v", got)
+	}
 }
