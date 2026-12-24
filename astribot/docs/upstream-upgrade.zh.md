@@ -25,7 +25,7 @@ Astribot 标准发布在 `crds-rbac` 阶段应用 CRD 和生成的管理面角�
 
 托管节点升级在 DaemonSet 完全收敛时使用聚合状态。出现降级时，代理核对原 DaemonSet 拥有的 Pod 及对应成员节点。至少一个 Ready 节点必须运行目标镜像且 Agent 就绪，其他 Ready 目标也必须符合条件。只有明确为 NotReady 或 Unknown 且关联 Pod 可核验的节点可以延期。缺少 Pod 或恢复在线的节点仍使用旧镜像时，升级不算就绪。回滚先恢复节点 Agent 镜像声明，再等待集群 Agent Deployment，避免后者卡住而跳过节点镜像恢复。成员验证账号需具备命名空间范围的 Pod 列表权限和集群范围的 Node 列表权限。
 
-要在无 node Agent 的隔离成员运行这条路径，先核对管理面的 `Cluster.spec.nodeAgents` 未开启。应用成员升级 Lease 与 `astribot/release/isolated-upgrade/member-upgrade-cluster-only.yaml`，将 Role 的 Deployment 名称改为该成员实际部署名。成员管理员在 `rlark-system` 建立 `rlark-agent-upgrade-policy` ConfigMap，键为 `mode=astribot-cluster-only`、`deployment` 和 `executorImage`，其中镜像必须按 SHA-256 摘要固定。仅提交该成员的测试用 `ClusterUpgradeJob`，其执行器镜像必须与策略一致，DeployConfig 只允许 `kubernetes.agent-image` 和 `kubernetes.image` 两个摘要镜像字段。这个入口用于隔离验证。
+要在无 node Agent 的隔离成员运行这条路径，先核对管理面的 `Cluster.spec.nodeAgents` 未开启。应用成员升级 Lease 与 `apps/rlark/astribot/clusterupgrade/isolated/member-upgrade-cluster-only.yaml`，将 Role 的 Deployment 名称改为该成员实际部署名。成员管理员在 `rlark-system` 建立 `rlark-agent-upgrade-policy` ConfigMap，键为 `mode=astribot-cluster-only`、`deployment` 和 `executorImage`，其中镜像必须按 SHA-256 摘要固定。仅提交该成员的测试用 `ClusterUpgradeJob`，其执行器镜像必须与策略一致，DeployConfig 只允许 `kubernetes.agent-image` 和 `kubernetes.image` 两个摘要镜像字段。这个入口用于隔离验证。
 
 已在隔离 Kind 集群使用真实 Kubernetes Job 和带 Agent 启动参数的测试工作负载验证执行器。正常镜像成功滚动，故障镜像进入 CrashLoopBackOff 后由独立 Job 恢复上一个镜像。无关启动参数保留，成员锁已释放。Agent 创建 Job 和不可变配置另有 Go 测试。
 
@@ -48,7 +48,7 @@ Gateway、管理面控制器和升级后的成员 Agent 都要求集群明确设
 
 托管模式的管理面授权和成员滚动必须能在集群 Agent 重启或故障时继续。继续用 UpgradeJob 和 ClusterUpgradeJob 作为运维入口。管理面授权绑定 Cluster UID、子任务 UID 和已批准的目标镜像摘要，并在首次写入前由管理面记录回滚基线。成员 Job 使用绑定本轮任务的凭据。管理面独立核验成员 Job 和当前成员租约，仅开放受限的镜像操作，授权和凭据留在成员不可写的位置。成员 Job 不挂载通用 Cluster 写权限或全站发布凭据。节点 Agent DaemonSet 仍由集群 Agent 独占调谐。声明变更后，必须核验同一工作负载实例、目标镜像和本轮滚动，包括替换后的 Pod，才能判定成功。节点 Agent 镜像独立于集群 Agent 和工具镜像。
 
-独立代理和 Job 适配器已可用于托管模式的隔离验证。在一次性成员集群中安装现有的执行器 ServiceAccount、检查点和租约，并应用 `astribot/release/isolated-upgrade/member-upgrade-verifier.yaml`。验证身份能发起 TokenReview，并读取成员的执行器 Pod、Job、Lease 和节点 Agent DaemonSet。凭据只挂载给代理。运行 `rlark-upgrade` 时，把 `RLARK_NODE_IMAGE_BROKER_CONFIG` 指向一份 JSON 配置，其中包含 `listen`、`tlsCert`、`tlsKey`、`managementKubeconfig` 和 `members`。后者按管理面 Cluster 名称索引，每项填写 `clusterUID`、为该成员批准的 `executorImage`（按摘要固定）和该成员验证身份的 `kubeconfig`。代理的管理面身份只授予已批准的 Cluster 名称上的读取和更新权限。代理监听指定的内网地址并要求直连 TLS。
+独立代理和 Job 适配器已可用于托管模式的隔离验证。在一次性成员集群中安装现有的执行器 ServiceAccount、检查点和租约，并应用 `apps/rlark/astribot/clusterupgrade/isolated/member-upgrade-verifier.yaml`。验证身份能发起 TokenReview，并读取成员的执行器 Pod、Job、Lease 和节点 Agent DaemonSet。凭据只挂载给代理。运行 `rlark-upgrade` 时，把 `RLARK_NODE_IMAGE_BROKER_CONFIG` 指向一份 JSON 配置，其中包含 `listen`、`tlsCert`、`tlsKey`、`managementKubeconfig` 和 `members`。后者按管理面 Cluster 名称索引，每项填写 `clusterUID`、为该成员批准的 `executorImage`（按摘要固定）和该成员验证身份的 `kubeconfig`。代理的管理面身份只授予已批准的 Cluster 名称上的读取和更新权限。代理监听指定的内网地址并要求直连 TLS。
 
 托管 DeployConfig 要求 `kubernetes.agent-image`、`kubernetes.image` 和 `kubernetes.node-agent-image` 按摘要固定。本地可信策略配置 `mode=astribot-managed-node`、`deployment`、`executorImage`、`brokerOrigin` 和 `brokerCA`。授权由代理自己签发，见下文。Job 使用轮转的 Pod 绑定令牌。代理在同一次 Cluster 资源版本更新中写入镜像和授权阶段，限制过期请求，并核对原 DaemonSet UID、目标镜像和符合条件节点的滚动状态。
 

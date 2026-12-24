@@ -8,5 +8,5 @@ rlark/station-controller  astribot/station/Dockerfile  station-controller  GO_IM
 rlark/station-agent  astribot/station/deploy/Dockerfile.agent  station-agent  GO_IMAGE=mirror/golang:1.26 RUNTIME_IMAGE=mirror/distroless-static
 rlark/station-wireguard  astribot/station-gateway/Dockerfile  station-wireguard  GO_IMAGE=mirror/golang:1.26 RUNTIME_IMAGE=mirror/kube-proxy
 rlark/s1u-robot  astribot/s1u/Dockerfile  s1u-robot
-rlark/storage-relay  astribot/storage-relay/Dockerfile  storage-relay
+rlark/storage-relay  astribot/storage-relay/Dockerfile  storage-relay  BASE=mirror/ubuntu
 rlark/rlark-upgrade  apps/rlark/Dockerfile.upgrade  rlark-upgrade  GO_BASE_IMAGE=mirror/golang:1.26-alpine RUNTIME_BASE_IMAGE=mirror/ubuntu

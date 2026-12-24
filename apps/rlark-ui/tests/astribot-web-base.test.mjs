@@ -51,12 +51,12 @@ test("the page's own mark, not its prefix, makes a console the public edition", 
   assert.equal(publicEdition(), true);
 });
 
-test("the internal server preserves root and legacy prefix paths", () => {
+test("the internal server serves the console at / and answers its prefixed addresses", () => {
   assert.match(iamLocations, /return 302 \$rlark_login_path\?next=\$request_uri;/);
-  assert.match(rootNginx, /^    set \$rlark_login_path \$rlark_prefix\/login;$/m);
+  assert.match(rootNginx, /^    set \$rlark_login_path \/login;$/m);
   assert.match(rootNginx, /^    set \$session_path \/;$/m);
   assert.match(vendorNginx, /listen 5141;/);
-  assert.match(rootNginx, /location \^~ \/rlark\//);
+  assert.match(rootNginx, /location ~ \^\/rlark\(\/\|\$\)/);
   assert.match(rootNginx, /listen 80;/);
   assert.doesNotMatch(rootNginx, /listen 18081;/);
 });
@@ -120,7 +120,7 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
   assert.match(publicNginx, /listen 18081;/);
-  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?include snippets\/page-gate\.conf;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
+  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?include snippets\/page-gate\.conf;[\s\S]*?try_files \$uri =404;/);
   assert.match(pageGate, /^auth_request \/_iam_page;$/m);
   assert.match(publicNginx, /location = \/rlark\/login/);
   assert.match(publicNginx, /location ~ \^\/rlark\/admin\/\?\$ \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);

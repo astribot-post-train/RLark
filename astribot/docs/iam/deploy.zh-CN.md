@@ -6,7 +6,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 自 2026-11-25 起，控制台的 nginx（`astribot/release/rlark-ui.nginx.conf`）对页面请求询问 IAM 的 `/internal/admit`，对命中 `/api/` location 的请求询问 `/internal/authorize`，人们在 `/login` 登录： 前缀登录也保留同源 `/fleet/` 下的 Fleet 回跳地址。登录后由 Fleet 检查场站权限。
 
-`192.168.60.173` 是办公室控制台。只有这个 Host 上，`/fleet` 会跳到 Fleet 总览 `/fleet/`。`/fleet/` 的页面、API 和 WebSocket 代理到站点 Fleet Dashboard `http://fleet-dashboard.rlark.internal:33334`，保留浏览器的 Host、Origin 和 Cookie，并去掉客户端带来的 `Authorization`、`X-Fleet-Run-Identifier`、`X-Fleet-Run-Secret`、`X-Fleet-Public-Proxy`、`Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Port`、`X-Forwarded-Prefix`、`X-Forwarded-Proto`、`X-Forwarded-Server` 和 `X-Real-IP`。Nginx 在 `GET /api/iam/session` 接受 RLark Cookie 后放行，随后由 Fleet 自己鉴权。`/fleet/login` 只有在 next 是本站 `/fleet` 路径时才跳到 `/login?next=`，并保留该路径原来的查询。其他 Host、`/fleet-extra` 这类相邻路径，或外部 next，都不会进入这条代理。公网前缀和公网 Fleet 代理保持原样。
+`192.168.60.173` 是办公室控制台。只有这个 Host 上，`/fleet` 会跳到 Fleet 总览 `/fleet/`。`/fleet/` 的页面、API 和 WebSocket 代理到站点 Fleet Dashboard `http://fleet-dashboard.rlark.internal:33334`，保留浏览器的 Host、Origin 和 Cookie，并去掉客户端带来的 `Authorization`、`X-Fleet-Run-Identifier`、`X-Fleet-Run-Secret`、`X-Fleet-Public-Proxy`、`Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Port`、`X-Forwarded-Prefix`、`X-Forwarded-Proto`、`X-Forwarded-Server` 和 `X-Real-IP`。Nginx 在 `GET /api/iam/session` 接受 RLark Cookie 后放行，随后由 Fleet 自己鉴权。`/fleet/login` 带着原样的查询跳到 `/login`（没有查询时为 `next=/fleet/`），登录页只会回到本站的路径。其他 Host 和 `/fleet-extra` 这类相邻路径都不会进入这条代理。公网前缀和公网 Fleet 代理保持原样。
 
 - `/login` 是控制台镜像里的静态页（`apps/rlark-ui/src/astribot/sign-in/`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页（`/` 或 `/overview`）或直接打开 `/login` 登录时，管理员进入 `/admin`，操作员和只读用户进入 `/`。这些角色可保留其有权打开的深链接。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 会保留当前会话。登录成功会替换该浏览器的旧会话，页面在跳转前会确认 Cookie 对应刚登录的账号。
 - 由 `astribot/release/rlark-ui.Dockerfile` 构建的控制台镜像设置了 `VITE_IAM_PORTAL=1`，由此启用门户守卫（`apps/rlark-ui/src/astribot/iam/portal.ts`）。守卫会：
@@ -16,14 +16,14 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
   - 从不显示 RLark 原生登录页。
 - 以其他方式构建的控制台（原生的 `apps/rlark-ui` 镜像）不设置该变量，保留原生登录。
 - 业务调用到达网关时带的是该角色的 service account token，由 nginx 注入；浏览器持有的 token 本身不授权任何操作。
-- `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
+- `/api/iam/*` 直接转给 IAM。`POST /api/v1/auth/login` 和其他业务调用一样：没有会话时 IAM 返回 401；发布版的 Gateway 带 `--disable-native-login`，对管理员的请求返回 403 `native_login_disabled`。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
 ## 内网与公网路径
 
 公网 `36.103.180.169:443` 监听器的完整配置以 [`astribot/release/fleet-5090-public.nginx.conf`](../../release/fleet-5090-public.nginx.conf) 为准，重新部署 443 时使用该文件：它是 Secret `rlark-system/fleet-5090-public-config` 的 `nginx.conf` 键，另一个键 `lab-layout.html.gz` 保留不动。根路径导航页（`/`、`/assets/` 与 `GET /api/services`）只读反代到 `10.254.240.2:20000`。换法：在 10-0-2-57 上用集群管理员身份只改这一个键，等它同步进 Pod（约一分钟），容器里 `nginx -t -c /conf/nginx.conf` 通过后 `sh -c 'kill -HUP 1'` 重载。`rlark-fleet-public.Caddyfile` 是共享 HTTPS 入口功能的候选配置，不代表 443 现网配置。它把 `/rlark/` 下的请求都转给 `10.254.240.1:18081`，页面和 API 白名单只写在那个服务器（[`rlark-ui.public-server.nginx.conf`](../../release/rlark-ui.public-server.nginx.conf)）里。
 
-两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 和 `/rlark/` 提供完整控制台，继续支持已有根路径书签，并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀、设置浏览器路径前缀，并标为公网版（`rlark-edition`）：只显示任务摘要和场站清单；内网的 `/rlark/` 仍是完整控制台。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
+两个入口部署同一个不可变的 `rlark-ui` 镜像摘要。内网服务器在 `/` 提供完整控制台，Fleet 的硬件历史链接用的 `/rlark/` 地址仍可用（页面跳到 `/` 下的同一页，`/rlark/api/` 下的调用与 `/api/` 相同），并保留 `:5141` 机器人厂商页面。VPN 公网服务器监听容器端口 `18081`，仅发布到 VPN 地址 `10.254.240.1:18081`。公网监听复用相同静态资源和显式页面/API 白名单，内网监听保持现有策略。两个入口共用一次 Vite 构建产物。公网代理为授权后的 HTML 资源引用添加路径前缀、设置浏览器路径前缀，并标为公网版（`rlark-edition`）：只显示任务摘要和场站清单。懒加载模块和 CSS 相对于已加载资源解析依赖。浏览器路由、API、WebSocket 和登录重定向在公网都保留在 `/rlark/` 下。公网服务器会拒绝匿名和普通用户访问管理员页面及 API。公网 IAM 会话 Cookie 保留 `Path=/rlark/`，内网会话继续使用根路径，以兼容 Fleet 入口。办公室 `:20005` 监听器在 `/fleet/` 提供 Fleet，并在 `/rlark/login` 提供 RLark 登录页；`fleet_office_session` 使用 `Path=/`，代理不会转发同域另一个端口上的 `astribot_session`。上线后核对运行镜像 ID，并保留先前镜像和启动配置用于回滚。
 
 公网边缘只将精确路径 `/rlark/admin` 和 `/rlark/admin/` 的 GET、HEAD 请求重定向到 `/rlark/admin/stations`。其他 `/rlark/admin...` 路径仍不可访问。公网服务挂载登录页（`/rlark/login` 及其图片）、场站页 `/rlark/admin/stations`、扫描设置页 `/rlark/admin/stations/network`（刷新后仍停在该页）、`/rlark/assets/` 下的脚本，以及这些调用：`POST /rlark/api/iam/login`、`POST /rlark/api/iam/logout`、`GET /rlark/api/iam/session`、`GET /rlark/api/v1/station/stations`、场站 `body-state` 与 `operations` 的读、相机快照或视频流的读，以及下文列出的管理员 API。视频流是 WebSocket。在这里没有页面的账号（如操作员、只读用户）看到一个写明原因、可去登录页的 403 页面。受保护页面和 API 请求分别使用管理员专用的 `/_iam_admin_page` 与 `/_iam_admin_api` 检查。IAM 授权时去掉 `/rlark`，浏览器和外层代理保留此前缀。会话 Cookie 使用 `Path=/`，Fleet 可直接通过 `/fleet/` 入口访问。
 
@@ -93,30 +93,24 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
 ## 首次部署
 
-应用记录任务提交人的发布前，在管理机执行 `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only`。可重复执行，它会复用已有密钥对。将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
+将 `${R}/iam/submission-private.pem`（权限 0600）与 IAM 上游凭据一起备份。Gateway 只挂载 `submission-public.pem`。
 
 创建任务或工作流时，IAM 用短时签名声明传递用户 ID 和用户名。Gateway 验证签名、有效期、路由和服务账号后，记录 `rlark.io/submitted-by` 和 `rlark.io/submitter-id`，资源编辑时保留这两项注解。混合版本发布期间，共享账号未携带声明时仍能提交任务，该任务缺少个人记录。协调更新 Gateway、Controller Manager、IAM 和控制台后，验证两个不同用户以及工作流生成的任务都显示预期提交人。
 
-1. 正常走发布（`astribot/release/build.sh` + `rlarkctl release apply`）。apply 的 console 阶段会按顺序启动 `astribot-iam`、`rlark-ui`；首次启动自动建表（`astribot_iam_users/sessions/audit/schema_migrations`，advisory lock 保护）并引导两个默认账号。
-2. 在管理机上以 root 供给上游 service account（脚本直接写入管理命名空间里的 Secret 哈希，不使用原生登录；传入 `--rotate-upstream-tokens` 可轮换）：
+1. 首次发布前，在管理机上以 root 供给提交签名密钥对和上游 service account：没有 `submission-public.pem` 时 Gateway 起不来，IAM 启动时读取 token 文件。脚本直接写入管理命名空间里的 Secret 哈希，不使用原生登录；可重复执行，会保留已有的密钥和 token；传入 `--rotate-upstream-tokens` 可轮换 token，随后重启 IAM：
 
    ```bash
    sudo env R=/home/cailiang/.local/share/rlark-runtime \
      astribot/release/iam-provision.sh
    ```
 
-3. 供给后重启一次 IAM 让它读到 token 文件，并连带重启控制台（nginx 启动时才解析地址）：
+2. 正常走发布（`astribot/release/build.sh` + `rlarkctl release apply`）。apply 的 console 阶段会按顺序启动 `astribot-iam`、`rlark-ui`；首次启动自动建表（`astribot_iam_users/sessions/audit/schema_migrations`，advisory lock 保护）并引导两个默认账号。
 
-   ```bash
-   sudo docker compose -p rlark -f /var/lib/rlark/rlark.compose.yaml \
-     --env-file /var/lib/rlark/control-plane.env up -d --no-deps astribot-iam rlark-ui
-   ```
-
-4. 在管理机上验证：没有会话时页面被送往登录页，登录接口有应答。
+3. 在管理机上验证：没有会话时页面被送往登录页，登录接口有应答。
 
    ```bash
    curl -s -o /dev/null -D - http://127.0.0.1/ | grep -iE '^(HTTP|location)'   # 302，Location: /login?next=/
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 403 native_login_disabled
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 401，来自 IAM
    ```
 
    服务自己的 `/healthz` 只在容器网络内可达（`docker exec rlark-ui wget -qO- http://astribot-iam:8081/healthz`）。然后浏览器打开 `http://<控制面>/`：登录页；「身份与访问」（`/admin/iam`）属于管理员，用 `admin / astribot` 登录。

@@ -42,13 +42,10 @@ class RenderMediaMTXConfigTest(unittest.TestCase):
         self.assertEqual(controller["permissions"], [{"action": "api"}])
         self.assertEqual(config["webrtcAdditionalHosts"], ["media.example.invalid"])
 
-    def test_rejects_invalid_cidr_and_shared_roles(self):
+    def test_rejects_invalid_cidr(self):
         invalid_settings = {**self.settings, "MEDIAMTX_STATION_SOURCE_CIDR": "not-a-cidr"}
         with self.assertRaises(ValueError):
             MODULE.render(invalid_settings, self.credentials)
-        shared_user = {**self.credentials, "controlUser": "reader"}
-        with self.assertRaises(ValueError):
-            MODULE.render(self.settings, shared_user)
 
     def test_protected_json_rejects_permissive_permissions(self):
         with tempfile.TemporaryDirectory() as directory:

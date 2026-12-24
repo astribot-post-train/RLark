@@ -39,11 +39,9 @@ station:
   # that joins reaches it before it has a tunnel.
   bootstrapDir: /home/server/rl/management/station-bootstrap
   bootstrapURL: https://192.168.60.173:18443
-# The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
-# (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a
-# machine it installs has. The base gives Kubernetes, containerd, the CNI and the image archives
-# (astribot/station/bootstrap/Dockerfile.base, tagged install-v1.36.6-ff8958a); a new version is a new base
-# (astribot/release/build.sh base).
+# The installer Station API serves is the release's installer-live: its tree over this base (Kubernetes, containerd, the
+# CNI and the image archives; astribot/release/build.sh base makes a new one), with the site registry's CA, the first
+# trust a machine it installs has.
 installer:
   base: registry.rlark.internal:5443/rlark/staging-artifact@sha256:98104450c21a4d0c1ea679a55d9a8081b75140cae2f1872e34ece6cb5bd377e8
   registryCA: live.registry-ca.crt

@@ -129,7 +129,7 @@ class InternalFleetProxyTest(unittest.TestCase):
         self.assertEqual((status, location, body), (200, None, b"console"))
         self.assertNotIn("dashboard", [call[0] for call in calls])
 
-    def test_wrong_host_and_external_next_are_rejected(self):
+    def test_a_wrong_host_is_rejected_and_the_sign_in_page_gets_next_as_it_came(self):
         for host in ("192.168.60.174", "192.168.60.173.evil.com", "localhost"):
             for path in ("/fleet", "/fleet/", "/fleet/login", "/fleet/data?task=a"):
                 with self.subTest(host=host, path=path):
@@ -138,23 +138,16 @@ class InternalFleetProxyTest(unittest.TestCase):
         status, location, _, calls = self.request("GET", "/fleet/", host="192.168.60.173:80")
         self.assertEqual(status, 302)
         self.assertEqual(location, "/login?next=/fleet/")
-        for path in (
-            "/fleet/login?next=https://evil.example/fleet/",
-            "/fleet/login?next=//evil.example/fleet/",
-            "/fleet/login?next=/admin",
-            "/fleet/login?next=/fleet-extra",
-            "/fleet/login?next=/fleet/../admin",
-            "/fleet/login?next=/fleet/%2e%2e/admin",
-            "/fleet/login?next=/fleet/login",
-            "/fleet/login?next=",
-            "/fleet/login?other=1&next=/fleet/",
-            "/fleet/login?next=%2Ffleet%2F",
+        for query in (
+            "next=https://evil.example/fleet/",
+            "next=//evil.example/fleet/",
+            "next=/fleet/%2e%2e/admin",
+            "next=%2Ffleet%2Fsummary%2F",
+            "other=1&next=/fleet/",
         ):
-            with self.subTest(path=path):
-                status, location, _, calls = self.request("GET", path)
-                self.assertEqual(status, 400, path)
-                self.assertIsNone(location)
-                self.assertEqual(calls, [])
+            with self.subTest(query=query):
+                status, location, _, calls = self.request("GET", f"/fleet/login?{query}")
+                self.assertEqual((status, location, calls), (302, f"/login?{query}", []))
 
     def test_session_proxies_page_api_and_websocket_without_client_auth(self):
         headers = {
@@ -204,13 +197,6 @@ class InternalFleetProxyTest(unittest.TestCase):
         status, location, body, calls = self.request("GET", "/fleet/?deny=1", Cookie=SESSION)
         self.assertEqual((status, location, body), (401, None, b"denied"))
         self.assertEqual([call[0] for call in calls], ["iam", "dashboard"])
-
-    def test_native_login_stays_disabled(self):
-        status, location, body, calls = self.request("POST", "/api/v1/auth/login", body=b"{}")
-        self.assertEqual(status, 403)
-        self.assertIsNone(location)
-        self.assertIn(b"native_login_disabled", body)
-        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ https://36.103.180.169:51820 {
 		respond @foreign_origin 403
 		reverse_proxy http://10.254.240.4:30800 {
 			header_up Cookie "access_token={http.request.cookie.access_token}"
+			# Browsers send cookies to every port of a host: DataTools may not set the console's session of 51821.
 			header_down Set-Cookie "^(?i:__Host-Http-astribot_session|astribot_session)=.*$" ""
 			header_down Set-Cookie "^(.+)$" "$1; Secure"
 		}
@@ -75,14 +76,9 @@ https://36.103.180.169:51821 {
 		not method GET HEAD
 		not header Origin *
 	}
-	# The console's entries as the internal console has them, without the prefix.
-	@unprefixed_entry {
+	@entry {
 		method GET HEAD
-		path / /overview /admin /admin/ /login
-	}
-	@rlark_entry {
-		method GET HEAD
-		path /rlark /rlark/ /rlark/overview
+		path / /rlark /rlark/
 	}
 	@fleet_login {
 		method GET HEAD
@@ -93,6 +89,8 @@ https://36.103.180.169:51821 {
 	}
 	# The answers that set or end the session: the login page ends it too, even when IAM could not confirm the logout.
 	@session_change path /rlark/login /rlark/api/iam/login /rlark/api/iam/logout
+	# An encoded slash, dot, percent sign or NUL, an empty segment or a segment of dots: the server behind could read
+	# another path than the one judged here.
 	@ambiguous_path expression {http.request.orig_uri}.matches('(?i)^/(fleet|rlark)/[^?]*(%2f|%5c|%2e|%25|%00|//|/[.])')
 	route {
 		respond @ambiguous_path 404
@@ -100,8 +98,7 @@ https://36.103.180.169:51821 {
 		respond @foreign_api 403
 		respond @websocket_without_origin 403
 		respond @write_without_origin 403
-		redir @unprefixed_entry /rlark/ 302
-		redir @rlark_entry /rlark/admin/stations 302
+		redir @entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
@@ -117,6 +114,7 @@ https://36.103.180.169:51821 {
 			reverse_proxy http://10.254.240.1:18081 {
 				import rlark_session
 				header_up Authorization "Bearer {http.request.cookie.__Host-Http-astribot_session}"
+				# The __Host- name asks for Path=/ and Secure.
 				header_down Set-Cookie "(?i)^astribot_session=(.*); Path=/rlark/(.*)$" "__Host-Http-astribot_session=$1; Path=/$2; Secure"
 			}
 		}

@@ -53,4 +53,4 @@ Build and apply a release with `VITE_STATION_WHEP=0` to return every station to 
 
 ## Validation boundary
 
-Compose validation checks the default-off model and the enabled profile's mount and port model. The render script validates required settings, CIDR syntax, role separation, protected source-file permissions, and produces concrete YAML. Neither check alone validates production ingress, robot camera readiness, authorization, or ICE connectivity. The isolated protocol fixture remains separate and its fixed addresses and test credentials must not be copied into this deployment.
+Compose validation checks the default-off model and the enabled profile's mount and port model. The render script validates required settings, CIDR syntax, protected source-file permissions, and produces concrete YAML. Neither check alone validates production ingress, robot camera readiness, authorization, or ICE connectivity. The isolated protocol fixture remains separate and its fixed addresses and test credentials must not be copied into this deployment.

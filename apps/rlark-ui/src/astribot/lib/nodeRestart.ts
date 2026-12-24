@@ -1,6 +1,6 @@
 // A whole-machine restart is asked for with the Node label rlark.io/restart-request, valued with the request's own id;
 // the robot's node tuner runs each value once, under its own guards (node profile, emergency stop, its wave). What became
-// of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
+// of it is the annotation rlark.io/restart-request-state. The console asks the Gateway for that label and reads the records.
 import { bilingual, type ZhEn } from "../i18n.js";
 import { parseJSON } from "./parseJSON.js";
 import { formatRelativeTime } from "./format.js";

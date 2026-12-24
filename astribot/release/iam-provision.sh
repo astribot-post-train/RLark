@@ -10,23 +10,21 @@ signing_key=$iam_dir/submission-private.pem
 verification_key=$iam_dir/submission-public.pem
 
 umask 077 # every file made here, the credentials among them, is its owner's alone
-mkdir -p "$iam_dir"
-chmod 700 "$iam_dir"
+install -d -m 700 "$iam_dir"
 exec 8>"$iam_dir/.upstream-tokens.lock"
 flock 8
 work_dir=$(mktemp -d "$iam_dir/.provision.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT
 
 namespace=${RLARK_MANAGEMENT_NAMESPACE:-default}
-# Each Gateway role IAM calls with has the service account astribot-iam-<role>, and its token in the upstream token
-# file under the role's name.
+# Each Gateway role IAM calls with has the service account astribot-iam-<role>, kept in the Secret
+# rlark-service-account-astribot-iam-<role>, and its token in the upstream token file under the role's name.
 roles=(admin operator user)
 declare -A old_digest
 
 management_kubectl() { kubectl --kubeconfig "$management_kubeconfig" "$@"; }
 
-# Publish the signing key first. If interrupted, the public key can be derived
-# on the next run without replacing the original signing key.
+# The signing key goes first: a run interrupted after it derives the public key from it the next time.
 provision_submission_keys() {
 	if [[ ! -e $signing_key ]]; then
 		if [[ -e $verification_key ]]; then
@@ -49,33 +47,23 @@ provision_submission_keys() {
 # absent Secret leaves an empty snapshot and an empty digest. A snapshot has no
 # resourceVersion: the server refuses a rollback that names the replaced one.
 snapshot_secrets() {
-	local role name
+	local role
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
-		management_kubectl -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json |
-			jq 'del(.metadata.resourceVersion)' >"$work_dir/$name.old.json"
-		old_digest[$name]=""
-		if [[ -s $work_dir/$name.old.json ]]; then
-			old_digest[$name]=$(jq -er '.data["token-sha256"]' "$work_dir/$name.old.json" | base64 --decode)
+		management_kubectl -n "$namespace" get secret --ignore-not-found "rlark-service-account-astribot-iam-$role" -o json |
+			jq 'del(.metadata.resourceVersion)' >"$work_dir/$role.old.json"
+		old_digest[$role]=""
+		if [[ -s $work_dir/$role.old.json ]]; then
+			old_digest[$role]=$(jq -er '.data["token-sha256"]' "$work_dir/$role.old.json" | base64 --decode)
 		fi
 	done
 }
 
-check_tokens_file() {
-	if [[ -L $tokens_file || $(stat -c '%a' "$tokens_file") != 600 ]] ||
-		! jq -e '[.admin, .operator, .user] | all(type == "string" and length > 0)' "$tokens_file" >/dev/null; then
-		printf 'Existing IAM upstream token file is invalid or has unsafe permissions; refusing to rotate.\n' >&2
-		exit 1
-	fi
-}
-
 # Whether every token in the file is the one its Secret holds the digest of.
 tokens_match_secrets() {
-	local role name digest
+	local role digest
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
 		digest=$(jq -j --arg key "$role" '.[$key]' "$tokens_file" | sha256sum | cut -d ' ' -f1)
-		[[ ${old_digest[$name]} == "$digest" ]] || return 1
+		[[ ${old_digest[$role]} == "$digest" ]] || return 1
 	done
 }
 
@@ -88,10 +76,6 @@ generate_tokens() {
 		token="rlsa.$name.$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 		digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
 		printf '%s' "$token" >"$work_dir/token-$role"
-		if [[ -s $work_dir/$name.old.json ]]; then
-			jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$name.old.json" >"$work_dir/$name.json"
-			continue
-		fi
 		jq -n --arg name "$name" --arg role "$role" --arg digest "$digest" --arg namespace "$namespace" '{
 			apiVersion: "v1",
 			kind: "Secret",
@@ -108,37 +92,28 @@ generate_tokens() {
 				"tenant-ids": "default",
 				"token-sha256": $digest
 			} | map_values(@base64))
-		}' >"$work_dir/$name.json"
+		}' >"$work_dir/$role.json"
 	done
 }
 
-# Put back the Secrets of the accounts named, removing those that did not exist.
+# Put every Secret back as it was, removing those that did not exist: the running IAM still calls with the old tokens.
 restore_secrets() {
-	local name rollback_failed=false
-	for name in "$@"; do
-		if [[ -s $work_dir/$name.old.json ]]; then
-			if ! management_kubectl apply -f "$work_dir/$name.old.json" >/dev/null; then
-				printf 'Failed to restore prior Secret %s.\n' "$name" >&2
-				rollback_failed=true
-			fi
-		elif ! management_kubectl -n "$namespace" delete secret "rlark-service-account-$name" --ignore-not-found >/dev/null; then
-			printf 'Failed to remove newly created Secret %s.\n' "$name" >&2
-			rollback_failed=true
-		fi
+	local role
+	for role in "${roles[@]}"; do
+		if [[ -s $work_dir/$role.old.json ]]; then
+			management_kubectl apply -f "$work_dir/$role.old.json" >/dev/null
+		else
+			management_kubectl -n "$namespace" delete secret "rlark-service-account-astribot-iam-$role" --ignore-not-found >/dev/null
+		fi || printf 'Failed to put back Secret astribot-iam-%s; inspect the management namespace before retrying.\n' "$role" >&2
 	done
-	if [[ $rollback_failed == true ]]; then
-		printf 'Secret rollback was incomplete; inspect the management namespace before retrying.\n' >&2
-	fi
 }
 
 apply_secrets() {
-	local role name attempted=()
+	local role
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
-		attempted+=("$name")
-		if ! management_kubectl apply -f "$work_dir/$name.json" >/dev/null; then
-			printf 'Could not provision Gateway service account %s in namespace %s; restoring prior Secret state.\n' "$name" "$namespace" >&2
-			restore_secrets "${attempted[@]}"
+		if ! management_kubectl apply -f "$work_dir/$role.json" >/dev/null; then
+			printf 'Could not provision Gateway service account astribot-iam-%s in namespace %s; restoring prior Secret state.\n' "$role" "$namespace" >&2
+			restore_secrets
 			exit 1
 		fi
 	done
@@ -151,18 +126,10 @@ write_tokens_file() {
 }
 
 provision_submission_keys
-if [[ ${1:-} == --submission-keys-only ]]; then
-	printf 'IAM submission keys are provisioned.\n'
-	exit 0
-fi
-
 snapshot_secrets
-if [[ -e $tokens_file || -L $tokens_file ]]; then
-	check_tokens_file
-	if [[ ${1:-} != --rotate-upstream-tokens ]] && tokens_match_secrets; then
-		printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
-		exit 0
-	fi
+if [[ ${1:-} != --rotate-upstream-tokens && -e $tokens_file ]] && tokens_match_secrets; then
+	printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
+	exit 0
 fi
 generate_tokens
 apply_secrets

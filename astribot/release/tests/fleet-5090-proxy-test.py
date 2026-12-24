@@ -82,28 +82,27 @@ class PublicListenerTest(unittest.TestCase):
         self.assertEqual(refused.status, 403)
         self.assert_private(refused)
 
-    def test_console_addresses_lead_to_the_shared_console_and_the_rest_stays_closed(self):
-        for path, target in (
-            ("/fleet/data?task=a", "/fleet/data?task=a"),
-            ("/rlark/admin/jobs?tab=a", "/rlark/admin/jobs?tab=a"),
-            ("/rlark/login?next=/a", "/rlark/login"),
-            ("/rlark/api/v1/rlinf.io/v1alpha1/job-summaries?limit=1", "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries?limit=1"),
-        ):
-            with self.subTest(path=path):
-                response = self.request("GET", path)
-                self.assertEqual((response.status, response.getheader("Location")), (302, CONSOLE + target))
-        for path in ("/fleet/api/jobs", "/rlark/api/v1/clusters", "/rlark/admin//jobs", "/data_tools/admin",
-                     "/data_tools/%61pi/v1/x", "/data_tools/api/auth/users"):
-            with self.subTest(path=path):
-                self.assertEqual(self.request("GET", path).status, 404)
-        for method, path, status in (
-            ("POST", "/fleet/data", 405),
-            ("POST", "/rlark/admin/stations", 405),
-            ("POST", "/rlark/admin/jobs", 404),
-            ("HEAD", "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries", 404),
+    def test_sign_in_leads_to_the_shared_console_and_its_other_addresses_are_closed(self):
+        self.calls.queue.clear()  # other tests ask DataTools too
+        response = self.request("GET", "/rlark/login?next=/a")
+        self.assertEqual((response.status, response.getheader("Location")), (302, f"{CONSOLE}/rlark/login"))
+        for method, path in (
+            ("GET", "/fleet/data?task=a"),
+            ("POST", "/fleet/data"),
+            ("GET", "/fleet/api/jobs"),
+            ("GET", "/rlark/"),
+            ("GET", "/rlark/admin/jobs"),
+            ("GET", "/rlark/admin//jobs"),
+            ("POST", "/rlark/admin/stations"),
+            ("GET", "/rlark/api/v1/clusters"),
+            ("GET", "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries?limit=1"),
+            ("GET", "/rlark/%2e%2e/data_tools/admin"),
+            ("GET", "/data_tools/admin"),
+            ("GET", "/data_tools/%61pi/v1/x"),
+            ("GET", "/data_tools/api/auth/users"),
         ):
             with self.subTest(method=method, path=path):
-                self.assertEqual(self.request(method, path).status, status)
+                self.assertEqual(self.request(method, path).status, 404)
         self.assertTrue(self.calls.empty())
 
     def test_navigation_and_lab_layout_are_read_only_and_learn_no_cookie(self):
@@ -114,7 +113,11 @@ class PublicListenerTest(unittest.TestCase):
                 seen, headers = self.navigation.get_nowait()
                 self.assertEqual((seen, headers.get("Cookie")), (path, None))
                 self.assertEqual(self.request("POST", path).status, 405)
-        self.assertEqual(self.request("GET", "/lab-layout.html").status, 200)
+        layout = self.request("GET", "/lab-layout.html")
+        self.assertEqual(layout.status, 200)
+        self.assertIn("frame-ancestors 'none'", layout.getheader("Content-Security-Policy"))
+        self.assert_private(layout)
+        self.assertIsNone(self.request("GET", "/").getheader("Content-Security-Policy"))
         self.assertEqual(self.request("POST", "/lab-layout.html").status, 405)
         self.assertEqual(self.request("GET", "/lab-layout.html.gz").status, 404)
 

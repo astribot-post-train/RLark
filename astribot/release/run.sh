@@ -1,19 +1,17 @@
 #!/bin/bash
-# A build on the management machine, as root, of the tree build.sh sent into WORK
-# (/var/lib/rlark/release/builds/<name>: rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/). build.sh
-# holds /var/lib/rlark/release/builds/lock from before it lays WORK down until this ends: one build at a time.
+# A build on the management machine, as root, of the tree build.sh sent into WORK (receive.sh, which holds the lock):
+# rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/. The log is WORK/build.log.
 #   run.sh release WORK RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>: WORK/rlark/astribot/release/releases/<name>.yaml
 #   run.sh base WORK RLARK_COMMIT                   the installer's base of the tree's Kubernetes version
-# The numbered steps below are a release's, in the order the end of this file runs them. The log is WORK/build.log.
 # From the environment, as build.sh passes them:
 #   BUILD_MEMORY (6 GB), BUILD_CPUS (4)   what BuildKit's container may use
 #   BUILD_PARALLELISM (2)                 steps, and Go packages, built at once
-#   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts: the
-#                                         machine also runs the control plane and a cluster's node
+#   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts
 #   BUILD_WAIT (120 minutes)              how long a step waits for that
 #   VITE_STATION_WHEP, VITE_STATION_WHEP_NODES   the console's camera options
 # Fleet's own BuildKit on this machine is not bounded by these: the two are not run at once.
 set -euo pipefail
+shopt -s inherit_errexit # a step that fails inside $(…) stops there too
 what=$1 WORK=$2 RLARK_COMMIT=$3 FLEET_COMMIT=${4:-}
 MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARALLELISM=${BUILD_PARALLELISM:-2} WAIT=${BUILD_WAIT:-120}
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
@@ -30,10 +28,15 @@ BUILD_ARGUMENTS=(
   --opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP"
   --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES"
 )
-# What the steps below add to: the release's components (--image component=reference …), and every reference pushed.
+# What the steps below add to: the release's components (--image component=reference …), and the references of the images
+# built here.
 images=() built=()
 
-failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
+# logged <log> <what it makes> <command ...>: the command, its output in WORK/<log>; if it fails, the log's end is shown
+# and the build stops.
+logged() {
+  "${@:3}" > "$WORK/$1" 2>&1 || { tail -50 "$WORK/$1" >&2; echo "FAILED: $2 ($WORK/$1)" >&2; exit 1; }
+}
 
 # yaml_value <file> <section> <key>: the plain value of a key directly in a top-level section.
 yaml_value() {
@@ -80,8 +83,16 @@ build() {
   done
   return 1
 }
-push() { echo "type=image,name=$LOCAL/$1,push=true,registry.insecure=true,rewrite-timestamp=true"; }
-digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$LOCAL/$1"; }
+
+# publish <log> <what it is> <repository:tag> <Dockerfile> [buildctl options]: builds an image into the office registry at
+# its local entry ($LOCAL, which every node names $REGISTRY), and prints its reference by digest.
+publish() {
+  local digest
+  logged "$1" "$2" build "$4" "${@:5}" \
+    --output "type=image,name=$LOCAL/$3,push=true,registry.insecure=true,rewrite-timestamp=true"
+  digest=$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$LOCAL/$3")
+  echo "$REGISTRY/${3%:*}@$digest"
+}
 
 # 1. The public images the Dockerfiles start from (the file mirror), into the site's registry's mirror/…: those it
 # lacks, copied as they are (Docker Hub limits what is asked of it).
@@ -123,35 +134,31 @@ TOML
 
 # The installer's base, an environment's next installer.base.
 build_base() {
-  local dockerfile=astribot/station/bootstrap/Dockerfile.base tag
+  local dockerfile=astribot/station/bootstrap/Dockerfile.base tag reference
   tag=install-$(sed -n 's/^ARG VERSION=//p' "$TREE/$dockerfile")-${RLARK_COMMIT:0:7}
   # Its images are read from the site's registry's local entry, which the build's steps reach on the host's network.
-  build "$dockerfile" --allow network.host \
-    --output "$(push "rlark/staging-artifact:$tag")" > "$WORK/build-base.log" 2>&1 || failed build-base.log "the installer's base"
-  echo "base $REGISTRY/rlark/staging-artifact@$(digest "rlark/staging-artifact:$tag"): environments/live.yaml's installer.base, for the releases built after it"
+  reference=$(publish build-base.log "the installer's base" "rlark/staging-artifact:$tag" "$dockerfile" --allow network.host)
+  echo "base $reference: environments/live.yaml's installer.base, for the releases built after it"
 }
 
 # 2. RLark's tests (Dockerfile.test, s1u-robot's --target test), then its images.
 run_tests() {
-  build astribot/release/Dockerfile.test \
+  logged tests.log "RLark's tests" build astribot/release/Dockerfile.test \
     "$(base_image GO_IMAGE mirror/golang:1.26)" "$(base_image NODE_IMAGE mirror/node)" \
     "${BUILD_ARGUMENTS[@]}" --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
-    --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
-  build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"
+    --output "type=local,dest=$WORK/tests"
+  logged tests-s1u.log "s1u-robot's tests" build astribot/s1u/Dockerfile --opt target=test
   echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
 }
 
-# The images of the file images, pushed into the office registry at its local entry ($LOCAL, which every node names
-# $REGISTRY). Adds each to images, once for every component it is, and to built.
+# The images of the file images. Adds each to built, and to images once for every component it is.
 build_images() {
-  local repository dockerfile components bases base options component reference log
+  local repository dockerfile components bases base options reference component
   while read -r repository dockerfile components bases; do
     [[ -n $repository && $repository != \#* ]] || continue
     options=("${BUILD_ARGUMENTS[@]}")
     for base in $bases; do options+=("$(base_image "${base%%=*}" "${base#*=}")"); done
-    log=build-${repository#*/}.log
-    build "$dockerfile" "${options[@]}" --output "$(push "$repository:$TAG")" > "$WORK/$log" 2>&1 || failed "$log" "the image $repository"
-    reference=$REGISTRY/$repository@$(digest "$repository:$TAG")
+    reference=$(publish "build-${repository#*/}.log" "the image $repository" "$repository:$TAG" "$dockerfile" "${options[@]}")
     built+=("$reference")
     for component in ${components//,/ }; do images+=(--image "$component=$reference"); done
     echo "image $reference"
@@ -178,25 +185,23 @@ archive_installer_images() {
   for platform in linux/amd64 linux/arm64; do
     name=${platform/\//-}
     mkdir -p "$WORK/installer-images/$name"
-    "$RLARKCTL" release archive --registry-address "http://$LOCAL" --tree "$WORK/rlark.tar" --platform "$platform" \
-      --output "$WORK/installer-images/$name/installer.tar" > "$WORK/installer-images-$name.log" 2>&1 ||
-      failed "installer-images-$name.log" "the installer's images of $platform"
+    logged "installer-images-$name.log" "the installer's images of $platform" \
+      "$RLARKCTL" release archive --registry-address "http://$LOCAL" --tree "$WORK/rlark.tar" --platform "$platform" \
+      --output "$WORK/installer-images/$name/installer.tar"
   done
 }
 
-# build_installer <Dockerfile.installer's target> <repository> [the release's component it is]: adds it to built, and
-# with a component to images.
+# build_installer <Dockerfile.installer's target> <repository> [the release's component it is]. Adds it to built, and to
+# images if it is a component.
 build_installer() {
-  local target=$1 repository=$2 component=${3:-} live=$RELEASE/environments/live.yaml log=build-installer-$1.log
-  local tag=$TAG-installer-live base ca reference
+  local target=$1 repository=$2 component=${3:-} live=$RELEASE/environments/live.yaml base ca reference
   base=$(yaml_value "$live" installer base)
   ca=$RELEASE/environments/$(yaml_value "$live" installer registryCA)
-  build astribot/station/bootstrap/Dockerfile.installer --opt "target=$target" \
+  reference=$(publish "build-installer-$target.log" "the installer, $target" "$repository:$TAG-installer-live" \
+    astribot/station/bootstrap/Dockerfile.installer --opt "target=$target" \
     --local "installer-images=$WORK/installer-images" --opt context:installer-images=local:installer-images \
     --opt "build-arg:BASE=$base" --opt "build-arg:SUFFIX=${RLARK_COMMIT:0:7}-live" \
-    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$ca")" \
-    --output "$(push "$repository:$tag")" > "$WORK/$log" 2>&1 || failed "$log" "the installer, $target"
-  reference=$REGISTRY/$repository@$(digest "$repository:$tag")
+    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$ca")")
   built+=("$reference")
   if [[ $component ]]; then images+=(--image "$component=$reference"); fi
   echo "installer ($target) $reference"

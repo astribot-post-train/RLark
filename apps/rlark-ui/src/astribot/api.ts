@@ -1,14 +1,11 @@
 // The console's requests to the Gateway's routes of stations, robots and their nodes. Clusters, the site network, joining
 // machines and image registries have files of their own beside this one; backend.ts keeps RLark's own requests.
 import { request, requestJson, withQuery } from "../api.js";
-import { nodesApi } from "../backend.js";
 import type { CRDNode } from "../types.js";
 import type { StationBodyState } from "./lib/bodyCapabilities.js";
-import { RESTART_REQUEST_LABEL } from "./lib/nodeRestart.js";
 import type { RobotHolder } from "./lib/robotHolder.js";
 import type { RobotPowerDesired } from "./lib/robotPower.js";
 import type { RobotVR } from "./lib/robotVR.js";
-import { webBase } from "./lib/webBase.js";
 
 // The Gateway's routes of one management-plane Node and of one station. What a call reads or writes is spelled where it
 // is made: rlarkctl's coverage test reads the console's requests out of this source.
@@ -183,25 +180,15 @@ export const stationsApi = {
   setRobotPose(node: string, namespace: string, desired: "" | "home") {
     return request(withQuery(`${nodePath(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
   },
-  // A whole-machine restart is a one-shot Node label, not a command: the robot's node tuner runs it once per value,
-  // under its node-profile, emergency-stop and fault guards, and reports the outcome in
-  // rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
+  // A whole-machine restart is a one-shot Node label, not a command: the Gateway writes it once it has checked the
+  // robot's holder, enrollment and member Node; the robot's node tuner runs it once per value, under its node-profile,
+  // emergency-stop and fault guards, and reports the outcome in rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
   // never touched, and no Wake-on-LAN or shell path is involved. The resourceVersion of the read that passed the
   // outstanding-request check makes the write conditional: a 409 means another request changed the Node first.
   requestRestart(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string) {
-    if (webBase() === "/rlark") {
-      return request(withQuery(`${nodePath(node)}/machine-restart`, { namespace }), {
-        method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
-      });
-    }
-    // Unconfirmed production state: internal console (webBase() === "") has not been verified to expose
-    // POST /machine-restart on its Gateway/nginx route, so internal admin keeps the raw Node-label PATCH.
-    return nodesApi.patch(node, {
-      metadata: {
-        labels: { [RESTART_REQUEST_LABEL]: requestID },
-        resourceVersion,
-      },
-    }, namespace);
+    return request(withQuery(`${nodePath(node)}/machine-restart`, { namespace }), {
+      method: "POST", body: { request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion },
+    });
   },
   // Home (初始姿势) in one press, or its stop (administrator or operator). A home that is given up by signal starts no
   // robot the Gateway had not told yet. Home: 202 started, 409 refused, 502 not started, 504 unknown (it may move).

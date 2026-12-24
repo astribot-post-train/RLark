@@ -135,6 +135,7 @@ test("administrator robot actions use existing routes and expose write receipts 
   await stationsApi.setRobotPose("s1", "ns", "home");
   await stationsApi.setRobotHolder("s1", "ns", "rlark");
   await stationsApi.setRobotCall("s1", "ns", true);
+  await stationsApi.requestRestart("s1", "ns", "ui-1", "7", "uid-1");
   fail = true;
   const refused = await stationsApi.setRobotPower([{ namespace: "ns", name: "s1" }], "off").catch((reason) => reason);
   assert.ok(refused instanceof ApiError);
@@ -148,12 +149,14 @@ test("administrator robot actions use existing routes and expose write receipts 
     ["PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1/robot-pose?namespace=ns"],
     ["PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1/robot-holder?namespace=ns"],
     ["PUT", "/api/v1/rlinf.io/v1alpha1/nodes/s1/robot-call?namespace=ns"],
+    ["POST", "/api/v1/rlinf.io/v1alpha1/nodes/s1/machine-restart?namespace=ns"],
     ["PUT", "/api/v1/rlinf.io/v1alpha1/robots/power"],
   ]);
   assert.deepEqual(JSON.parse(calls[0].body), { desired: "powered", robots: [{ namespace: "ns", name: "s1" }] });
   assert.equal(JSON.parse(calls[1].body).action, "home");
   assert.equal(JSON.parse(calls[2].body).action, "stop");
   assert.equal(JSON.parse(calls[3].body).action, "roll_call");
+  assert.deepEqual(JSON.parse(calls[7].body), { request_id: "ui-1", node_uid: "uid-1", resource_version: "7" });
   assert.match(card, /呼叫已发出/);
   assert.match(card, /期望回位已保存/);
   assert.match(card, /alert=\{commands\.failed\}/);
@@ -174,11 +177,8 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /metadata\.labels \?\? robot\.labels/);
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
-  assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
   assert.match(restartAPI, /nodePath\(node\)\}\/machine-restart`, \{ namespace \}[\s\S]*?method: "POST"/);
-  assert.match(restartAPI, /return nodesApi\.patch\(node,[\s\S]*?RESTART_REQUEST_LABEL/);
-  assert.match(apiSource, /machine-restart/);
-  assert.match(apiSource, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \}/);
+  assert.doesNotMatch(restartAPI, /webBase|\.patch\(/);
 });
 
 test("admin scan and robot endpoints are in the method-and-path allowlist", () => {
@@ -196,9 +196,12 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
   ]) assert.ok(allowlist.includes(route), route);
   assert.match(publicNginx, /location \/rlark\/api\/ \{[\s\S]*?auth_request \/_iam_admin_api;/);
   assert.match(publicNginx, /if \(\$public_admin_access = ""\) \{ return 404; \}/);
-  assert.match(publicNginx, /\$public_write_refusal \{\s+default "";\s+~\^write:0: 401;\s+~\^write:1:0\$ 403;\s+\}/);
-  assert.match(publicNginx, /if \(\$public_write_refusal = 401\) \{ return 401; \}/);
-  assert.match(publicNginx, /if \(\$public_write_refusal = 403\) \{ return 403; \}/);
+  assert.match(publicNginx, /map "\$public_admin_access:\$http_authorization" \$write_without_bearer \{\s+default 0;\s+"~\*\^write:Bearer .*" 0;\s+~\^write: 1;\s+\}/);
+  assert.match(publicNginx, /map \$public_admin_access \$admitted_origin \{\s+default \$http_origin;\s+write "https:\/\/\$http_host";\s+\}/);
+  assert.match(publicNginx, /map "\$public_admin_access:\$http_sec_fetch_site" \$write_from_other_site \{\s+default 0;\s+"~\^write:\(same-origin\)\?\$" 0;\s+~\^write: 1;\s+\}/);
+  assert.match(publicNginx, /if \(\$write_without_bearer\) \{ return 401; \}/);
+  assert.match(publicNginx, /if \(\$http_origin != \$admitted_origin\) \{ return 403; \}/);
+  assert.match(publicNginx, /if \(\$write_from_other_site\) \{ return 403; \}/);
   assert.match(publicNginx, /proxy_pass \$\{RLARK_GATEWAY_URL\}\$rlark_upstream_uri;/);
   assert.doesNotMatch(publicNginx, /node-events/);
 });

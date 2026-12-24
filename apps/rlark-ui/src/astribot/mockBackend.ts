@@ -154,22 +154,19 @@ function mockStationNode({ metadata, spec }: StationItem) {
 
 // The page also reads each station's management Node by name for its power and restart records. The demo has no
 // such Node objects, so a station's own record answers as one: its bound UID, and one restart that moves from
-// requested to done. A patch carries the resourceVersion of the read that passed the request check, so a 409 is
+// requested to done. A restart carries the resourceVersion of the read that passed the request check, so a 409 is
 // reproduced for a second writer.
 const stationNodeRoute: Route = async (method, path, request) => {
-  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)$/);
+  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)(\/machine-restart)?$/);
   const station = route && mockStations.find((item) => item.metadata.name === decodeURIComponent(route[1]));
   if (!station) return;
   const node = mockStationNode(station);
-  if (method === "GET") return json(node);
-  if (method !== "PATCH") return;
-  const body = await request.json();
-  const resourceVersion = body?.metadata?.resourceVersion;
-  if (resourceVersion !== undefined && resourceVersion !== node.metadata.resourceVersion)
-    return conflict("The Node changed before this write.");
-  const requestID = body?.metadata?.labels?.[RESTART_REQUEST_LABEL];
-  if (requestID) mockRestarts.set(node.metadata.name, { requestID, startedAt: Date.now() });
-  return json(node);
+  if (method === "GET" && !route[2]) return json(node);
+  if (method !== "POST" || !route[2]) return;
+  const { request_id: requestID, resource_version: resourceVersion } = await request.json();
+  if (resourceVersion !== node.metadata.resourceVersion) return conflict("The Node changed before this write.");
+  mockRestarts.set(node.metadata.name, { requestID, startedAt: Date.now() });
+  return new Response(null, { status: 202 });
 };
 
 // The site-node page's fixtures: the same shapes the Gateway serves, so the real cards and detail render.
