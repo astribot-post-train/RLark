@@ -7,7 +7,7 @@ import type { StationLinkRow } from "./stationMap";
 const collapsedRows = 6;
 
 type Props = {
-  id: string;
+  headingID: string;
   links: StationLinkRow[];
   expanded: boolean;
   selectedLinkID?: string;
@@ -69,7 +69,7 @@ function LinkStatsRow({ link, selected, maxTraffic, maxRtt, rttLabel, zh, onSele
 }
 
 export function StationLinkStatsTable({
-  id,
+  headingID,
   links,
   expanded,
   selectedLinkID,
@@ -85,11 +85,11 @@ export function StationLinkStatsTable({
   const rttLabel = t("最高 HTTP RTT", "Highest HTTP RTT");
 
   return (
-    <section className="station-link-stats" aria-labelledby={`${id}-link-stats`}>
-      <h3 id={`${id}-link-stats`} tabIndex={-1}>
+    <section className="station-link-stats" aria-labelledby={headingID}>
+      <h3 id={headingID} tabIndex={-1}>
         {t("站间链路统计", "Inter-site link statistics")}
       </h3>
-      <table role="table" aria-labelledby={`${id}-link-stats`}>
+      <table role="table" aria-labelledby={headingID}>
         <thead role="rowgroup">
           <tr role="row">
             <th scope="col">{t("站点链路", "Site link")}</th>

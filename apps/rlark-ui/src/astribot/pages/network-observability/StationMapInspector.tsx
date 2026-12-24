@@ -1,30 +1,29 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import { ArrowDown, ArrowRight, X } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import { StationLinkHealth } from "./StationLinkCharts";
-import { pathRttMs, stationMapTone, stationNodeName } from "./linkMetrics";
+import {
+  pathRttMs,
+  stationLinkNeedsAttention,
+  stationLinkPriority,
+  stationMapTone,
+  stationNodeName,
+} from "./linkMetrics";
 import { linkFormatters, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
 import type { StationLinkRow, StationNodeSelection } from "./stationMap";
+import type { StationMapIDs } from "./stationMapIDs";
 import type { StationMapVertex } from "./stationMapLayout";
+import type { StationMapSelection } from "./useStationMapSelection";
 
 type Props = {
-  id: string;
-  inspectorRef: RefObject<HTMLElement | null>;
-  distributionID: string;
-  siteNetworkID: string;
-  zh: boolean;
-  alerts: boolean;
+  ids: StationMapIDs;
+  // The slowest first.
   links: StationLinkRow[];
-  observed: StationLinkRow[];
-  hasAttention: boolean;
-  selected?: StationLinkRow;
-  pathKey?: string;
-  selectedSite?: StationMapVertex;
+  alerts: boolean;
+  selection: StationMapSelection;
   siteLabel: (site: string) => string;
-  onPathKey: (key: string) => void;
-  onSelectLink: (linkID: string) => void;
-  onClose: () => void;
+  zh: boolean;
   onExpandAll: () => void;
   onInspect: (target: StationNodeSelection) => void;
 };
@@ -99,9 +98,11 @@ function LinkDirections({ link, zh }: { link: StationLinkRow; zh: boolean }) {
   );
 }
 
-function PathPicker({ paths, path, zh, onPathKey }: Pick<Props, "zh" | "onPathKey"> & {
+function PathPicker({ paths, path, zh, onPathKey }: {
   paths: StationTelemetryPath[];
   path: StationTelemetryPath;
+  zh: boolean;
+  onPathKey: (key: string) => void;
 }) {
   return (
     <label className="station-map-direction">
@@ -122,19 +123,17 @@ function PathPicker({ paths, path, zh, onPathKey }: Pick<Props, "zh" | "onPathKe
 }
 
 function LinkDetails({
-  link, pathKey, distributionID, zh, onPathKey, onClose, onInspect,
-}: Pick<Props, "pathKey" | "distributionID" | "zh" | "onPathKey" | "onClose" | "onInspect"> & {
-  link: StationLinkRow;
-}) {
+  link, selection, ids, zh, onInspect,
+}: Pick<Props, "selection" | "ids" | "zh" | "onInspect"> & { link: StationLinkRow }) {
   const t = bilingual(zh);
   const { paths } = link.edge;
-  const path = paths.find((candidate) => keyOf(candidate) === pathKey) ?? paths[0];
+  const path = paths.find((candidate) => keyOf(candidate) === selection.path) ?? paths[0];
   return (
     <section className="station-map-selected">
       <RailHeader
         title={t("链路详情", "Link details")}
         closeLabel={t("关闭链路详情", "Close link details")}
-        onClose={onClose}
+        onClose={selection.close}
       />
       <div className="station-rail-endpoints">
         {link.sites.map((name, index) => (
@@ -142,12 +141,12 @@ function LinkDetails({
         ))}
       </div>
       <LinkDirections link={link} zh={zh} />
-      <PathPicker paths={paths} path={path} zh={zh} onPathKey={onPathKey} />
+      <PathPicker paths={paths} path={path} zh={zh} onPathKey={selection.selectPath} />
       <PathReadings path={path} zh={zh} />
       <button
         type="button"
         className="station-map-inspect-action"
-        onClick={() => document.getElementById(distributionID)?.focus()}
+        onClick={() => document.getElementById(ids.distribution)?.focus()}
       >
         {t("查看节点流量分布", "View traffic by node")}
         <ArrowDown size={14} />
@@ -165,21 +164,21 @@ function LinkDetails({
 }
 
 function SiteSummary({
-  site, siteLabel, siteNetworkID, zh, onClose,
-}: Pick<Props, "siteLabel" | "siteNetworkID" | "zh" | "onClose"> & { site: StationMapVertex }) {
+  site, selection, siteLabel, ids, zh,
+}: Pick<Props, "selection" | "siteLabel" | "ids" | "zh"> & { site: StationMapVertex }) {
   const t = bilingual(zh);
   return (
     <section className="station-map-selected">
       <RailHeader
         title={siteLabel(site.id)}
         closeLabel={t("收起站点网络", "Collapse site network")}
-        onClose={onClose}
+        onClose={selection.close}
       />
       <p>{t(`${site.members.length} 个已接入节点`, `${site.members.length} enrolled nodes`)}</p>
       <button
         type="button"
         className="station-map-inspect-action"
-        onClick={() => document.getElementById(siteNetworkID)?.focus()}
+        onClick={() => document.getElementById(ids.siteNetwork)?.focus()}
       >
         {t("查看站点网络", "View site network")}
         <ArrowDown size={14} aria-hidden="true" />
@@ -188,10 +187,18 @@ function SiteSummary({
   );
 }
 
-function LinkList({
-  id, links, observed, hasAttention, alerts, zh, onSelectLink, onExpandAll,
-}: Pick<Props, "id" | "links" | "observed" | "hasAttention" | "alerts" | "zh" | "onSelectLink" | "onExpandAll">) {
+/** The links the overview lists: the worst of those with issues, or of all when none has any. */
+function linksToWatch(links: StationLinkRow[]) {
+  const attention = links.filter(({ edge }) => stationLinkNeedsAttention(edge.tone));
+  const observed = (attention.length ? attention : [...links])
+    .sort((a, b) => stationLinkPriority(a.edge.tone) - stationLinkPriority(b.edge.tone))
+    .slice(0, 3);
+  return { observed, hasAttention: attention.length > 0 };
+}
+
+function LinkList({ ids, links, alerts, selection, zh, onExpandAll }: Props) {
   const t = bilingual(zh);
+  const { observed, hasAttention } = linksToWatch(links);
   if (!observed.length) {
     return (
       <div className="station-rail-empty">
@@ -212,7 +219,7 @@ function LinkList({
           className="station-rail-link"
           data-tone={edge.tone}
           aria-label={label}
-          onClick={() => onSelectLink(edge.id)}
+          onClick={() => selection.selectLink(edge.id)}
         >
           <span className="station-rail-endpoints">
             {sites.map((name, index) => (
@@ -231,7 +238,7 @@ function LinkList({
           className="station-rail-all"
           onClick={() => {
             onExpandAll();
-            document.getElementById(`${id}-link-stats`)?.focus();
+            document.getElementById(ids.linkStats)?.focus();
           }}
         >
           {t(`查看全部 ${links.length} 条链路`, `View all ${links.length} links`)}
@@ -243,8 +250,9 @@ function LinkList({
 }
 
 function InspectorView(props: Props) {
-  if (props.selected) return <LinkDetails {...props} link={props.selected} />;
-  if (props.selectedSite) return <SiteSummary {...props} site={props.selectedSite} />;
+  const { link, site } = props.selection;
+  if (link) return <LinkDetails {...props} link={link} />;
+  if (site) return <SiteSummary {...props} site={site} />;
   return (
     <>
       <StationLinkHealth links={props.links} zh={props.zh} />
@@ -256,7 +264,7 @@ function InspectorView(props: Props) {
 export function StationMapInspector(props: Props) {
   return (
     <aside
-      ref={props.inspectorRef}
+      ref={props.selection.inspectorRef}
       tabIndex={-1}
       className="station-map-inspector"
       aria-label={bilingual(props.zh)("拓扑详情", "Topology details")}

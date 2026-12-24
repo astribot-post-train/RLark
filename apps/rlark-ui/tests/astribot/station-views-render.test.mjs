@@ -20,6 +20,7 @@ await build({
       input: {
         table: `${pages}StationsTableView.tsx`,
         inspector: `${pages}network-observability/StationMapInspector.tsx`,
+        mapIDs: `${pages}network-observability/stationMapIDs.ts`,
       },
       output: { entryFileNames: "[name].js" },
     },
@@ -27,6 +28,7 @@ await build({
 });
 const { StationsTableView } = await import(`${outDir}/table.js`);
 const { StationMapInspector } = await import(`${outDir}/inspector.js`);
+const { stationMapIDs } = await import(`${outDir}/mapIDs.js`);
 
 function tableRow(state) {
   const item = {
@@ -71,10 +73,10 @@ test("a robot that is not seen keeps no live state or picture of its last camera
 test("the link list names the sites in the order of the other views", () => {
   const link = { edge: { id: "a-b", from: "a", to: "b", tone: "good", paths: [] }, sites: ["b", "a"], label: "b ↔ a" };
   const html = renderToStaticMarkup(React.createElement(StationMapInspector, {
-    id: "map",
+    ids: stationMapIDs("map"),
     zh: false,
     links: [link],
-    observed: [link],
+    selection: {},
     siteLabel: (site) => site,
   }));
   assert.match(html, /<span>b<\/span><span>a<\/span>/);

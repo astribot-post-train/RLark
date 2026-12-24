@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import { Server } from "lucide-react";
 import { onActivateKey } from "../../components/activateKey";
 import { bilingual, type ZhEn } from "../../i18n";
@@ -7,23 +6,22 @@ import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistor
 import { fitLabel } from "./fitLabel";
 import { linkFormatters, linkWords, stationLinkStatuses } from "./linkText";
 import type { StationLinkRow } from "./stationMap";
+import type { StationMapIDs } from "./stationMapIDs";
 import { stationCard, stationLinkLabel, type StationMapEdge, type StationMapVertex } from "./stationMapLayout";
+import type { StationMapScale } from "./useStationMapScale";
+import type { StationMapSelection } from "./useStationMapSelection";
 
 type Props = {
-  id: string;
-  canvasRef: RefObject<HTMLDivElement | null>;
+  ids: StationMapIDs;
   scene: { width: number; height: number; cards: StationMapVertex[] };
   links: StationLinkRow[];
+  selection: StationMapSelection;
+  scale: Pick<StationMapScale, "canvasRef" | "renderScale">;
   history?: StationLinkHistory;
   now: number;
   paused: boolean;
   zh: boolean;
-  renderScale: number;
-  selectedLinkID?: string;
-  selectedSiteID?: string;
   siteLabel: (site: string) => string;
-  onSelectLink: (linkID: string) => void;
-  onSelectSite: (site: string) => void;
 };
 
 const samplingLabels: Record<"paused" | "live", ZhEn> = {
@@ -164,7 +162,7 @@ function LinkLabel({
   return (
     <g className="station-map-link" data-tone={edge.tone} data-selected={selected}>
       <g
-        id={`${id}-link-${edge.id}`}
+        id={id}
         transform={`translate(${edge.label.x} ${edge.label.y})`}
         role="button"
         tabIndex={0}
@@ -213,7 +211,7 @@ function SiteCard({
   return (
     <g
       className="station-map-card"
-      id={`${id}-site-${card.id}`}
+      id={id}
       data-active={selected}
       transform={`translate(${card.x} ${card.y})`}
       role="button"
@@ -240,10 +238,15 @@ function SiteCard({
 }
 
 export function StationMapCanvas({
-  id, canvasRef, scene, links, history, now, paused, zh, renderScale,
-  selectedLinkID, selectedSiteID, siteLabel, onSelectLink, onSelectSite,
+  ids, scene, links, selection, scale: { canvasRef, renderScale }, history, now, paused, zh, siteLabel,
 }: Props) {
   const t = bilingual(zh);
+  const { width, height, cards } = scene;
+  const linkProps = ({ edge }: StationLinkRow) => ({
+    selected: edge.id === selection.link?.edge.id,
+    paused,
+    onSelect: () => selection.selectLink(edge.id),
+  });
   return (
     <div
       className="station-map-canvas"
@@ -252,52 +255,41 @@ export function StationMapCanvas({
       aria-label={t("全局拓扑，可滚动", "Global topology, scrollable")}
     >
       <svg
-        style={{
-          width: `${(scene.width * renderScale).toFixed(1)}px`,
-          aspectRatio: `${scene.width} / ${scene.height}`,
-        }}
-        viewBox={`0 0 ${scene.width} ${scene.height}`}
+        style={{ width: `${(width * renderScale).toFixed(1)}px`, aspectRatio: `${width} / ${height}` }}
+        viewBox={`0 0 ${width} ${height}`}
         role="group"
         aria-label={t("站点及站间链路", "Sites and inter-site links")}
       >
         <defs>
-          <pattern id={`${id}-grid`} width="20" height="20" patternUnits="userSpaceOnUse">
+          <pattern id={ids.grid} width="20" height="20" patternUnits="userSpaceOnUse">
             <circle cx="1" cy="1" r=".8" className="station-map-dot" />
           </pattern>
         </defs>
-        <rect width={scene.width} height={scene.height} fill={`url(#${id}-grid)`} />
-        {links.map(({ edge }) => (
-          <LinkWire
-            key={edge.id}
-            edge={edge}
-            selected={edge.id === selectedLinkID}
-            paused={paused}
-            onSelect={() => onSelectLink(edge.id)}
-          />
+        <rect width={width} height={height} fill={`url(#${ids.grid})`} />
+        {links.map((link) => (
+          <LinkWire key={link.edge.id} edge={link.edge} {...linkProps(link)} />
         ))}
         {links.map((link) => (
           <LinkLabel
             key={link.edge.id}
-            id={id}
+            id={ids.link(link.edge.id)}
             link={link}
-            selected={link.edge.id === selectedLinkID}
             trafficPending={
               link.traffic === undefined && stationLinkTrafficPending(history?.get(link.edge.id), now)
             }
-            paused={paused}
             zh={zh}
-            onSelect={() => onSelectLink(link.edge.id)}
+            {...linkProps(link)}
           />
         ))}
-        {scene.cards.map((card) => (
+        {cards.map((card) => (
           <SiteCard
             key={card.id}
-            id={id}
+            id={ids.site(card.id)}
             card={card}
             name={siteLabel(card.id)}
-            selected={card.id === selectedSiteID}
+            selected={card.id === selection.site?.id}
             zh={zh}
-            onSelect={() => onSelectSite(card.id)}
+            onSelect={() => selection.selectSite(card.id)}
           />
         ))}
       </svg>
