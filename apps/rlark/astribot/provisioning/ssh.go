@@ -24,7 +24,7 @@ type provisionSSH struct {
 // Login is a machine as it is logged in to. HostKey (a SHA256 fingerprint) and HostKeyAlgorithm are what the machine must
 // show, where they are known; SudoPassword is what its sudo asks for.
 type Login struct {
-	Machine                   rlarkv1alpha1.ClusterProvisionMachine
+	Machine                   rlarkv1alpha1.SSHMachine
 	HostKey, HostKeyAlgorithm string
 	Password, SudoPassword    []byte
 }

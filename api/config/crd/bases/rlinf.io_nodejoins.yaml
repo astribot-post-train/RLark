@@ -65,10 +65,13 @@ spec:
                 minLength: 1
                 type: string
               machine:
-                description: NodeJoinMachine is the SSH address and account of the
-                  machine.
+                description: |-
+                  NodeJoinMachine is the machine, as it is logged in to and as other sites
+                  dial it.
                 properties:
                   address:
+                    description: Address is the machine's address as the management
+                      plane reaches it.
                     minLength: 1
                     type: string
                   port:

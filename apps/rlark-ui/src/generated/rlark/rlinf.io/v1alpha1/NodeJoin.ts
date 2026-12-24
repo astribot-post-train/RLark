@@ -35,9 +35,13 @@ export interface INodeJoin {
   "spec": {
     "clusterID": string;
     /**
-     * NodeJoinMachine is the SSH address and account of the machine.
+     * NodeJoinMachine is the machine, as it is logged in to and as other sites
+     * dial it.
      */
     "machine": {
+      /**
+       * Address is the machine's address as the management plane reaches it.
+       */
       "address": string;
       "port"?: number;
       /**

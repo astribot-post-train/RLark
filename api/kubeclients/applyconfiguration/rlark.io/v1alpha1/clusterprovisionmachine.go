@@ -20,12 +20,10 @@ package v1alpha1
 // ClusterProvisionMachineApplyConfiguration represents a declarative configuration of the ClusterProvisionMachine type for use
 // with apply.
 //
-// ClusterProvisionMachine is the SSH address and account of the first machine.
+// ClusterProvisionMachine is the first machine, as it is logged in to and as
+// other sites dial it.
 type ClusterProvisionMachineApplyConfiguration struct {
-	// Address is the machine's address as the management plane reaches it.
-	Address *string `json:"address,omitempty"`
-	Port    *int32  `json:"port,omitempty"`
-	User    *string `json:"user,omitempty"`
+	SSHMachineApplyConfiguration `json:",inline"`
 	// TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's
 	// tunnel, and the machine listens on its port: Address, port 51820, for a
 	// machine with an address of its own; the address and port its cloud
@@ -43,7 +41,7 @@ func ClusterProvisionMachine() *ClusterProvisionMachineApplyConfiguration {
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Address field is set to the value of the last call.
 func (b *ClusterProvisionMachineApplyConfiguration) WithAddress(value string) *ClusterProvisionMachineApplyConfiguration {
-	b.Address = &value
+	b.SSHMachineApplyConfiguration.Address = &value
 	return b
 }
 
@@ -51,7 +49,7 @@ func (b *ClusterProvisionMachineApplyConfiguration) WithAddress(value string) *C
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Port field is set to the value of the last call.
 func (b *ClusterProvisionMachineApplyConfiguration) WithPort(value int32) *ClusterProvisionMachineApplyConfiguration {
-	b.Port = &value
+	b.SSHMachineApplyConfiguration.Port = &value
 	return b
 }
 
@@ -59,7 +57,7 @@ func (b *ClusterProvisionMachineApplyConfiguration) WithPort(value int32) *Clust
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the User field is set to the value of the last call.
 func (b *ClusterProvisionMachineApplyConfiguration) WithUser(value string) *ClusterProvisionMachineApplyConfiguration {
-	b.User = &value
+	b.SSHMachineApplyConfiguration.User = &value
 	return b
 }
 

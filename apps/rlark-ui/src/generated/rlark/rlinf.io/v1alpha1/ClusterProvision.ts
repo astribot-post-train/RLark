@@ -76,6 +76,9 @@ export interface IClusterProvision {
      * and a retry, go on from them.
      */
     "facts"?: {
+      /**
+       * BundleSHA256 is the sha256 of the installer the machine holds.
+       */
       "bundleSHA256"?: string;
       "cacheVolume"?: boolean;
       "controlPlaneName"?: string;
@@ -89,6 +92,9 @@ export interface IClusterProvision {
       "os"?: string;
       "podSubnet"?: string;
       "privateAddress"?: string;
+      /**
+       * PublicKey is the machine's tunnel key, made on the machine.
+       */
       "publicKey"?: string;
       /**
        * RegistryCA is the CA of the site registry the machine's installer trusts (PEM).

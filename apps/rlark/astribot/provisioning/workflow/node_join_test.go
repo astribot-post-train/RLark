@@ -562,11 +562,11 @@ func TestARetriedTunnelIsWaitedForAnew(t *testing.T) {
 	report(map[string]interface{}{"name": "cluster-a/box"})
 	status := newJoinStatus("SHA256:box")
 	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", PublicKey: joinKey}
+	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", MachineFacts: rlarkv1alpha1.MachineFacts{PublicKey: joinKey}}
 	addTiming(&status.Facts, "status.declared", time.Now().Add(-time.Hour))
 	setStage(&status.StagedRunStatus, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
 	if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Create(context.Background(), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
-		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}, metav1.CreateOptions{}); err != nil {
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	s.probe = func(round int) string {
@@ -719,7 +719,7 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 	status.Facts.Route = rlarkv1alpha1.NodeJoinRouteDirect
 	setStage(&status.StagedRunStatus, stageNodeReady, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "previous-attempt", Labels: map[string]string{nodeJoinClusterLabel: "cluster-a"}},
-		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
 	s.enrolled()
 	if _, err := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
@@ -772,10 +772,10 @@ func TestAJoinWhoseLoginIsRefusedIsNotRecorded(t *testing.T) {
 func TestAJoinThatStoppedAtItsTunnelIsCleared(t *testing.T) {
 	status := newJoinStatus("SHA256:box")
 	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", PublicKey: joinKey}
+	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", MachineFacts: rlarkv1alpha1.MachineFacts{PublicKey: joinKey}}
 	setStage(&status.StagedRunStatus, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
-		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	other := map[string]interface{}{"clusterID": "rlark-ksyun-gpu", "nodeName": "10-0-2-57", "address": "10.254.240.3"}
 	s := newJoinScene(t, joinNetwork([]interface{}{other, map[string]interface{}{"clusterID": "cluster-a", "nodeName": "box", "address": "10.254.240.6", "publicKey": joinKey}}, nil), j)
 	code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"password":"`+joinPassword+`"}`)
@@ -799,7 +799,7 @@ func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
 		status.Phase = rlarkv1alpha1.ClusterProvisionFailed
 		setStage(&status.StagedRunStatus, stagePrecheck, rlarkv1alpha1.ClusterProvisionStageFailed, "", "too little disk")
 		s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
-			Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 22, User: "root"}}, Status: status})
+			Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 22, User: "root"}}}, Status: status})
 		code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", body)
 		if code != http.StatusOK || len(out["steps"].([]any)) != 2 || !strings.Contains(out["steps"].([]any)[0].(string), want) {
 			t.Fatalf("clear %s = %d %v", body, code, out)
@@ -818,7 +818,7 @@ func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 		setStage(&status.StagedRunStatus, stage, rlarkv1alpha1.ClusterProvisionStageDone, "", "")
 	}
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
-		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}, Status: status}
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j)
 	code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
 	if code != http.StatusOK || len(out["steps"].([]any)) != 1 || out["steps"].([]any)[0] != "deleted the record of this SSH join" {

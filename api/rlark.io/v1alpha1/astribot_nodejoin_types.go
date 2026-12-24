@@ -43,14 +43,10 @@ type NodeJoinSpec struct {
 	RequestedBy string `json:"requestedBy,omitempty"`
 }
 
-// NodeJoinMachine is the SSH address and account of the machine.
+// NodeJoinMachine is the machine, as it is logged in to and as other sites
+// dial it.
 type NodeJoinMachine struct {
-	// +kubebuilder:validation:MinLength=1
-	Address string `json:"address"`
-	// +kubebuilder:default=22
-	Port int32 `json:"port,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	User string `json:"user"`
+	SSHMachine `json:",inline"`
 	// TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's
 	// tunnel, when it joins through one: empty, the address at port 51820.
 	// +kubebuilder:validation:MaxLength=21
@@ -66,17 +62,9 @@ type NodeJoinTiming struct {
 // NodeJoinFacts are what the stages found and chose; later stages, and a
 // retry, go on from them.
 type NodeJoinFacts struct {
-	OS             string                `json:"os,omitempty"`
-	Kernel         string                `json:"kernel,omitempty"`
-	GPUs           []ClusterProvisionGPU `json:"gpus,omitempty"`
-	DiskFree       string                `json:"diskFree,omitempty"`
-	PrivateAddress string                `json:"privateAddress,omitempty"`
-	Route          NodeJoinRoute         `json:"route,omitempty"`
-	// BundleSHA256 is the sha256 of the installer the machine holds.
-	BundleSHA256 string `json:"bundleSHA256,omitempty"`
-	// PublicKey is the machine's tunnel key, made on the machine.
-	PublicKey     string `json:"publicKey,omitempty"`
-	TunnelAddress string `json:"tunnelAddress,omitempty"`
+	MachineFacts  `json:",inline"`
+	Route         NodeJoinRoute `json:"route,omitempty"`
+	TunnelAddress string        `json:"tunnelAddress,omitempty"`
 	// DeclaredHub says this join declared the machine a hub in the SiteNetwork.
 	DeclaredHub bool `json:"declaredHub,omitempty"`
 	// DeclaredGeneration is the SiteNetwork's generation the declaration wrote.

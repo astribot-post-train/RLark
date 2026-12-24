@@ -81,9 +81,11 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 // line for each GPU and network.
 func machineFacts(out string, values map[string]string, free int64) rlarkv1alpha1.ClusterProvisionFacts {
 	facts := rlarkv1alpha1.ClusterProvisionFacts{
-		NodeName: values["hostname"], OS: values["os"], Kernel: values["kernel"], PrivateAddress: values["address"],
-		BundleSHA256: values["bundle"], PublicKey: values["publickey"],
-		DiskFree: fmt.Sprintf("%d GiB", free>>30), CacheVolume: free >= provisionCacheFloor,
+		NodeName: values["hostname"], CacheVolume: free >= provisionCacheFloor,
+		MachineFacts: rlarkv1alpha1.MachineFacts{
+			OS: values["os"], Kernel: values["kernel"], PrivateAddress: values["address"],
+			BundleSHA256: values["bundle"], PublicKey: values["publickey"], DiskFree: fmt.Sprintf("%d GiB", free>>30),
+		},
 	}
 	var models []string
 	for _, line := range strings.Split(out, "\n") {

@@ -20,11 +20,10 @@ package v1alpha1
 // NodeJoinMachineApplyConfiguration represents a declarative configuration of the NodeJoinMachine type for use
 // with apply.
 //
-// NodeJoinMachine is the SSH address and account of the machine.
+// NodeJoinMachine is the machine, as it is logged in to and as other sites
+// dial it.
 type NodeJoinMachineApplyConfiguration struct {
-	Address *string `json:"address,omitempty"`
-	Port    *int32  `json:"port,omitempty"`
-	User    *string `json:"user,omitempty"`
+	SSHMachineApplyConfiguration `json:",inline"`
 	// TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's
 	// tunnel, when it joins through one: empty, the address at port 51820.
 	TunnelEndpoint *string `json:"tunnelEndpoint,omitempty"`
@@ -40,7 +39,7 @@ func NodeJoinMachine() *NodeJoinMachineApplyConfiguration {
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Address field is set to the value of the last call.
 func (b *NodeJoinMachineApplyConfiguration) WithAddress(value string) *NodeJoinMachineApplyConfiguration {
-	b.Address = &value
+	b.SSHMachineApplyConfiguration.Address = &value
 	return b
 }
 
@@ -48,7 +47,7 @@ func (b *NodeJoinMachineApplyConfiguration) WithAddress(value string) *NodeJoinM
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Port field is set to the value of the last call.
 func (b *NodeJoinMachineApplyConfiguration) WithPort(value int32) *NodeJoinMachineApplyConfiguration {
-	b.Port = &value
+	b.SSHMachineApplyConfiguration.Port = &value
 	return b
 }
 
@@ -56,7 +55,7 @@ func (b *NodeJoinMachineApplyConfiguration) WithPort(value int32) *NodeJoinMachi
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the User field is set to the value of the last call.
 func (b *NodeJoinMachineApplyConfiguration) WithUser(value string) *NodeJoinMachineApplyConfiguration {
-	b.User = &value
+	b.SSHMachineApplyConfiguration.User = &value
 	return b
 }
 

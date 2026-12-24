@@ -23,18 +23,12 @@ package v1alpha1
 // ClusterProvisionFacts are what the stages found and chose; later stages,
 // and a retry, go on from them.
 type ClusterProvisionFactsApplyConfiguration struct {
-	NodeName       *string                                 `json:"nodeName,omitempty"`
-	OS             *string                                 `json:"os,omitempty"`
-	Kernel         *string                                 `json:"kernel,omitempty"`
-	GPUs           []ClusterProvisionGPUApplyConfiguration `json:"gpus,omitempty"`
-	DiskFree       *string                                 `json:"diskFree,omitempty"`
-	PrivateAddress *string                                 `json:"privateAddress,omitempty"`
-	Routes         []string                                `json:"routes,omitempty"`
-	CacheVolume    *bool                                   `json:"cacheVolume,omitempty"`
-	BundleSHA256   *string                                 `json:"bundleSHA256,omitempty"`
+	MachineFactsApplyConfiguration `json:",inline"`
+	NodeName                       *string  `json:"nodeName,omitempty"`
+	Routes                         []string `json:"routes,omitempty"`
+	CacheVolume                    *bool    `json:"cacheVolume,omitempty"`
 	// RegistryCA is the CA of the site registry the machine's installer trusts (PEM).
 	RegistryCA       *string `json:"registryCA,omitempty"`
-	PublicKey        *string `json:"publicKey,omitempty"`
 	TunnelAddress    *string `json:"tunnelAddress,omitempty"`
 	ControlPlaneName *string `json:"controlPlaneName,omitempty"`
 	PodSubnet        *string `json:"podSubnet,omitempty"`
@@ -48,19 +42,11 @@ func ClusterProvisionFacts() *ClusterProvisionFactsApplyConfiguration {
 	return &ClusterProvisionFactsApplyConfiguration{}
 }
 
-// WithNodeName sets the NodeName field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the NodeName field is set to the value of the last call.
-func (b *ClusterProvisionFactsApplyConfiguration) WithNodeName(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.NodeName = &value
-	return b
-}
-
 // WithOS sets the OS field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the OS field is set to the value of the last call.
 func (b *ClusterProvisionFactsApplyConfiguration) WithOS(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.OS = &value
+	b.MachineFactsApplyConfiguration.OS = &value
 	return b
 }
 
@@ -68,7 +54,7 @@ func (b *ClusterProvisionFactsApplyConfiguration) WithOS(value string) *ClusterP
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Kernel field is set to the value of the last call.
 func (b *ClusterProvisionFactsApplyConfiguration) WithKernel(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.Kernel = &value
+	b.MachineFactsApplyConfiguration.Kernel = &value
 	return b
 }
 
@@ -80,7 +66,7 @@ func (b *ClusterProvisionFactsApplyConfiguration) WithGPUs(values ...*ClusterPro
 		if values[i] == nil {
 			panic("nil value passed to WithGPUs")
 		}
-		b.GPUs = append(b.GPUs, *values[i])
+		b.MachineFactsApplyConfiguration.GPUs = append(b.MachineFactsApplyConfiguration.GPUs, *values[i])
 	}
 	return b
 }
@@ -89,7 +75,7 @@ func (b *ClusterProvisionFactsApplyConfiguration) WithGPUs(values ...*ClusterPro
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the DiskFree field is set to the value of the last call.
 func (b *ClusterProvisionFactsApplyConfiguration) WithDiskFree(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.DiskFree = &value
+	b.MachineFactsApplyConfiguration.DiskFree = &value
 	return b
 }
 
@@ -97,7 +83,31 @@ func (b *ClusterProvisionFactsApplyConfiguration) WithDiskFree(value string) *Cl
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the PrivateAddress field is set to the value of the last call.
 func (b *ClusterProvisionFactsApplyConfiguration) WithPrivateAddress(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.PrivateAddress = &value
+	b.MachineFactsApplyConfiguration.PrivateAddress = &value
+	return b
+}
+
+// WithBundleSHA256 sets the BundleSHA256 field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BundleSHA256 field is set to the value of the last call.
+func (b *ClusterProvisionFactsApplyConfiguration) WithBundleSHA256(value string) *ClusterProvisionFactsApplyConfiguration {
+	b.MachineFactsApplyConfiguration.BundleSHA256 = &value
+	return b
+}
+
+// WithPublicKey sets the PublicKey field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PublicKey field is set to the value of the last call.
+func (b *ClusterProvisionFactsApplyConfiguration) WithPublicKey(value string) *ClusterProvisionFactsApplyConfiguration {
+	b.MachineFactsApplyConfiguration.PublicKey = &value
+	return b
+}
+
+// WithNodeName sets the NodeName field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the NodeName field is set to the value of the last call.
+func (b *ClusterProvisionFactsApplyConfiguration) WithNodeName(value string) *ClusterProvisionFactsApplyConfiguration {
+	b.NodeName = &value
 	return b
 }
 
@@ -119,27 +129,11 @@ func (b *ClusterProvisionFactsApplyConfiguration) WithCacheVolume(value bool) *C
 	return b
 }
 
-// WithBundleSHA256 sets the BundleSHA256 field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the BundleSHA256 field is set to the value of the last call.
-func (b *ClusterProvisionFactsApplyConfiguration) WithBundleSHA256(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.BundleSHA256 = &value
-	return b
-}
-
 // WithRegistryCA sets the RegistryCA field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the RegistryCA field is set to the value of the last call.
 func (b *ClusterProvisionFactsApplyConfiguration) WithRegistryCA(value string) *ClusterProvisionFactsApplyConfiguration {
 	b.RegistryCA = &value
-	return b
-}
-
-// WithPublicKey sets the PublicKey field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the PublicKey field is set to the value of the last call.
-func (b *ClusterProvisionFactsApplyConfiguration) WithPublicKey(value string) *ClusterProvisionFactsApplyConfiguration {
-	b.PublicKey = &value
 	return b
 }
 

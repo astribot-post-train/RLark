@@ -33,10 +33,8 @@ type createNodeJoinRequest struct {
 	MachineType      string            `json:"machine_type,omitempty"`
 	MachineModel     string            `json:"machine_model,omitempty"`
 	Labels           map[string]string `json:"labels,omitempty"`
-	Address          string            `json:"address"`
-	// Port is the machine's SSH port, 22 when it is not given.
-	Port         int32  `json:"port,omitempty"`
-	User         string `json:"user"`
+	// The machine's SSH port is 22 when it is not given.
+	rlarkv1alpha1.SSHMachine
 	Password     string `json:"password"`
 	SudoPassword string `json:"sudo_password,omitempty"`
 	// NodeName is the node's name; empty takes the machine's host name.
@@ -129,9 +127,7 @@ func (g *Service) recordNodeJoin(
 		},
 		Spec: rlarkv1alpha1.NodeJoinSpec{
 			ClusterID: request.ClusterID, NodeName: request.NodeName, RequestedBy: actor,
-			Machine: rlarkv1alpha1.NodeJoinMachine{
-				Address: request.Address, Port: request.Port, User: request.User, TunnelEndpoint: request.TunnelEndpoint,
-			},
+			Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: request.SSHMachine, TunnelEndpoint: request.TunnelEndpoint},
 		},
 	}
 	if candidate != nil {
@@ -164,8 +160,7 @@ func (g *Service) loginNodeJoin(
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	machine, hostKey, err := g.dialJoinMachine(login, joinLogin{scanned: request.MachineName, Login: provisioning.Login{
-		Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: request.Address, Port: request.Port, User: request.User},
-		HostKey: request.HostKey, HostKeyAlgorithm: request.HostKeyAlgorithm,
+		Machine: request.SSHMachine, HostKey: request.HostKey, HostKeyAlgorithm: request.HostKeyAlgorithm,
 	}}, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {

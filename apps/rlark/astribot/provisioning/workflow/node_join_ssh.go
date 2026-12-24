@@ -33,9 +33,8 @@ type joinLogin struct {
 // joinLoginOf is the login of a recorded join. Its machine must show the host key it showed when the join was asked for:
 // the annotation has it from the join's first write, the status only from the second.
 func joinLoginOf(j *rlarkv1alpha1.NodeJoin) joinLogin {
-	machine := j.Spec.Machine
 	return joinLogin{scanned: j.Labels[stationv1alpha1.MachineLabel], Login: provisioning.Login{
-		Machine:          rlarkv1alpha1.ClusterProvisionMachine{Address: machine.Address, Port: machine.Port, User: machine.User},
+		Machine:          j.Spec.Machine.SSHMachine,
 		HostKey:          cmp.Or(j.Status.HostKey, j.Annotations[nodeJoinHostKeyAnnotation]),
 		HostKeyAlgorithm: j.Annotations[nodeJoinHostKeyAlgorithmAnnotation],
 	}}

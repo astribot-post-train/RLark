@@ -144,7 +144,7 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 
 // login is that of the making's machine, which must show the host key it showed the first time.
 func (r *provisionRun) login() provisioning.Login {
-	return provisioning.Login{Machine: *r.p.Spec.Machine, HostKey: r.p.Status.HostKey}
+	return provisioning.Login{Machine: r.p.Spec.Machine.SSHMachine, HostKey: r.p.Status.HostKey}
 }
 
 // dial logs in to the machine; the first login records the host key it shows.

@@ -24,10 +24,8 @@ type createClusterProvisionRequest struct {
 	// Type is the new cluster's type, gpu or robot (the Cluster's label rlark.io/cluster-type).
 	Type string `json:"type"`
 	// Cluster is the new cluster's name; empty, rlark-<site>-<type>.
-	Cluster  string `json:"cluster"`
-	Address  string `json:"address"`
-	Port     int32  `json:"port"`
-	User     string `json:"user"`
+	Cluster string `json:"cluster"`
+	rlarkv1alpha1.SSHMachine
 	Password string `json:"password"`
 	// NodeName, instead of an address and a login, is the node of a machine that joins by a code
 	// (POST /cluster-provisions/:name/code): one RLark reaches over no SSH, as one on the Internet.
@@ -131,9 +129,7 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)},
 	}
 	if req.NodeName == "" {
-		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{
-			Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint,
-		}
+		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: req.SSHMachine, TunnelEndpoint: req.TunnelEndpoint}
 		return p, provisionStages[0]
 	}
 	// The machine that joins by a code checks itself and brings its installer (the code's line).

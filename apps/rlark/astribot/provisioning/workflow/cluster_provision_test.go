@@ -235,9 +235,9 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	fixture.SetUID("network-uid")
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 8023, User: "root", TunnelEndpoint: "1.2.3.4:8100"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}, TunnelEndpoint: "1.2.3.4:8100"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
-			NodeName: "bd-gpu-1", PrivateAddress: "192.168.0.10", PublicKey: "KEY", Routes: []string{"10.200.0.0/16"},
+			NodeName: "bd-gpu-1", MachineFacts: rlarkv1alpha1.MachineFacts{PrivateAddress: "192.168.0.10", PublicKey: "KEY"}, Routes: []string{"10.200.0.0/16"},
 		}},
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
@@ -287,8 +287,8 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 	fixture.SetUID("network-uid")
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
-		Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", PublicKey: "KEY"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4"}, TunnelEndpoint: "1.2.3.4:51820"}},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", MachineFacts: rlarkv1alpha1.MachineFacts{PublicKey: "KEY"}}},
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	station := g.stationClient.(*dynamicfake.FakeDynamicClient)
@@ -364,9 +364,9 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-dev-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.60.171", Port: 22, User: "ops", TunnelEndpoint: "192.168.60.171:51820"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "192.168.60.171", Port: 22, User: "ops"}, TunnelEndpoint: "192.168.60.171:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
-			NodeName: "dev-1", PrivateAddress: "192.168.60.171", PublicKey: "KEY", Routes: []string{"172.17.0.0/16", "192.168.60.0/24"},
+			NodeName: "dev-1", MachineFacts: rlarkv1alpha1.MachineFacts{PrivateAddress: "192.168.60.171", PublicKey: "KEY"}, Routes: []string{"172.17.0.0/16", "192.168.60.0/24"},
 		}},
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
@@ -403,9 +403,9 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 		_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
 		p := &rlarkv1alpha1.ClusterProvision{
 			ObjectMeta: metav1.ObjectMeta{Name: "rlark-encode", UID: "provision-uid"},
-			Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "encode", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.61.70", Port: 12000, User: "ops", TunnelEndpoint: tc.endpoint}},
+			Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "encode", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "192.168.61.70", Port: 12000, User: "ops"}, TunnelEndpoint: tc.endpoint}},
 			Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{
-				NodeName: "encode-1", PrivateAddress: "192.168.31.64", PublicKey: "KEY", Routes: []string{"192.168.31.0/24"},
+				NodeName: "encode-1", MachineFacts: rlarkv1alpha1.MachineFacts{PrivateAddress: "192.168.31.64", PublicKey: "KEY"}, Routes: []string{"192.168.31.0/24"},
 			}},
 		}
 		g := provisionGateway(t, fixture, p.DeepCopy())
@@ -646,9 +646,9 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	spec["nodes"] = append(spec["nodes"].([]interface{}), map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "gpu-1", "role": "Hub", "address": "10.254.240.6", "publicKey": "key"})
 	stopped := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision", Annotations: map[string]string{provisionClusterReceipt: "original-cluster"}},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 22, User: "root"}}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageAgent, HostKey: "SHA256:first", Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stagePrecheck, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone},
-			{Name: stageControlPlane, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageAgent, State: rlarkv1alpha1.ClusterProvisionStageFailed}}}, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6", PublicKey: "key"}},
+			{Name: stageControlPlane, State: rlarkv1alpha1.ClusterProvisionStageDone}, {Name: stageAgent, State: rlarkv1alpha1.ClusterProvisionStageFailed}}}, Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6", MachineFacts: rlarkv1alpha1.MachineFacts{PublicKey: "key"}}},
 	}
 	g := provisionGateway(t, network, stopped, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "original-cluster", Annotations: map[string]string{ownership.ProvisionUID: "provision"}}})
 	ctx := context.Background()
@@ -730,7 +730,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 22, User: "root"}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 22, User: "root"}}},
 		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: stageDeclare, HostKey: "SHA256:first", Stages: newStagedRunStatus(provisionStages).Stages}},
 	})
 	machine := &fakeMachine{}
@@ -963,7 +963,7 @@ func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
 		return "", nil
 	}}
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "making"},
-		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
+		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4"}, TunnelEndpoint: "1.2.3.4:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6"}}}
 	_, err := testProvisionRun(g, box, p).controlPlane(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the manifests were not applied") {
