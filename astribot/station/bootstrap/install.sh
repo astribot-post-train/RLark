@@ -187,19 +187,19 @@ join() {
   stamp "joined $JOIN_API_SERVER as $NODE_NAME"
 }
 
-# joined_ready: readiness, boot identity and UID from the same Node read: the
-# installer that joined is the only process that can attest what it joined.
+# joined_ready BOOT_ID: the node is Ready on this boot of the machine. Sets node_uid, from the same read of the
+# Node: the installer that joined is the only process that can attest what it joined.
 joined_ready() {
-  observation=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
-  case "$observation" in *" $boot_id True") ;; *) return 1 ;; esac
+  joined=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
+  node_uid=${joined%% *}
+  [ "$joined" = "$node_uid $1 True" ]
 }
 confirm_ready() {
-  boot_id=$(cat /proc/sys/kernel/random/boot_id)
-  if ! wait_for 90 2 joined_ready; then
+  if ! wait_for 90 2 joined_ready "$(cat /proc/sys/kernel/random/boot_id)"; then
     node_install "$SETTINGS" "not Ready 3 min after its join" || true
     fail "the node is registered but not Ready after 3 min: kubectl describe node $NODE_NAME"
   fi
-  printf 'RLARK_JOIN_NODE_UID %s %s\n' "$NODE_NAME" "${observation%% *}"
+  printf 'RLARK_JOIN_NODE_UID %s %s\n' "$NODE_NAME" "$node_uid"
   stamp "node Ready"
   node_install "$SETTINGS" ok
 }

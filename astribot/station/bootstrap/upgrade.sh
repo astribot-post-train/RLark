@@ -34,22 +34,19 @@ find_node() {
   export PATH="$BIN:$PATH:$B/bin"
 }
 
-# swap_would_stop_a_kubelet: swap is on, and this node's kubelet is not configured
-# for it. A kubelet checks for swap only when it starts: on a node where swap was
-# turned on under a running one, no kubelet starts again, the old one included.
-swap_would_stop_a_kubelet() {
-  [ "$(wc -l < /proc/swaps)" -gt 1 ] || return 1
-  ! grep -rqs -E -e '^failSwapOn: *false' -e '--fail-swap-on=false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D \
-    /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet
+# kubelet_takes_swap: this node's kubelet is configured to start where swap is on.
+kubelet_takes_swap() {
+  grep -rqs '^failSwapOn: *false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D || [ "$(kubelet_flag fail-swap-on)" = false ]
 }
-# prepare_node: before every phase but the rollback. Nothing is changed on a node whose
-# kubelet would not start again.
-prepare_node() {
-  install -d "$keep"
-  ! swap_would_stop_a_kubelet ||
+# refuse_swap: a kubelet checks for swap only when it starts: where swap was turned on under a running one, no kubelet
+# starts again, the old one included. Asked by every phase: the images phase, the first on every node, refuses
+# before the cluster's control plane is upgraded, and swap may be turned on between two phases.
+refuse_swap() {
+  if [ "$(wc -l < /proc/swaps)" -gt 1 ] && ! kubelet_takes_swap; then
     fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it" \
       "(failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for" \
       "the node, then upgrade it"
+  fi
 }
 
 phase_images() {
@@ -118,7 +115,10 @@ renew_tunnel_service() {
 }
 
 find_node
-[ "$PHASE" = rollback ] || prepare_node
+if [ "$PHASE" != rollback ]; then
+  install -d "$keep"
+  refuse_swap
+fi
 case $PHASE in
 images) phase_images ;;
 control) phase_control ;;

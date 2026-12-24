@@ -79,20 +79,20 @@ etcd:
 KUBEADM
 }
 
-# take_over_snapshot: the cluster's own CAs and service-account keys: every node's
+# take_over_snapshot DIR: the newest snapshot in DIR, with the cluster's own CAs and service-account keys: every node's
 # kubelet and every token go on being valid. The certificates are issued anew by
 # kubeadm, for this machine. etcd becomes a cluster of this one member.
 take_over_snapshot() {
-  snapshot=$(newest_snapshot "$snapshots_from")
+  snapshot=$(newest_snapshot "$1")
   install -d $K
-  tar -xpf "$snapshots_from/pki.tar" -C $K
+  tar -xpf "$1/pki.tar" -C $K
   rm -rf /var/lib/etcd
   logged "$S/etcd-restore.log" "etcd restore from $snapshot" \
     etcd_restore "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" \
     "$snapshot" "$NODE_NAME" "$NODE_NAME=https://$ADDRESS:2380" "https://$ADDRESS:2380"
   basename "$snapshot" > "$S/from-snapshot"
   touch "$S/restart-network"
-  stamp "etcd holds $(basename "$snapshot") of $snapshots_from"
+  stamp "etcd holds $(basename "$snapshot") of $1"
 }
 
 # kubeadm_init SKIP: a control plane at the bundle's version, once (kubeadm_config, SKIP).
@@ -105,7 +105,7 @@ kubeadm_init() {
   fi
   kubeadm_config "$1"
   touch "$S/init-started"
-  if [ -n "$snapshots_from" ]; then take_over_snapshot; fi
+  if [ -n "$snapshots_from" ]; then take_over_snapshot "$snapshots_from"; fi
   again="Run the same command again to start it over, or with undo to go back"
   logged "$S/init.log" "kubeadm init; its log is $S/init.log. $again" \
     kubeadm init --config "$S/kubeadm.yaml"

@@ -75,9 +75,9 @@ stop_serving_snapshot() {
 resume() {
   # A handover that stopped halfway holds the static pods too.
   [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
-  name=$(cat "$S/name")
-  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
-  [ -z "$elsewhere" ] || fail "the site network gives $name to another machine ($elsewhere): the nodes look for the" \
+  held_name=$(cat "$S/name")
+  elsewhere=$(named_elsewhere "$held_name" "$ADDRESS")
+  [ -z "$elsewhere" ] || fail "the site network gives $held_name to another machine ($elsewhere): the nodes look for the" \
     "control plane there. Give the name back first (SiteNetwork, names)"
   stop_serving_snapshot
   mv "$S"/held/*.yaml $K/manifests/
@@ -98,13 +98,12 @@ undo() {
   fi
   SOCKET=$(cat "$S/socket")
   keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
-  name=$(cat "$S/name" 2>/dev/null || true)
   if initialized; then
-    NODE_NAME=$(sed -n 's/.* node=//p' "$S/cluster")
-    refuse_while_nodes_need_it
+    made_node=$(sed -n 's/.* node=//p' "$S/cluster")
+    refuse_while_nodes_need_it "$(cat "$S/name")" "$made_node"
   fi
   install -d -m 700 "$keep"
-  if initialized; then keep_what_is_removed "$keep"; fi
+  if initialized; then keep_what_is_removed "$keep" "$made_node"; fi
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
@@ -114,10 +113,10 @@ undo() {
   stamp "the control plane is removed"
   if [ -d "$OLD" ]; then
     restore_old_cluster
-    node=$(node_name)
-    cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $node in 2 min:"
-    retry 60 2 "$cordoned kubectl uncordon $node there" old uncordon "$node"
-    stamp "back in the cluster this machine had left, as $node, schedulable"
+    old_node=$(node_name)
+    cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $old_node in 2 min:"
+    retry 60 2 "$cordoned kubectl uncordon $old_node there" old uncordon "$old_node"
+    stamp "back in the cluster this machine had left, as $old_node, schedulable"
   else
     systemctl disable kubelet >/dev/null 2>&1 || true
     systemctl daemon-reload
@@ -126,24 +125,24 @@ undo() {
   rm -rf "$S" "$HANDOVER"
   echo "Done."
 }
-# refuse_while_nodes_need_it: the cluster's other nodes have their control plane
+# refuse_while_nodes_need_it NAME NODE: the control plane NAME on NODE is not taken away from other nodes. The cluster's other nodes have their control plane
 # elsewhere when this one was handed over, or when the site network gives the name
 # to another machine.
 refuse_while_nodes_need_it() {
-  if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$name" "$ADDRESS")" ]; then return 0; fi
+  if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$1" "$ADDRESS")" ]; then return 0; fi
   adm get --raw /readyz >/dev/null 2>&1 ||
     fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster:" \
       "start it first (systemctl start kubelet)"
-  others=$(adm get nodes -o name | grep -v "^node/$NODE_NAME\$" | tr '\n' ' ')
+  others=$(adm get nodes -o name | grep -v "^node/$2\$" | tr '\n' ' ')
   [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane." \
     "Move them to another cluster first"
 }
-# keep_what_is_removed DIRECTORY: /etc/kubernetes and, unless the last snapshot is made
+# keep_what_is_removed DIRECTORY NODE: /etc/kubernetes and, unless the last snapshot is made
 # already, etcd's data.
 keep_what_is_removed() {
   if [ ! -e "$S/handed-over" ]; then
     # etcd writes the snapshot where its pod has a directory of the machine.
-    logged "$1/etcd-snapshot.log" "etcd snapshot" etcdctl "$NODE_NAME" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
+    logged "$1/etcd-snapshot.log" "etcd snapshot" etcdctl "$2" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
     mv /var/lib/etcd/rlark-snapshot-kept.db "$1/etcd-snapshot.db"
   fi
   (umask 077 && tar -cpf "$1/etc-kubernetes.tar" -C / etc/kubernetes)

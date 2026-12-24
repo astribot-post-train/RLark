@@ -449,7 +449,7 @@ func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
 	}
 	h.write("etc/systemd/system/.keep", "")
 	h.command("curl", "")
-	output, err := h.run(`set -eu; . ./lib.sh; BIN=`+h.path("bin")+`; disarm() { :; }
+	output, err := h.run(`set -eu; . ./lib.sh; . ./lib-kubelet.sh; BIN=`+h.path("bin")+`; disarm() { :; }
 . ./upgrade-rollback.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)

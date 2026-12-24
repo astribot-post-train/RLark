@@ -3,6 +3,7 @@
 # that upgrade-kubelet.sh arms runs it from the directory WATCH, with the settings KUBE_VERSION, FROM,
 # KEEP, BIN, WATCH and WATCHDOG before it; it needs neither the API nor the process that armed it.
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-kubelet.sh"
 journalctl -u kubelet --no-pager --since "-5min" > "$KEEP/kubelet-failed.log" 2>&1
 restore_kubelet "$KEEP" "$BIN"
 systemctl disable --now "$WATCHDOG.timer"

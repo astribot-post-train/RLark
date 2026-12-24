@@ -4,31 +4,41 @@
 # RLark's addons are made by too: volume-image.sh and mount-unit.sh (lay-out-bundle.sh).
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
+# mount_points_empty: a volume is mounted where nothing is, or over itself.
+mount_points_empty() {
+  for volume in $(declared_volumes); do
+    path=${volume#*:}
+    if ! mountpoint -q "$path" && [ -n "$(ls -A "$path" 2>/dev/null)" ]; then
+      fail "$path holds data and is not the volume ${volume%%=*}: move that data away first, a volume" \
+        "is mounted over an empty directory only"
+    fi
+  done
+}
+# new_volumes_kib: what the declared volumes that are not there yet will take.
+new_volumes_kib() {
+  new_kib=0
+  for volume in $(declared_volumes); do
+    [ -e "$(volume_image "$volume")" ] || new_kib=$((new_kib + $(volume_bytes "$volume") / 1024))
+  done
+  echo $new_kib
+}
 # disk [MIN_FREE_PERCENT [MIN_FREE_GIB]]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
 # new volumes are made; where the kubelet and its runtime both have volumes it
 # only has to fit them. MIN_FREE_GIB (0) are free now, however large the disk is.
 disk() {
-  new_kib=0 made=
-  for volume in $(declared_volumes); do
-    [ -e "$(volume_image "$volume")" ] || new_kib=$((new_kib + $(volume_bytes "$volume") / 1024))
-    path=${volume#*:}
-    mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
-      fail "$path holds data and is not the volume ${volume%%=*}: move that data away first, a volume" \
-        "is mounted over an empty directory only"
-    made=" once the node's volumes are made ($NODE_VOLUMES)"
-  done
-  avail=$(df -P -k /var/lib | awk 'NR == 2 {print $4}')
-  free=$(df -P -k /var/lib | awk -v new=$new_kib 'NR == 2 {print int(($4 - new) * 100 / $2)}')
-  filesystem=$(df -P /var/lib | awk 'NR == 2 {print $6}')
-  floor=${1:-20}
+  floor=${1:-20} floor_gib=${2:-0}
   if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
-  [ "$free" -ge $floor ] ||
-    fail "the filesystem of /var/lib ($filesystem) has $free % free$made: the installer requires at least $floor % free." \
-      "Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
-  [ "$avail" -ge $((${2:-0} * 1024 * 1024)) ] ||
-    fail "/var/lib has less than $2 GiB free: etcd and the images need them"
-  if [ $floor != 0 ] && [ "$filesystem" = "$(df -P /home | awk 'NR == 2 {print $6}')" ]; then
-    stamp "note: /var/lib shares its filesystem ($filesystem, $free % free) with /home: files written there also reduce the" \
+  mount_points_empty
+  # Its size, what is available (KiB) and where it is mounted.
+  set -- $(df -P -k /var/lib | awk 'NR == 2 {print $2, $4, $6}')
+  free=$((($2 - $(new_volumes_kib)) * 100 / $1))
+  [ $free -ge $floor ] ||
+    fail "the filesystem of /var/lib ($3) has $free % free${NODE_VOLUMES:+ once the node's volumes are made ($NODE_VOLUMES)}:" \
+      "the installer requires at least $floor % free. Free space on it, or give the kubelet's data and its runtime" \
+      "their own volumes (NODE_VOLUMES)"
+  [ "$2" -ge $((floor_gib * 1024 * 1024)) ] || fail "/var/lib has less than $floor_gib GiB free: etcd and the images need them"
+  if [ $floor != 0 ] && [ "$3" = "$(df -P /home | awk 'NR == 2 {print $6}')" ]; then
+    stamp "note: /var/lib shares its filesystem ($3, $free % free) with /home: files written there also reduce the" \
       "disk space available to the node"
   fi
 }

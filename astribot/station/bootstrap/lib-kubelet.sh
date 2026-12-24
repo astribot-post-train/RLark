@@ -1,6 +1,21 @@
 #!/bin/sh
-# The kubelet as a service of the machine, and its settings of this bundle. A file that
-# is written anew sets kubelet_changed. Sourced after lib.sh by install.sh, control-plane.sh and upgrade.sh.
+# The kubelet as a service of the machine, and its settings of this bundle. A file that is written anew
+# sets kubelet_changed. Sourced after lib.sh by install.sh, control-plane.sh, upgrade.sh and upgrade-watchdog.sh.
+
+# kubelet_binary: the program kubelet.service runs, or nothing.
+kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
+# kubelet_version BINARY: the Kubernetes version of a kubelet.
+kubelet_version() { "$1" --version | awk '{print $2}'; }
+# kubelet_healthy: the node's kubelet answers its local health probe.
+kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&1; }
+# restore_kubelet KEEP BIN: the programs an upgrade kept in KEEP (none before its kubelet phase, no kubectl
+# of a node without one) are in BIN again, and the kubelet has its configuration of then.
+restore_kubelet() {
+  for program in kubelet kubectl; do
+    if [ -e "$1/bin/$program" ]; then replace_binary "$1/bin/$program" "$2/$program"; fi
+  done
+  cp -a "$1/kubelet/config.yaml" "$1/kubelet/kubeadm-flags.env" /var/lib/kubelet/
+}
 
 KUBELET_CONF_D=/etc/kubernetes/kubelet.conf.d
 # kubelet_drop_in FILE: FILE holds the settings on standard input, which the kubelet reads when it starts.

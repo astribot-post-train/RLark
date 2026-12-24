@@ -38,14 +38,6 @@ update_units() {
 }
 # replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
 replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
-# restore_kubelet KEEP BIN: the programs an upgrade kept in KEEP (none before its kubelet phase, no kubectl
-# of a node without one) are in BIN again, and the kubelet has its configuration of then.
-restore_kubelet() {
-  for program in kubelet kubectl; do
-    if [ -e "$1/bin/$program" ]; then replace_binary "$1/bin/$program" "$2/$program"; fi
-  done
-  cp -a "$1/kubelet/config.yaml" "$1/kubelet/kubeadm-flags.env" /var/lib/kubelet/
-}
 # install_programs: the bundle's programs and the CNI plugins, on the machine.
 install_programs() {
   install -d /opt/rlark/bin /opt/cni/bin
@@ -57,12 +49,6 @@ install_programs() {
   done
   cp -n "$B"/cni/* /opt/cni/bin/
 }
-# kubelet_binary: the program kubelet.service runs, or nothing.
-kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
-# kubelet_version BINARY: the Kubernetes version of a kubelet.
-kubelet_version() { "$1" --version | awk '{print $2}'; }
-# kubelet_healthy: the node's kubelet answers its local health probe.
-kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&1; }
 
 # hosts_name ADDRESS NAME: /etc/hosts holds the one line "ADDRESS NAME # rlark
 # control-plane" (none without an address): a control plane's name must resolve
@@ -105,11 +91,13 @@ kubelet_socket() {
 as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
 # READY: where a Node says whether it is Ready (jsonpath).
 READY='{.status.conditions[?(@.type=="Ready")].status}'
-# node_name: the name this machine has as a node: its kubelet's flag, else the hostname.
-node_name() {
+# kubelet_flag NAME: the value this machine's flag files give the kubelet's --NAME, or nothing.
+kubelet_flag() {
   cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |
-    sed -n 's/.*--hostname-override=\([^ "]*\).*/\1/p' | head -1 | grep . || hostname | tr '[:upper:]' '[:lower:]'
+    sed -n "s/.*--$1=\([^ \"]*\).*/\1/p" | head -1
 }
+# node_name: the name this machine has as a node: its kubelet's flag, else the hostname.
+node_name() { kubelet_flag hostname-override | grep . || hostname | tr '[:upper:]' '[:lower:]'; }
 
 # install_spec DIGEST: what a node is installed from, the bundle's tag and the digest of the
 # site settings: the same on every node of a kind.

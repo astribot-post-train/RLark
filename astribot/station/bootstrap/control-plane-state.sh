@@ -1,11 +1,8 @@
 #!/bin/sh
 # What every part of control-plane.sh knows of the machine and of what it was asked for. Sourced
-# by control-plane.sh after the other parts. Set later than here, by the steps:
-#   SOCKET           the container runtime of the kubelet: found (runtime_socket; handover and undo read S/socket)
-#                    or made (install_runtime)
+# by control-plane.sh after the other parts. Only two are set later than here:
+#   SOCKET           the container runtime of the kubelet, once it is found (runtime_socket, S/socket) or made
 #   changed          what a step changed on the machine; empty at the end of a run that found everything as it is to be
-#   kubelet_changed  the kubelet's unit or settings were written anew (lib-kubelet.sh): it is to be restarted
-#   name, NODE_NAME  handover, resume and undo take them from S: they are not asked for again
 
 # What a run leaves for a later one, for handover, resume and undo:
 #   name, snapshot-dir      CONTROL_PLANE_NAME and ETCD_SNAPSHOT_DIR
@@ -34,8 +31,7 @@ changed=
 name=${CONTROL_PLANE_NAME:-}
 VERSION=$("$B/bin/kubeadm" version -o short)
 
-# The machine as it is: the node it is already (else the one it will be), its kubelet, and its address
-# in the site tunnel, which every other node reaches the control plane at.
+# The node this machine is already (else the one it will be), its kubelet, and its address in the site tunnel.
 node=$(node_name)
 NODE_NAME=${NODE_NAME:-$node}
 kubelet=$(kubelet_binary)
