@@ -15,8 +15,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -25,6 +23,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -45,12 +44,6 @@ type KubernetesTargets struct {
 	Scope      coreclient.ConfigMapInterface
 }
 
-func fromUnstructured[T any](obj *unstructured.Unstructured) (T, error) {
-	var out T
-	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &out)
-	return out, err
-}
-
 func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, error) {
 	members, err := k.members(ctx)
 	if err != nil {
@@ -68,7 +61,7 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read station enrollment: %w", err)
 	}
-	enrollment, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	enrollment, err := stations.Typed[stationv1alpha1.NetworkEnrollment](raw)
 	if err != nil || !enrolledAs(&enrollment, target) {
 		return "", ErrTarget
 	}
@@ -112,7 +105,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
 	owners := make(map[string]int, len(clusters.Items))
 	for i := range clusters.Items {
-		cluster, err := fromUnstructured[rlarkv1alpha1.Cluster](&clusters.Items[i])
+		cluster, err := stations.Typed[rlarkv1alpha1.Cluster](&clusters.Items[i])
 		if err != nil {
 			continue
 		}
@@ -188,7 +181,7 @@ func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool,
 		return false, fmt.Errorf("read existing robot command: %w", err)
 	}
 	stored, issued, ok := readCommand(existing)
-	if !ok || stored != command || existing.Labels["station.rlark.io/robot-operation"] != "true" {
+	if !ok || stored != command {
 		return false, ErrConflict
 	}
 	if time.Since(issued) > deliveryWindow {

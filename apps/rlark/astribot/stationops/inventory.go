@@ -100,7 +100,7 @@ func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes m
 			return nil, err
 		}
 		for i := range records.Items {
-			record, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](&records.Items[i])
+			record, err := stations.Typed[stationv1alpha1.NetworkEnrollment](&records.Items[i])
 			if err == nil && !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
 				views = append(views, stationViewOf(cluster, &record, nodes[record.Name]))
 			}

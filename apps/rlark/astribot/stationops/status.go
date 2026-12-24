@@ -1,6 +1,7 @@
 package stationops
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -47,33 +48,41 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, client, err := h.Reads.lookup(r)
-	if errors.Is(err, ErrTarget) {
-		httpjson.Write(w, http.StatusOK, map[string]string{"state": "target-changed"})
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrTarget) {
 		respondLookup(w, err)
 		return
 	}
-	node, err := client.CoreV1().Nodes().Get(ctx, request.Name, metav1.GetOptions{})
-	if err != nil {
-		http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if string(node.UID) != request.NodeUID || node.DeletionTimestamp != nil {
-		httpjson.Write(w, http.StatusOK, map[string]string{"state": "target-changed"})
-		return
-	}
-	state := observedOperation(command, issued, node)
-	if state == "" {
-		delivery, err := h.Results.Lookup(ctx, request)
+	state := targetChanged
+	if err == nil {
+		state, err = h.state(ctx, client.CoreV1().Nodes(), command, issued)
 		if err != nil {
 			http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		state = deliveredOperation(command, issued, delivery)
 	}
 	httpjson.Write(w, http.StatusOK, map[string]string{"state": state})
+}
+
+// targetChanged is the state of a command whose Node is another robot's by now, or gone.
+const targetChanged = "target-changed"
+
+// state is what became of a command: what the device reports, or else how far its delivery is.
+func (h OperationStatus) state(ctx context.Context, nodes coreclient.NodeInterface, command Command, issued time.Time) (string, error) {
+	node, err := nodes.Get(ctx, command.Name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if string(node.UID) != command.NodeUID || node.DeletionTimestamp != nil {
+		return targetChanged, nil
+	}
+	if observed := observedOperation(command, issued, node); observed != "" {
+		return observed, nil
+	}
+	delivery, err := h.Results.Lookup(ctx, command.Request)
+	if err != nil {
+		return "", err
+	}
+	return deliveredOperation(command, issued, delivery), nil
 }
 
 // deliveredOperation is the state of a command the device has not reported on yet.

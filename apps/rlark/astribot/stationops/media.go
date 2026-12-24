@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,21 +35,14 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 	if err != nil {
 		return "", errors.New("robot add-on pods unavailable")
 	}
-	name := ""
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil || !metav1.IsControlledBy(pod, addon) {
-			continue
-		}
-		if name != "" {
-			return "", errors.New("robot add-on ownership is ambiguous")
-		}
-		name = pod.Name
-	}
-	if name == "" {
+	owned := slices.DeleteFunc(stations.RunningPods(pods.Items), func(pod corev1.Pod) bool { return !metav1.IsControlledBy(&pod, addon) })
+	switch len(owned) {
+	case 0:
 		return "", errors.New("robot add-on is unavailable")
+	case 1:
+		return owned[0].Name, nil
 	}
-	return name, nil
+	return "", errors.New("robot add-on ownership is ambiguous")
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {

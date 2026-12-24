@@ -4,17 +4,25 @@ import (
 	"context"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 )
 
+// Typed reads an object of the dynamic client into its API type.
+func Typed[T any](object *unstructured.Unstructured) (T, error) {
+	var typed T
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &typed)
+	return typed, err
+}
+
 func getTyped[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
-	var object T
-	raw, err := resource.Get(ctx, name, metav1.GetOptions{})
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(raw.Object, &object)
+	object, err := resource.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		var none T
+		return none, err
 	}
-	return object, err
+	return Typed[T](object)
 }
 
 func listTyped[T any](ctx context.Context, resource dynamic.ResourceInterface) ([]T, error) {
@@ -24,7 +32,7 @@ func listTyped[T any](ctx context.Context, resource dynamic.ResourceInterface) (
 	}
 	objects := make([]T, len(list.Items))
 	for i := range list.Items {
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &objects[i]); err != nil {
+		if objects[i], err = Typed[T](&list.Items[i]); err != nil {
 			return nil, err
 		}
 	}
