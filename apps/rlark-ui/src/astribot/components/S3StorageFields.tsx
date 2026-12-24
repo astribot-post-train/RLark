@@ -18,64 +18,61 @@ export function S3StorageFields({ copy: c, zh, isEdit, value: form, onChange }: 
   const endpointFallback = form.endpoint || "https://s3.amazonaws.com";
 
   return (
-    <div className="form-section">
-      <strong>{s.connection}</strong>
-      <div className="form-grid">
-        <TextField
-          label={`${s.endpoint} *`} required placeholder="https://s3.amazonaws.com"
-          value={form.endpoint} onChange={(e) => onChange({ endpoint: e.target.value })}
-        />
-        <TextField
-          label={s.mountEndpoint} placeholder={endpointFallback}
-          value={form.mount_endpoint} onChange={(e) => onChange({ mount_endpoint: e.target.value })}
-        >
-          <span className="muted">{s.mountEndpointHint}</span>
-        </TextField>
-        {form.clusters.length > 0 && (
-          <fieldset className="field">
-            <legend>{s.clusterEndpoints}</legend>
-            {form.clusters.map((cluster) => (
-              <TextField
-                key={cluster} label={cluster} aria-label={`${s.clusterEndpoints} ${cluster}`}
-                placeholder={form.mount_endpoint || endpointFallback}
-                value={form.cluster_mount_endpoints[cluster] ?? ""}
-                onChange={(e) => onChange({ cluster_mount_endpoints: { ...form.cluster_mount_endpoints, [cluster]: e.target.value } })}
-              />
-            ))}
-            <span className="muted">{s.clusterEndpointsHint}</span>
-          </fieldset>
-        )}
-        <TextField
-          label={`${s.region} *`} required placeholder="us-east-1"
-          value={form.region} onChange={(e) => onChange({ region: e.target.value })}
-        />
-        <TextField
-          label={`${s.bucket} *`} required placeholder="my-bucket"
-          value={form.bucket} onChange={(e) => onChange({ bucket: e.target.value })}
-        />
-        <TextField
-          label={s.prefix} placeholder="ks3-regular"
-          value={form.prefix} onChange={(e) => onChange({ prefix: e.target.value })}
-        >
-          <span className="muted">{s.prefixHint}</span>
-        </TextField>
-        <S3MountFields copy={c} zh={zh} value={form} onChange={onChange} />
-        <label>
-          {s.pathStyle}
-          <input type="checkbox" checked={form.path_style} onChange={(e) => onChange({ path_style: e.target.checked })} />
-        </label>
-        <TextField
-          label={`${s.accessKeyId} *`} required={!isEdit} autoComplete="off"
-          placeholder={isEdit ? t("留空则保持原 Access Key ID", "Leave blank to keep the existing Access Key ID") : "AKIAIOSFODNN7EXAMPLE"}
-          value={form.access_key_id} onChange={(e) => onChange({ access_key_id: e.target.value })}
-        />
-        <TextField
-          label={`${s.accessKeySecret} *`} required={!isEdit} type="password" autoComplete="new-password"
-          placeholder={isEdit ? t("留空则保持原密钥", "Leave blank to keep the existing secret") : "••••••••••••"}
-          value={form.access_key_secret} onChange={(e) => onChange({ access_key_secret: e.target.value })}
-        />
-      </div>
-    </div>
+    <>
+      <TextField
+        label={`${s.endpoint} *`} required placeholder="https://s3.amazonaws.com"
+        value={form.endpoint} onChange={(e) => onChange({ endpoint: e.target.value })}
+      />
+      <TextField
+        label={s.mountEndpoint} placeholder={endpointFallback}
+        value={form.mount_endpoint} onChange={(e) => onChange({ mount_endpoint: e.target.value })}
+      >
+        <span className="muted">{s.mountEndpointHint}</span>
+      </TextField>
+      {form.clusters.length > 0 && (
+        <fieldset className="field">
+          <legend>{s.clusterEndpoints}</legend>
+          {form.clusters.map((cluster) => (
+            <TextField
+              key={cluster} label={cluster} aria-label={`${s.clusterEndpoints} ${cluster}`}
+              placeholder={form.mount_endpoint || endpointFallback}
+              value={form.cluster_mount_endpoints[cluster] ?? ""}
+              onChange={(e) => onChange({ cluster_mount_endpoints: { ...form.cluster_mount_endpoints, [cluster]: e.target.value } })}
+            />
+          ))}
+          <span className="muted">{s.clusterEndpointsHint}</span>
+        </fieldset>
+      )}
+      <TextField
+        label={`${s.region} *`} required placeholder="us-east-1"
+        value={form.region} onChange={(e) => onChange({ region: e.target.value })}
+      />
+      <TextField
+        label={`${s.bucket} *`} required placeholder="my-bucket"
+        value={form.bucket} onChange={(e) => onChange({ bucket: e.target.value })}
+      />
+      <TextField
+        label={s.prefix} placeholder="ks3-regular"
+        value={form.prefix} onChange={(e) => onChange({ prefix: e.target.value })}
+      >
+        <span className="muted">{s.prefixHint}</span>
+      </TextField>
+      <S3MountFields copy={c} zh={zh} value={form} onChange={onChange} />
+      <label>
+        {s.pathStyle}
+        <input type="checkbox" checked={form.path_style} onChange={(e) => onChange({ path_style: e.target.checked })} />
+      </label>
+      <TextField
+        label={`${s.accessKeyId} *`} required={!isEdit} autoComplete="off"
+        placeholder={isEdit ? t("留空则保持原 Access Key ID", "Leave blank to keep the existing Access Key ID") : "AKIAIOSFODNN7EXAMPLE"}
+        value={form.access_key_id} onChange={(e) => onChange({ access_key_id: e.target.value })}
+      />
+      <TextField
+        label={`${s.accessKeySecret} *`} required={!isEdit} type="password" autoComplete="new-password"
+        placeholder={isEdit ? t("留空则保持原密钥", "Leave blank to keep the existing secret") : "••••••••••••"}
+        value={form.access_key_secret} onChange={(e) => onChange({ access_key_secret: e.target.value })}
+      />
+    </>
   );
 }
 

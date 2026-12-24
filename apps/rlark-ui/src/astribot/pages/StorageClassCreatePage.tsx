@@ -147,12 +147,20 @@ function StorageConnectionFields({
   value: StorageClassFormState;
   onChange: (patch: Partial<StorageClassFormState>) => void;
 }) {
-  if (value.type === "hostpath") {
-    return <HostPathStorageFields s={storageCopy(c)} value={value} onChange={onChange} />;
-  }
+  const s = storageCopy(c);
   const Fields = value.type === "smb" ? SmbStorageFields : S3StorageFields;
   return (
-    <Fields copy={c} zh={isZh(c)} isEdit={isEdit} value={value} onChange={onChange} />
+    <div className="form-section">
+      <strong>{s.connection}</strong>
+      <div className="form-grid">
+        {value.type === "hostpath" ? (
+          <HostPathStorageFields s={s} value={value} onChange={onChange} />
+        ) : (
+          <Fields copy={c} zh={isZh(c)} isEdit={isEdit} value={value} onChange={onChange} />
+        )}
+      </div>
+      {value.type === "smb" && <p className="muted">{s.smbHint}</p>}
+    </div>
   );
 }
 
