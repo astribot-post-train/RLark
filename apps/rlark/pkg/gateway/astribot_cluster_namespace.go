@@ -34,11 +34,7 @@ func (g *Gateway) clusters() dynamic.ResourceInterface {
 
 // registeredClusters is every Cluster.
 func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Cluster, error) {
-	list, err := listAllPages(ctx, g.clusters())
-	if err != nil {
-		return nil, err
-	}
-	return typedobject.DecodeAll[rlarkv1alpha1.Cluster](list)
+	return everyObject[rlarkv1alpha1.Cluster](ctx, g.clusters())
 }
 
 // machines holds every Machine, in the namespace of the SiteNetwork.

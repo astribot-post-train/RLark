@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 )
 
 // pageOptions is a list request's page: limit (1 to 500, else the default) and continue. On a bad limit it has
@@ -84,4 +86,13 @@ func listAllPages(ctx context.Context, resource dynamic.ResourceInterface) ([]un
 			return all, nil
 		}
 	}
+}
+
+// everyObject is every object of the resource in its API type.
+func everyObject[T any](ctx context.Context, resource dynamic.ResourceInterface) ([]T, error) {
+	objects, err := listAllPages(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	return typedobject.DecodeAll[T](objects)
 }

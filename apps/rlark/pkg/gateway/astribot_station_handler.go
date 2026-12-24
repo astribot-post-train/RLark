@@ -15,7 +15,6 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -38,7 +37,7 @@ func (g *Gateway) handleListStations(c *gin.Context) {
 	}
 	records, err := scope.List(c.Request.Context(), options)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 		return
 	}
 	for i := range records.Items {
@@ -67,7 +66,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Cluster API request failed")
+		respondUnavailable(c, "Cluster API request failed")
 		return nil, nil, false
 	}
 	names := map[string]string{}
@@ -76,7 +75,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	records, err := g.enrollmentsWithNodes(c.Request.Context(), scope)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+		respondUnavailable(c, stationRequestFailed)
 		return nil, nil, false
 	}
 	return records, names, true
@@ -84,11 +83,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 
 // enrollmentsWithNodes is every record of the scope, merged with the RLark Node of its namespace and name.
 func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.ResourceInterface) ([]stationv1alpha1.NetworkEnrollment, error) {
-	raw, err := listAllPages(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	records, err := typedobject.DecodeAll[stationv1alpha1.NetworkEnrollment](raw)
+	records, err := everyObject[stationv1alpha1.NetworkEnrollment](ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -110,11 +105,7 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 }
 
 func (g *Gateway) nodesByName(ctx context.Context, namespace string) (map[string]*rlarkv1alpha1.Node, error) {
-	raw, err := listAllPages(ctx, g.rlarkNodes(namespace))
-	if err != nil {
-		return nil, err
-	}
-	nodes, err := typedobject.DecodeAll[rlarkv1alpha1.Node](raw)
+	nodes, err := everyObject[rlarkv1alpha1.Node](ctx, g.rlarkNodes(namespace))
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +157,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if refused := refuse.Lookup(err, "site node not found", "Station API request failed"); refused != nil {
+	if refused := refuse.Lookup(err, "site node not found", stationRequestFailed); refused != nil {
 		respondRefusal(c, refused)
 		return
 	}
