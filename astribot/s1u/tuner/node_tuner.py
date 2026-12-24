@@ -2,7 +2,7 @@
 one maintenance at a time runs under the lease that lowers the robot (maintenance.py, restart_request.py,
 link_restart.py), and the Node says what the host is and where it stands (node_report.py). With S1U_NODE_WANTED removed
 it takes the profile back instead. The whole description is astribot/docs/s1u-robot.md.
-Standard library only (any image with python3, bash and nsenter). Usage: node_tuner.py [--once]"""
+Standard library only (any image with python3, bash and nsenter)."""
 import functools
 import hashlib
 import json
@@ -79,9 +79,9 @@ def follow(profile, source):
     value, report = state(node_host.host("status")[1])
     reading = READER.submit(node_host.host, "facts", quiet=True)  # while the robot comes down, not after it
     metadata = kube.node_metadata()
-    labels, annotations = metadata.get("labels", {}), metadata.get("annotations", {})
+    labels, annotations = metadata["labels"], metadata["annotations"]
     identify(labels, value)
-    records = {key: json.loads(annotations.get(key, "{}")) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
+    records = {key: kube.noted(annotations, key) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
     seen = Seen(value, report, metadata, records, *restart_request.restart_request(labels, metadata, records), profile,
                 source, time.time())
     work, answer = kubelet_restart(seen), restart_request.Answer(records[seen.request_record])
@@ -172,7 +172,7 @@ def node_category():
     RESTART_OWNER is there) is a robot: it follows its profile meanwhile and is restarted when its gateway asks."""
     while True:
         try:
-            return kube.node_metadata().get("labels", {}).get(CATEGORY)
+            return kube.node_metadata()["labels"].get(CATEGORY)
         except AWAY as error:
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
         installed = os.environ["S1U_NODE_WANTED"] != "removed" and os.path.exists(RESTART_OWNER)
@@ -216,8 +216,6 @@ def main():
                 follow(profile, source)
         except AWAY as error:
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
-        if "--once" in sys.argv:
-            return
         requested.wait(10 if relinking else 60)
 
 

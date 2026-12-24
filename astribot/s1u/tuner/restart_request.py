@@ -86,8 +86,8 @@ def operator_claim(work, uid):
     """The Node read anew where the operator's request still stands on it, whose resourceVersion the attempt's record is
     then written against, or None: an operator's restart is one-shot."""
     live = kube.node_metadata()
-    if (live.get("uid") != uid or operator_restart(live, time.time()) != work.key
-            or live.get("labels", {}).get(POWER_STATE) in ("estop", "fault")):
+    if (live["uid"] != uid or operator_restart(live, time.time()) != work.key
+            or live["labels"].get(POWER_STATE) in ("estop", "fault")):
         return None
     return live
 

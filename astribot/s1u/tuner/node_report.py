@@ -10,7 +10,6 @@ from maintenance import MAINTENANCE, paused
 from restart_request import operator_labels
 
 STATE, REPORT = "rlark.io/node-profile-state", "rlark.io/node-profile-report"
-INSTALL_SPEC, INSTALL_STATE = "rlark.io/node-install-spec", "rlark.io/node-install-state"
 BOOT = "rlark.io/boot-report"
 # Where the robot is with the image it runs, {"change": the image, "state": done | acting | paused | failed, "since",
 # "why"}; the label repeats the state.
@@ -54,7 +53,7 @@ def self_check():
 def maintenance_report(seen, work, step):
     if not work:
         return {}
-    before = json.loads(seen.annotations.get(MAINTENANCE, "{}"))
+    before = kube.noted(seen.annotations, MAINTENANCE)
     same = (before.get("of"), before.get("state")) == (work.of, step.where)
     report = dict(kind=work.kind, of=work.of, state=step.where, why=step.why, change=os.environ["S1U_IMAGE"],
                   since=before["since"] if same else seen.now)
@@ -63,7 +62,7 @@ def maintenance_report(seen, work, step):
 
 def rollout_report(seen, step):
     """Where the robot is with the image it runs."""
-    change, before = os.environ["S1U_IMAGE"], json.loads(seen.annotations.get(ROLLOUT, "{}"))
+    change, before = os.environ["S1U_IMAGE"], kube.noted(seen.annotations, ROLLOUT)
     if seen.value == "ok" and seen.labels.get(node_spec.ORIN) in ("ok", "time_chain_down") and step.where == "none":
         stage, why = "done", ""
     elif step.where == "failed":
@@ -88,10 +87,6 @@ def node_report(seen, work, step, expired_operator, facts):
         ROLLOUT: json.dumps(rollout), MAINTENANCE: json.dumps(maintenance_report(seen, work, step)),
         IMAGES: json.dumps(dict(robot=os.environ["S1U_IMAGE"], device=os.environ["S1U_DEVICE_IMAGE"])),
         SELF_CHECK: self_checked})
-    # The installer's declaration, from its own record on the host ("<package>.<digest>"), where the Node lacks it.
-    installed = record["installed from"]
-    if INSTALL_SPEC not in seen.annotations and not installed.startswith(".") and not installed.endswith("."):
-        annotations.update({INSTALL_SPEC: installed, INSTALL_STATE: "ok"})
     if seen.records[seen.request_record]:
         annotations[seen.request_record] = json.dumps(seen.records[seen.request_record])
     labels = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: rollout["state"],

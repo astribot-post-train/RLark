@@ -21,7 +21,8 @@ ATTEMPTS, RESTART_SECONDS = 3, 300  # tries of a restart that does not happen, a
 # power service's desired states).
 MAINTENANCE = "rlark.io/maintenance"
 CEILING = {"host": "off", "kubelet": "powered", "payload": "ready", "clock": "powered"}
-STEP_SECONDS = 0.1  # clock/clock.py's: a clock this far off the site's is jumped, its driver stopped
+# The robot is lowered for the clock's jump beyond this; a smaller offset is jumped once its driver is stopped anyway.
+STEP_SECONDS = 0.1
 CLOCK_SECONDS = 120  # the clock is jumped within this long of the driver's stop (it measures every 16 s)
 LEASE_SECONDS = 600  # a lease this container has not renewed for this long is over: the tuner is gone
 LOWER_SECONDS, LOWER_PASS_SECONDS = 300, 90  # the robot comes down within this long; waited for in one pass
@@ -66,11 +67,11 @@ class Seen(NamedTuple):
 
     @property
     def labels(self):
-        return self.metadata.get("labels", {})
+        return self.metadata["labels"]
 
     @property
     def annotations(self):
-        return self.metadata.get("annotations", {})
+        return self.metadata["annotations"]
 
 
 class Attempt(NamedTuple):
@@ -153,7 +154,7 @@ def orin_switches(orin):
 def own_maintenance(seen):
     """The Orin's switch or the clock's jump, where one is due, or None. A request that is done, waits or is refused
     holds neither back."""
-    switching = orin_switches(json.loads(seen.annotations.get(ORIN_ALL, "{}")))
+    switching = orin_switches(kube.noted(seen.annotations, ORIN_ALL))
     if switching:
         return Work("payload", "Orin %s" % switching, "switching the Orin to %s" % switching)
     clocked = node_host.read_json(f"{node_host.HOST}/clock.json") if seen.source else {}
@@ -214,11 +215,13 @@ def take_or_renew(work, seen):
         attempt = restart(work.kind, seen.records[work.record], work.key, running(work.kind), seen.now)
         if attempt.over:
             return Step("failed", attempt.over)
-    before = json.loads(seen.annotations.get(MAINTENANCE, "{}"))
-    if before.get("of") == work.of and before.get("state") == "failed" and seen.now < before.get("retry", 0):
+    before = kube.noted(seen.annotations, MAINTENANCE)
+    failed_before = before.get("of") == work.of and before.get("state") == "failed"
+    if failed_before and seen.now < before.get("retry", 0):
         return Step("failed", before["why"], retry=before["retry"])
     held = node_host.read_json(f"{node_host.HOST}/maintenance")
-    if held.get("of") != work.of or not held.get("held"):
+    under_way = held.get("of") == work.of and held.get("held")
+    if not under_way:
         why = waiting_reason(work, seen)
         if why:
             return Step("waiting", why)
