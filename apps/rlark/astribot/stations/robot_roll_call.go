@@ -80,9 +80,6 @@ func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.No
 	}
 	request["robot_id"], request["action"] = number, "roll_call_check"
 	check := r.askRollCall(ctx, robot, actor, request)
-	if check.status == http.StatusBadRequest && check.Reason == "" {
-		return poseAnswer{status: http.StatusConflict, Reason: "roll_call_unavailable"}
-	}
 	if check.status != http.StatusOK || check.Phase != "" {
 		return rollCallAnswer(check, http.StatusBadGateway, "not_started")
 	}
