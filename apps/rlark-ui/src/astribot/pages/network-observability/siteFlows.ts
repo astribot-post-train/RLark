@@ -1,5 +1,5 @@
 import type { StationMember } from "../../lib/stationOverview.js";
-import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
+import { stationDirectionKey, type StationTelemetryPath } from "../../lib/stationTelemetry.js";
 import {
   pathRttMs,
   stationLinkNeedsAttention,
@@ -22,20 +22,17 @@ export type SiteNode = ReturnType<typeof stationSiteNetwork>[number];
 /** One flow per observed direction: the probe of its own report and the rate of either end's counters. */
 function siteFlows(paths: StationTelemetryPath[]): SiteFlow[] {
   const flows = new Map<string, SiteFlow>();
-  const key = (source: string, destination: string) =>
-    JSON.stringify([source, destination]);
   for (const path of paths) {
-    const { source, destination } = path;
-    flows.set(key(source, destination), {
-      source,
-      destination,
+    flows.set(stationDirectionKey(path), {
+      source: path.source,
+      destination: path.destination,
       tone: stationMapTone(path),
       rttMs: pathRttMs(path),
     });
   }
-  for (const { source, destination, rate } of stationTrafficDirections(paths)) {
-    const id = key(source, destination);
-    flows.set(id, { ...flows.get(id), source, destination, rate });
+  for (const direction of stationTrafficDirections(paths)) {
+    const key = stationDirectionKey(direction);
+    flows.set(key, { ...flows.get(key), ...direction });
   }
   return [...flows.values()];
 }

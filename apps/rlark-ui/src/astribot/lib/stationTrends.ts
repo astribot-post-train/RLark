@@ -1,4 +1,4 @@
-import { stationLinkRates, type StationTelemetryPath } from "./stationTelemetry.js";
+import { stationDirectionKey, stationLinkRates, type StationTelemetryPath } from "./stationTelemetry.js";
 
 export const stationTrendWindowMs = 5 * 60_000;
 // Two readings further apart than this have a missed poll between them, so no line joins them.
@@ -13,9 +13,6 @@ type StationTrendPoint = {
 type StationTrend = { identity: string; points: StationTrendPoint[] };
 export type StationTrends = ReadonlyMap<string, StationTrend>;
 export type StationTrendMetric = "rtt" | "upload" | "download";
-
-const key = (source: string, destination: string) =>
-  JSON.stringify([source, destination]);
 
 export function recordStationTrends(
   previous: StationTrends | undefined,
@@ -32,7 +29,7 @@ export function recordStationTrends(
     if (!path.wireguardPeer || path.stale) continue;
     const time = Date.parse(path.observedAt);
     if (!Number.isFinite(time) || time < cutoff || time > now) continue;
-    const id = key(path.source, path.destination);
+    const id = stationDirectionKey(path);
     const existing = next.get(id);
     const last = existing?.points.at(-1);
     if (last && time <= last.time) continue;
@@ -51,7 +48,7 @@ export function stationSegmentTrend(
   source: string,
   destination: string,
 ) {
-  return trends?.get(key(source, destination))?.points ?? [];
+  return trends?.get(stationDirectionKey({ source, destination }))?.points ?? [];
 }
 
 /** The line through the samples and a point at each; it breaks at a missing reading and after a missed poll. */
@@ -81,7 +78,7 @@ export function traceSamples<Sample extends { time: number }>(
 
 // Where a segment's trend is drawn in its 112 by 16 picture: from lowest to highest reading, or on the middle line when
 // all are the same.
-const trendPlot = { left: 2, width: 108, bottom: 14, height: 12, middle: 8 };
+export const trendPlot = { left: 2, width: 108, bottom: 14, height: 12, middle: 8 };
 
 /** The trend of one metric over the window that ends now. */
 export function stationTrendPlot(

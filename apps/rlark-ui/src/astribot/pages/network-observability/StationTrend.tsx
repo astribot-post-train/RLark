@@ -4,11 +4,15 @@ import { stationFormatters } from "../../lib/stationFormat";
 import {
   stationTrendPlot,
   stationTrendWindowMs,
+  trendPlot,
   type stationSegmentTrend,
   type StationTrendMetric,
 } from "../../lib/stationTrends";
 import { SampleTimeSelect } from "./SampleTimeSelect";
 import "./station-trend.css";
+
+const { left, width, bottom } = trendPlot;
+const trackLine = `M ${left} ${bottom} H ${left + width}`;
 
 type Samples = ReturnType<typeof stationSegmentTrend>;
 
@@ -36,7 +40,7 @@ function TrendChannel({
       <span>{label}</span>
       <strong className="station-trend-value">{value === undefined ? "—" : format(value)}</strong>
       <svg viewBox="0 0 112 16" preserveAspectRatio="none" aria-hidden="true">
-        <path className="station-trend-track" d="M 2 14 H 110" />
+        <path className="station-trend-track" d={trackLine} />
         <path className="station-trend-line" d={path} />
         {points.map(({ x, y, value: pointValue, time }) => (
           <circle key={time} cx={x} cy={y} r={time === reading?.time ? 2.5 : 1.25}>

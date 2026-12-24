@@ -1,5 +1,5 @@
 import type { StationMember } from "../../lib/stationOverview.js";
-import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry.js";
+import { stationDirectionKey, stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry.js";
 
 export type StationMapTone = "good" | "down" | "partial" | "stale" | "unknown";
 
@@ -43,7 +43,9 @@ export function stationLinkTone(paths: StationTelemetryPath[]): StationMapTone {
 export function stationTrafficDirections(paths: StationTelemetryPath[]) {
   const directions = new Map<string, { source: string; destination: string; rate: number }>();
   const setRate = (source: string, destination: string, rate?: number) => {
-    if (rate !== undefined) directions.set(JSON.stringify([source, destination]), { source, destination, rate });
+    if (rate === undefined) return;
+    const direction = { source, destination, rate };
+    directions.set(stationDirectionKey(direction), direction);
   };
   const rates = paths.map((path) => ({ ...path, ...stationLinkRates(path) }));
   for (const { source, destination, download } of rates) setRate(destination, source, download);

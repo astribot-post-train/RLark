@@ -25,6 +25,10 @@ export type StationTelemetryPath = {
   sampleSeconds?: number;
 };
 
+/** The key of the direction from one node to another. */
+export const stationDirectionKey = ({ source, destination }: Pick<StationTelemetryPath, "source" | "destination">) =>
+  JSON.stringify([source, destination]);
+
 export const stationTelemetryFreshnessMs = 120_000;
 
 export function stationLinkRates(path: StationTelemetryPath) {

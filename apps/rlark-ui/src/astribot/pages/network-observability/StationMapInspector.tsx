@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { ArrowDown, ArrowRight, X } from "lucide-react";
+import { ArrowDown, ArrowRight, X, type LucideIcon } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
-import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
+import { stationDirectionKey, stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import {
   pathRttMs,
   stationLinkNeedsAttention,
@@ -38,8 +38,6 @@ const emptyLabels: Record<"alerts" | "all", ZhEn> = {
   all: ["暂无站间链路上报", "No inter-site link reports yet"],
 };
 
-const keyOf = (path: StationTelemetryPath) => JSON.stringify([path.source, path.destination]);
-
 function RailHeader({ title, closeLabel, onClose }: { title: string; closeLabel: string; onClose: () => void }) {
   return (
     <header className="station-rail-header">
@@ -48,6 +46,15 @@ function RailHeader({ title, closeLabel, onClose }: { title: string; closeLabel:
         <X size={15} aria-hidden="true" />
       </button>
     </header>
+  );
+}
+
+function InspectAction({ text, icon: Icon, onClick }: { text: string; icon: LucideIcon; onClick: () => void }) {
+  return (
+    <button type="button" className="station-map-inspect-action" onClick={onClick}>
+      {text}
+      <Icon size={14} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -104,12 +111,12 @@ function PathPicker({ paths, path, zh, onPathKey }: {
   return (
     <label className="station-map-direction">
       {bilingual(zh)("节点上报方向", "Reported node direction")}
-      <select value={keyOf(path)} onChange={(event) => onPathKey(event.target.value)}>
+      <select value={stationDirectionKey(path)} onChange={(event) => onPathKey(event.target.value)}>
         {paths.map((option) => (
           <option
             title={`${option.source} → ${option.destination}`}
-            key={keyOf(option)}
-            value={keyOf(option)}
+            key={stationDirectionKey(option)}
+            value={stationDirectionKey(option)}
           >
             {option.sourceNode} → {stationNodeName(option.destination)}
           </option>
@@ -124,7 +131,7 @@ function LinkDetails({
 }: Pick<Props, "selection" | "ids" | "zh" | "onInspect"> & { link: StationLinkRow }) {
   const t = bilingual(zh);
   const { paths } = link.edge;
-  const path = paths.find((candidate) => keyOf(candidate) === selection.path) ?? paths[0];
+  const path = paths.find((candidate) => stationDirectionKey(candidate) === selection.path) ?? paths[0];
   return (
     <section className="station-map-selected">
       <RailHeader
@@ -140,22 +147,16 @@ function LinkDetails({
       <LinkDirections link={link} zh={zh} />
       <PathPicker paths={paths} path={path} zh={zh} onPathKey={selection.selectPath} />
       <PathReadings path={path} zh={zh} />
-      <button
-        type="button"
-        className="station-map-inspect-action"
+      <InspectAction
+        text={t("查看节点流量分布", "View traffic by node")}
+        icon={ArrowDown}
         onClick={() => document.getElementById(ids.distribution)?.focus()}
-      >
-        {t("查看节点流量分布", "View traffic by node")}
-        <ArrowDown size={14} />
-      </button>
-      <button
-        type="button"
-        className="station-map-inspect-action"
+      />
+      <InspectAction
+        text={t("查看节点路径", "Inspect node path")}
+        icon={ArrowRight}
         onClick={() => onInspect({ source: path.source, target: path.destination })}
-      >
-        {t("查看节点路径", "Inspect node path")}
-        <ArrowRight size={14} />
-      </button>
+      />
     </section>
   );
 }
@@ -172,14 +173,11 @@ function SiteSummary({
         onClose={selection.close}
       />
       <p>{t(`${site.members.length} 个已接入节点`, `${site.members.length} enrolled nodes`)}</p>
-      <button
-        type="button"
-        className="station-map-inspect-action"
+      <InspectAction
+        text={t("查看站点网络", "View site network")}
+        icon={ArrowDown}
         onClick={() => document.getElementById(ids.siteNetwork)?.focus()}
-      >
-        {t("查看站点网络", "View site network")}
-        <ArrowDown size={14} aria-hidden="true" />
-      </button>
+      />
     </section>
   );
 }
