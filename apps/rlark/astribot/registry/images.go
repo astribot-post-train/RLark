@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,7 +84,8 @@ var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 // ValidDigest reports whether a string can be used as a sha256 registry digest.
 func ValidDigest(value string) bool { return digestPattern.MatchString(value) }
 
-// Read binds requests to the registry and credentials already approved by the caller.
+// Read binds requests to the registry and credentials already approved by the caller. An answer of any status but 200 is
+// an error.
 type Read func(context.Context, string) (*http.Response, error)
 
 var errRegistryImageUnavailable = errors.New("image metadata unavailable")
@@ -108,7 +110,11 @@ func ResolveImageInfo(ctx context.Context, read Read, repository string, body []
 			return ImageInfo{}, err
 		}
 		var child Manifest
-		if err := json.Unmarshal(childBody, &child); err != nil || (child.MediaType != "" && child.MediaType != MediaTypeOCIManifest && child.MediaType != MediaTypeDockerManifest) {
+		if err := json.Unmarshal(childBody, &child); err != nil {
+			return ImageInfo{}, errRegistryImageUnavailable
+		}
+		// An OCI manifest may leave its own media type out; an index in an index is no image.
+		if !slices.Contains([]string{"", MediaTypeOCIManifest, MediaTypeDockerManifest}, child.MediaType) {
 			return ImageInfo{}, errRegistryImageUnavailable
 		}
 		info, err := imageInfoFromManifest(ctx, read, repository, child)
@@ -131,7 +137,9 @@ func indexPlatforms(manifests []Descriptor) ([]string, *Descriptor) {
 	var chosen *Descriptor
 	for i := range manifests {
 		entry := &manifests[i]
-		if entry.Platform == nil || entry.Platform.OS == "unknown" || entry.Annotations[attestationReferenceType] == attestationManifestType || !ValidDigest(entry.Digest) {
+		attestation := entry.Annotations[attestationReferenceType] == attestationManifestType
+		runs := entry.Platform != nil && entry.Platform.OS != "unknown" && !attestation
+		if !runs || !ValidDigest(entry.Digest) {
 			continue
 		}
 		platforms = append(platforms, entry.Platform.name())
@@ -168,9 +176,6 @@ func imageInfoFromManifest(ctx context.Context, read Read, repository string, ma
 		return ImageInfo{}, fmt.Errorf("fetch image config: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return ImageInfo{}, errRegistryImageUnavailable
-	}
 	body, err := readLimited(response.Body, registryConfigLimit)
 	if err != nil || Digest(body) != manifest.Config.Digest {
 		return ImageInfo{}, errRegistryImageUnavailable
@@ -197,9 +202,6 @@ func FetchManifest(ctx context.Context, read Read, repository, reference, expect
 		return nil, "", "", fmt.Errorf("fetch manifest: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, "", "", errRegistryImageUnavailable
-	}
 	body, err := readLimited(response.Body, registryManifestLimit)
 	if err != nil {
 		return nil, "", "", err

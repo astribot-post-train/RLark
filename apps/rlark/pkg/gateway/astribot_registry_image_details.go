@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -56,7 +57,15 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 func (g *Gateway) describeRegistryTag(ctx context.Context, browser *registryBrowser, credential storedImageRegistryCredential, repository, tag string) registry.TagDetail {
 	detail := registry.TagDetail{Tag: tag}
 	read := func(ctx context.Context, path string) (*http.Response, error) {
-		return browser.request(ctx, credential, http.MethodGet, path, nil)
+		response, err := browser.request(ctx, credential, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			return nil, fmt.Errorf("the registry answered %s", response.Status)
+		}
+		return response, nil
 	}
 	body, mediaType, digest, err := registry.FetchManifest(ctx, read, repository, tag, "")
 	if err != nil {
