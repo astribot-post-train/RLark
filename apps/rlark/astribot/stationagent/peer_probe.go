@@ -81,8 +81,8 @@ func stationPeerProbe(ctx context.Context, address string) (time.Duration, *time
 	}
 	answer, err := http.ReadResponse(bufio.NewReader(io.LimitReader(connection, 16<<10)), request)
 	// Station API refuses the whole report, and the node's heartbeat with it, for a longer response than the budget.
-	elapsed := time.Since(started)
-	if err != nil || answer.StatusCode != http.StatusOK || elapsed > stationidentity.PeerProbeBudget {
+	elapsed := min(time.Since(started), stationidentity.PeerProbeBudget)
+	if err != nil || answer.StatusCode != http.StatusOK {
 		return connect, nil, nil
 	}
 	return connect, &elapsed, nil

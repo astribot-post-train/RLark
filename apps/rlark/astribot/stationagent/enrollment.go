@@ -24,7 +24,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	var published struct {
 		PublicKey string `json:"publicKey"`
 	}
-	if err := json.Unmarshal(identity, &published); err != nil || published.PublicKey == "" {
+	if err := json.Unmarshal(identity, &published); err != nil {
 		return "", errors.New("gateway identity file is invalid")
 	}
 	request := stationidentity.NetworkEnrollmentRequest{ClusterID: a.config.ClusterID, PublicKey: published.PublicKey}

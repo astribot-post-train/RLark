@@ -2,7 +2,6 @@ package stationagent
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,9 +56,6 @@ func (a *Agent) Report(ctx context.Context) error {
 	return nil
 }
 
-// wireguardObservationBytes bounds the snapshot: a peer takes about 140 bytes.
-const wireguardObservationBytes = 256 * 1024
-
 // readWireguardSnapshot reads what the gateway observed of the tunnel and states of itself. A missing, malformed or
 // stale snapshot is none of either: the heartbeat does not hang on the network container, and a gateway that is not
 // reconciling is not known to understand anything.
@@ -69,18 +65,13 @@ func readWireguardSnapshot(path string, now time.Time) (*stationidentity.Wiregua
 		return nil, nil
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, wireguardObservationBytes+1))
-	if err != nil || len(data) > wireguardObservationBytes {
-		return nil, nil
-	}
 	var snapshot nodeapi.GatewayObservation
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
 	if dec.Decode(&snapshot) != nil {
 		return nil, nil
 	}
-	current := !snapshot.ObservedAt.After(now.Add(5*time.Second)) && now.Sub(snapshot.ObservedAt) <= 30*time.Second
-	if snapshot.Gateway == nil || !current {
+	if snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
 		return nil, nil
 	}
 	// Station API refuses the whole report, and the node's heartbeat with it, for an invalid snapshot.

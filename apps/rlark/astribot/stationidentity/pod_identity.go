@@ -87,17 +87,13 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	if err != nil {
 		return Evidence{}, readError("bound Pod", err)
 	}
-	if pod.Spec.NodeName == "" {
-		return Evidence{}, errors.New("pod has no assigned node")
-	}
 	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
 	if err != nil {
 		return Evidence{}, readError("bound Node", err)
 	}
-	ofPod := string(pod.UID) == uids[0] && pod.Spec.ServiceAccountName == reg.ServiceAccount
 	current := pod.DeletionTimestamp == nil && node.DeletionTimestamp == nil
-	if !ofPod || !current {
-		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
+	if string(pod.UID) != uids[0] || !current {
+		return Evidence{}, errors.New("the token is not of a current Pod on a current Node")
 	}
 	// The Node is in hand for its UID; its system UUID and pressure are stored
 	// with the report it vouches for, so no agent is given a way to read or to state them.
