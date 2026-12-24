@@ -87,45 +87,6 @@ clear_tunnel() {
 # that neither changed since the inspection, and the server; never its join token or client keys. The installer's
 # join.yaml names the node; a worker installed without one is named by its kubelet's certificate.
 worker_identity() {
-  if [ -f "$marker.identity" ]; then
-    verify_identity
-  elif kubelet_credentials; then
-    refuse ownership_missing 'residual Kubernetes worker has no matching SSH join identity'
-  fi
-}
-
-reset_worker() {
-  kubelet_credentials || return 0
-  socket=$(sed -n 's|.*--container-runtime-endpoint=\(unix://[^ "]*\).*|\1|p' /var/lib/kubelet/kubeadm-flags.env 2>/dev/null || true)
-  test -x /opt/rlark/bin/kubeadm
-  systemctl stop kubelet
-  /opt/rlark/bin/kubeadm reset --force ${socket:+--cri-socket "$socket"}
-  ! kubelet_credentials || fail 'kubeadm reset left the Kubernetes credentials of the worker'
-}
-
-# clear_tunnel takes away the tunnel a join started on the machine. A worker left there is reset only when the Gateway
-# has seen its Node absent (may_reset_worker).
-clear_tunnel() {
-  begin_clear
-  require_idle_installer 'SSH join is still active on the host'
-  require_no_control_plane
-  if kubelet_credentials; then
-    [ "$may_reset_worker" = yes ] ||
-      refuse worker_credentials 'host still has Kubernetes credentials; use a verified node removal'
-    verify_worker_identity
-    reset_worker
-  fi
-  finish_clear
-}
-
-# A takeover claims a host that claim_host refuses, for one that joins again: its marker names an earlier attempt, or it
-# has none (joined by a code, or as a scanned robot). The Gateway checks what inspect_takeover prints against the
-# member's API, and claim_takeover finds the same under the lock.
-
-# worker_identity prints the node's name, the digest of the worker's API server and public CA, by which the claim sees that
-# neither changed since the inspection, and the server; never its join token or client keys. The installer's join.yaml names the node; a worker installed without one is named by its kubelet's
-# certificate.
-worker_identity() {
   config=/etc/kubernetes/kubelet.conf
   [ -f "$config" ] || config=/etc/kubernetes/bootstrap-kubelet.conf
   name=$(sed -n '/^nodeRegistration:$/,/^[^ ]/{s/^  name: "\([^"]*\)"$/\1/p;}' "$bootstrap/join.yaml" 2>/dev/null || true)
