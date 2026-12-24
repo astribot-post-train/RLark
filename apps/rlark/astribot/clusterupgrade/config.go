@@ -106,18 +106,19 @@ func isString(n *yaml.Node, want string) bool {
 
 func imageReference(n *yaml.Node, field string) (string, error) {
 	if n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" {
-		if image, err := pinnedImage(n.Value); err == nil {
-			return image, nil
+		if ValidatePinnedImage(n.Value) == nil {
+			return n.Value, nil
 		}
 	}
 	return "", fmt.Errorf("DeployConfig kubernetes.%s must be an image pinned by sha256 digest", field)
 }
 
-func pinnedImage(value string) (string, error) {
+// ValidatePinnedImage requires an image reference with a sha256 digest.
+func ValidatePinnedImage(value string) error {
 	if named, err := reference.ParseNormalizedNamed(value); err == nil {
 		if digested, ok := named.(reference.Digested); ok && digested.Digest().Algorithm().String() == "sha256" {
-			return value, nil
+			return nil
 		}
 	}
-	return "", errors.New("expected an image pinned by sha256 digest")
+	return errors.New("expected an image pinned by sha256 digest")
 }

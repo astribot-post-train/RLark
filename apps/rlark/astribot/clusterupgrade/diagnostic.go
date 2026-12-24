@@ -32,8 +32,6 @@ func PublicMessage(raw string) string {
 		if fieldName.MatchString(diagnostic.Field) {
 			return "unsupported DeployConfig field " + diagnostic.Field
 		}
-	case "invalid-config":
-		return "invalid upgrade DeployConfig"
 	case "lock-conflict":
 		if holderName.MatchString(diagnostic.Holder) {
 			return "the target cluster is held by " + diagnostic.Holder

@@ -59,8 +59,8 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 	if mode != DriverStock && !(imageOnly && namesDeployment) {
 		return nil, errors.New("invalid member upgrade mode or Deployment")
 	}
-	image, err := pinnedImage(config.Data["executorImage"])
-	if err != nil {
+	image := config.Data["executorImage"]
+	if ValidatePinnedImage(image) != nil {
 		return nil, errors.New("member upgrade policy requires a digest-pinned executor image")
 	}
 	policy := &JobPolicy{ExecutorImage: image, Deployment: config.Data["deployment"], Mode: mode}
@@ -110,10 +110,4 @@ func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 		}
 	}
 	return nil
-}
-
-// ValidateExecutorImage requires a canonical digest-pinned executor reference.
-func ValidateExecutorImage(image string) error {
-	_, err := pinnedImage(image)
-	return err
 }

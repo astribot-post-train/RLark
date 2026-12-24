@@ -107,7 +107,7 @@ func (i BatchGrantIssuer) approvedChild(ctx context.Context, cluster *rlark.Clus
 // managedBaseline returns the member's node Agent DaemonSet once it runs the
 // Cluster's digest-pinned baseline on every node.
 func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *rlark.Cluster) (*appsv1.DaemonSet, error) {
-	if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {
+	if ValidatePinnedImage(cluster.Spec.NodeAgents.Image) != nil {
 		return nil, fmt.Errorf("node Agent baseline image must be pinned by digest")
 	}
 	ds, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})

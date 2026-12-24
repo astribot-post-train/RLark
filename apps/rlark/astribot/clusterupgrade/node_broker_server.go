@@ -160,7 +160,7 @@ func loadBrokerConfig(path string) (brokerServerConfig, error) {
 		if member.ClusterUID == "" || member.Kubeconfig == "" {
 			return config, fmt.Errorf("member %s requires an identity and verification kubeconfig", name)
 		}
-		if _, err := pinnedImage(member.ExecutorImage); config.AutoIssueBatchGrants && err != nil {
+		if config.AutoIssueBatchGrants && ValidatePinnedImage(member.ExecutorImage) != nil {
 			return config, fmt.Errorf("member %s requires a digest-pinned approved executor for batch grants", name)
 		}
 	}

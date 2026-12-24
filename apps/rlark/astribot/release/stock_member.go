@@ -62,7 +62,7 @@ func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, err
 	if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
 		return nil, err
 	}
-	if err := clusterupgrade.ValidateExecutorImage(r.Desired.StockExecutor); err != nil {
+	if err := clusterupgrade.ValidatePinnedImage(r.Desired.StockExecutor); err != nil {
 		return nil, err
 	}
 	return &cluster, nil
@@ -165,7 +165,7 @@ func checkStockPolicy(policy *core.ConfigMap, cluster *rlark.Cluster) error {
 	if policy.Data["mode"] != clusterupgrade.DriverStock || (owner != "" && owner != string(cluster.UID)) || policy.DeletionTimestamp != nil {
 		return fmt.Errorf("member %s has an incompatible or differently owned upgrade policy", cluster.Name)
 	}
-	return clusterupgrade.ValidateExecutorImage(policy.Data["executorImage"])
+	return clusterupgrade.ValidatePinnedImage(policy.Data["executorImage"])
 }
 
 // initializeStockMembers initializes every stock member but those deferred; one busy with an upgrade is deferred.

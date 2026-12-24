@@ -146,7 +146,7 @@ func readNodeImageGrant(cluster *rlark.Cluster, childUID types.UID) (NodeImageGr
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
 	for _, image := range []string{grant.Before, grant.Target, grant.ExecutorImage, grant.Deployment.Agent, grant.Deployment.Tools} {
-		if _, err := pinnedImage(image); err != nil {
+		if ValidatePinnedImage(image) != nil {
 			return NodeImageGrant{}, ErrNodeImageGrant
 		}
 	}
