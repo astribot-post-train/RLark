@@ -2,7 +2,7 @@ import "../components/nodeNetwork.css";
 import { Boxes, KeyRound, ListFilter } from "lucide-react";
 import type { Copy } from "../../i18n";
 import { bilingual } from "../i18n";
-import { stationsOfPhase } from "../lib/nodeRemoval";
+import { stationsOfPhase } from "../lib/stationRecord";
 import type { FleetViewMode } from "../lib/stationFleet";
 import { FleetPagination } from "../components/FleetPagination";
 import { StationOverlays } from "./StationOverlays";

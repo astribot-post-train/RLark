@@ -331,7 +331,7 @@ test("a refused delete is told in the station's own dialog", async () => {
     "../components/useRobotPower": { useRobotPower: () => ({}) },
     "../components/useRobotRejoin": { useRobotRejoin: () => ({}) },
     "../i18n": i18n,
-    "../lib/nodeRemoval": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
+    "../lib/stationRecord": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
     "../lib/stationDisplay": { clusterForStation: () => ({ id: "one" }) },
     "../lib/stationKeys": { keyOf: ({ metadata }) => metadata.name },
   };

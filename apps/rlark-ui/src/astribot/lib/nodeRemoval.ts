@@ -1,5 +1,5 @@
 import type { NodeOperation, StationItem } from "../api.js";
-import type { ZhEn } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
 import { isOperationTerminal, newestOperationFirst, operationCreatedAt } from "./nodeOperation.js";
 
@@ -64,7 +64,7 @@ const stageLabels: Record<string, ZhEn> = {
 export const removalStages = Object.keys(stageLabels);
 
 export function removalStageLabel(stage: string, zh: boolean): string {
-  return stageLabels[stage]?.[zh ? 0 : 1] ?? stage;
+  return bilingual(zh)(...(stageLabels[stage] ?? [stage, stage]));
 }
 
 // How many stages are done: a NodeOperation names the last one it completed.
@@ -181,37 +181,12 @@ export function parseStoredRemovals(value: string | null, now = Date.now()): Sto
   }
 }
 
-// The site nodes a phase filter shows: every one that was not removed, or those of the phase asked for. A removed
-// node's record is no node of the site: the list leaves it out unless it is asked for.
-export function stationsOfPhase(
-  items: StationItem[],
-  phase: string,
-): StationItem[] {
-  if (phase === "Retired") return items.filter((item) => item.spec.retired);
-  return items.filter(
-    (item) =>
-      !item.spec.retired && (!phase || item.status?.node?.state === phase),
-  );
-}
-
-export function stationHasNodeUIDConflict(item: StationItem): boolean {
-  return (
-    item.status?.node?.state === "Conflict" &&
-    item.status.node.conditions?.some(
-      (condition) =>
-        condition.type === "IdentityMatched" &&
-        condition.status === "False" &&
-        condition.reason === "NodeUIDChanged",
-    ) === true
-  );
-}
-
 export function durationLabel(milliseconds: number, zh: boolean): string {
   const totalMinutes = Math.floor(milliseconds / 60_000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  if (zh) return hours ? `${hours} 小时 ${minutes} 分钟` : `${totalMinutes} 分钟`;
-  return hours ? `${hours}h ${minutes}m` : `${totalMinutes}m`;
+  const t = bilingual(zh);
+  return hours ? t(`${hours} 小时 ${minutes} 分钟`, `${hours}h ${minutes}m`) : t(`${minutes} 分钟`, `${minutes}m`);
 }
 
 export function removalStuckState(operation: NodeOperation | undefined, zh: boolean) {
@@ -222,16 +197,4 @@ export function removalStuckState(operation: NodeOperation | undefined, zh: bool
   const noProgressMs = (operation && removalNoProgressMs(operation)) ?? 0;
   const stuck = operation !== undefined && removalLooksStuck(operation);
   return { stage, currentLabel, completedLabel, done, stuck, noProgressMs };
-}
-
-// A record an administrator may delete: its node was removed, another Node reports under its name, or its node
-// does not report and RLark has no Node of the name (hasNode).
-export function stationDeletable(item: StationItem, hasNode: boolean): boolean {
-  if (stationHasNodeUIDConflict(item)) return Boolean(item.metadata.uid);
-  const state = item.status?.node?.state;
-  return (
-    item.spec.retired === true ||
-    state === "Conflict" ||
-    (!hasNode && state !== "Bound")
-  );
 }

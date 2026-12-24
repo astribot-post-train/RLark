@@ -3,7 +3,7 @@ import type { ClusterSummary } from "../../types";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
-import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
+import { stationHasNodeUIDConflict } from "../lib/stationRecord";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import {
   shortUID,
