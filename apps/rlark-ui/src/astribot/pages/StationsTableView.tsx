@@ -1,9 +1,4 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
@@ -271,16 +266,20 @@ function useVisibleRows(rowCount: number) {
   return { ref, setScrollTop, ...visible };
 }
 
+function TableHead({ zh }: { zh: boolean }) {
+  return (
+    <div className="stations-table-head stations-table-columns" role="row" aria-rowindex={1}>
+      {columns.map((column) => (
+        <span key={column[1]} role="columnheader">
+          {bilingual(zh)(...column)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function StationsTableView({
-  items,
-  metaByKey,
-  nodesByKey,
-  chosen,
-  now,
-  zh,
-  restartBusy,
-  recheckKey,
-  ...actions
+  items, metaByKey, nodesByKey, chosen, now, zh, restartBusy, recheckKey, ...actions
 }: RowActions & {
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
@@ -291,14 +290,30 @@ export function StationsTableView({
   restartBusy: (item: FleetStation) => boolean;
   recheckKey: string;
 }) {
-  const t = bilingual(zh);
   const { ref, setScrollTop, startIndex, endIndex, offsetTop, totalHeight } = useVisibleRows(items.length);
-
+  const row = (item: FleetStation, index: number) => {
+    const key = keyOf(item);
+    return (
+      <StationRow
+        key={key}
+        item={item}
+        meta={metaByKey.get(key)!}
+        node={nodesByKey[key]}
+        rowIndex={startIndex + index + 2}
+        chosen={chosen.has(key)}
+        now={now}
+        zh={zh}
+        busy={restartBusy(item)}
+        rechecking={recheckKey === key}
+        {...actions}
+      />
+    );
+  };
   return (
     <div
       className="stations-fleet-table"
       role="table"
-      aria-label={t("场站列表", "Station list")}
+      aria-label={bilingual(zh)("场站列表", "Station list")}
       aria-rowcount={items.length + 1}
     >
       <div
@@ -307,44 +322,10 @@ export function StationsTableView({
         tabIndex={0}
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       >
-        <div
-          className="stations-table-head stations-table-columns"
-          role="row"
-          aria-rowindex={1}
-        >
-          {columns.map((column) => (
-            <span key={column[1]} role="columnheader">
-              {t(...column)}
-            </span>
-          ))}
-        </div>
-        <div
-          className="stations-table-spacer"
-          style={{ height: totalHeight }}
-          role="rowgroup"
-        >
-          <div
-            style={{ transform: `translateY(${offsetTop}px)` }}
-            role="presentation"
-          >
-            {items.slice(startIndex, endIndex).map((item, index) => {
-              const key = keyOf(item);
-              return (
-                <StationRow
-                  key={key}
-                  item={item}
-                  meta={metaByKey.get(key)!}
-                  node={nodesByKey[key]}
-                  rowIndex={startIndex + index + 2}
-                  chosen={chosen.has(key)}
-                  now={now}
-                  zh={zh}
-                  busy={restartBusy(item)}
-                  rechecking={recheckKey === key}
-                  {...actions}
-                />
-              );
-            })}
+        <TableHead zh={zh} />
+        <div className="stations-table-spacer" style={{ height: totalHeight }} role="rowgroup">
+          <div style={{ transform: `translateY(${offsetTop}px)` }} role="presentation">
+            {items.slice(startIndex, endIndex).map(row)}
           </div>
         </div>
       </div>
