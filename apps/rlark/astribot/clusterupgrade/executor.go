@@ -56,8 +56,6 @@ var ErrRolledBack = errors.New("upgrade failed and the previous images were rest
 var ErrRollbackFailed = errors.New("upgrade failed and rollback did not complete")
 
 func (e Executor) Run(ctx context.Context, target Images, nodeImage string, autoRollback bool) error {
-	checkLease := e.CheckLease
-	e.CheckLease = func(ctx context.Context) error { return retryMemberAPI(ctx, checkLease) }
 	var checkpoint Checkpoint
 	var exists bool
 	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
@@ -80,18 +78,8 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	case checkpoint.Completed:
 		return e.verifyCompleted(ctx, checkpoint)
 	}
-	err = e.apply(ctx, checkpoint, checkpoint.Deployment.Before, target, checkpoint.NodeAgent.Before, checkpoint.NodeImage, false)
-	if err == nil {
-		checkpoint.Completed = true
-		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
-			if TemporaryAPIError(err) {
-				// The rollout has already converged. Retain the original
-				// baseline and let the same Job verify and record it again.
-				err = errors.Join(ErrExecutorInterrupted, err)
-			}
-			return fmt.Errorf("record completed upgrade: %w", err)
-		}
-		return nil
+	if err = e.apply(ctx, checkpoint, false); err == nil {
+		return e.recordCompletion(ctx, checkpoint)
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return errors.Join(err, cause)
@@ -99,7 +87,7 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	if !autoRollback || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost) {
 		return err
 	}
-	if leaseErr := e.CheckLease(ctx); leaseErr != nil {
+	if leaseErr := retryMemberAPI(ctx, e.CheckLease); leaseErr != nil {
 		return errors.Join(err, ErrRollbackFailed, leaseErr)
 	}
 	checkpoint.RollingBack = true
@@ -109,9 +97,23 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	return e.rollback(ctx, checkpoint, err)
 }
 
+func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) error {
+	checkpoint.Completed = true
+	err := e.saveCheckpoint(ctx, checkpoint)
+	if TemporaryAPIError(err) {
+		// The rollout has already converged. Retain the original
+		// baseline and let the same Job verify and record it again.
+		err = errors.Join(ErrExecutorInterrupted, err)
+	}
+	if err != nil {
+		return fmt.Errorf("record completed upgrade: %w", err)
+	}
+	return nil
+}
+
 // newCheckpoint records the live baseline before the first write.
 func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage string) (Checkpoint, error) {
-	if err := e.CheckLease(ctx); err != nil {
+	if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
 		return Checkpoint{}, err
 	}
 	deployment, err := readMemberAPI(ctx, func(call context.Context) (DeploymentTarget, error) {
@@ -166,25 +168,33 @@ func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) err
 }
 
 func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeErr error) error {
-	if err := e.apply(ctx, checkpoint, checkpoint.Target, checkpoint.Deployment.Before, checkpoint.NodeImage, checkpoint.NodeAgent.Before, true); err != nil {
+	if err := e.apply(ctx, checkpoint, true); err != nil {
 		return errors.Join(ErrRollbackFailed, upgradeErr, err)
 	}
 	return errors.Join(ErrRolledBack, upgradeErr)
 }
 
-func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Images, oldNodeImage, nodeImage string, rollback bool) error {
-	// Restore the managed declaration before waiting for the Deployment.
-	// A degraded cluster Agent must not prevent the second image rollback.
+// apply moves the cluster Agent and the managed node Agents to the checkpoint's
+// target, or back to its baseline.
+func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, rollback bool) error {
+	from, to := checkpoint.Deployment.Before, checkpoint.Target
+	fromNode, toNode := checkpoint.NodeAgent.Before, checkpoint.NodeImage
+	if rollback {
+		from, to, fromNode, toNode = to, from, toNode, fromNode
+	}
+	managedNodes := checkpoint.NodeAgent.ClusterUID != ""
 	setNodeImage := func(ctx context.Context) error {
 		return retryMemberAPI(ctx, func(call context.Context) error {
 			if err := e.CheckLease(call); err != nil {
 				return err
 			}
-			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, oldNodeImage, nodeImage, rollback)
+			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, fromNode, toNode, rollback)
 		})
 	}
+	// Restore the managed declaration before waiting for the Deployment.
+	// A degraded cluster Agent must not prevent the second image rollback.
 	var nodeRollbackErr error
-	if rollback && checkpoint.NodeAgent.ClusterUID != "" {
+	if rollback && managedNodes {
 		nodeRollbackErr = setNodeImage(ctx)
 	}
 	if err := retryMemberAPI(ctx, func(call context.Context) error {
@@ -197,23 +207,10 @@ func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Ima
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
 	defer cancel()
-	err := wait.PollUntilContextCancel(health, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := e.CheckLease(ctx); err != nil {
-			return false, err
-		}
-		deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
-		if err != nil {
-			if TemporaryAPIError(err) {
-				return false, nil
-			}
-			return false, err
-		}
-		return DeploymentAtTarget(deployment, checkpoint.Deployment, to)
-	})
-	if err != nil {
+	if err := e.waitDeployment(health, checkpoint.Deployment, to); err != nil {
 		return fmt.Errorf("wait for cluster Agent rollout: %w", err)
 	}
-	if checkpoint.NodeAgent.ClusterUID == "" {
+	if !managedNodes {
 		return nil
 	}
 	if !rollback {
@@ -221,5 +218,21 @@ func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Ima
 			return err
 		}
 	}
-	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, nodeImage)
+	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, toNode)
+}
+
+func (e Executor) waitDeployment(ctx context.Context, target DeploymentTarget, images Images) error {
+	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
+			return false, err
+		}
+		deployment, err := e.Deployments.Get(ctx, target.Name, metav1.GetOptions{})
+		if TemporaryAPIError(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return DeploymentAtTarget(deployment, target, images)
+	})
 }

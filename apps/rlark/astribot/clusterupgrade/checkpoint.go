@@ -47,19 +47,13 @@ func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
 	if object.Data == nil {
 		object.Data = make(map[string]string)
 	}
-	if s.JobUID == object.Data["jobUID"] {
-		var before Checkpoint
-		if err := json.Unmarshal([]byte(object.Data["snapshot.json"]), &before); err != nil {
-			return err
-		}
-		if before.Deployment != state.Deployment || before.Target != state.Target || before.NodeImage != state.NodeImage || before.NodeAgent != state.NodeAgent ||
-			(before.RollingBack && !state.RollingBack) || (before.Completed && !state.Completed) {
-			return fmt.Errorf("upgrade checkpoint cannot be replaced")
-		}
-		if before == state {
-			// A previous update may have committed before its response was lost.
-			return s.CheckLease(ctx)
-		}
+	saved, exists, err := ReadCheckpoint(object, s.JobUID)
+	if err != nil {
+		return err
+	}
+	if exists && saved == state {
+		// A previous update may have committed before its response was lost.
+		return s.CheckLease(ctx)
 	}
 	payload, _ := json.Marshal(state)
 	object.Data["jobUID"] = s.JobUID
