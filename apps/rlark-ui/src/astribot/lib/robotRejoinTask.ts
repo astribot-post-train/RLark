@@ -1,6 +1,7 @@
 import type { NodeOperation } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { dnsLabel } from "./dnsLabel.js";
+import { DAY_MS } from "./format.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
 import { parseJSON } from "./parseJSON.js";
@@ -10,7 +11,6 @@ import { isOperationTerminal, newestOperation, operationCreatedAt, operationReas
 // The card never invents a phase: it renders this record, and a refresh reads the same record back.
 
 const STORAGE_KEY = "rlark.robot-rejoin.v1";
-const SHOWN_FOR_MS = 24 * 60 * 60 * 1000;
 
 export interface RejoinRobot {
   clusterID: string;
@@ -151,7 +151,7 @@ export function pickRejoinOperation(
   const named = active.find((operation) => operation.metadata.name === track?.operationName);
   if (named) return named;
   if (active.length) return newestOperation(active);
-  const ended = newestOperation(mine.filter((operation) => track || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
+  const ended = newestOperation(mine.filter((operation) => track || now - operationCreatedAt(operation) < DAY_MS));
   return ended?.status?.phase === "Succeeded" && !track ? undefined : ended;
 }
 

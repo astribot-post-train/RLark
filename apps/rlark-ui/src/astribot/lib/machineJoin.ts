@@ -1,5 +1,6 @@
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { Stage } from "./stages.js";
+import { DAY_MS } from "./format.js";
 import {
   machineStateLabel,
   machineUnseen,
@@ -28,10 +29,6 @@ export const machineJoinSteps: Stage[] = [
     en: "Entry device's own host key",
   },
 ];
-
-// A machine that joined is shown for a day after it was asked for; one still to join or whose join stopped, as long
-// as the request stands.
-const shownFor = 24 * 60 * 60 * 1000;
 
 // The problems of a machine that is not admitted yet which go away by themselves, and how often RLark tries again:
 // one the machine does not answer, every 5 minutes; a fault of the site's hub or of the login, after a wait that
@@ -162,11 +159,12 @@ const order: Record<MachineJoinState, number> = {
 const spent = (machine: Machine) =>
   machine.phase === "Discovered" && machine.join?.phase === "Succeeded";
 
-// Whether a machine is one this cluster's page follows now.
+// Whether a machine is one this cluster's page follows now: one that joined for a day after it was asked for, one still
+// to join or whose join stopped as long as the request stands.
 function followed(machine: Machine, clusterID: string, now: number): boolean {
   if (machine.admit_cluster_id !== clusterID || spent(machine)) return false;
   if (machine.phase !== "Joined") return true;
-  return !returned(machine) && now - Date.parse(machine.requested_at ?? "") < shownFor;
+  return !returned(machine) && now - Date.parse(machine.requested_at ?? "") < DAY_MS;
 }
 
 const rowName = ({ machine }: MachineJoinRow) => machine.node_name ?? machine.serial ?? machine.name;

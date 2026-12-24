@@ -1,6 +1,7 @@
 import type { NodeOperation, StationItem } from "../api.js";
 import { labelOf, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
+import { DAY_MS } from "./format.js";
 import {
   isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
 } from "./nodeOperation.js";
@@ -75,8 +76,6 @@ export function removalStagesDone(completed: string | undefined): number {
   return completed ? removalStages.indexOf(completed) + 1 : 0;
 }
 
-const maxRemovalAgeMs = 24 * 60 * 60 * 1000;
-
 export function removalOutcome(
   operation: NodeOperation,
 ): "active" | "succeeded" | "failed" {
@@ -110,7 +109,7 @@ export function removalAppliesToNode(
 ): boolean {
   if (removalIsActive(operation)) return true;
   const createdAt = operationCreatedAt(operation);
-  if (now - createdAt > maxRemovalAgeMs) return false;
+  if (now - createdAt > DAY_MS) return false;
   const nodeIsNewer = Date.parse(nodeCreationTimestamp ?? "") > createdAt;
   return !(operation.status?.phase === "Succeeded" && nodeIsNewer);
 }
@@ -141,7 +140,7 @@ export interface StoredRemoval {
 // an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
   return parseJSON<StoredRemoval[]>(value, [])
-    .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
+    .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= DAY_MS)
     .slice(0, 10);
 }
 

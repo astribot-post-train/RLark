@@ -1,4 +1,5 @@
 import type { RegistryTagDetail } from "../registryApi";
+import { DAY_MS } from "./format.js";
 
 /** Tags that resolve to the same manifest digest, shown as one image version. */
 export interface RegistryVersion {
@@ -69,5 +70,5 @@ export function splitRepository(name: string): {
 
 export function isRecent(value: string | undefined, now: number): boolean {
   const age = now - Date.parse(value ?? "");
-  return age >= 0 && age < 86400000;
+  return age >= 0 && age < DAY_MS;
 }
