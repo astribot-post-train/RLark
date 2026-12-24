@@ -2,11 +2,14 @@ package task
 
 import (
 	"context"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+
+	raykubernetes "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/workload/ray/kubernetes"
 )
 
 // podStartFailureHandler treats a warning as a hint to re-read the same Pod
@@ -21,11 +24,9 @@ func podStartFailureHandler(scope KubernetesObservationScope) handler.TypedEvent
 		if pod.Kind != "Pod" || pod.Namespace != scope.Namespace || pod.Name == "" || pod.UID == "" {
 			return nil
 		}
-		switch report.Reason {
-		case "FailedMount", "FailedAttachVolume", "FailedScheduling":
-			return []runtimeObservationRequest{{Key: types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, UID: pod.UID, Pod: true}}
-		default:
+		if !slices.Contains(raykubernetes.PendingReasons, report.Reason) {
 			return nil
 		}
+		return []runtimeObservationRequest{{Key: types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, UID: pod.UID, Pod: true}}
 	})
 }

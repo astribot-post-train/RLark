@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"fmt"
+	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -90,26 +91,27 @@ func JobStatusPhase(job *batchv1.Job, conditions []agentruntime.ObjectCondition,
 	return rlarkv1alpha1.TaskPhasePending, failure
 }
 
-// pendingReasons are the Pod events that say why an instance does not start,
+// PendingReasons are the Pod events that say why an instance does not start,
 // the first found winning: a volume that cannot be mounted (a missing
 // host-path directory, a storage the node cannot reach) comes before a
 // scheduling failure, since a Pod that has one was scheduled.
-var pendingReasons = []string{"FailedMount", "FailedAttachVolume", "FailedScheduling"}
+var PendingReasons = []string{"FailedMount", "FailedAttachVolume", "FailedScheduling"}
 
 // PendingReason is why a pending instance does not start, as
 // "<event reason>: <event message>", from the instances' event conditions.
 func PendingReason(snapshot agentruntime.InstanceSnapshot) (string, bool) {
-	for _, reason := range pendingReasons {
+	for _, reason := range PendingReasons {
 		for _, instance := range snapshot.Instances {
-			for _, condition := range instance.Conditions {
-				if condition.Scope != kubernetesobjects.InstanceScopeInstance || condition.Reason != reason {
-					continue
-				}
-				if condition.Message == "" {
-					return reason, true
-				}
-				return reason + ": " + condition.Message, true
+			found := slices.IndexFunc(instance.Conditions, func(condition agentruntime.InstanceCondition) bool {
+				return condition.Scope == kubernetesobjects.InstanceScopeInstance && condition.Reason == reason
+			})
+			if found < 0 {
+				continue
 			}
+			if message := instance.Conditions[found].Message; message != "" {
+				return reason + ": " + message, true
+			}
+			return reason, true
 		}
 	}
 	return "", false
