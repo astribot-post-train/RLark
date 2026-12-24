@@ -1,7 +1,6 @@
 package clusterupgrade
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +21,6 @@ const (
 	ChildClusterUIDAnnotation = "rlark.io/upgrade-target-cluster-uid"
 )
 
-var errManagedBatchRequired = errors.New("managed upgrade requires an Astribot BatchDeployConfig")
-
 type ManagedBatchConfig struct {
 	ExecutorImage string `json:"executorImage"`
 	DeployConfig  string `json:"deployConfig"`
@@ -36,15 +33,13 @@ type batchConfig struct {
 	Managed    *ManagedBatchConfig `json:"managed,omitempty"`
 }
 
+// BatchPlan plans nothing for the stock or managed members whose part of the
+// configuration is nil.
 type BatchPlan struct {
-	stockImage string
-	timeout    int64
-	// stock and managed are nil when the batch plans nothing for such members.
-	stock         *string
-	managed       *ManagedBatchConfig
+	batchConfig
+	stockImage    string
+	timeout       int64
 	managedImages ImagePlan
-	// noManaged is why a batch without managed refuses a managed member.
-	noManaged error
 }
 
 // BatchTarget is what the batch plans for one Cluster. Images and GrantLifetime
@@ -67,19 +62,7 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	if err != nil {
 		return BatchPlan{}, err
 	}
-	plan := BatchPlan{stockImage: spec.Image, timeout: spec.Strategy.TimeoutSeconds, noManaged: errManagedBatchRequired}
-	if batch == nil {
-		// An unsupported field is the more specific reason to report.
-		_, err := ParseImagePlan(spec.ConfigPatch, ClusterOnlyMode)
-		plan.stock, plan.noManaged = &spec.ConfigPatch, cmp.Or(err, errManagedBatchRequired)
-		return plan, nil
-	}
-	plan.stock, plan.managed = batch.Stock, batch.Managed
-	if batch.Stock != nil && *batch.Stock != "" {
-		if err := validateStockConfig(*batch.Stock, "stock batch"); err != nil {
-			return BatchPlan{}, err
-		}
-	}
+	plan := BatchPlan{batchConfig: batch, stockImage: spec.Image, timeout: spec.Strategy.TimeoutSeconds}
 	if batch.Managed != nil {
 		if ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return BatchPlan{}, errors.New("managed executorImage must be pinned by sha256 digest")
@@ -93,28 +76,32 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	return plan, nil
 }
 
-// decodeBatchConfig returns nil for a plain stock DeployConfig.
-func decodeBatchConfig(config string) (*batchConfig, error) {
+// decodeBatchConfig returns a plain DeployConfig as the stock part of a batch
+// without Kind. The Agent or the installer validates it for each member.
+func decodeBatchConfig(config string) (batchConfig, error) {
 	var meta struct {
 		Kind       string `yaml:"kind"`
 		APIVersion string `yaml:"apiVersion"`
 	}
 	decoder := yamlv3.NewDecoder(strings.NewReader(config))
 	if err := decoder.Decode(&meta); err != nil && err != io.EOF {
-		return nil, errors.New("invalid upgrade configuration YAML")
+		return batchConfig{}, errors.New("invalid upgrade configuration YAML")
 	}
 	if meta.Kind != BatchConfigKind && meta.APIVersion != BatchConfigAPIVersion {
-		return nil, nil
+		return batchConfig{Stock: &config}, nil
 	}
 	if decoder.Decode(new(yamlv3.Node)) != io.EOF {
-		return nil, errors.New("BatchDeployConfig must contain exactly one YAML document")
+		return batchConfig{}, errors.New("BatchDeployConfig must contain exactly one YAML document")
 	}
 	var batch batchConfig
 	if err := yaml.UnmarshalStrict([]byte(config), &batch); err != nil ||
 		batch.Kind != BatchConfigKind || batch.APIVersion != BatchConfigAPIVersion {
-		return nil, errors.New("invalid Astribot BatchDeployConfig")
+		return batchConfig{}, errors.New("invalid Astribot BatchDeployConfig")
 	}
-	return &batch, nil
+	if batch.Stock == nil || *batch.Stock == "" {
+		return batch, nil
+	}
+	return batch, validateStockConfig(*batch.Stock, "stock batch")
 }
 
 // validateStockConfig keeps the parser's details, which may quote the configuration, out of the error.
@@ -133,15 +120,21 @@ func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 	if err := ValidateStockTarget(cluster); err != nil {
 		return BatchTarget{}, err
 	}
-	if p.stock == nil {
+	if p.Stock == nil {
 		return BatchTarget{}, errors.New("the batch has no stockDeployConfig for a stock member")
 	}
-	return BatchTarget{ExecutorImage: p.stockImage, DeployConfig: *p.stock}, nil
+	return BatchTarget{ExecutorImage: p.stockImage, DeployConfig: *p.Stock}, nil
 }
 
 func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
-	if p.managed == nil {
-		return BatchTarget{}, p.noManaged
+	if p.Kind == "" {
+		// An unsupported field is the more specific reason to report.
+		if _, err := ParseImagePlan(*p.Stock, ClusterOnlyMode); err != nil {
+			return BatchTarget{}, err
+		}
+	}
+	if p.Managed == nil {
+		return BatchTarget{}, errors.New("managed upgrade requires an Astribot BatchDeployConfig")
 	}
 	optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
 	ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
@@ -157,7 +150,7 @@ func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 		return BatchTarget{}, errors.New("managed upgrade timeout must be between 60 and 3600 seconds")
 	}
 	return BatchTarget{
-		ExecutorImage: p.managed.ExecutorImage, DeployConfig: p.managed.DeployConfig,
+		ExecutorImage: p.Managed.ExecutorImage, DeployConfig: p.Managed.DeployConfig,
 		Managed: true, Images: p.managedImages,
 		// The Job, its rollback and one Lease handoff.
 		GrantLifetime: time.Duration(2*p.timeout+executorHandoffSeconds) * time.Second,
