@@ -15,6 +15,13 @@ import { webBase } from "./lib/webBase.js";
 const nodePath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}`;
 const stationPath = (name: string) => `/api/v1/station/stations/${encodeURIComponent(name)}`;
 
+// A removal of what a name stands for: a Node, or only what RLark keeps of it.
+const postRemoval = (clusterID: string, nodeName: string, requestID: string, target: { node_uid?: string; record_only?: true }) =>
+  requestJson<NodeOperation>("/api/v1/station/node-operations", {
+    method: "POST",
+    body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, ...target },
+  });
+
 export interface Condition {
   type: string;
   status: string;
@@ -153,17 +160,11 @@ export const stationsApi = {
   // Removes whatever is under the name: the Node its cluster has (nodeUID names the instance RLark verified, when
   // it has one), or, when its cluster has none, what RLark keeps of the name.
   removeNode(clusterID: string, nodeName: string, requestID: string, nodeUID?: string) {
-    return requestJson<NodeOperation>("/api/v1/station/node-operations", {
-      method: "POST",
-      body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, ...(nodeUID ? { node_uid: nodeUID } : {}) },
-    });
+    return postRemoval(clusterID, nodeName, requestID, nodeUID ? { node_uid: nodeUID } : {});
   },
   // Clears what RLark keeps of a name that has no Node; refused when its cluster has one.
   clearNodeRecord(clusterID: string, nodeName: string, requestID: string) {
-    return requestJson<NodeOperation>("/api/v1/station/node-operations", {
-      method: "POST",
-      body: { cluster_id: clusterID, request_id: requestID, action: "Remove", node_name: nodeName, record_only: true },
-    });
+    return postRemoval(clusterID, nodeName, requestID, { record_only: true });
   },
   // Deletes the record of a removed node, of a node in Conflict, or of a name no node reports under and RLark has
   // no Node of.

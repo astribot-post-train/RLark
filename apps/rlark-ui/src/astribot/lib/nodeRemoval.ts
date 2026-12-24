@@ -163,6 +163,11 @@ function timeWithoutProgress(operation: NodeOperation, now: number): number {
   return removalIsActive(operation) && since < now ? now - since : 0;
 }
 
+export const removalStuckText: ZhEn = [
+  "成员集群或机器可能不可达；操作仍在服务端等待。",
+  "The member cluster or machine may be unreachable. The operation is still waiting on the server.",
+];
+
 export function removalStuckState(operation: NodeOperation | undefined, zh: boolean, now = Date.now()) {
   const stage = operation?.status?.stage;
   const done = removalStagesDone(stage);

@@ -199,10 +199,8 @@ export function useRemovalStore(zh: boolean) {
 
   const retry = useCallback(async (clusterID: string, nodeName: string) => {
     const key = removalOperationKey(clusterID, nodeName);
-    const entry = entryAt(key);
-    if (!entry) return;
     try {
-      await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
+      await submit(clusterID, nodeName, entryAt(key)!.nodeUID);
     } catch (reason) {
       const notSubmitted = bilingual(zh)(`${nodeName} 的删除没有提交：`, `The removal of ${nodeName} was not submitted: `);
       notify({ key, outcome: "failed", message: notSubmitted + (reason as Error).message });
