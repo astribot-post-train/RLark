@@ -142,25 +142,13 @@ def evidence(power, annotations):
     found = dict(cameras={view: {key: camera.get(key) for key in ("state", "last_result", "diagnosis")}
                           for view, camera in failing_cameras(annotations).items()},
                  self_check=noted(annotations, "rlark.io/self-check").get("failed", []),
-                 errors=power.state()["errors"])
+                 errors=power.monitor.state()["errors"])
     text = json.dumps({key: value for key, value in found.items() if value}, ensure_ascii=False)
     return text[:EVIDENCE_CHARACTERS]
 
 
 def self_checked_at(annotations):
     return noted(annotations, "rlark.io/self-check").get("checked_at") or 0.0
-
-
-def lower(power, power_off, sleep):
-    failed = power.lower(power_off, sleep)
-    if failed:
-        raise RuntimeError(failed)
-
-
-def bring_up(power, sleep):
-    status, answer = power.bring_up(sleep)
-    if status != 200:
-        raise RuntimeError(answer.get("reason") or answer["detail"])
 
 
 def put_back():
@@ -184,20 +172,20 @@ def widen(path, joint, position):
 def bring_back(power, sleep):
     """The joints past their limits moved back (the limit step): the driver refuses to start with them there, and no
     restart or power cycle moves them."""
-    paths = {VENDOR_CONFIG / ("%s.yaml" % arm) for arm, _, _ in power.past_limit}
+    paths = {VENDOR_CONFIG / ("%s.yaml" % arm) for arm, _, _ in power.monitor.past_limit}
     for number, path in enumerate(paths):
         record = LIMIT_KEPT.with_name("%s%s.json" % (LIMIT_KEPT.stem, number or ""))
         record.write_text(json.dumps(dict(path=str(path), text=path.read_text())))
     try:
-        for arm, joint, position in power.past_limit:
+        for arm, joint, position in power.monitor.past_limit:
             widen(VENDOR_CONFIG / ("%s.yaml" % arm), joint, position)
-        lower(power, False, sleep)
-        bring_up(power, sleep)
+        power.lower(False, sleep)
+        power.bring_up(sleep)
         move_home(power, sleep)
     finally:
         put_back()
-    lower(power, False, sleep)  # started anew under the limit put back
-    bring_up(power, sleep)
+    power.lower(False, sleep)  # started anew under the limit put back
+    power.bring_up(sleep)
 
 
 def move_home(power, sleep):
@@ -265,13 +253,13 @@ class Repair:
                 causes.append(ROBOT_FAILED + "、".join(others))
             elif camera != "recovering":
                 causes.append("self-check failed")
-        if self.power.summary() == "fault":
-            causes.append("hardware errors %s" % ",".join(self.power.state()["errors"]))
+        if self.power.monitor.summary() == "fault":
+            causes.append("hardware errors %s" % ",".join(self.power.monitor.state()["errors"]))
         if self.power.pose.waiting == "control_unknown":
             causes.append(CONTROL_GONE)
-        if self.power.tried == "driver_on" and self.power.attempts >= DRIVER_ATTEMPTS:
+        if self.power.convergence.up.action == "driver_on" and self.power.convergence.up.attempts >= DRIVER_ATTEMPTS:
             causes.append(DRIVER_DOWN)
-        causes += ["%s joint %d at %.3f is past its limit" % joint for joint in self.power.past_limit]
+        causes += ["%s joint %d at %.3f is past its limit" % joint for joint in self.power.monitor.past_limit]
         return "; ".join(causes)
 
     def settled(self, labels, annotations, step):
@@ -287,12 +275,12 @@ class Repair:
 
     def driver_missing(self):
         """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
-        return self.power.desired == "ready" and not self.power.state()["driver"]
+        return self.power.desired == "ready" and not self.power.monitor.state()["driver"]
 
     def cleared(self, fault, labels):
         """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
         the way back and, after hardware errors, the driver ran, under which alone some of them show."""
-        state, now = self.power.state(), self.wall()
+        state, now = self.power.monitor.state(), self.wall()
         clean = (not fault and state["monitor"] and not self.driver_missing()
                  and labels.get("rlark.io/camera-state") != "recovering"
                  and (state["driver"] or not (self.now["silent"] or "hardware errors" in self.now["cause"])))
@@ -320,7 +308,7 @@ class Repair:
             self.judge(cause, labels, annotations)
         elif phase in ("waiting", *CALLED) and cleared:
             self.end()
-        elif self.power.past_limit and self.limit_allowed(cause, annotations):
+        elif self.power.monitor.past_limit and self.limit_allowed(cause, annotations):
             self.begin(cause, self.first_step(cause, annotations), annotations)
         if self.now["phase"] in CALLED and self.name_parts(cause, annotations):
             if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
@@ -346,7 +334,7 @@ class Repair:
 
     def first_step(self, cause, annotations):
         """The index of the step a pipeline for ``cause`` begins with."""
-        if self.power.past_limit:
+        if self.power.monitor.past_limit:
             return self.helping(STEPS.index("limit"), cause, annotations)
         first = STEPS.index("driver")
         if kind_of(cause) in self.tried:
@@ -361,7 +349,7 @@ class Repair:
         # Also before the limit step: no movement on a joint that can drop out.
         if silent_motors(cause) or only_cameras and all_stuck_for(annotations, HANDS):
             return STEPS.index("call")
-        if first == STEPS.index("limit") and self.power.past_limit:
+        if first == STEPS.index("limit") and self.power.monitor.past_limit:
             return first
         first = max(first, STEPS.index("driver"))  # the joint was moved back by hand while the limit step waited
         if cause == DRIVER_DOWN:
@@ -384,7 +372,7 @@ class Repair:
         # Cameras still on their own ladder when the time is up have not come back: no repair.
         if not cause and labels.get("rlark.io/camera-state") == "recovering":
             cause = "cameras still without frames"
-        if not cause and not self.power.state()["driver"]:
+        if not cause and not self.power.monitor.state()["driver"]:
             if self.wall() - self.refused_at < VERIFY_SECONDS:
                 return  # not started while not to be touched or not wanted ready: it has its time from then on
             cause = DRIVER_DOWN
@@ -477,15 +465,15 @@ class Repair:
             return "done"
         if step["step"] == "reboot":
             # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
-            lower(power, True, self.sleep)
+            power.lower(True, self.sleep)
             power.send("restart")
             step["result"] = "reboot asked"
             self.save()
             # Kept down until then: motors powered up meanwhile would be cut under a robot coming up.
             self.sleep(REBOOT_SECONDS)
             return "reboot asked"
-        lower(power, step["step"] == "power", self.sleep)
-        bring_up(power, self.sleep)
+        power.lower(step["step"] == "power", self.sleep)
+        power.bring_up(self.sleep)
         self.restart_cameras()
         return "done"
 
@@ -518,7 +506,7 @@ class Repair:
             self.now.update(silent=held, silent_label=self.power.label)
         self.now["cause"] = cause or (held and "hardware errors %s" % ",".join(held)) or self.now["cause"]
         parts = [motor_of(code) for code in held]
-        parts += [PAST_LIMIT % joint_name(arm, joint) for arm, joint, _ in self.power.past_limit]
+        parts += [PAST_LIMIT % joint_name(arm, joint) for arm, joint, _ in self.power.monitor.past_limit]
         new = [part for part in parts if part not in self.now["part"]]
         self.now["part"] = "；".join(camera_parts(annotations) + parts) or self.now["part"]
         return new

@@ -19,7 +19,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import camera_driver  # noqa: E402
+import convergence  # noqa: E402
 import host  # noqa: E402
+import monitor  # noqa: E402
 import power  # noqa: E402
 import pose as home_pose  # noqa: E402
 import node_link  # noqa: E402
@@ -31,35 +33,35 @@ NONE = dict(kind="")  # the node tuner has spoken and no maintenance holds the r
 
 
 def test_the_state_and_the_vendor_pages_refusals():
-    assert power.robot_state(None)["monitor"] is False
-    on = power.robot_state(["12000000", "13000000"])
+    assert monitor.robot_state(None)["monitor"] is False
+    on = monitor.robot_state(["12000000", "13000000"])
     assert on["powered"] and on["driver"] and on["ready"] and on["power_level"] == 0
-    stop = power.robot_state(["12200100", "12000001"])
+    stop = monitor.robot_state(["12200100", "12000001"])
     assert stop["emergency_stop"] and stop["errors"] == ["12200100"] and not stop["driver"]
-    assert power.robot_state(["12000000"], powered_off_s=3.0)["power_wait_s"] == 7.0
-    assert power.refusal("power_on", power.robot_state(None)) == "vendor_monitor_down"
-    assert power.refusal("power_on", power.robot_state(["12000000"], 3.0)) == "power_off_wait"
-    assert power.refusal("power_off", on) == "driver_running"
-    assert power.refusal("driver_on", power.robot_state([])) == "not_powered"
-    assert power.refusal("restart", on) is None  # a Run that uses the robot refuses nothing (user 12-10)
+    assert monitor.robot_state(["12000000"], powered_off_s=3.0)["power_wait_s"] == 7.0
+    assert monitor.refusal("power_on", monitor.robot_state(None)) == "vendor_monitor_down"
+    assert monitor.refusal("power_on", monitor.robot_state(["12000000"], 3.0)) == "power_off_wait"
+    assert monitor.refusal("power_off", on) == "driver_running"
+    assert monitor.refusal("driver_on", monitor.robot_state([])) == "not_powered"
+    assert monitor.refusal("restart", on) is None  # a Run that uses the robot refuses nothing (user 12-10)
 
 
 def test_the_codes_are_the_monitors_and_a_button_is_one_service_call(tmp_path):
     called = []
     service = power_of(lambda name, value: called.append((name, value)) or (True, "ok"), tmp_path)
-    service.receive("12000000,13000000")
-    assert service.state()["ready"]
+    service.monitor.receive("12000000,13000000")
+    assert service.monitor.state()["ready"]
     answer = service.send("driver_off")
     assert answer == dict(sent="/astribot_system_monitor/driver_command", value=False, success=True, message="ok")
     assert called == [("/astribot_system_monitor/driver_command", False)]
-    service.codes_at = time.monotonic() - 2  # stale: the monitor is down
-    assert service.state()["monitor"] is False
+    service.monitor.codes_at = time.monotonic() - 2  # stale: the monitor is down
+    assert service.monitor.state()["monitor"] is False
 
     def failing(name, value):
         raise RuntimeError("service [/astribot_system_monitor/power_command] unavailable")
 
     service.call = failing
-    service.receive("12000000")
+    service.monitor.receive("12000000")
     service.keep("off", "off")  # wanted off: the socket's own buttons may lower it
     status, body = service.act("power_off")
     assert status == 503 and "unavailable" in body["detail"]
@@ -68,11 +70,11 @@ def test_the_codes_are_the_monitors_and_a_button_is_one_service_call(tmp_path):
 def test_a_run_in_use_refuses_no_power_off(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "IN_USE", tmp_path)
     service = power_of(lambda name, value: (True, ""), tmp_path)
-    service.receive("12000000")
+    service.monitor.receive("12000000")
     (tmp_path / "fleet-station").write_text("run 20261114\n")
     service.keep("off", "off")  # the desired state lets the robot be lowered
     status, body = service.act("power_off")  # a Run that uses the robot is no reason to refuse (user 12-10)
-    assert status == 200 and body["sent"].endswith("power_command") and service.powered_off_at is not None
+    assert status == 200 and body["sent"].endswith("power_command") and service.monitor.powered_off_at is not None
     assert service.act("power_on")[1]["reason"] == "power_off_wait"
 
 
@@ -89,13 +91,13 @@ def test_the_power_on_wait_counts_from_when_the_motors_are_seen_off(tmp_path, mo
     clock = [100.0]
     monkeypatch.setattr(power.time, "monotonic", lambda: clock[0])
     service = power_of(lambda name, value: (True, ""), tmp_path)
-    service.receive("12000000")
+    service.monitor.receive("12000000")
     service.send("power_off")
     clock[0] += 0.8  # the vendor cuts the motors after the call returned
-    service.receive("")
+    service.monitor.receive("")
     clock[0] += 9.5
-    service.receive("")
-    assert service.state()["power_wait_s"] == 0.5
+    service.monitor.receive("")
+    assert service.monitor.state()["power_wait_s"] == 0.5
 
 
 def test_shut_down_waits_for_the_runs_session_then_stops_the_driver_then_the_motors(tmp_path, monkeypatch):
@@ -104,17 +106,17 @@ def test_shut_down_waits_for_the_runs_session_then_stops_the_driver_then_the_mot
 
     def call(name, value):
         sent.append((name, value))
-        service.receive("12000000" if "driver_command" in name else "")
+        service.monitor.receive("12000000" if "driver_command" in name else "")
         return True, ""
 
     service = power_of(call, tmp_path)
     service.keep("off", "off")
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     (tmp_path / "s1u-device").write_text("a session is attached to the device layer\n")
     released = []  # the device layer ends the session of the Run the robot is taken from (its claim withheld)
     status, body = service.act("shut_down", sleep=lambda seconds: released or released.append((tmp_path / "s1u-device").unlink()))
     assert released
-    assert status == 200 and not body["state"]["powered"] and service.powered_off_at is not None
+    assert status == 200 and not body["state"]["powered"] and service.monitor.powered_off_at is not None
     assert sent == [("/astribot_system_monitor/driver_command", False), ("/astribot_system_monitor/power_command", False)]
     # Off already: nothing is sent.
     assert service.act("shut_down")[0] == 200 and len(sent) == 2
@@ -130,10 +132,10 @@ def test_bring_up_powers_waits_and_starts_the_driver(tmp_path, monkeypatch):
         return True, ""
 
     service = power_of(call, tmp_path)
-    service.receive("")  # the monitor publishes nothing powered
+    service.monitor.receive("")  # the monitor publishes nothing powered
 
     def sleep(seconds):
-        service.receive(",".join(codes[0]))
+        service.monitor.receive(",".join(codes[0]))
 
     monkeypatch.setattr(power.time, "monotonic", __import__("itertools").count(0.0, 0.1).__next__)  # 0.1 s a look
     status, body = service.act("bring_up", sleep=sleep)
@@ -144,7 +146,7 @@ def test_bring_up_powers_waits_and_starts_the_driver(tmp_path, monkeypatch):
 def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     service = power_of(lambda name, value: (True, ""), tmp_path)
     service.keep("powered", "powered")
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     path = tmp_path / "s1u-power.sock"
     server = power_service.Server(str(path), power_service.handler(service, home_pose.Pose(service, ("127.0.0.1", 9))))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -165,7 +167,7 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     assert status == 200 and body["ready"]
     assert (body["desired"], body["waiting"], body["station"], body["station_mark"]) == ("powered", "", None, None)
     mark = {"mark": "repair", "reason": "左臂异响", "by": "operator-1", "at": "2026-11-26T08:00:00Z"}
-    service.waiting = "emergency stop"
+    service.convergence.waiting = "emergency stop"
     service.node.update(labels={"rlark.io/station": "S03", "rlark.io/station-mark": "repair"},
                         annotations={"rlark.io/station-mark-set": json.dumps(mark)})
     body = call("GET", "/power")[1]
@@ -263,9 +265,9 @@ def home(tmp_path, monkeypatch):
     (tmp_path / "in-use").mkdir()
     for name, value in dict(CODES_SECONDS=60.0, QUIET_SECONDS=0.0, PERMIT_SECONDS=0.6, MOVE_SECONDS=2.5,
                             UNMOVED_SECONDS=1.8).items():
-        monkeypatch.setattr(power if hasattr(power, name) else home_pose, name, value)
+        monkeypatch.setattr(monitor if hasattr(monitor, name) else home_pose, name, value)
     vendor, service = Vendor(), power_of(lambda name, value: (True, ""), tmp_path)
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     pose = home_pose.Pose(service, vendor.server.server_address)
     threading.Thread(target=pose.serve, daemon=True).start()
     until(lambda: not pose.moving)  # nothing to stop at its start
@@ -308,11 +310,11 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     service, pose, vendor = home
     monkeypatch.setattr(home_pose, "POSE_CHECK_SECONDS", 0.3)  # a robot at home is looked at as often as one away
     service.changed.clear()
-    service.receive("12000000")  # the driver is down: it may not move, and says so
+    service.monitor.receive("12000000")  # the driver is down: it may not move, and says so
     pose.want("home.1796300000")
     until(lambda: (pose.state_name, pose.waiting) == ("waiting", "driver_not_running"))
     assert service.changed.is_set()  # published at once
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     until(lambda: pose.state_name == "home", 3.0)  # looked at again within a second, not POSE_CHECK_SECONDS
     assert pose.report["phase"] == "arrived" and pose.waiting == ""
     # Taken over by external control (the user 12-03: so is a Run or a batch test): left until a later press.
@@ -391,20 +393,20 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
     service, pose, vendor = home
 
     def refused(reason):
-        assert pose.check() == (409, dict(reason=reason, state=service.state()))
+        assert pose.check() == (409, dict(reason=reason, state=service.monitor.state()))
 
     permit = pose.check()[1]["before"]
-    service.receive("12000000,13000000,15000000")
+    service.monitor.receive("12000000,13000000,15000000")
     assert pose.check()[0] == 200  # the teleoperation's driver alone moves nothing
     for codes, reason in (("12000000,12200100", "estop"), ("12000000,13200001", "fault: 13200001"),
                           ("11000000", "not_powered"), ("12000000", "driver_not_running"),
                           ("12000000,13000000,15010000", "teleoperation")):
-        service.receive(codes)
+        service.monitor.receive(codes)
         refused(reason)
         assert pose.start(permit)[1]["reason"] == reason
-    service.codes_at = time.monotonic() - 100
+    service.monitor.codes_at = time.monotonic() - 100
     refused("vendor_monitor_down")
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     service.keep("powered", "powered")
     refused("desired")
     service.keep("ready", "ready")
@@ -543,10 +545,10 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     stops = vendor.count("pose_stop")
     assert pose.stop() and vendor.count("pose_stop") > stops and pose.report["reason"] == "not_stopped"
     until(lambda: vendor.count("pose_stop") >= stops + 3)
-    service.receive("12000000")  # a publication without its driver's codes: its joints are seen moving all the same
+    service.monitor.receive("12000000")  # a publication without its driver's codes: its joints are seen moving all the same
     time.sleep(1.5)
     assert pose.moving and pose.report["reason"] == "not_stopped"
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     vendor.obeys = True
     assert pose.stop()
     assert ended(pose) == ("stopped", "stop")  # seen to lie still
@@ -556,9 +558,9 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
 
 def test_a_robot_whose_joints_are_not_read_is_not_stopped_until_they_are_or_its_driver_is_gone(home):
     service, pose, vendor = home
-    for clear in (lambda: setattr(vendor, "parts", AWAY), lambda: service.receive("12000000")):
+    for clear in (lambda: setattr(vendor, "parts", AWAY), lambda: service.monitor.receive("12000000")):
         vendor.step, vendor.parts = 0.005, AWAY
-        service.receive("12000000,13000000")
+        service.monitor.receive("12000000,13000000")
         press(pose)
         until(lambda: vendor.parts != AWAY)
         vendor.parts = None
@@ -627,18 +629,18 @@ def test_a_person_lowers_a_robot_a_run_holds_and_the_run_is_kept_off_until_it_is
     monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
     service.node.update(labels={power.CLAIM: "run-a"})
-    service.converge("ready.1", 0.0, NONE)
+    service.convergence.step("ready.1", 0.0, NONE)
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
     (tmp_path / "in-use" / "fleet-station").write_text("the Station serves Run run-a")
     device = tmp_path / "in-use" / "s1u-device"
     device.write_text("a session of Run run-a is attached to the device layer")
-    service.converge("off.2", 5.0, NONE)
+    service.convergence.step("off.2", 5.0, NONE)
     assert not (tmp_path / "claim").exists() and vendor.sent == []
-    assert service.waiting == "driver_off waits for the device layer to release the Run's session"
+    assert service.convergence.waiting == "driver_off waits for the device layer to release the Run's session"
     device.unlink()
-    service.converge("off.2", 6.0, NONE)
-    service.converge("off.2", 7.0, NONE)
-    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.summary() == "off"
+    service.convergence.step("off.2", 6.0, NONE)
+    service.convergence.step("off.2", 7.0, NONE)
+    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.monitor.summary() == "off"
     restarted = power_of(vendor, tmp_path)
     restarted.node.update(labels={power.CLAIM: "run-a"})
     restarted.mirror()
@@ -647,7 +649,7 @@ def test_a_person_lowers_a_robot_a_run_holds_and_the_run_is_kept_off_until_it_is
     restarted.mirror()
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-b")
     restarted.node.update(labels={power.CLAIM: "run-a"})
-    restarted.converge("ready.3", 10.0, NONE)
+    restarted.convergence.step("ready.3", 10.0, NONE)
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a") and restarted.desired == "ready"
 
 
@@ -657,16 +659,16 @@ def test_a_maintenance_takes_the_robot_from_the_run_that_holds_it_and_gives_it_b
     monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
     service.node.update(labels={power.CLAIM: "run-a"})
-    service.converge("ready.1", 0.0, NONE)
+    service.convergence.step("ready.1", 0.0, NONE)
     device = tmp_path / "in-use" / "s1u-device"
     device.write_text("a session of Run run-a is attached to the device layer")
     lease = dict(kind="clock", of="clock", power="powered", why="jumping the clock", since=0, held=True)
-    service.converge("ready.1", 5.0, lease)
+    service.convergence.step("ready.1", 5.0, lease)
     assert not (tmp_path / "claim").exists() and vendor.sent == [] and service.act("bring_up")[0] == 409
     device.unlink()
-    service.converge("ready.1", 6.0, lease)
+    service.convergence.step("ready.1", 6.0, lease)
     assert vendor.sent == [("driver_command", False)] and service.desired == "ready"
-    service.converge("ready.1", 7.0, NONE)
+    service.convergence.step("ready.1", 7.0, NONE)
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
     assert vendor.sent[-1] == ("driver_command", True)
 
@@ -680,7 +682,7 @@ def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home,
     def call(name, value):
         called.append(vendor.count("pose_stop"))
         if len(called) == 2:  # the vendor answers before the driver is gone
-            threading.Timer(0.4, service.receive, ["12000000"]).start()
+            threading.Timer(0.4, service.monitor.receive, ["12000000"]).start()
         return True, ""
 
     service.call = call
@@ -692,7 +694,7 @@ def test_the_robot_is_lowered_once_its_movement_stopped_and_sinks_in_peace(home,
     began = time.monotonic()
     service.send("driver_off")
     assert called[1] >= 1 and time.monotonic() - began < 2.5  # it stopped first; a stop that fails holds nothing up
-    assert ended(pose) == ("stopped", "driver_off") and not service.state()["driver"]
+    assert ended(pose) == ("stopped", "driver_off") and not service.monitor.state()["driver"]
     stops = vendor.count("pose_stop")
     assert stops > called[1]  # until the driver was gone
     service.send("power_off")
@@ -802,11 +804,12 @@ def test_nothing_starts_after_a_stop_however_they_interleave(tmp_path, monkeypat
 
     feeds = []
     service = power_of(lambda name, value: (True, ""), tmp_path)
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     monkeypatch.setattr(home_pose, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
     monkeypatch.setattr(home_pose, "tell_vendor", tell)
     fake_time = types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime)
     monkeypatch.setattr(power, "time", fake_time)
+    monkeypatch.setattr(monitor, "time", fake_time)
     monkeypatch.setattr(home_pose, "time", fake_time)
     monkeypatch.setattr(home_pose, "print", lambda *_, **__: None, raising=False)
     pose = home_pose.Pose(service, None)
@@ -828,7 +831,7 @@ class Robot:
         action = (name.rsplit("/", 1)[1], value)
         self.sent.append(action)
         if not self.stuck:
-            self.service.receive({("power_command", True): "12000000", ("driver_command", True): "12000000,13000000",
+            self.service.monitor.receive({("power_command", True): "12000000", ("driver_command", True): "12000000,13000000",
                                   ("driver_command", False): "12000000"}.get(action, ""))
         return True, ""
 
@@ -836,40 +839,40 @@ class Robot:
 def robot(tmp_path, monkeypatch, codes=""):
     monkeypatch.setattr(host, "IN_USE", tmp_path / "in-use")
     (tmp_path / "in-use").mkdir(exist_ok=True)
-    monkeypatch.setattr(power, "CLOCK_FILE", tmp_path / "clock.json")
+    monkeypatch.setattr(convergence, "CLOCK_FILE", tmp_path / "clock.json")
     monkeypatch.setattr(node_link, "STATE_FILE", tmp_path / "power-state")
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))
     vendor = Robot()
     vendor.service = service = power_of(vendor, tmp_path)
-    service.receive(codes)
+    service.monitor.receive(codes)
     return service, vendor
 
 
 def test_a_robot_wanted_ready_is_brought_up_and_brought_back_when_its_driver_dies(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch)
     # A robot that just joined has no desired state on its Node: wanted ready. Powered, then started, one step each.
-    service.converge("", 0.0, NONE)
-    service.converge("", 5.0, NONE)
-    assert vendor.sent == [("power_command", True), ("driver_command", True)] and service.summary() == "ready"
-    service.converge("", 10.0, NONE)
-    assert len(vendor.sent) == 2 and service.recovered == [] and service.waiting == ""
+    service.convergence.step("", 0.0, NONE)
+    service.convergence.step("", 5.0, NONE)
+    assert vendor.sent == [("power_command", True), ("driver_command", True)] and service.monitor.summary() == "ready"
+    service.convergence.step("", 10.0, NONE)
+    assert len(vendor.sent) == 2 and service.convergence.recovered == [] and service.convergence.waiting == ""
     # Its driver dies (or someone stops it at the vendor's page): started again, and the recovery is recorded.
-    service.receive("12000000")
-    service.converge("ready", 15.0, NONE)
-    assert vendor.sent[-1] == ("driver_command", True) and service.summary() == "ready"
-    assert [(entry["action"], entry["was"]) for entry in service.recovered] == [("driver_on", "powered")]
+    service.monitor.receive("12000000")
+    service.convergence.step("ready", 15.0, NONE)
+    assert vendor.sent[-1] == ("driver_command", True) and service.monitor.summary() == "ready"
+    assert [(entry["action"], entry["was"]) for entry in service.convergence.recovered] == [("driver_on", "powered")]
     # One that fell again at once did not take: tried again 10 s after the first try, then 20 s, then 40 s.
-    service.receive("12000000")
+    service.monitor.receive("12000000")
     vendor.stuck = True
     for now in (15.2, 20.0, 24.9, 25.0, 44.0, 45.0, 84.0):
-        service.converge("ready", now, NONE)
-    assert vendor.sent[3:] == [("driver_command", True)] * 2 and "does not take" in service.waiting  # at 25 s and 45 s
+        service.convergence.step("ready", now, NONE)
+    assert vendor.sent[3:] == [("driver_command", True)] * 2 and "does not take" in service.convergence.waiting  # at 25 s and 45 s
     # Up for STEADY_SECONDS, its next end is a first one again.
-    service.receive("12000000,13000000")
-    for now in (90.0, 90.0 + power.STEADY_SECONDS):
-        service.converge("ready", now, NONE)
-    service.receive("12000000")
-    service.converge("ready", 111.0, NONE)
+    service.monitor.receive("12000000,13000000")
+    for now in (90.0, 90.0 + convergence.STEADY_SECONDS):
+        service.convergence.step("ready", now, NONE)
+    service.monitor.receive("12000000")
+    service.convergence.step("ready", 111.0, NONE)
     assert len(vendor.sent) == 6
 
 
@@ -877,35 +880,35 @@ def test_the_driver_waits_for_the_clock_to_lock_at_most_30_s_whoever_holds_the_r
     service, vendor = robot(tmp_path, monkeypatch, "12000000")
     monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
     (tmp_path / "clock.json").unlink()  # the host's /run after a boot: not measured yet
-    service.converge("", 0.0, NONE)
-    assert vendor.sent == [] and "not measured" in service.waiting
+    service.convergence.step("", 0.0, NONE)
+    assert vendor.sent == [] and "not measured" in service.convergence.waiting
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="slewing")))
-    service.converge("", 5.0, NONE)
-    assert vendor.sent == [] and "slewing" in service.waiting
+    service.convergence.step("", 5.0, NONE)
+    assert vendor.sent == [] and "slewing" in service.convergence.waiting
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))  # jumped, its driver stopped
-    service.converge("", 6.0, NONE)
+    service.convergence.step("", 6.0, NONE)
     assert vendor.sent == [("driver_command", True)]
     # A site that does not answer holds the driver no longer than CLOCK_WAIT_SECONDS.
     service, vendor = robot(tmp_path, monkeypatch, "12000000")
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="unreachable")))
-    service.converge("", 0.0, NONE)
-    service.converge("", power.CLOCK_WAIT_SECONDS, NONE)
+    service.convergence.step("", 0.0, NONE)
+    service.convergence.step("", convergence.CLOCK_WAIT_SECONDS, NONE)
     assert vendor.sent == [("driver_command", True)]
     # A Run holds the robot: the driver waits all the same (RLark's work waits for no Run).
     service, vendor = robot(tmp_path, monkeypatch, "12000000")
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="slewing")))
     (tmp_path / "claim").write_text("{}")
-    service.converge("", 0.0, NONE)
-    assert vendor.sent == [] and "slewing" in service.waiting
+    service.convergence.step("", 0.0, NONE)
+    assert vendor.sent == [] and "slewing" in service.convergence.waiting
 
 
 def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_once_the_hardware_reported(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
     clock = [100.0]
     monkeypatch.setattr(power.time, "monotonic", lambda: clock[0])
-    service.receive("12000000,13000000")
-    service.hardware((12000000,))
-    service.converge("ready", clock[0], NONE)
+    service.monitor.receive("12000000,13000000")
+    service.monitor.hardware((12000000,))
+    service.convergence.step("ready", clock[0], NONE)
     # A process of this host's as the driver's: its end is told without the codes having changed.
     driver = subprocess.Popen(["sleep", "60"])
     monkeypatch.setattr(power.time, "sleep", lambda _: sys.exit())  # the driver is down: the thread is done
@@ -917,29 +920,29 @@ def test_the_end_of_the_drivers_process_is_seen_at_once_and_the_driver_started_o
     thread = threading.Thread(target=watch)
     thread.start()
     clock[0] = 200.0
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     service.changed.clear()
     driver.kill()
     thread.join(5.0)
-    assert not thread.is_alive() and service.changed.is_set() and not service.state()["driver"] and service.gone_at == 200.0
+    assert not thread.is_alive() and service.changed.is_set() and not service.monitor.state()["driver"] and service.monitor.gone_at == 200.0
     # The monitor goes on saying the driver's last code for 0.8 s: it is not a driver's.
     clock[0] = 200.05
-    service.receive("12000000,13000000")
-    service.hardware((12000000,))  # it may have been on its way when the driver ended
-    service.converge("ready", clock[0], NONE)
-    assert vendor.sent == [] and not service.state()["driver"] and "has not reported" in service.waiting
+    service.monitor.receive("12000000,13000000")
+    service.monitor.hardware((12000000,))  # it may have been on its way when the driver ended
+    service.convergence.step("ready", clock[0], NONE)
+    assert vendor.sent == [] and not service.monitor.state()["driver"] and "has not reported" in service.convergence.waiting
     clock[0] = 200.11
-    service.hardware((12000000,))
-    service.converge("ready", clock[0], NONE)
+    service.monitor.hardware((12000000,))
+    service.convergence.step("ready", clock[0], NONE)
     assert vendor.sent == [("driver_command", True)]
     # The emergency stop that ended it, or motors that lost their power, are reported instead: nothing is started.
     for codes in ("12200100", ""):
-        service.ended()
+        service.monitor.ended()
         vendor.sent.clear()
         clock[0] += 60.0
-        service.receive(codes)
-        service.hardware(tuple(int(code) for code in codes.split(",") if code))
-        service.converge("ready", clock[0], NONE)
+        service.monitor.receive(codes)
+        service.monitor.hardware(tuple(int(code) for code in codes.split(",") if code))
+        service.convergence.step("ready", clock[0], NONE)
         assert ("driver_command", True) not in vendor.sent
 
 
@@ -987,7 +990,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
     following = threading.Thread(target=follow)
     following.start()
     assert written.get(timeout=2) == "ready"
-    service.receive("12000000")  # its driver is down
+    service.monitor.receive("12000000")  # its driver is down
     states = [written.get(timeout=2)]
     while states[-1] != "ready":
         states.append(written.get(timeout=2))
@@ -998,7 +1001,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
     while written.get(timeout=2) != "powered":
         pass
     assert vendor.sent[1:] == [("driver_command", False)]
-    monkeypatch.setattr(service, "converge", lambda *_: sys.exit())
+    monkeypatch.setattr(service.convergence, "step", lambda *_: sys.exit())
     service.changed.set()
     following.join(2)
 
@@ -1020,7 +1023,7 @@ def test_a_step_held_up_by_a_sessions_bring_up_goes_by_what_the_robot_is_after_i
         following.start()
         following.join(0.3)
         assert following.is_alive() and not leases
-        service.receive("12000000,13000000")
+        service.monitor.receive("12000000,13000000")
     following.join(2)
     assert not following.is_alive() and vendor.sent == []
 
@@ -1028,17 +1031,17 @@ def test_a_step_held_up_by_a_sessions_bring_up_goes_by_what_the_robot_is_after_i
 def test_motors_that_lost_their_power_are_seen_by_the_hardwares_silence_and_a_stall_of_this_program_is_none(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch)
     for _ in range(3):
-        service.hardware((12000000,))
-        service.receive("12000000,13000000")
-    for _ in range(power.MOTORS_PUBLICATIONS - 3):  # the first publications after a stall, before the hardware's
-        service.receive("12000000,13000000")
-    service.hardware((12000000,))
-    service.receive("12000000,13000000")
-    assert service.state()["powered"]
-    for _ in range(power.MOTORS_PUBLICATIONS):  # 0.3 s of them, the hardware silent: the code is an old one
-        service.receive("12000000")
-    assert not service.state()["powered"]
-    service.converge("ready", 0.0, NONE)
+        service.monitor.hardware((12000000,))
+        service.monitor.receive("12000000,13000000")
+    for _ in range(monitor.MOTORS_PUBLICATIONS - 3):  # the first publications after a stall, before the hardware's
+        service.monitor.receive("12000000,13000000")
+    service.monitor.hardware((12000000,))
+    service.monitor.receive("12000000,13000000")
+    assert service.monitor.state()["powered"]
+    for _ in range(monitor.MOTORS_PUBLICATIONS):  # 0.3 s of them, the hardware silent: the code is an old one
+        service.monitor.receive("12000000")
+    assert not service.monitor.state()["powered"]
+    service.convergence.step("ready", 0.0, NONE)
     assert vendor.sent == [("power_command", True)]
 
 
@@ -1046,53 +1049,53 @@ def test_after_a_boot_the_motors_are_powered_once_the_hardwares_service_is_there
     service, vendor = robot(tmp_path, monkeypatch)
     there = []
     service.hardware_serves = lambda: bool(there)
-    service.converge("ready", 0.0, NONE)
-    assert vendor.sent == [] and "hardware service" in service.waiting
+    service.convergence.step("ready", 0.0, NONE)
+    assert vendor.sent == [] and "hardware service" in service.convergence.waiting
     there.append(True)
-    service.converge("ready", 0.2, NONE)
+    service.convergence.step("ready", 0.2, NONE)
     assert vendor.sent == [("power_command", True)]
 
 
 def test_a_driver_that_hangs_is_stopped_and_started(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
-    service.process = 4711
-    service.converge("ready", 0.0, NONE)
-    service.receive("12000000")  # it says nothing, and lives on: the vendor's start would be none
-    service.converge("ready", 1.0, NONE)
-    service.converge("ready", 1.2, NONE)
-    assert vendor.sent == [("driver_command", False)] and "hangs" in service.waiting
-    service.ended()
-    service.converge("ready", 1.3, NONE)
+    service.monitor.process = 4711
+    service.convergence.step("ready", 0.0, NONE)
+    service.monitor.receive("12000000")  # it says nothing, and lives on: the vendor's start would be none
+    service.convergence.step("ready", 1.0, NONE)
+    service.convergence.step("ready", 1.2, NONE)
+    assert vendor.sent == [("driver_command", False)] and "hangs" in service.convergence.waiting
+    service.monitor.ended()
+    service.convergence.step("ready", 1.3, NONE)
     assert vendor.sent[1:] == [("driver_command", True)]
 
 
 def test_a_robot_wanted_off_or_powered_is_left_alone_and_lowered_only_when_a_person_lowers_it(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
-    service.converge("ready", 0.0, NONE)
+    service.convergence.step("ready", 0.0, NONE)
     # A person stops the driver at RLark: the desired state is powered. The driver is stopped, the motors stay on.
-    service.converge("powered", 5.0, NONE)
-    service.converge("powered", 10.0, NONE)
-    assert vendor.sent == [("driver_command", False)] and service.summary() == "powered"
+    service.convergence.step("powered", 5.0, NONE)
+    service.convergence.step("powered", 10.0, NONE)
+    assert vendor.sent == [("driver_command", False)] and service.monitor.summary() == "powered"
     # Powered off at RLark while a session is attached: it waits for its release, and says so; then the motors go off.
     (tmp_path / "in-use" / "s1u-device").write_text("a session is attached to the device layer\n")
-    service.converge("off", 15.0, NONE)
-    assert len(vendor.sent) == 1 and service.waiting == "power_off waits for the device layer to release the Run's session"
+    service.convergence.step("off", 15.0, NONE)
+    assert len(vendor.sent) == 1 and service.convergence.waiting == "power_off waits for the device layer to release the Run's session"
     (tmp_path / "in-use" / "s1u-device").unlink()
-    service.converge("off", 20.0, NONE)
-    service.converge("off", 25.0, NONE)
-    assert vendor.sent[-1] == ("power_command", False) and service.summary() == "off"
+    service.convergence.step("off", 20.0, NONE)
+    service.convergence.step("off", 25.0, NONE)
+    assert vendor.sent[-1] == ("power_command", False) and service.monitor.summary() == "off"
     # Wanted off, it is left alone: nothing brings it up, through a restart of the service too, and someone who powers
     # it on at the vendor's page is not undone either.
     restarted = power_of(vendor, tmp_path)
     vendor.service = restarted
-    restarted.receive("")
-    restarted.converge("off", 30.0, NONE)
-    restarted.receive("12000000,13000000")
-    restarted.converge("off", 35.0, NONE)
-    assert len(vendor.sent) == 2 and restarted.recovered == []
+    restarted.monitor.receive("")
+    restarted.convergence.step("off", 30.0, NONE)
+    restarted.monitor.receive("12000000,13000000")
+    restarted.convergence.step("off", 35.0, NONE)
+    assert len(vendor.sent) == 2 and restarted.convergence.recovered == []
     # On the socket nobody lowers a robot below its desired state: that is lowered at RLark.
     assert restarted.act("driver_off")[0] == 200 and vendor.sent[-1] == ("driver_command", False)
-    restarted.converge("ready", 60.0, NONE)
+    restarted.convergence.step("ready", 60.0, NONE)
     refused = restarted.act("shut_down")
     assert (refused[0], refused[1]["reason"], refused[1]["desired"]) == (409, "desired", "ready")
 
@@ -1101,66 +1104,66 @@ def test_a_robot_started_at_the_vendors_page_while_wanted_off_is_lowered_by_a_pr
     """Wanted off and started at the vendor's page since, a robot is left alone; a maintenance's held lease lowers it
     (its kubelet restart would wait for good), and so does a press of off again."""
     service, vendor = robot(tmp_path, monkeypatch)
-    service.converge("off.1", 0.0, NONE)
-    service.receive("12000000,13000000")
-    service.converge("off.1", 5.0, NONE)
-    assert vendor.sent == [] and service.summary() == "ready"
+    service.convergence.step("off.1", 0.0, NONE)
+    service.monitor.receive("12000000,13000000")
+    service.convergence.step("off.1", 5.0, NONE)
+    assert vendor.sent == [] and service.monitor.summary() == "ready"
     lease = dict(kind="kubelet", of="kubelet a", power="powered", why="restarting kubelet", since=0, held=True)
-    service.converge("off.1", 10.0, lease)
-    service.converge("off.1", 15.0, lease)
-    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.summary() == "off"
-    service.receive("12000000,13000000")
-    service.converge("off.1", 20.0, NONE)
+    service.convergence.step("off.1", 10.0, lease)
+    service.convergence.step("off.1", 15.0, lease)
+    assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.monitor.summary() == "off"
+    service.monitor.receive("12000000,13000000")
+    service.convergence.step("off.1", 20.0, NONE)
     assert len(vendor.sent) == 2
-    service.converge("off.2", 25.0, NONE)
+    service.convergence.step("off.2", 25.0, NONE)
     assert vendor.sent[2:] == [("driver_command", False)]
 
 
 def test_an_emergency_stop_or_a_hardware_error_is_a_named_state_and_nothing_is_pulled_up_under_it(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch, "12200100")
     for now in (0.0, 5.0, 60.0):
-        service.converge("ready", now, NONE)
-    assert vendor.sent == [] and service.summary() == "estop" and service.waiting == "emergency stop"
-    service.receive("12200201")
-    service.converge("ready", 65.0, NONE)
+        service.convergence.step("ready", now, NONE)
+    assert vendor.sent == [] and service.monitor.summary() == "estop" and service.convergence.waiting == "emergency stop"
+    service.monitor.receive("12200201")
+    service.convergence.step("ready", 65.0, NONE)
     # An error code is a fault once it has held for FAULT_SECONDS: a flash of one is not.
-    assert vendor.sent == [] and service.summary() == "powered" and service.waiting == "errors 12200201"
-    service.errors_since -= power.FAULT_SECONDS
-    assert service.summary() == "fault"
+    assert vendor.sent == [] and service.monitor.summary() == "powered" and service.convergence.waiting == "errors 12200201"
+    service.monitor.errors_since -= monitor.FAULT_SECONDS
+    assert service.monitor.summary() == "fault"
     # Nor does it hold through an emergency stop: its time starts anew at the release.
-    service.receive("12200100,12200201")
-    assert service.summary() == "estop"
-    service.receive("12200201")
-    assert service.summary() == "powered"
+    service.monitor.receive("12200100,12200201")
+    assert service.monitor.summary() == "estop"
+    service.monitor.receive("12200201")
+    assert service.monitor.summary() == "powered"
     # Cleared, it converges.
-    service.receive("12000000")
-    service.converge("ready", 70.0, NONE)
+    service.monitor.receive("12000000")
+    service.convergence.step("ready", 70.0, NONE)
     assert vendor.sent == [("driver_command", True)]
 
 
 def test_a_robot_a_run_used_is_wanted_ready_from_then_on_until_it_is_set_again_at_rlark(tmp_path, monkeypatch):
     service, vendor = robot(tmp_path, monkeypatch)
-    service.converge("off.1794729000", 0.0, NONE)
+    service.convergence.step("off.1794729000", 0.0, NONE)
     assert vendor.sent == [] and service.desired == "off"
     # A Run uses it: the device layer brings it up for the session, whatever was desired.
     mark = tmp_path / "in-use" / "s1u-device"
     mark.write_text("a session is being admitted to the device layer\n")
-    assert service.act("bring_up", sleep=lambda seconds: service.receive(",".join(service.codes)))[0] == 200
-    service.converge("off.1794729000", 5.0, NONE)
-    assert service.summary() == "ready" and service.desired == "ready"
+    assert service.act("bring_up", sleep=lambda seconds: service.monitor.receive(",".join(service.monitor.codes)))[0] == 200
+    service.convergence.step("off.1794729000", 5.0, NONE)
+    assert service.monitor.summary() == "ready" and service.desired == "ready"
     # The Run ends: it stays wanted ready (nothing is lowered), and a driver that dies is brought back, through a
     # restart of the service too.
     mark.unlink()
-    service.converge("off.1794729000", 10.0, NONE)
+    service.convergence.step("off.1794729000", 10.0, NONE)
     assert vendor.sent == [("power_command", True), ("driver_command", True)]
     restarted = power_of(vendor, tmp_path)
     vendor.service = restarted
-    restarted.receive("12000000")
-    restarted.converge("off.1794729000", 15.0, NONE)
+    restarted.monitor.receive("12000000")
+    restarted.convergence.step("off.1794729000", 15.0, NONE)
     assert vendor.sent[-1] == ("driver_command", True) and restarted.desired == "ready"
     # A person powers it off at RLark again (the same state, a new value): that is in force.
     for now in (20.0, 25.0, 30.0):
-        restarted.converge("off.1794729900", now, NONE)
+        restarted.convergence.step("off.1794729900", now, NONE)
     assert vendor.sent[-2:] == [("driver_command", False), ("power_command", False)] and restarted.desired == "off"
 
 
@@ -1170,58 +1173,58 @@ def test_a_robot_whose_desired_state_was_never_read_is_left_as_it_is(tmp_path, m
     service, vendor = robot(tmp_path, monkeypatch)
     for _ in range(3):
         node_link.converge(service, service.label)
-    assert service.label is None and vendor.sent == [] and "has not been read" in service.waiting
+    assert service.label is None and vendor.sent == [] and "has not been read" in service.convergence.waiting
     assert not (tmp_path / "power.json").exists()
     # Read: wanted off, and the robot is off already.
-    service.converge("off.1794737413", 5.0, NONE)
-    assert vendor.sent == [] and service.desired == "off" and service.waiting == ""
+    service.convergence.step("off.1794737413", 5.0, NONE)
+    assert vendor.sent == [] and service.desired == "off" and service.convergence.waiting == ""
     # An operator's command that is not verified takes no step, and says so.
     service.node["labels"] = {}
     node_link.converge(service, None)
-    assert vendor.sent == [] and service.waiting == "the operator's power command is not verified"
+    assert vendor.sent == [] and service.convergence.waiting == "the operator's power command is not verified"
     # A restart while the API server is away keeps what was read.
     restarted = power_of(vendor, tmp_path)
-    restarted.converge(restarted.label, 0.0, NONE)
+    restarted.convergence.step(restarted.label, 0.0, NONE)
     assert restarted.label == "off.1794737413" and vendor.sent == []
 
 
 def test_a_maintenance_lowers_the_robot_keeps_sessions_off_and_ends_at_the_desired_state(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "IN_USE", tmp_path / "in-use")
-    monkeypatch.setattr(power, "CLOCK_FILE", tmp_path / "clock.json")
+    monkeypatch.setattr(convergence, "CLOCK_FILE", tmp_path / "clock.json")
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))
     monkeypatch.setattr(host, "MAINTENANCE", tmp_path / "maintenance")
     sent = []
 
     def call(name, value):
         sent.append((name.rsplit("/", 1)[1], value))
-        codes = set(service.codes)
+        codes = set(service.monitor.codes)
         code = "13000000" if "driver" in name else "12000000"
-        service.receive(",".join(sorted(codes | {code} if value else codes - {code})))
+        service.monitor.receive(",".join(sorted(codes | {code} if value else codes - {code})))
         return True, ""
 
     service = power_of(call, tmp_path)
-    service.receive("")
+    service.monitor.receive("")
     # A host that just booted: before the tuner's first word the robot is not brought up, a session may bring it up.
     assert host.maintenance() is None
-    service.converge("", 0.0, host.maintenance())
-    assert sent == [] and service.waiting.startswith("the node tuner has not said yet")
+    service.convergence.step("", 0.0, host.maintenance())
+    assert sent == [] and service.convergence.waiting.startswith("the node tuner has not said yet")
     lease = dict(kind="host", of="host p1", power="off", why="restarting the robot for its node profile", since=0)
     (tmp_path / "maintenance").write_text(json.dumps(dict(kind="", until=time.time() + 600)))
     for now in (5.0, 10.0):
-        service.converge("", now, host.maintenance())
-    assert sent == [("power_command", True), ("driver_command", True)] and service.summary() == "ready"
+        service.convergence.step("", now, host.maintenance())
+    assert sent == [("power_command", True), ("driver_command", True)] and service.monitor.summary() == "ready"
     # A robot that is off under a lease asked for and not held (its restart is due) is not brought up.
     (tmp_path / "off").mkdir()
     off = power_of(lambda name, value: sent.append(("unexpected", name)) or (True, ""), tmp_path / "off")
-    off.receive("")
-    off.converge("", 0.0, dict(lease, held=False))
-    assert off.summary() == "off" and off.waiting.startswith("maintenance: ")
+    off.monitor.receive("")
+    off.convergence.step("", 0.0, dict(lease, held=False))
+    assert off.monitor.summary() == "off" and off.convergence.waiting.startswith("maintenance: ")
     # Asked for and not held yet: nothing is lowered, and nobody new is let on.
     (tmp_path / "maintenance").write_text(json.dumps(dict(lease, held=False, until=time.time() + 600)))
-    service.converge("", 15.0, host.maintenance())
+    service.convergence.step("", 15.0, host.maintenance())
     assert len(sent) == 2
     assert service.act("bring_up") == (409, dict(
-        reason="maintenance: restarting the robot for its node profile", state=service.state()))
+        reason="maintenance: restarting the robot for its node profile", state=service.monitor.state()))
     assert service.act("driver_on")[1]["reason"].startswith("maintenance")
     # Held: down to what the maintenance needs whatever marks the robot (a Run's Station that was refused), the
     # desired state as it was, on the Node and on the host.
@@ -1229,45 +1232,45 @@ def test_a_maintenance_lowers_the_robot_keeps_sessions_off_and_ends_at_the_desir
     (tmp_path / "in-use").mkdir()
     (tmp_path / "in-use/fleet-station").write_text("the Station serves Run 20261116\n")
     for now in (20.0, 25.0, 30.0, 35.0):
-        service.converge("", now, host.maintenance())
-    assert sent[2:] == [("driver_command", False), ("power_command", False)] and service.summary() == "off"
+        service.convergence.step("", now, host.maintenance())
+    assert sent[2:] == [("driver_command", False), ("power_command", False)] and service.monitor.summary() == "off"
     assert service.desired == "ready" and json.loads((tmp_path / "power.json").read_text())["desired"] == "ready"
-    assert service.waiting == "maintenance: restarting the robot for its node profile"
+    assert service.convergence.waiting == "maintenance: restarting the robot for its node profile"
     # The host restarted (no lease file, the kept state read again): up only after the tuner's word, and that is no
     # recovery.
     (tmp_path / "maintenance").unlink()
     (tmp_path / "in-use/fleet-station").unlink()
     restarted = power_of(call, tmp_path)
-    restarted.receive("")
+    restarted.monitor.receive("")
     service = restarted
-    restarted.converge("", 0.0, host.maintenance())
+    restarted.convergence.step("", 0.0, host.maintenance())
     assert len(sent) == 4
     (tmp_path / "maintenance").write_text(json.dumps(dict(kind="", until=time.time() + 600)))
     for now in (5.0, 10.0, 15.0):
-        restarted.converge("", now, host.maintenance())
-    assert sent[4:] == [("power_command", True), ("driver_command", True)] and restarted.recovered == []
+        restarted.convergence.step("", now, host.maintenance())
+    assert sent[4:] == [("power_command", True), ("driver_command", True)] and restarted.convergence.recovered == []
     # kubelet's restart stops the driver only; a lease its tuner no longer renews is over.
     kubelet = dict(kind="kubelet", of="kubelet p1", power="powered", why="restarting kubelet for its node profile", since=0)
     (tmp_path / "maintenance").write_text(json.dumps(dict(kubelet, held=True, until=time.time() + 600)))
     for now in (20.0, 25.0):
-        restarted.converge("", now, host.maintenance())
-    assert sent[6:] == [("driver_command", False)] and restarted.summary() == "powered"
+        restarted.convergence.step("", now, host.maintenance())
+    assert sent[6:] == [("driver_command", False)] and restarted.monitor.summary() == "powered"
     (tmp_path / "maintenance").write_text(json.dumps(dict(kubelet, held=True, until=time.time() - 1)))
     assert host.maintenance() == dict(kind="")
     for now in (30.0, 35.0):
-        restarted.converge("", now, host.maintenance())
-    assert sent[7:] == [("driver_command", True)] and restarted.summary() == "ready"
+        restarted.convergence.step("", now, host.maintenance())
+    assert sent[7:] == [("driver_command", True)] and restarted.monitor.summary() == "ready"
     # A robot a person powered off is not raised by a maintenance's end.
     for now in (40.0, 45.0, 50.0):
-        restarted.converge("off.1794729000", now, host.maintenance())
-    assert restarted.summary() == "off"
+        restarted.convergence.step("off.1794729000", now, host.maintenance())
+    assert restarted.monitor.summary() == "off"
     count = len(sent)
     (tmp_path / "maintenance").write_text(json.dumps(dict(lease, held=True, until=time.time() + 600)))
-    restarted.converge("off.1794729000", 55.0, host.maintenance())
+    restarted.convergence.step("off.1794729000", 55.0, host.maintenance())
     (tmp_path / "maintenance").write_text(json.dumps(dict(kind="", until=time.time() + 600)))
     for now in (60.0, 65.0):
-        restarted.converge("off.1794729000", now, host.maintenance())
-    assert len(sent) == count and restarted.summary() == "off" and restarted.desired == "off"
+        restarted.convergence.step("off.1794729000", now, host.maintenance())
+    assert len(sent) == count and restarted.monitor.summary() == "off" and restarted.desired == "off"
 
 
 def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_was_last_seen(tmp_path, monkeypatch):
@@ -1280,51 +1283,51 @@ def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_wa
 
     def call(name, value):
         sent.append((name.rsplit("/", 1)[1], value, clock[0]))
-        codes = set(service.codes)
+        codes = set(service.monitor.codes)
         code = "13000000" if "driver" in name else "12000000"
-        service.receive(",".join(sorted(codes | {code} if value else codes - {code})))
+        service.monitor.receive(",".join(sorted(codes | {code} if value else codes - {code})))
         return True, ""
 
     def tick(seconds):  # the monitor publishes on, the clock goes
         clock[0] += seconds
-        service.receive(",".join(service.codes))
+        service.monitor.receive(",".join(service.monitor.codes))
 
     service = power_of(call, tmp_path, driver_stop_seconds=5.0)
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     # A lowered desired state: the driver, then nothing for five seconds, then the motors.
-    service.converge("ready", clock[0], NONE)
+    service.convergence.step("ready", clock[0], NONE)
     for _ in range(4):
         tick(1.5)
-        service.converge("off", clock[0], NONE)
-    assert [step[:2] for step in sent] == [("driver_command", False)] and service.waiting.startswith("power_off ")
+        service.convergence.step("off", clock[0], NONE)
+    assert [step[:2] for step in sent] == [("driver_command", False)] and service.convergence.waiting.startswith("power_off ")
     # Read in between, the robot is powered (what the Node's power-state says), never ready straight to off.
-    assert service.state()["driver_stop_wait_s"] == 0.5 and service.summary() == "powered"
+    assert service.monitor.state()["driver_stop_wait_s"] == 0.5 and service.monitor.summary() == "powered"
     tick(1.5)
-    service.converge("off", clock[0], NONE)
+    service.convergence.step("off", clock[0], NONE)
     assert sent[-1][:2] == ("power_command", False) and sent[-1][2] - sent[0][2] >= 5.0
     # The socket's power-off button within the five seconds is refused.
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     service.keep("off", "off")
     tick(1.0)
-    service.receive("12000000")
+    service.monitor.receive("12000000")
     tick(2.0)
     assert service.act("power_off")[1]["reason"] == "driver_stop_wait"
     tick(3.0)  # five seconds since the driver's codes were last seen
     assert service.act("power_off")[0] == 200
     # shut_down waits the seconds out itself.
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     sent.clear()
     status, body = service.act("shut_down", sleep=tick)
     assert status == 200 and [step[:2] for step in sent] == [("driver_command", False), ("power_command", False)]
     assert sent[1][2] - sent[0][2] >= 5.0
     # A maintenance's lowering is no exception.
     monkeypatch.setattr(host, "MAINTENANCE", tmp_path / "maintenance")
-    service.receive("12000000,13000000")
+    service.monitor.receive("12000000,13000000")
     service.keep("ready", "ready")
     sent.clear()
     lease = dict(kind="host", power="off", why="restarting the robot for its node profile", held=True)
     for _ in range(5):
-        service.converge("ready", clock[0], lease)
+        service.convergence.step("ready", clock[0], lease)
         tick(1.5)
     assert [step[:2] for step in sent] == [("driver_command", False), ("power_command", False)] and sent[1][2] - sent[0][2] >= 5.0
 
@@ -1344,19 +1347,20 @@ def test_a_silent_monitor_is_no_lowered_robot(tmp_path, monkeypatch):
     def tick(seconds):
         clock[0] += seconds
         if clock[0] >= silent[0]:
-            service.receive(published[0])
+            service.monitor.receive(published[0])
 
     published = ["12000000,13000000"]
     service = power_of(call, tmp_path, driver_stop_seconds=5.0)
-    service.receive(published[0])
+    service.monitor.receive(published[0])
     clock[0] += 1.0  # silent already when the lowering begins: no step is left out for it
-    assert not service.state()["monitor"]
-    assert service.lower(True, tick) == ""
+    assert not service.monitor.state()["monitor"]
+    service.lower(True, tick)
     assert [name for name, _ in sent] == ["driver_command", "power_command"]
-    assert clock[0] - sent[1][1] >= 2.0 and service.state()["monitor"] and not service.state()["powered"]
+    assert clock[0] - sent[1][1] >= 2.0 and service.monitor.state()["monitor"] and not service.monitor.state()["powered"]
     # One that stays silent never reads lowered: a repair does not go on to restart the robot.
     clock[0] += 1.0
-    assert "not reported stopped" in service.lower(True, lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(monitor.NotReached, match="not reported stopped"):
+        service.lower(True, lambda seconds: clock.__setitem__(0, clock[0] + seconds))
 
 
 def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_server_is_away(tmp_path, monkeypatch):
@@ -1430,22 +1434,22 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
 
     def call(name, value):
         sent.append((name.rsplit("/", 1)[1], value, clock[0]))
-        codes = set(service.codes)
+        codes = set(service.monitor.codes)
         if "power" in name:
             codes = {"12000000"} if value else set()
         else:
             codes = codes | {"13000000"} if value else codes - {"13000000"}
-        service.receive(",".join(sorted(codes)))
+        service.monitor.receive(",".join(sorted(codes)))
         return True, ""
 
     def tick(seconds):
         clock[0] += seconds
-        service.receive(",".join(service.codes))
+        service.monitor.receive(",".join(service.monitor.codes))
 
     service = power_of(call, tmp_path, driver_stop_seconds=5.0)
     service.node.update(labels={power.CLAIM: "run_a"})
-    service.receive("12000000,13000000")
-    service.converge("ready", clock[0], NONE)
+    service.monitor.receive("12000000,13000000")
+    service.convergence.step("ready", clock[0], NONE)
     run = dict(id="20", level="power", holder="run_a")
 
     def restart(request):
@@ -1483,8 +1487,8 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     assert service.restart.now["phase"] == "done" and service.restart.now["error"] == "", service.restart.now
     names = [(step[0], step[1]) for step in sent]
     assert names == [("driver_command", False), ("power_command", False), ("power_command", True), ("driver_command", True)]
-    assert sent[1][2] - sent[0][2] >= 5.0 and sent[2][2] - sent[1][2] >= power.POWER_OFF_SECONDS
-    assert service.desired == "ready" and service.state()["ready"]
+    assert sent[1][2] - sent[0][2] >= 5.0 and sent[2][2] - sent[1][2] >= monitor.POWER_OFF_SECONDS
+    assert service.desired == "ready" and service.monitor.state()["ready"]
     # A driver restart leaves the motors on.
     sent.clear()
     assert restart(dict(run, id="23", level="driver")) and service.restart.now["phase"] == "done"
@@ -1502,8 +1506,8 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     assert fresh.restart.now["id"] == "23" and not started
     # While a restart runs, the convergence waits and presses are refused.
     service.restart.ask(dict(run, id="24"))
-    service.converge("ready", clock[0], NONE)
-    assert service.waiting == "restart 24: lowering" and service.act("driver_on")[1]["reason"] == "restarting"
+    service.convergence.step("ready", clock[0], NONE)
+    assert service.convergence.waiting == "restart 24: lowering" and service.act("driver_on")[1]["reason"] == "restarting"
     # The service restarted during it: its kept record reads failed and the request is not run again.
     fresh = power_of(call, tmp_path, driver_stop_seconds=5.0)
     fresh.restart.ask(dict(run, id="24"))

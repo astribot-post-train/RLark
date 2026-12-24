@@ -7,6 +7,7 @@ import time
 
 import host
 import kube
+from monitor import NotReached
 
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -80,7 +81,7 @@ class Restart:
         refused = restart_refusal(self.now["holder"], lease)
         if refused:
             return refused
-        state = self.power.state()
+        state = self.power.monitor.state()
         if not state["monitor"]:
             return "the vendor's system monitor does not answer"
         if state["emergency_stop"]:
@@ -96,13 +97,11 @@ class Restart:
         if refused:
             return self.phase("failed", refused)
         try:
-            failed = self.power.lower(self.now["level"] == "power", sleep)
-            if failed:
-                return self.phase("failed", failed)
+            self.power.lower(self.now["level"] == "power", sleep)
             self.phase("raising")
-            status, answer = self.power.bring_up(sleep)
+            self.power.bring_up(sleep)
+        except NotReached as failed:
+            return self.phase("failed", str(failed))
         except Exception as error:  # the vendor's service is gone or failed
             return self.phase("failed", "vendor service failed: %s" % error)
-        if status != 200:
-            return self.phase("failed", answer.get("reason") or answer["detail"])
         self.phase("done")

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import kube
 import repair
+from convergence import DESIRED, LOOK_SECONDS
 from host import maintenance
 from pose import HOLD_SECONDS
-from power import DESIRED, LOOK_SECONDS
 from threads import vital
 
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
@@ -143,14 +143,14 @@ def watch(power):
 def report(power, label, operator):
     """(labels, annotations) the Node is told (tell): the robot's state, why it does not converge, its pose and repair,
     and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
-    summary, state, pose, uid = power.summary(), power.state(), power.pose, operator.get("uid")
+    summary, state, pose, uid = power.monitor.summary(), power.monitor.state(), power.pose, operator.get("uid")
     repaired = power.repair.report()
     labels = {STATE: summary, IN_FORCE: power.desired, POSE_STATE: pose.state_name or None,
               repair.STATE: repaired["phase"]}
     annotations = {
         ANNOTATION: json.dumps(dict(
-            desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.waiting,
-            recovered=power.recovered, errors=state["errors"] if summary == "fault" else [],
+            desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.convergence.waiting,
+            recovered=power.convergence.recovered, errors=state["errors"] if summary == "fault" else [],
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.waiting,
             roll_call=pose.roll_call and pose.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
@@ -207,16 +207,16 @@ def converge(power, label):
     """One step towards the desired state ``label`` (None: not known or not verified, no step); the pause until the
     next look."""
     if label is None:
-        power.waiting = ("the operator's power command is not verified" if "labels" in power.node else
+        power.convergence.waiting = ("the operator's power command is not verified" if "labels" in power.node else
                          "the Node has not been read: the desired state is not known")
         return LOOK_SECONDS
     try:
         # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
         with power.lock:
-            power.converge(label, time.monotonic(), maintenance())
+            power.convergence.step(label, time.monotonic(), maintenance())
         return LOOK_SECONDS
     except Exception as error:  # the vendor's service is gone or failed: said, and tried again
-        power.waiting = "vendor service failed: %s" % error
+        power.convergence.waiting = "vendor service failed: %s" % error
         return SERVICE_SECONDS
 
 
@@ -243,7 +243,7 @@ def follow_pose(pose, seen, operator):
 def say_state(power, state):
     """The robot's new ``state`` for the node tuner and in the log, with the vendor's codes that made it what it is."""
     kube.replace(str(STATE_FILE), state)
-    errors = power.state()["errors"]
+    errors = power.monitor.state()["errors"]
     codes = " (codes %s)" % ",".join(errors) if errors else ""
     print("%s state %s%s" % (time.strftime("%F %T"), state, codes), flush=True)
 

@@ -24,9 +24,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import host  # noqa: E402
 import kube  # noqa: E402
 from camera_driver import SERVICE as CAMERA_SERVICE, restart_camera_driver  # noqa: E402
+from convergence import LOOK_SECONDS  # noqa: E402
 from node_link import CALL, follow  # noqa: E402
 from pose import Pose  # noqa: E402
-from power import LOOK_SECONDS, SERVICES, Power  # noqa: E402
+from power import SERVICES, Power  # noqa: E402
 from repair import STATION_MARK, Repair  # noqa: E402
 from roll_call import Adapter as RollCallAdapter, RollCall  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
@@ -48,7 +49,7 @@ def power_report(power):
     labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
-    return dict(power.state(), restart=power.restart.now, desired=power.desired, waiting=power.waiting,
+    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired, waiting=power.convergence.waiting,
                 station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
@@ -153,7 +154,7 @@ def handler(power, pose):
 
 def repair_refusal(power):
     """Why the repair pipeline may not touch the robot now, or ""."""
-    state, lease = power.state(), host.maintenance()
+    state, lease = power.monitor.state(), host.maintenance()
     if not state["monitor"]:
         return "the vendor's system monitor does not answer"
     if state["emergency_stop"]:
@@ -181,19 +182,19 @@ def watch_driver(power, process):
     system_call = ctypes.CDLL(None, use_errno=True).syscall
     while True:
         try:
-            found = process() if power.state()["driver"] else None
+            found = process() if power.monitor.state()["driver"] else None
         except Exception:  # the master is not there, or answers something else
             found = None
         descriptor = system_call(PIDFD_OPEN, found, 0) if found else -1
         if descriptor < 0:
             time.sleep(LOOK_SECONDS)
             continue
-        power.process = found
+        power.monitor.process = found
         ended = select.poll()
         ended.register(descriptor, select.POLLIN)
         ended.poll()
         os.close(descriptor)
-        power.ended()
+        power.monitor.ended()
         print("%s the driver's process %d ended" % (time.strftime("%F %T"), found), flush=True)
 
 
@@ -246,8 +247,8 @@ def main():
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     serve(path, handler(power, pose))
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master
-    rospy.Subscriber(TOPIC, String, lambda message: power.receive(message.data), queue_size=1)
-    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.hardware(message.data), queue_size=1)
+    rospy.Subscriber(TOPIC, String, lambda message: power.monitor.receive(message.data), queue_size=1)
+    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.monitor.hardware(message.data), queue_size=1)
     vital(follow, power)
     again(watch_master, os.environ["ROS_MASTER_URI"], "/s1u_power")
     vital(watch_driver, power, lambda: driver_process(ServerProxy(os.environ["ROS_MASTER_URI"])))

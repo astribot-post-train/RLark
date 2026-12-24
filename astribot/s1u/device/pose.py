@@ -7,6 +7,7 @@ import time
 
 import host
 import power
+from monitor import reports
 from vendor_control import Feed, tell_vendor
 
 PERMIT_SECONDS, QUIET_SECONDS = 3.0, 5.0  # the permit of a check; after a stop nothing starts (longer than any permit)
@@ -76,7 +77,7 @@ class Pose:
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
         the robot (``take``, a person's press)."""
-        state, lease = self.power.state(), host.maintenance()
+        state, lease = self.power.monitor.state(), host.maintenance()
         take = take or self.taking
         if not state["monitor"]:
             return "vendor_monitor_down"
@@ -90,7 +91,7 @@ class Pose:
             return "not_powered"
         if not state["driver"]:
             return "driver_not_running"
-        if any(code.startswith("15") and code[3] == "1" for code in self.power.codes):
+        if any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes):
             return "teleoperation"
         if self.power.restart.running():
             return "restarting"
@@ -125,7 +126,7 @@ class Pose:
             refused = feed.refusal()
             feed.closed = True
         if refused:
-            return 409, dict(reason=refused, state=self.power.state())
+            return 409, dict(reason=refused, state=self.power.monitor.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
     def start(self, before, held=None, *, roll_call=False, take=False):
@@ -135,7 +136,7 @@ class Pose:
         with self.lock:
             refused = self.busy(roll_call, take) or ("" if time.monotonic() < before else "expired")
             if refused:
-                return 409, dict(reason=refused, state=self.power.state())
+                return 409, dict(reason=refused, state=self.power.monitor.state())
             if held.lapsed():
                 return 409, dict(reason="operator_hold_expired")
             self.held = held
@@ -378,7 +379,7 @@ class Pose:
 
     def sinking(self):
         """Whether the robot was lowered and its driver or power is gone."""
-        state = self.power.state()
+        state = self.power.monitor.state()
         return self.lowering and state["monitor"] and not (state["powered"] and state["driver"])
 
     def over(self, feed, taken):
@@ -387,4 +388,4 @@ class Pose:
         still = feed.still(1.0)
         if feed.source not in (None, "WEB") or (taken and still):
             return True
-        return not power.reports(self.power.codes, "13") and still is not False  # its driver's codes as last heard
+        return not reports(self.power.monitor.codes, "13") and still is not False  # its driver's codes as last heard

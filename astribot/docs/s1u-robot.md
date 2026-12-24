@@ -3,7 +3,7 @@
 The programs of the Addon `s1u-robot` (`astribot/s1u/`) keep a short contract in their module docstrings. This page
 summarizes their current behaviour, contracts, and node profile settings; the code is the authority where the two differ.
 
-## Power, pose, and Node link (`device/power_service.py`, `power.py`, `restart.py`, `pose.py`, `vendor_control.py`, `node_link.py`, `host.py`, `threads.py`)
+## Power, pose, and Node link (`device/power_service.py`, `power.py`, `monitor.py`, `convergence.py`, `restart.py`, `pose.py`, `vendor_control.py`, `node_link.py`, `host.py`, `threads.py`)
 
 Exposes the vendor's three control actions (`std_srvs/SetBool` on the vendor's system monitor) as a Unix-socket service
 (`S1U_SERVICE_SOCKET`) on every S1U x86, speaking ROS Noetic to `S1U_ROS_IP_ADDRESS`:
@@ -44,7 +44,7 @@ restores the claim afterward.
 
 ### Convergence
 
-`Power.converge` runs on every state/Node change and every `LOOK_SECONDS`:
+`Convergence.step` runs on every state/Node change and every `LOOK_SECONDS`:
 
 - Steps up automatically when desired is `powered`/`ready` and no estop/fault is active, using `pidfd` on the driver
   process to detect exits immediately and exponential backoff on failures.
