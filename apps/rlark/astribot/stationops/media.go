@@ -2,6 +2,7 @@ package stationops
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,11 +19,12 @@ import (
 
 // readMember reads the station's cluster with the client the station was verified by.
 func (s Station) readMember(ctx context.Context, _, path string) (*http.Response, error) {
-	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Stream(ctx)
-	if err != nil {
+	var status int
+	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
+	if status == 0 {
 		return nil, err
 	}
-	return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
