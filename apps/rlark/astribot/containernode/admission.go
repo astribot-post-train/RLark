@@ -71,7 +71,10 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (admission.Ans
 	}
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(ca)
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}}}
+	client := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}},
+	}
 	said := ""
 	answer, err := admission.Redeem(ctx, client, m.cfg.StationAPI, m.cfg.AdmissionCode, key, func(reason string, unanswered error) error {
 		if reason == "" {
@@ -86,7 +89,8 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (admission.Ans
 		return answer, err
 	}
 	if answer.NodeName != m.cfg.NodeName || answer.ClusterID != m.cfg.ClusterID {
-		return answer, fmt.Errorf("the code admits %s in %s, the config names %s in %s", answer.NodeName, answer.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
+		return answer, fmt.Errorf("the code admits %s in %s, the config names %s in %s",
+			answer.NodeName, answer.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
 	}
 	if answer.Join == nil {
 		return answer, fmt.Errorf("the code admits %s as a control plane, not as a node that joins one", answer.NodeName)
@@ -108,7 +112,10 @@ func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined joinR
 // stationCA fetches Station API's CA unverified, until it answers, and takes it
 // only if its digest is the configured one.
 func (m *machine) stationCA(ctx context.Context) ([]byte, error) {
-	unverified := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	unverified := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	}
 	for ; ; sleep(ctx, 2*time.Second) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

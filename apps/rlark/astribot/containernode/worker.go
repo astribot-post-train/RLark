@@ -64,8 +64,11 @@ const (
 // prepared is on local disk: on a replaced machine it runs again, unless the
 // pod's policy already ends it.
 func newWorker(ctx context.Context, p *pods, pod *corev1.Pod) *podWorker {
-	w := &podWorker{p: p, uid: pod.UID, key: pod.Namespace + "/" + pod.Name, dir: filepath.Join(p.cfg.WorkDirectory, "pods", string(pod.UID)),
-		pod: pod, wake: make(chan struct{}, 1), containers: map[string]*container{}}
+	w := &podWorker{
+		p: p, uid: pod.UID, key: pod.Namespace + "/" + pod.Name, pod: pod,
+		dir:  filepath.Join(p.cfg.WorkDirectory, "pods", string(pod.UID)),
+		wake: make(chan struct{}, 1), containers: map[string]*container{},
+	}
 	w.start, w.cancelStart = context.WithCancel(ctx)
 	if p.provided(pod) {
 		for _, c := range pod.Spec.InitContainers {
@@ -98,17 +101,19 @@ func newWorker(ctx context.Context, p *pods, pod *corev1.Pod) *podWorker {
 // endsWithItsContainers reports whether the pod's policy lets none of its
 // containers run again and one has run: the pod can only end.
 func endsWithItsContainers(pod *corev1.Pod) bool {
-	return pod.Spec.RestartPolicy == corev1.RestartPolicyNever &&
-		slices.ContainsFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool { return s.State.Running != nil || s.State.Terminated != nil })
+	hasRun := func(s corev1.ContainerStatus) bool { return s.State.Running != nil || s.State.Terminated != nil }
+	return pod.Spec.RestartPolicy == corev1.RestartPolicyNever && slices.ContainsFunc(pod.Status.ContainerStatuses, hasRun)
 }
 
 func providedContainer(pod *corev1.Pod, name string, init bool) *container {
 	created := pod.CreationTimestamp.Rfc3339Copy()
 	id := fmt.Sprintf("provided://%s/%s", pod.UID, name)
 	if init {
-		return &container{id: id, state: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", StartedAt: created, FinishedAt: created}}}
+		completed := &corev1.ContainerStateTerminated{Reason: "Completed", StartedAt: created, FinishedAt: created}
+		return &container{id: id, state: corev1.ContainerState{Terminated: completed}}
 	}
-	return &container{id: id, ready: true, started: true, state: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: created}}}
+	running := &corev1.ContainerStateRunning{StartedAt: created}
+	return &container{id: id, ready: true, started: true, state: corev1.ContainerState{Running: running}}
 }
 
 // restoredContainer goes on from the container's status s; one that has not
@@ -120,8 +125,10 @@ func restoredContainer(s corev1.ContainerStatus, waiting string, again bool) *co
 		last: s.LastTerminationState, restarts: s.RestartCount}
 	switch {
 	case s.State.Running != nil:
-		st.state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "Error", ContainerID: s.ContainerID,
-			Message: "stopped when the node agent restarted", StartedAt: s.State.Running.StartedAt, FinishedAt: metav1.Now().Rfc3339Copy()}}
+		st.state = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			ExitCode: 137, Reason: "Error", Message: "stopped when the node agent restarted", ContainerID: s.ContainerID,
+			StartedAt: s.State.Running.StartedAt, FinishedAt: metav1.Now().Rfc3339Copy(),
+		}}
 		st.ran, st.id, st.imageID = true, s.ContainerID, s.ImageID
 	case s.State.Terminated != nil && again:
 		st.last, st.ran = s.State, true
@@ -288,7 +295,8 @@ func (w *podWorker) kill(pod *corev1.Pod, c *corev1.Container, st *container, gr
 	if c.Lifecycle != nil && c.Lifecycle.PreStop != nil {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		if err := w.action(ctx, c, spec, *c.Lifecycle.PreStop); err != nil {
-			w.p.c.recorder.Eventf(pod, corev1.EventTypeWarning, "FailedPreStopHook", "PreStop hook for container %s failed: %v", c.Name, err)
+			w.p.c.recorder.Eventf(pod, corev1.EventTypeWarning, "FailedPreStopHook",
+				"PreStop hook for container %s failed: %v", c.Name, err)
 		}
 		cancel()
 	}

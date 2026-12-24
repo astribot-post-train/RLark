@@ -205,11 +205,15 @@ func (v *volumes) render(ctx context.Context, pod *corev1.Pod, vol corev1.Volume
 func projections(vol corev1.Volume) ([]corev1.VolumeProjection, int32) {
 	switch {
 	case vol.Secret != nil:
-		return []corev1.VolumeProjection{{Secret: &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: vol.Secret.SecretName},
-			Items: vol.Secret.Items, Optional: vol.Secret.Optional}}}, *vol.Secret.DefaultMode
+		return []corev1.VolumeProjection{{Secret: &corev1.SecretProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: vol.Secret.SecretName},
+			Items:                vol.Secret.Items, Optional: vol.Secret.Optional,
+		}}}, *vol.Secret.DefaultMode
 	case vol.ConfigMap != nil:
-		return []corev1.VolumeProjection{{ConfigMap: &corev1.ConfigMapProjection{LocalObjectReference: vol.ConfigMap.LocalObjectReference,
-			Items: vol.ConfigMap.Items, Optional: vol.ConfigMap.Optional}}}, *vol.ConfigMap.DefaultMode
+		return []corev1.VolumeProjection{{ConfigMap: &corev1.ConfigMapProjection{
+			LocalObjectReference: vol.ConfigMap.LocalObjectReference,
+			Items:                vol.ConfigMap.Items, Optional: vol.ConfigMap.Optional,
+		}}}, *vol.ConfigMap.DefaultMode
 	case vol.DownwardAPI != nil:
 		return []corev1.VolumeProjection{{DownwardAPI: &corev1.DownwardAPIProjection{Items: vol.DownwardAPI.Items}}}, *vol.DownwardAPI.DefaultMode
 	}
@@ -217,12 +221,16 @@ func projections(vol corev1.Volume) ([]corev1.VolumeProjection, int32) {
 }
 
 // project is the files of one source by their path in the volume.
-func (v *volumes) project(ctx context.Context, pod *corev1.Pod, volume string, source corev1.VolumeProjection, mode int32) (map[string]file, error) {
+func (v *volumes) project(
+	ctx context.Context, pod *corev1.Pod, volume string, source corev1.VolumeProjection, mode int32,
+) (map[string]file, error) {
 	switch {
 	case source.Secret != nil:
-		return v.keyFiles(ctx, pod, keySource{readSecret, source.Secret.Name, source.Secret.Optional}, source.Secret.Items, mode)
+		ref := source.Secret
+		return v.keyFiles(ctx, pod, keySource{readSecret, ref.Name, ref.Optional}, ref.Items, mode)
 	case source.ConfigMap != nil:
-		return v.keyFiles(ctx, pod, keySource{readConfigMap, source.ConfigMap.Name, source.ConfigMap.Optional}, source.ConfigMap.Items, mode)
+		ref := source.ConfigMap
+		return v.keyFiles(ctx, pod, keySource{readConfigMap, ref.Name, ref.Optional}, ref.Items, mode)
 	case source.DownwardAPI != nil:
 		files := map[string]file{}
 		for _, item := range source.DownwardAPI.Items {
@@ -244,7 +252,9 @@ func (v *volumes) project(ctx context.Context, pod *corev1.Pod, volume string, s
 }
 
 // keyFiles is a file per key of a Secret or ConfigMap, or per item when items are named.
-func (v *volumes) keyFiles(ctx context.Context, pod *corev1.Pod, source keySource, items []corev1.KeyToPath, mode int32) (map[string]file, error) {
+func (v *volumes) keyFiles(
+	ctx context.Context, pod *corev1.Pod, source keySource, items []corev1.KeyToPath, mode int32,
+) (map[string]file, error) {
 	data, err := source.keys(ctx, v.client, pod)
 	if err != nil {
 		return nil, err

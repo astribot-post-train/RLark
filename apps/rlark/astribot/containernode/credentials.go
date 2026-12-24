@@ -64,7 +64,8 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 	// A kubelet's API rates: one node runs many pods' tokens, volumes and statuses.
 	config := &rest.Config{Host: host, UserAgent: "rlark-container-node", QPS: 50, Burst: 100,
 		TLSClientConfig: rest.TLSClientConfig{CAData: caData, CertFile: current, KeyFile: current}}
-	bootstrap := &rest.Config{Host: host, UserAgent: "rlark-container-node", BearerToken: joined.Join.Token, TLSClientConfig: rest.TLSClientConfig{CAData: caData}}
+	bootstrap := &rest.Config{Host: host, UserAgent: "rlark-container-node", BearerToken: joined.Join.Token,
+		TLSClientConfig: rest.TLSClientConfig{CAData: caData}}
 	if err := keepClientCertificate(ctx, pki, cfg.NodeName, bootstrap, config); err != nil {
 		return nil, err
 	}
@@ -84,7 +85,12 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 	broadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: client.CoreV1().Events("")})
 	return &cluster{
 		client: client, apiServer: joined.Join.APIServer,
-		serving:  &tls.Config{Certificates: []tls.Certificate{serving}, ClientCAs: ca, ClientAuth: tls.RequireAndVerifyClientCert, MinVersion: tls.VersionTLS12},
+		serving: &tls.Config{
+			Certificates: []tls.Certificate{serving},
+			ClientCAs:    ca,
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			MinVersion:   tls.VersionTLS12,
+		},
 		recorder: broadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: "kubelet", Host: cfg.NodeName}),
 	}, nil
 }
@@ -103,7 +109,9 @@ func keepClientCertificate(ctx context.Context, pki, nodeName string, bootstrap,
 			}
 			return kubernetes.NewForConfig(config)
 		},
-		Template:         &x509.CertificateRequest{Subject: pkix.Name{CommonName: "system:node:" + nodeName, Organization: []string{"system:nodes"}}},
+		Template: &x509.CertificateRequest{
+			Subject: pkix.Name{CommonName: "system:node:" + nodeName, Organization: []string{"system:nodes"}},
+		},
 		SignerName:       certificatesv1.KubeAPIServerClientKubeletSignerName,
 		GetUsages:        certificate.DefaultKubeletClientGetUsages,
 		CertificateStore: store,
@@ -114,7 +122,8 @@ func keepClientCertificate(ctx context.Context, pki, nodeName string, bootstrap,
 	}
 	manager.Start()
 	context.AfterFunc(ctx, manager.Stop)
-	if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(context.Context) (bool, error) { return manager.Current() != nil, nil }); err != nil {
+	issued := func(context.Context) (bool, error) { return manager.Current() != nil, nil }
+	if err := wait.PollUntilContextCancel(ctx, time.Second, true, issued); err != nil {
 		return fmt.Errorf("no client certificate for node %s (the CSR is approved for a fresh join token): %w", nodeName, err)
 	}
 	return nil
@@ -143,14 +152,16 @@ func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error)
 		return "sha256:"+hex.EncodeToString(sum[:]) == joined.Join.CACertHash
 	})
 	if i < 0 {
-		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)", joined.Join.APIServer, joined.Join.CACertHash)
+		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)",
+			joined.Join.APIServer, joined.Join.CACertHash)
 	}
 	return authorities[i], nil
 }
 
 // clusterInfo reads kube-public/cluster-info, unverified, until the API server answers.
 func clusterInfo(ctx context.Context, apiServer string) (info *corev1.ConfigMap, err error) {
-	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: "https://" + apiServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+	config := &rest.Config{Host: "https://" + apiServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+	anonymous, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, err
 	}

@@ -58,13 +58,20 @@ func newGPUs(cfg Config) (*gpus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ldconfig -p: %w", err)
 	}
-	g := &gpus{cfg: cfg, dev: "/dev", proc: "/proc/driver/nvidia/gpus", file: filepath.Join(cfg.StateDirectory, "gpus.json"), driver: driverFiles(ldconfig)}
+	g := &gpus{
+		cfg:    cfg,
+		dev:    "/dev",
+		proc:   "/proc/driver/nvidia/gpus",
+		file:   filepath.Join(cfg.StateDirectory, "gpus.json"),
+		driver: driverFiles(ldconfig),
+	}
 	return g, g.load()
 }
 
 // driverFiles is what the NVIDIA container runtime would inject: the driver's
 // user-space libraries (from the machine's linker cache) and its tools.
 func driverFiles(ldconfig []byte) []string {
+	tools := []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"}
 	var files []string
 	for _, line := range strings.Split(string(ldconfig), "\n") {
 		name, path, _ := strings.Cut(strings.TrimSpace(line), " => ")
@@ -77,7 +84,7 @@ func driverFiles(ldconfig []byte) []string {
 	// Every copy on PATH: a platform may put a wrapper first that runs the
 	// driver's own tool by its path.
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		for _, tool := range []string{"nvidia-smi", "nvidia-debugdump", "nvidia-persistenced", "nvidia-cuda-mps-control", "nvidia-cuda-mps-server"} {
+		for _, tool := range tools {
 			path := filepath.Join(dir, tool)
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && !slices.Contains(files, path) {
 				files = append(files, path)

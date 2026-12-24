@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -82,7 +81,8 @@ func (r probedRun) repeat(ctx context.Context, name string, probe *corev1.Probe,
 	for {
 		attempt, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutSeconds)*time.Second)
 		// gRPC probes have no handler here and always pass.
-		err := r.w.action(attempt, r.c, r.spec, corev1.LifecycleHandler{Exec: probe.Exec, HTTPGet: probe.HTTPGet, TCPSocket: probe.TCPSocket})
+		handler := corev1.LifecycleHandler{Exec: probe.Exec, HTTPGet: probe.HTTPGet, TCPSocket: probe.TCPSocket}
+		err := r.w.action(attempt, r.c, r.spec, handler)
 		cancel()
 		if ctx.Err() != nil {
 			return
@@ -119,7 +119,8 @@ func (r probedRun) update(ctx context.Context, change func()) {
 // restart ends the container for the probe that failed; its restart policy starts it again.
 func (r probedRun) restart(name string, probe *corev1.Probe) {
 	grace := ptr.Deref(probe.TerminationGracePeriodSeconds, *r.pod.Spec.TerminationGracePeriodSeconds)
-	r.w.kill(r.pod, r.c, r.st, time.Duration(grace)*time.Second, fmt.Sprintf("Container %s failed %s probe, will be restarted", r.c.Name, name))
+	why := fmt.Sprintf("Container %s failed %s probe, will be restarted", r.c.Name, name)
+	r.w.kill(r.pod, r.c, r.st, time.Duration(grace)*time.Second, why)
 }
 
 // action runs a probe or lifecycle handler against the container: exec in
@@ -155,9 +156,7 @@ func portNumber(c *corev1.Container, port intstr.IntOrString) string {
 }
 
 func runHandler(ctx context.Context, cfg Config, spec containerSpec, args []string) error {
-	cmd := command(cfg, spec, args)
-	// The handler is over when its command is, with that status, as in start.
-	cmd.Args = slices.Insert(cmd.Args, 1, "--kill-on-exit")
+	cmd := command(cfg, spec, args, killOnExit)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	// Killing proot alone leaves its tracees running and holding the output

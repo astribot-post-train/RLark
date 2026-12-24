@@ -39,11 +39,12 @@ func argv(cfg Config, s containerSpec) []string {
 }
 
 // mountPoints makes in s.Root what each bind is mounted on, as runc does before
-// mounting: proot binds nothing onto a path the root lacks. /dev, /proc and /sys
-// are the machine's own binds, under which proot finds the bound paths.
+// mounting: proot binds nothing onto a path the root lacks.
 func mountPoints(s containerSpec) error {
 	for _, bind := range s.Binds {
-		if top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(bind[1]), "/"), "/"); top == "" || top == "dev" || top == "proc" || top == "sys" {
+		// /dev, /proc and /sys are the machine's own binds, under which proot finds the bound paths.
+		top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(bind[1]), "/"), "/")
+		if slices.Contains([]string{"", "dev", "proc", "sys"}, top) {
 			continue
 		}
 		point, err := inRoot(s.Root, bind[1])
@@ -101,12 +102,17 @@ func inRoot(root, path string) (string, error) {
 	return filepath.Join(root, resolved), nil
 }
 
+// killOnExit has proot end what the command's main process leaves behind, which
+// it would otherwise wait for and whose exit status it would return.
+const killOnExit = "--kill-on-exit"
+
 // command runs args inside the root of s: the container itself, its probes,
-// preStop hooks and exec sessions. The caller sets the command's I/O.
-func command(cfg Config, s containerSpec, args []string) *exec.Cmd {
+// preStop hooks and exec sessions, with prootFlags for proot itself. The caller
+// sets the command's I/O.
+func command(cfg Config, s containerSpec, args []string, prootFlags ...string) *exec.Cmd {
 	s.Argv = args
 	line := argv(cfg, s)
-	cmd := exec.Command(line[0], line[1:]...)
+	cmd := exec.Command(line[0], append(prootFlags, line[1:]...)...)
 	cmd.Env = append(slices.Clip(s.Env), markerVariable+"="+s.Marker)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if s.UID != uint32(os.Getuid()) || s.GID != uint32(os.Getgid()) {
@@ -119,8 +125,7 @@ func command(cfg Config, s containerSpec, args []string) *exec.Cmd {
 // at /proc/1/fd/1 and 2) that the agent copies into the CRI log until every
 // writer is gone, as a container runtime's shim does with its pipes; the
 // returned command ends when the container's main process does, with its exit
-// status: --kill-on-exit has proot end what that process leaves behind, which
-// it would otherwise wait for and whose status it would return.
+// status.
 func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
 	if err := os.MkdirAll(filepath.Dir(s.Log), 0o755); err != nil {
 		return nil, err
@@ -129,8 +134,7 @@ func start(cfg Config, s containerSpec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := command(cfg, s, s.Argv)
-	cmd.Args = slices.Insert(cmd.Args, 1, "--kill-on-exit")
+	cmd := command(cfg, s, s.Argv, killOnExit)
 	stdout, stdoutErr := openOutput(s, "stdout")
 	stderr, stderrErr := openOutput(s, "stderr")
 	if err = errors.Join(stdoutErr, stderrErr); err == nil {

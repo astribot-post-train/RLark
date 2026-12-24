@@ -25,13 +25,20 @@ func serve(ctx context.Context, cfg Config, c *cluster, p podFiles) error {
 	started := metav1.Now()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") })
-	mux.HandleFunc("GET /containerLogs/{namespace}/{pod}/{container}", func(w http.ResponseWriter, r *http.Request) { serveLogs(p, w, r) })
+	mux.HandleFunc("GET /containerLogs/{namespace}/{pod}/{container}", func(w http.ResponseWriter, r *http.Request) {
+		serveLogs(p, w, r)
+	})
 	mux.HandleFunc("GET /stats/summary", func(w http.ResponseWriter, r *http.Request) { serveStats(cfg, started, w) })
 	mux.HandleFunc("/exec/{namespace}/{pod}/{container}", func(w http.ResponseWriter, r *http.Request) { serveExec(cfg, p, w, r) })
 
 	tlsConfig := c.serving.Clone()
 	tlsConfig.VerifyConnection = allowedClient
-	server := &http.Server{Addr: fmt.Sprintf(":%d", cfg.KubeletPort), Handler: mux, TLSConfig: tlsConfig, ReadHeaderTimeout: 30 * time.Second}
+	server := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.KubeletPort),
+		Handler:           mux,
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
 	context.AfterFunc(ctx, func() { server.Close() })
 	if err := server.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -42,7 +49,8 @@ func serve(ctx context.Context, cfg Config, c *cluster, p podFiles) error {
 // allowedClient lets in the API server and administrators.
 func allowedClient(state tls.ConnectionState) error {
 	subject := state.PeerCertificates[0].Subject
-	administrator := slices.Contains(subject.Organization, "system:masters") || slices.Contains(subject.Organization, "kubeadm:cluster-admins")
+	administrator := slices.Contains(subject.Organization, "system:masters") ||
+		slices.Contains(subject.Organization, "kubeadm:cluster-admins")
 	if administrator || subject.CommonName == "kube-apiserver-kubelet-client" {
 		return nil
 	}

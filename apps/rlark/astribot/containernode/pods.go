@@ -103,7 +103,8 @@ func (p *pods) removeGone() {
 	for _, uid := range left {
 		if !known[uid] {
 			known[uid] = true
-			err := errors.Join(p.volumes.remove(uid), p.gpus.release(uid), os.RemoveAll(filepath.Join(p.cfg.WorkDirectory, "pods", string(uid))))
+			directory := filepath.Join(p.cfg.WorkDirectory, "pods", string(uid))
+			err := errors.Join(p.volumes.remove(uid), p.gpus.release(uid), os.RemoveAll(directory))
 			slog.Info("removed a pod left from an earlier run", "uid", uid, "error", err)
 		}
 	}

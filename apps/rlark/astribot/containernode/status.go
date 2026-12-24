@@ -27,7 +27,8 @@ func (w *podWorker) status(pod *corev1.Pod) corev1.PodStatus {
 		return t == nil || t.ExitCode != 0
 	})
 	s.Phase = w.phase(pod, initialized)
-	ready := s.Phase == corev1.PodRunning && !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return !w.containers[c.Name].ready })
+	unready := func(c corev1.Container) bool { return !w.containers[c.Name].ready }
+	ready := s.Phase == corev1.PodRunning && !slices.ContainsFunc(pod.Spec.Containers, unready)
 	setCondition(&s, corev1.PodScheduled, true, "")
 	setCondition(&s, corev1.PodInitialized, initialized, "ContainersNotInitialized")
 	setCondition(&s, corev1.ContainersReady, ready, "ContainersNotReady")
@@ -79,7 +80,9 @@ func (w *podWorker) anyFailed(containers []corev1.Container) bool {
 // setCondition writes one condition; its transition time changes only with its
 // status, and reason is given only while it is false.
 func setCondition(s *corev1.PodStatus, kind corev1.PodConditionType, ok bool, reason string) {
-	condition := corev1.PodCondition{Type: kind, Status: corev1.ConditionFalse, Reason: reason, LastTransitionTime: metav1.Now().Rfc3339Copy()}
+	condition := corev1.PodCondition{
+		Type: kind, Status: corev1.ConditionFalse, Reason: reason, LastTransitionTime: metav1.Now().Rfc3339Copy(),
+	}
 	if ok {
 		condition.Status, condition.Reason = corev1.ConditionTrue, ""
 	}

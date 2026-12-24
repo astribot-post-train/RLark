@@ -69,7 +69,9 @@ func (w *podWorker) startFailed(pod *corev1.Pod, st *container, reason string, e
 
 // prepareRun pulls c's image and makes everything run number run of it starts
 // from. An error comes with the kubelet's reason for it.
-func (w *podWorker) prepareRun(pod *corev1.Pod, c *corev1.Container, retried bool, run int32) (img image, spec containerSpec, reason string, err error) {
+func (w *podWorker) prepareRun(
+	pod *corev1.Pod, c *corev1.Container, retried bool, run int32,
+) (img image, spec containerSpec, reason string, err error) {
 	recorder := w.p.c.recorder
 	recorder.Eventf(pod, corev1.EventTypeNormal, "Pulling", "Pulling image %q", c.Image)
 	if img, err = w.p.images.pull(w.start, pod, c.Image, c.ImagePullPolicy); err != nil {
@@ -110,7 +112,9 @@ func (w *podWorker) prepareRun(pod *corev1.Pod, c *corev1.Container, retried boo
 
 // await records how a run ended once its process exits, stops its probes and
 // wakes the worker to apply the restart policy.
-func (w *podWorker) await(cmd *exec.Cmd, st *container, startedAt metav1.Time, id string, exited chan struct{}, stopProbes context.CancelFunc) {
+func (w *podWorker) await(
+	cmd *exec.Cmd, st *container, startedAt metav1.Time, id string, exited chan struct{}, stopProbes context.CancelFunc,
+) {
 	cmd.Wait() // the exit status is in ProcessState
 	status := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	code := int32(status.ExitStatus())
@@ -163,9 +167,10 @@ func (w *podWorker) process(pod *corev1.Pod, c *corev1.Container, img image) (co
 // withoutRDMA is env for a container whose HCAs cannot be opened here: NCCL
 // would fail on them, so it uses sockets on the interface the other nodes reach.
 func withoutRDMA(env []string, socketInterface string) []string {
+	replaced := []string{"NCCL_NET", "NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"}
 	env = slices.DeleteFunc(env, func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
-		return strings.HasPrefix(name, "NCCL_IB_") || slices.Contains([]string{"NCCL_NET", "NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"}, name)
+		return strings.HasPrefix(name, "NCCL_IB_") || slices.Contains(replaced, name)
 	})
 	return append(env, "NCCL_NET=Socket", "NCCL_SOCKET_IFNAME="+socketInterface, "GLOO_SOCKET_IFNAME="+socketInterface)
 }

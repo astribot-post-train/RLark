@@ -32,7 +32,9 @@ func (v *variables) set(name, value string) {
 // environment is the container's environment as a container runtime would
 // assemble it: the image's, then HOSTNAME, then the container's own variables.
 // scope is the last alone, which $(VAR) in the command and args expands from.
-func environment(ctx context.Context, cluster *cluster, pod *corev1.Pod, c *corev1.Container, img image, address string) (env []string, scope map[string]string, err error) {
+func environment(
+	ctx context.Context, cluster *cluster, pod *corev1.Pod, c *corev1.Container, img image, address string,
+) (env []string, scope map[string]string, err error) {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, nil, err
@@ -100,7 +102,9 @@ func containerVariables(ctx context.Context, cluster *cluster, pod *corev1.Pod, 
 }
 
 // valueFrom reads a variable's source; ok is false when it is optional and absent.
-func valueFrom(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod, from *corev1.EnvVarSource, address string) (value string, ok bool, err error) {
+func valueFrom(
+	ctx context.Context, client kubernetes.Interface, pod *corev1.Pod, from *corev1.EnvVarSource, address string,
+) (value string, ok bool, err error) {
 	switch {
 	case from.FieldRef != nil:
 		value, err = fieldValue(pod, from.FieldRef.FieldPath, address)
