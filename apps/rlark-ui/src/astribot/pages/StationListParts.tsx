@@ -152,17 +152,9 @@ export function StationCardItem({
   const rejoinTask = actions.rejoinTasks[key];
   return (
     <StationCard
-      holderMachine={page.holderMachines[item.metadata.name]}
       station={item}
-      cluster={page.clusterOf(item)}
       node={data.nodeOf(item)}
-      siteNode={data.siteNodeOf(item)}
-      cameraReport={cameraReport}
-      admission={page.admissionOf(item)}
       labels={fleet.labelsOf(item)}
-      powerNote={fleet.powerNoteOf(key)}
-      siteDataState={page.publicInventory && cameraReport ? "ready" : data.siteDataStateOf(item)}
-      now={data.now}
       zh={zh}
       expanded={overlayState.openKey === key}
       liveEnabled={viewState.cardLive}
@@ -173,22 +165,32 @@ export function StationCardItem({
         request: actions.power.requests[key],
         press: (action, label) => actions.powerPress(item, action, label),
       }}
-      restart={restartControl(page, item)}
-      recheck={{
-        pending: actions.recheckKey === key,
-        run: () => void actions.recheck(item),
-      }}
-      rejoin={{
-        liveKey: key,
-        notice: actions.rejoinNotice[key],
-        pending: rejoinBusy(rejoinTask),
-        task: rejoinTask && rejoinObservation(rejoinTask, zh),
-        reason: t(
-          "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
-          "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
-        ),
-        press: () => actions.submitRobotRejoin(item, key),
-        manual: () => actions.manualRobotRejoin(item),
+      admin={{
+        now: data.now,
+        siteDataState: page.publicInventory && cameraReport ? "ready" : data.siteDataStateOf(item),
+        cluster: page.clusterOf(item),
+        siteNode: data.siteNodeOf(item),
+        cameraReport,
+        admission: page.admissionOf(item),
+        holderMachine: page.holderMachines[item.metadata.name],
+        powerNote: fleet.powerNoteOf(key),
+        restart: restartControl(page, item),
+        recheck: {
+          pending: actions.recheckKey === key,
+          run: () => void actions.recheck(item),
+        },
+        rejoin: {
+          liveKey: key,
+          notice: actions.rejoinNotice[key],
+          pending: rejoinBusy(rejoinTask),
+          task: rejoinTask && rejoinObservation(rejoinTask, zh),
+          reason: t(
+            "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
+            "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
+          ),
+          press: () => actions.submitRobotRejoin(item, key),
+          manual: () => actions.manualRobotRejoin(item),
+        },
       }}
       variant={variant}
       onToggle={() => overlayState.toggleOpen(item)}

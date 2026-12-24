@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
 import type { NodeRef } from "../components/NodeName";
@@ -12,6 +12,7 @@ import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
 import { desiredPoseView } from "../lib/robotPose";
 import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
+import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
 import { robotVersions } from "../lib/robotVersions";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { stationRecoveryHint } from "../lib/stationDisplay";
@@ -28,43 +29,47 @@ import { StationTileStatus } from "./StationTileStatus";
 
 export type StationCardVariant = "robot" | "control";
 
-interface StationCardProps {
-  station: StationItem;
+// What only the administrator's page knows of a robot, and does to it.
+interface StationAdmin {
+  now: number;
+  siteDataState: "loading" | "ready" | "unavailable";
   cluster?: ClusterSummary;
-  node: NodeRef;
   siteNode?: SiteNode;
   cameraReport?: string;
   admission?: NodeAdmission;
-  labels?: Record<string, string>;
+  holderMachine?: Machine;
   powerNote?: string;
-  siteDataState: "loading" | "ready" | "unavailable";
-  now?: number;
+  restart?: StationRestart;
+  recheck: StationRecheck;
+  rejoin: StationRejoinControl;
+}
+
+// The robot operator's page: power, driver, hold-to-home and restart, plus JPEG snapshots of a bound robot. Its
+// API reports nothing for the administrator's other controls, the facts and the recovery line.
+interface StationGuest {
+  actions: ReactNode;
+  chooseDisabled: boolean;
+  mediaClient: CameraMediaClient;
+  nodeUID: string;
+}
+
+type StationCardProps = {
+  station: StationItem;
+  node: NodeRef;
+  labels?: Record<string, string>;
   zh: boolean;
   expanded: boolean;
   chosen: boolean;
   power: StationPower;
-  restart?: StationRestart;
-  recheck?: StationRecheck;
-  rejoin?: StationRejoinControl;
   variant: StationCardVariant;
   liveEnabled: boolean;
   fps: CameraFps;
   onToggle: () => void;
   onChoose: (checked: boolean) => void;
-  holderMachine?: Machine;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  // "guest" is the robot operator's page: power, driver, hold-to-home and restart, plus JPEG
-  // snapshots of a bound robot. None of the administrator's other controls, nor the facts and recovery
-  // line, which take now, recheck and rejoin: the operator API reports nothing for them.
-  surface?: "admin" | "guest";
-  guestActions?: ReactNode;
-  chooseDisabled?: boolean;
-  mediaClient?: CameraMediaClient;
-  nodeUID?: string;
-  mediaActive?: boolean;
-}
+} & ({ admin: StationAdmin; guest?: undefined } | { guest: StationGuest; admin?: undefined });
 
-export const StationCard = memo(function StationCard(props: StationCardProps) {
+export function StationCard(props: StationCardProps) {
   const { station, node, zh, expanded, onToggle, variant } = props;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || !expanded) return;
@@ -77,7 +82,7 @@ export const StationCard = memo(function StationCard(props: StationCardProps) {
     );
   }
   return <StationTile {...props} onKeyDown={onKeyDown} />;
-});
+}
 
 // What a rejoin under way last published for the card; until then, what the page read.
 function useRejoinObservation(rejoin?: StationRejoinControl) {
@@ -96,80 +101,100 @@ function placeholderText({ held, offline }: StationTileState, zh: boolean): stri
   return offline ? t("离线", "Offline") : undefined;
 }
 
+// The robot's published camera report and its wall's cells; the operator's page has no report and asks for snapshots.
+function tileCameras(admin: StationAdmin | undefined, { online, offline }: StationTileState, zh: boolean) {
+  const published = publishedCameras(admin?.cameraReport ?? admin?.siteNode?.cameras);
+  if (!admin) return { published, cells: guestSnapshotCells(published, zh, online) };
+  const cells = cameraCells(published, zh, admin.siteDataState !== "unavailable");
+  return { published, cells: offline ? cells.map((cell) => offlineCell(cell, zh)) : cells };
+}
+
+function needsAttention({ power, offline }: StationTileState, labels?: Record<string, string>): boolean {
+  const faulted = power === "fault" || power === "estop" || robotSelfCheckState(labels) === "failed";
+  return (!offline && faulted) || Boolean(robotMaintenanceState(labels));
+}
+
+// The facts line and, while the robot is offline or a rejoin has something to say, the recovery line.
+function AdminFooter({ station, admin, tile, observedRejoin, zh }: {
+  station: StationItem;
+  admin: StationAdmin;
+  tile: StationTileState;
+  observedRejoin?: RobotRejoinObservation;
+  zh: boolean;
+}) {
+  const { cluster, now, recheck, rejoin } = admin;
+  const recoverable = tile.offline && tile.phase !== "Retired";
+  const hint = recoverable ? stationRecoveryHint(station, now, zh) : "";
+  return (
+    <>
+      <dl className="station-tile-facts">
+        {stationFacts(station, cluster, now, zh).slice(0, 3).map((fact) => (
+          <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
+        ))}
+      </dl>
+      {(hint || rejoin.notice || observedRejoin) && (
+        <StationTileRecovery hint={hint} recheck={recheck} rejoin={rejoin} observed={observedRejoin} zh={zh} />
+      )}
+    </>
+  );
+}
+
 // A robot: its cameras with the identity line over them, the dock of states and buttons, and the recovery line.
 function StationTile({
-  station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded,
-  chosen, power, restart, recheck, rejoin, liveEnabled, fps, onToggle, onChoose, onKeyDown,
-  holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false,
-  mediaClient, nodeUID, mediaActive: guestMediaActive,
+  station, node, labels, admin, guest, zh, expanded, chosen, power, liveEnabled, fps, onToggle, onChoose, onZoom, onKeyDown,
 }: StationCardProps & { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void }) {
-  const admin = surface === "admin";
   const { name, namespace } = station.metadata;
   const annotations = node.metadata.annotations;
   const tile = stationTileState(station, labels);
-  const { phase, held, offline, online } = tile;
-  const retired = phase === "Retired";
   const placeholder = placeholderText(tile, zh);
   const measuredFps = useRef<HTMLSpanElement>(null);
   const commands = useRobotCommands(station, labels, annotations, zh);
-  const observedRejoin = useRejoinObservation(rejoin);
-
-  const published = publishedCameras(cameraReport ?? siteNode?.cameras);
+  const observedRejoin = useRejoinObservation(admin?.rejoin);
+  const { published, cells } = tileCameras(admin, tile, zh);
+  // A robot the plane does not see keeps its wall running for each camera that has or may have a picture.
+  const showsPictures = tile.online || cells.some((cell) => cell.frames || cell.present !== false);
   const versions = robotVersions(annotations, published, zh);
-  const fetchPictures = admin || guestMediaActive === true;
-  const reportedCells = admin
-    ? cameraCells(published, zh, siteDataState !== "unavailable")
-    : guestSnapshotCells(published, zh, fetchPictures && phase === "Bound" && !held);
-  const cameraList = admin && offline ? reportedCells.map((cell) => offlineCell(cell, zh)) : reportedCells;
-
-  const desiredPose = desiredPoseView(labels, annotations?.["rlark.io/power"], zh);
-  const poseRobot = {
-    key: `${namespace}/${name}`, node: name, namespace, labels: placeholder ? {} : labels, powerNote,
+  const shared = {
+    tile, annotations, commands, zh, admin: Boolean(admin), restart: admin?.restart,
+    poseRobot: {
+      key: `${namespace}/${name}`, node: name, namespace,
+      labels: placeholder ? {} : labels, powerNote: admin?.powerNote,
+    },
+    desiredPose: desiredPoseView(labels, annotations?.["rlark.io/power"], zh),
   };
-  const recoveryHint = admin && offline && !retired ? stationRecoveryHint(station, now!, zh) : "";
-  const faulted = tile.power === "fault" || tile.power === "estop" || robotSelfCheckState(labels) === "failed";
-  const tileAlert = (!offline && faulted) || Boolean(robotMaintenanceState(labels));
-  const shared = { tile, poseRobot, annotations, desiredPose, commands, restart, admin, zh };
+  const className = [
+    "station-tile",
+    expanded && "is-expanded",
+    chosen && "is-selected",
+    tile.phase === "Retired" && "is-retired",
+    needsAttention(tile, labels) && "is-alert",
+  ].filter(Boolean).join(" ");
 
   return (
-    <article
-      className={`station-tile${expanded ? " is-expanded" : ""}${chosen ? " is-selected" : ""}${retired ? " is-retired" : ""}${tileAlert ? " is-alert" : ""}`}
-      aria-labelledby={stationCardNameID(station)}
-      onKeyDown={onKeyDown}
-    >
+    <article className={className} aria-labelledby={stationCardNameID(station)} onKeyDown={onKeyDown}>
       <CameraWall
-        cells={cameraList} node={name} namespace={namespace}
-        zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)}
+        cells={cells} node={name} namespace={namespace} zh={zh} online={showsPictures}
         expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps}
-        onZoom={onZoom} versions={versions.cameras} allowWhep={admin} mediaClient={mediaClient}
-        nodeUID={nodeUID} mediaActive={fetchPictures} placeholder={placeholder}
+        onZoom={onZoom} versions={versions.cameras} allowWhep={Boolean(admin)} mediaClient={guest?.mediaClient}
+        nodeUID={guest?.nodeUID} placeholder={placeholder}
         overlayTop={(cameraMetrics, cameraVersion) => (
           <StationTileOverlay
-            station={station} node={node} siteNode={siteNode} labels={labels} admin={admin} zh={zh}
-            tile={tile} admission={admission} versions={versions} holderMachine={holderMachine}
+            station={station} node={node} siteNode={admin?.siteNode} labels={labels} admin={Boolean(admin)} zh={zh}
+            tile={tile} admission={admin?.admission} versions={versions} holderMachine={admin?.holderMachine}
             cameraMetrics={cameraMetrics} cameraVersion={cameraVersion} measuredFps={measuredFps}
-            chosen={chosen} chooseDisabled={chooseDisabled} expanded={expanded}
+            chosen={chosen} chooseDisabled={guest?.chooseDisabled ?? false} expanded={expanded}
             onChoose={onChoose} onToggle={onToggle}
           />
         )}
       />
       <footer className="station-tile-dock">
-        <StationTileStatus {...shared} rejoin={observedRejoin} powerRequest={power.request} now={now} />
+        <StationTileStatus {...shared} rejoin={observedRejoin} powerRequest={power.request} now={admin?.now} />
         <StationTileActions
           {...shared} placeholder={placeholder} uid={station.spec.nodeUID} labels={labels}
-          power={power} guestActions={guestActions}
+          power={power} guestActions={guest?.actions}
         />
       </footer>
-      {admin && (
-        <dl className="station-tile-facts">
-          {stationFacts(station, cluster, now!, zh).slice(0, 3).map((fact) => (
-            <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
-          ))}
-        </dl>
-      )}
-      {admin && (recoveryHint || rejoin!.notice || observedRejoin) && (
-        <StationTileRecovery hint={recoveryHint} recheck={recheck!} rejoin={rejoin!} observed={observedRejoin} zh={zh} />
-      )}
+      {admin && <AdminFooter station={station} admin={admin} tile={tile} observedRejoin={observedRejoin} zh={zh} />}
     </article>
   );
 }
