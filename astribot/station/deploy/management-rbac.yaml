@@ -45,8 +45,9 @@ subjects:
   name: station-api
   namespace: station-system
 ---
-# Station controller and Station API read per-site Gateway relay tokens from
-# this management Secrets namespace. Extend resourceNames when adding a site.
+# Station API reads the per-site Gateway relay tokens from RLark's namespace of the
+# management plane, and those alone: extend resourceNames when adding a site.
+# station-controller reads them by station-node-class-accounts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -68,9 +69,6 @@ roleRef:
   kind: Role
   name: station-relay-tokens
 subjects:
-- kind: ServiceAccount
-  name: station-controller
-  namespace: station-system
 - kind: ServiceAccount
   name: station-api
   namespace: station-system
@@ -342,7 +340,8 @@ subjects:
 # The passwords of the NodeClasses (NodeClass, access.entry.password and
 # access.node.password): values of secrets kept in RLark, whose declarations
 # are Secrets of RLark's namespace of the management plane
-# (--rlark-secrets-namespace). Read for every login and never written.
+# (--rlark-secrets-namespace). Read for every login and never written. The sites'
+# Gateway relay tokens (station-relay-token-<site>) are Secrets there too.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
