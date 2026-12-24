@@ -13,14 +13,13 @@ import {
   isRobotRejoinOperation,
   machinesForRejoin,
   pickRejoinOperation,
-  readRejoinTracks,
   rejoinBusy,
   rejoinCoarseKey,
   rejoinConditionReason,
   rejoinObservation,
   robotModelForRejoin,
-  writeRejoinTrack,
 } from "../dist/test/astribot/lib/robotRejoinTask.js";
+import { readRejoinTracks, writeRejoinTrack } from "../dist/test/astribot/lib/robotRejoinTracks.js";
 
 const operation = (name, nodeName, clusterID, phase, extra = {}) => ({
   metadata: { name, creationTimestamp: extra.created ?? "2026-11-27T06:00:00Z" },

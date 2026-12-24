@@ -9,16 +9,14 @@ import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { findRejoins, submitRejoin } from "../lib/robotRejoinRequest";
 import {
-  readRejoinTracks,
   rejoinBusy,
   rejoinCoarseKey,
   rejoinObservation,
-  removeRejoinTrack,
-  writeRejoinTrack,
   type RejoinRobot,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "../lib/robotRejoinTask";
+import { readRejoinTracks, removeRejoinTrack, writeRejoinTrack } from "../lib/robotRejoinTracks";
 import { clearRejoinObservations, publishRejoinObservation } from "../lib/rejoinObservations";
 
 // How often a non-terminal rejoin is read, and how many misses mean the NodeOperation never appeared.

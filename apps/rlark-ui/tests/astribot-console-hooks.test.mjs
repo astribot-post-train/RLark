@@ -10,6 +10,7 @@ import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import * as robotRejoinTracks from "../dist/test/astribot/lib/robotRejoinTracks.js";
 import * as requestID from "../dist/test/astribot/lib/requestID.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
@@ -59,6 +60,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
     "../lib/robotRejoinTask": robotRejoinTask,
+    "../lib/robotRejoinTracks": robotRejoinTracks,
     "../lib/rejoinObservations": rejoinObservations,
   }, (module) => module.useRobotRejoin({
     items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
