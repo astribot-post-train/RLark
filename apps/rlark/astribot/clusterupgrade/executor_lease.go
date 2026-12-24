@@ -3,6 +3,7 @@ package clusterupgrade
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -11,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -26,43 +26,49 @@ type executorLease struct {
 	read  func(context.Context) (*corev1.Pod, *batchv1.Job, error)
 }
 
-// acquireExecutorLease waits for an earlier Pod of the same Job to hand over
-// the Lease. On timeout it reports the last real error instead of the deadline.
-func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, childUID string, read func(context.Context) (*corev1.Pod, *batchv1.Job, error)) (*executorLease, error) {
-	lease := &executorLease{read: read}
-	holder := "upgrade-job/" + childUID
+// acquireExecutorLease verifies the approved executor and waits for an earlier
+// Pod of the same Job to hand over the Lease. On timeout it reports the last
+// real error instead of the deadline.
+func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, approved approvedExecutor) (*executorLease, error) {
+	holder := upgradeJobHolder + identity.ChildUID
+	lease := &executorLease{read: func(call context.Context) (*corev1.Pod, *batchv1.Job, error) {
+		return readExecutor(call, member, identity, approved)
+	}}
 	var lastErr error
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
-		pod, job, err := read(call)
-		if err != nil {
-			lastErr = err
-			if TemporaryAPIError(err) {
-				return false, nil
-			}
-			return false, err
+		var pod *corev1.Pod
+		if pod, lease.job, lastErr = lease.read(call); lastErr == nil {
+			// The guard belongs to the Job lifetime ctx, not to call, which ends with the polling.
+			lease.guard, lease.work, lastErr = Acquire(ctx, member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
+				func(call context.Context, previousHolder, executor string) (bool, error) {
+					return ExecutorExited(call, member, previousHolder, executor, lease.job)
+				})
 		}
-		lease.job = job
-		// The guard belongs to the Job lifetime, not the polling deadline.
-		lease.guard, lease.work, err = Acquire(ctx, member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
-			func(call context.Context, previousHolder, executor string) (bool, error) {
-				return ExecutorExited(call, member, previousHolder, executor, holder, string(job.UID))
-			})
-		lastErr = err
-		var conflict *LeaseConflict
-		if (errors.As(err, &conflict) && conflict.Holder == holder) || apierrors.IsConflict(err) || TemporaryAPIError(err) {
+		if mayStillAcquire(lastErr, holder) {
 			return false, nil
 		}
-		return err == nil, err
+		return lastErr == nil, lastErr
 	})
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && lastErr != nil {
 		err = lastErr
 	}
-	return lease, err
+	if err != nil {
+		return nil, executorInterrupted(ctx, fmt.Errorf("acquire upgrade executor lease: %w", err))
+	}
+	return lease, nil
 }
 
-// check fences each write. A force-deleted Pod can still have a running
+// mayStillAcquire reports a failed attempt that passes by itself: the previous
+// Pod of this Job still holds the Lease, or the API refused the call.
+func mayStillAcquire(err error, holder string) bool {
+	var conflict *LeaseConflict
+	heldByThisJob := errors.As(err, &conflict) && conflict.Holder == holder
+	return heldByThisJob || apierrors.IsConflict(err) || TemporaryAPIError(err)
+}
+
+// Check fences each write. A force-deleted Pod can still have a running
 // process, so its original live Pod and Job must exist besides the Lease.
-func (l *executorLease) check(ctx context.Context) error {
+func (l *executorLease) Check(ctx context.Context) error {
 	if _, _, err := l.read(ctx); err != nil {
 		if apierrors.IsNotFound(err) || errors.Is(err, ErrUnverifiedExecutor) {
 			return errors.Join(ErrExecutorInterrupted, err)
@@ -72,104 +78,100 @@ func (l *executorLease) check(ctx context.Context) error {
 	return l.guard.Check(ctx)
 }
 
-func (l *executorLease) release(ctx context.Context, message string) {
+// finish releases the Lease after a final result, and logs message when that
+// fails. An interrupted attempt keeps the Lease held for the Job's next Pod.
+func (l *executorLease) finish(ctx context.Context, err error, message string) (interrupted bool) {
+	if Interrupted(ctx, err) {
+		l.guard.stopRenewing()
+		return true
+	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := l.guard.Release(cleanup); err != nil {
 		log.FromContext(ctx).Error(err, message)
 	}
+	return false
+}
+
+// formerExecutor is the Pod, and the Job that started it, which a Lease names as
+// its last writer.
+type formerExecutor struct{ podName, podUID, jobUID string }
+
+func parseFormerExecutor(value string) (formerExecutor, bool) {
+	parts := strings.Split(value, "/")
+	if len(parts) != 3 || slices.Contains(parts, "") {
+		return formerExecutor{}, false
+	}
+	return formerExecutor{podName: parts[0], podUID: parts[1], jobUID: parts[2]}, true
 }
 
 // ExecutorExited lets a new holder take over an expired Lease. The Lease keeps
 // the exact old Pod identity; the old Job must also be unable to launch another
-// writer. A release passes an empty holder and jobUID.
-func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previous, holder, jobUID string) (bool, error) {
-	parts := strings.Split(previous, "/")
-	child, ok := strings.CutPrefix(previousHolder, "upgrade-job/")
-	if !ok || child == "" || len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
+// writer. resuming is the new holder's own Job, nil for a release.
+func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previousExecutor string, resuming *batchv1.Job) (bool, error) {
+	former, parsed := parseFormerExecutor(previousExecutor)
+	child, heldByJob := strings.CutPrefix(previousHolder, upgradeJobHolder)
+	if !parsed || !heldByJob || child == "" {
 		return false, nil
 	}
-	podUID := types.UID(parts[1])
-	// A two-part "pod/uid" executor predates Job UIDs in the Lease. Its
-	// branches stay while a member may still hold such a Lease.
-	var originalJobUID string
-	if len(parts) == 3 {
-		originalJobUID = parts[2]
-	}
-	old, err := member.CoreV1().Pods(Namespace).Get(ctx, parts[0], metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
+	jobNames := []string{JobName(child), LockedStockJobName(child)}
+	stopped, err := formerPodStopped(ctx, member, jobNames, former)
+	if err != nil || !stopped {
 		return false, err
 	}
-	names := []string{JobName(child), LockedStockJobName(child)}
-	if err == nil && old.UID == podUID {
-		if originalJobUID, names, ok = podProvesJob(old, names, originalJobUID); !ok {
-			return false, nil
-		}
-	}
-	job, unique, err := identifyJob(ctx, member, names, child, podUID, originalJobUID)
-	if err != nil || !unique {
+	job, err := findFormerJob(ctx, member, jobNames, former)
+	if err != nil {
 		return false, err
 	}
 	if job == nil {
-		// A proven original Job UID no longer exists. Without UID
-		// evidence, keep the Lease untouched.
-		return originalJobUID != "", nil
-	}
-	if previousHolder == holder && string(job.UID) == jobUID && job.DeletionTimestamp == nil {
+		// The original Job UID no longer exists.
 		return true, nil
 	}
-	return upgradeJobTerminal(job), nil
-}
-
-// podProvesJob binds a still-present, finished old Pod to its controlling Job
-// and returns that Job's UID and name.
-func podProvesJob(old *corev1.Pod, names []string, originalJobUID string) (string, []string, bool) {
-	owner := metav1.GetControllerOf(old)
-	ownedByUpgradeJob := owner != nil && slices.Contains(names, owner.Name) &&
-		owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String()
-	if !ownedByUpgradeJob || (originalJobUID != "" && string(owner.UID) != originalJobUID) {
-		return "", nil, false
+	if job.Labels[ChildUIDLabel] != child {
+		return false, nil
 	}
-	finished := old.Status.Phase == corev1.PodSucceeded || old.Status.Phase == corev1.PodFailed
-	return string(owner.UID), []string{owner.Name}, finished
+	sameJobResumes := resuming != nil && resuming.UID == job.UID && resuming.Labels[ChildUIDLabel] == child && job.DeletionTimestamp == nil
+	return sameJobResumes || JobTerminal(job), nil
 }
 
-// identifyJob finds the one executor Job of child matching the original Job
-// UID or, for a two-part executor, accounting for the old Pod UID. unique is
-// false when a candidate carries another child's label or two candidates match.
-func identifyJob(ctx context.Context, member kubernetes.Interface, names []string, child string, podUID types.UID, originalJobUID string) (identified *batchv1.Job, unique bool, err error) {
+// formerPodStopped reports whether the former executor's Pod is gone, or
+// finished under the Job that the Lease names.
+func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames []string, former formerExecutor) (bool, error) {
+	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, former.podName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if string(pod.UID) != former.podUID {
+		return true, nil
+	}
+	owner := controllingJob(pod, jobNames...)
+	finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	return finished && owner != nil && string(owner.UID) == former.jobUID, nil
+}
+
+// findFormerJob returns the Job that ran the former executor, nil when it is gone.
+func findFormerJob(ctx context.Context, member kubernetes.Interface, names []string, former formerExecutor) (*batchv1.Job, error) {
 	for _, name := range names {
 		job, err := member.BatchV1().Jobs(Namespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		if originalJobUID != "" && string(job.UID) != originalJobUID {
-			continue
+		if string(job.UID) == former.jobUID {
+			return job, nil
 		}
-		if originalJobUID == "" {
-			// Only controller accounting for the exact old Pod UID can bind
-			// a missing two-part executor's Pod to this Job.
-			pods := job.Status.UncountedTerminatedPods
-			if pods == nil || (!slices.Contains(pods.Succeeded, podUID) && !slices.Contains(pods.Failed, podUID)) {
-				continue
-			}
-		}
-		if job.Labels[ChildUIDLabel] != child || identified != nil {
-			return nil, false, nil
-		}
-		identified = job
 	}
-	return identified, true, nil
+	return nil, nil
 }
 
-func upgradeJobTerminal(job *batchv1.Job) bool {
-	for _, condition := range job.Status.Conditions {
-		if condition.Status == corev1.ConditionTrue && (condition.Type == batchv1.JobComplete || condition.Type == batchv1.JobFailed) {
-			return true
-		}
-	}
-	return false
+// JobTerminal reports a Job that can start no further Pod.
+func JobTerminal(job *batchv1.Job) bool {
+	return slices.ContainsFunc(job.Status.Conditions, func(c batchv1.JobCondition) bool {
+		return c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed)
+	})
 }

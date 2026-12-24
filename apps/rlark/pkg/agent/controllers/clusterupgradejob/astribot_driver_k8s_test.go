@@ -141,7 +141,7 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 		t.Run(tt.name, func(t *testing.T) {
 			checkpoint := clusterupgrade.Checkpoint{
 				Deployment: clusterupgrade.DeploymentTarget{Name: deployment.Name, UID: deployment.UID, Container: "agent"},
-				Target:     clusterupgrade.Images{Agent: image, Tools: image}, Completed: tt.completed,
+				ImagePlan:  clusterupgrade.ImagePlan{Target: clusterupgrade.Images{Agent: image, Tools: image}}, Completed: tt.completed,
 			}
 			payload, err := json.Marshal(checkpoint)
 			if err != nil {

@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
-	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -25,14 +24,15 @@ const (
 	StockJobServiceAccount = "rlark-agent"
 )
 
+var errUntrustedImage = errors.New("upgrade image does not match the trusted member upgrade executor")
+
 // JobPolicy is provisioned by a member cluster administrator. UpgradeJob
 // callers cannot select the policy or grant an image the executor's identity.
 type JobPolicy struct {
 	ExecutorImage string
 	Deployment    string
 	Mode          string
-	BrokerOrigin  string
-	BrokerCA      string
+	broker        *brokerConnection
 }
 
 // ResolveJobPolicy returns a nil policy when the member has neither the Astribot
@@ -55,35 +55,33 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 		return nil, fmt.Errorf("read member upgrade policy: %w", err)
 	}
 	mode := config.Data["mode"]
-	if mode != DriverStock && ((mode != ClusterOnlyMode && mode != ManagedNodeMode) || len(validation.IsDNS1123Subdomain(config.Data["deployment"])) != 0) {
+	imageOnly := mode == ClusterOnlyMode || mode == ManagedNodeMode
+	namesDeployment := len(validation.IsDNS1123Subdomain(config.Data["deployment"])) == 0
+	if mode != DriverStock && !(imageOnly && namesDeployment) {
 		return nil, errors.New("invalid member upgrade mode or Deployment")
 	}
-	image, err := pinnedImage(config.Data["executorImage"])
-	if err != nil {
+	image := config.Data["executorImage"]
+	if ValidatePinnedImage(image) != nil {
 		return nil, errors.New("member upgrade policy requires a digest-pinned executor image")
 	}
 	policy := &JobPolicy{ExecutorImage: image, Deployment: config.Data["deployment"], Mode: mode}
 	if mode == ManagedNodeMode {
-		policy.BrokerOrigin, policy.BrokerCA = config.Data["brokerOrigin"], config.Data["brokerCA"]
-		if _, err := brokerTLSClient(policy.BrokerOrigin, policy.BrokerCA); err != nil {
+		if policy.broker, err = newBrokerConnection(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
 			return nil, err
 		}
 	}
 	return policy, nil
 }
 
+// Validate is what the Agent requires of an attempt before it creates the Job.
 func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, config string) error {
 	if image != p.ExecutorImage {
-		return errors.New("upgrade image does not match the trusted member upgrade executor")
+		return errUntrustedImage
 	}
 	if p.Mode == DriverStock {
-		parsed, err := types.ParseDeployConfig([]byte(config))
-		if err != nil || parsed.Plane != types.PlaneData || parsed.Kubernetes == nil {
-			return errors.New("locked stock upgrade requires a Kubernetes data-plane DeployConfig")
-		}
-		return parsed.ValidateForUpgrade()
+		return validateStockConfig(config, "locked stock upgrade")
 	}
-	if _, _, err := parseImagePlan(config, p.Mode == ManagedNodeMode); err != nil {
+	if _, err := ParseImagePlan(config, p.Mode); err != nil {
 		return err
 	}
 	if p.Mode == ManagedNodeMode {
@@ -100,20 +98,11 @@ func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 	for _, ds := range workloads.Items {
 		// "rlark-node-agent" is the former DaemonSet name, kept while a member
 		// may still run it without a --mode node argument.
-		if ds.Name == nodeagent.Name || ds.Name == "rlark-node-agent" {
+		named := ds.Name == nodeagent.Name || ds.Name == "rlark-node-agent"
+		runsNodeMode := func(container corev1.Container) bool { return runsMode(&container, "node") }
+		if named || slices.ContainsFunc(ds.Spec.Template.Spec.Containers, runsNodeMode) {
 			return errors.New("cluster-only upgrade cannot change a member with node Agents")
-		}
-		for _, container := range ds.Spec.Template.Spec.Containers {
-			if _, _, nodeMode := argument(slices.Concat(container.Command, container.Args), "--mode", "node"); nodeMode {
-				return errors.New("cluster-only upgrade cannot change a member with node Agents")
-			}
 		}
 	}
 	return nil
-}
-
-// ValidateExecutorImage requires a canonical digest-pinned executor reference.
-func ValidateExecutorImage(image string) error {
-	_, err := pinnedImage(image)
-	return err
 }

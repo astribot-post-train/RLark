@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var ErrBatchAuthority = errors.New("member can write upgrade approval resources or its permissions could not be verified")
 var ErrManagedBaseline = errors.New("node Agent baseline has not converged")
 
 type BatchGrantIssuer struct {
@@ -31,9 +29,6 @@ type BatchGrantIssuer struct {
 // approve derives an immutable grant from the approved parent, its owned child
 // and the live member baseline. The caller has already acquired the member lease.
 func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, member kubernetes.Interface, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
-	if identity.ChildName == "" {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
 	pinned, ok := i.ApprovedExecutor(cluster.Name, cluster.UID)
 	if !ok {
 		return NodeImageGrant{}, ErrNodeImageGrant
@@ -42,71 +37,72 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 	if err := VerifyExecutor(ctx, member, token, pinned, identity); err != nil {
 		return NodeImageGrant{}, err
 	}
-	var child rlark.ClusterUpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
-		return NodeImageGrant{}, err
-	}
-	owner := metav1.GetControllerOf(&child)
-	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
-		return NodeImageGrant{}, err
-	}
-	var parent rlark.UpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
-		return NodeImageGrant{}, err
-	}
-	if parent.UID != owner.UID || parent.DeletionTimestamp != nil || parent.Status.CompletionTime != nil ||
-		!batchSelects(parent.Spec, *cluster) {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	plan, err := ParseBatchPlan(parent.Spec)
+	target, err := i.approvedTarget(ctx, cluster, identity, pinned)
 	if err != nil {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	target, err := plan.ForCluster(*cluster)
-	strategy := parent.Spec.Strategy
-	childMatchesTarget := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
-		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
-	if err != nil || !target.Managed || !childMatchesTarget {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	deployment, nodeImage, err := parseImagePlan(target.DeployConfig, true)
-	if err != nil {
-		return NodeImageGrant{}, ErrNodeImageGrant
+		return NodeImageGrant{}, err
 	}
 	ds, err := managedBaseline(ctx, member, cluster)
 	if err != nil {
 		return NodeImageGrant{}, err
 	}
-	lifetime, err := managedGrantTTL(child.Spec.TimeoutSeconds)
-	if err != nil {
-		return NodeImageGrant{}, err
-	}
 	return NodeImageGrant{
-		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: child.UID,
-		Before: cluster.Spec.NodeAgents.Image, Target: nodeImage, ExecutorImage: pinned, Deployment: deployment,
-		Phase: NodeImageApproved, Expires: time.Now().Add(lifetime),
+		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: types.UID(identity.ChildUID),
+		Before: cluster.Spec.NodeAgents.Image, Target: target.Images.NodeImage, ExecutorImage: pinned, Deployment: target.Images.Target,
+		Phase: NodeImageApproved, Expires: time.Now().Add(target.GrantLifetime),
 	}, nil
 }
 
-// managedBaseline returns the member's node Agent DaemonSet once it runs the
-// Cluster's digest-pinned baseline on every node.
-func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *rlark.Cluster) (*appsv1.DaemonSet, error) {
-	if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {
-		return nil, fmt.Errorf("node Agent baseline image must be pinned by digest")
+// approvedTarget returns what the approved parent plans for this Cluster, once
+// the executor's child still equals it.
+func (i BatchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, pinned string) (BatchTarget, error) {
+	var child rlark.ClusterUpgradeJob
+	if err := i.Management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
+		return BatchTarget{}, err
 	}
+	owner := metav1.GetControllerOf(&child)
+	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
+		return BatchTarget{}, ErrNodeImageGrant
+	}
+	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
+		return BatchTarget{}, err
+	}
+	var parent rlark.UpgradeJob
+	if err := i.Management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
+		return BatchTarget{}, err
+	}
+	activeParent := parent.UID == owner.UID && parent.DeletionTimestamp == nil && parent.Status.CompletionTime == nil
+	if !activeParent || !batchSelects(parent.Spec, *cluster) {
+		return BatchTarget{}, ErrNodeImageGrant
+	}
+	plan, err := ParseBatchPlan(parent.Spec)
+	if err != nil {
+		return BatchTarget{}, ErrNodeImageGrant
+	}
+	target, err := plan.ForCluster(*cluster)
+	if err != nil || !target.Managed {
+		return BatchTarget{}, ErrNodeImageGrant
+	}
+	strategy := parent.Spec.Strategy
+	matchesPlan := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
+		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
+	if !matchesPlan {
+		return BatchTarget{}, ErrNodeImageGrant
+	}
+	return target, nil
+}
+
+// managedBaseline returns the member's node Agent DaemonSet once it runs the
+// Cluster's baseline on every node. The batch plan has required a pinned digest.
+func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *rlark.Cluster) (*appsv1.DaemonSet, error) {
 	ds, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
-	baseline := NodeImageGrant{DaemonSetUID: ds.UID, Phase: NodeImageApplied, Target: cluster.Spec.NodeAgents.Image}
-	ready, err := observeAvailableNodeAgents(ctx, member, ds, baseline)
+	ready, err := observeAvailableNodeAgents(ctx, member, ds, cluster.Spec.NodeAgents.Image)
 	if err != nil {
 		return nil, err
 	}
-	if !ownsNodeDaemonSet(ds, baseline) || !ready {
+	if !managedNodeDaemonSet(ds) || !ready {
 		return nil, ErrManagedBaseline
 	}
 	return ds, nil
@@ -133,29 +129,14 @@ func batchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
 	return err == nil && selector.Matches(labels.Set(cluster.Labels))
 }
 
-// nodeImageGrantReceipt is kept until production confirms no Cluster carries
-// a corrupt grant annotation; only such a Cluster needs the receipt to issue again.
-const nodeImageGrantReceipt = "rlark.io/node-image-upgrade-receipt"
-
-type grantReceipt struct {
-	ClusterUID types.UID
-	ChildUID   types.UID
-	Expires    time.Time
-}
-
-func mayIssueGrant(cluster *rlark.Cluster, identity ExecutorIdentity, now time.Time) bool {
+// mayIssueGrant admits a first grant or one for another child. A damaged grant
+// proves nothing about its attempt and blocks until an operator removes it.
+func mayIssueGrant(cluster *rlark.Cluster, identity ExecutorIdentity) bool {
 	existing := cluster.Annotations[NodeImageGrantAnnotation]
 	if existing == "" {
 		return true
 	}
 	var previous NodeImageGrant
-	if json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != "" && !previous.Expires.IsZero() {
-		return previous.ChildUID != types.UID(identity.ChildUID)
-	}
-	// Corrupt grants fail closed until a separately recorded, same-Cluster
-	// receipt proves that the different previous attempt's window ended.
-	var receipt grantReceipt
-	return json.Unmarshal([]byte(cluster.Annotations[nodeImageGrantReceipt]), &receipt) == nil &&
-		receipt.ClusterUID != "" && receipt.ClusterUID == cluster.UID && receipt.ChildUID != "" &&
-		receipt.ChildUID != types.UID(identity.ChildUID) && !receipt.Expires.IsZero() && !now.Before(receipt.Expires)
+	readable := json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != "" && !previous.Expires.IsZero()
+	return readable && previous.ChildUID != types.UID(identity.ChildUID)
 }

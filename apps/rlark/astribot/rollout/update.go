@@ -90,13 +90,22 @@ func Idle(node *corev1.Node) bool {
 	return reported && value == ""
 }
 
-func NodeReady(node *corev1.Node) bool {
+func NodeReady(node *corev1.Node) bool { return NodeReadiness(node) == corev1.ConditionTrue }
+
+// NodeReadiness is the status of node's Ready condition, "" for a node that has reported none.
+func NodeReadiness(node *corev1.Node) corev1.ConditionStatus {
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady {
-			return condition.Status == corev1.ConditionTrue
+			return condition.Status
 		}
 	}
-	return false
+	return ""
+}
+
+func PodReady(pod *corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
+		return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
+	})
 }
 
 // WaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting

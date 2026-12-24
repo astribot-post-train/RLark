@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -193,14 +194,20 @@ func agentShapeOf(memoryLimit, metrics string) string {
 // agent is one Pod on its node's network: the one before goes before the next comes, or the two want the same ports.
 // It returns the agent's Deployment's name.
 func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterState, check func(context.Context) error) (string, error) {
-	deployment, at, err := clusterAgent(ctx, member)
+	agent, err := clusterAgent(ctx, member)
 	if err != nil {
 		return "", err
 	}
-	container := &deployment.Spec.Template.Spec.Containers[at]
+	deployment, container := agent.Deployment, agent.Container
 	container.Image = want.Agent
-	container.Args = setArgument(container.Args, "--image", want.Tools, false)
-	container.Args = setArgument(container.Args, "--metrics-bind-address", agentMetricsAddress, true)
+	if tools, found := clusterupgrade.FindArgument(container.Args, "--image"); found {
+		tools.Set(container.Args, want.Tools)
+	}
+	if metrics, found := clusterupgrade.FindArgument(container.Args, "--metrics-bind-address"); found {
+		metrics.Set(container.Args, agentMetricsAddress)
+	} else {
+		container.Args = append(container.Args, "--metrics-bind-address="+agentMetricsAddress)
+	}
 	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}
 	container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryLimit)}
 	container.ReadinessProbe = &corev1.Probe{

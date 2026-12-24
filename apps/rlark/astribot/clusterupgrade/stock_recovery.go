@@ -15,6 +15,9 @@ import (
 
 const stockCheckpointKey = "stock-upgrade-checkpoint"
 
+// stockRecordKeys are the state entries that this executor writes.
+var stockRecordKeys = []string{stockCheckpointKey, "image", "deploy-config", StockAttemptKey}
+
 type stockPhase string
 
 const (
@@ -40,6 +43,12 @@ type StockOperations interface {
 	Rollback(context.Context) error
 }
 
+// stockBaseline is the installed release that the state records. It is empty
+// before the first upgrade.
+type stockBaseline struct{ image, config string }
+
+func (b stockBaseline) restorable() bool { return b.image != "" && b.config != "" }
+
 func stockHash(values ...string) string {
 	data, _ := json.Marshal(values)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
@@ -49,92 +58,127 @@ func stockHash(values ...string) string {
 // Pod under the same Job restores the original baseline after interruption.
 // It never infers a rollback configuration from partially upgraded objects.
 func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepare func(string, string) (StockOperations, error)) error {
-	ctx := s.Context
-	var state *corev1.ConfigMap
-	if err := retryMemberAPI(ctx, func(call context.Context) error {
-		var err error
-		state, err = s.ReadState(call)
-		return err
-	}); err != nil {
-		if apierrors.IsNotFound(err) {
-			return errors.Join(ErrStockRecoveryUnverified, err)
-		}
+	ctx := s.work
+	state, err := readMemberAPI(ctx, s.readState)
+	if apierrors.IsNotFound(err) {
+		return errors.Join(ErrStockRecoveryUnverified, err)
+	}
+	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
-	effective, baseline, oldImage := requested, state.Data["deploy-config"], state.Data["image"]
+	baseline := stockBaseline{image: state.Data["image"], config: state.Data["deploy-config"]}
+	effective := requested
 	if fromState {
-		effective = baseline
+		effective = baseline.config
 	}
-	saved, resume, err := s.verifySaved(ctx, state, effective)
-	if err != nil || (resume && saved.Phase == stockCompleted) {
+	checkpoint := stockCheckpoint{
+		StateUID: string(state.UID), ChildUID: s.childUID, JobUID: string(s.job.UID), PodUID: s.podUID, Image: s.image,
+		TargetHash: stockHash(effective), BaselineHash: stockHash(baseline.image, baseline.config),
+		Rollback: autoRollback && baseline.restorable(), Phase: stockApplying,
+	}
+	step, checkpoint, err := s.nextStep(ctx, state, baseline, checkpoint)
+	if err != nil || step == stockDone {
 		return err
 	}
-	if !resume {
-		saved = stockCheckpoint{StateUID: string(state.UID), ChildUID: s.childUID, JobUID: s.jobUID, PodUID: s.podUID,
-			Image: s.image, TargetHash: stockHash(effective), BaselineHash: stockHash(oldImage, baseline),
-			Rollback: autoRollback && oldImage != "" && baseline != "", Phase: stockApplying}
-	}
-	runner, err := prepare(effective, baseline)
+	runner, err := prepare(effective, baseline.config)
 	if err != nil {
 		return err
 	}
-	attempt := &stockAttempt{LockedStock: s, current: state, saved: saved, effective: effective}
-	return attempt.run(ctx, runner, resume)
+	attempt := &stockAttempt{LockedStock: s, current: state, saved: checkpoint, effective: effective}
+	if step == stockResume {
+		return attempt.rollBack(ctx, runner, nil)
+	}
+	return attempt.upgrade(ctx, runner)
 }
 
-// verifySaved reports whether the persisted checkpoint is this attempt's to
-// resume. Another attempt's interrupted checkpoint only allows a new attempt
-// after its Job stopped and it agrees on the target or baseline.
-func (s *LockedStock) verifySaved(ctx context.Context, state *corev1.ConfigMap, effective string) (stockCheckpoint, bool, error) {
-	baseline, oldImage := state.Data["deploy-config"], state.Data["image"]
-	targetHash, baselineHash := stockHash(effective), stockHash(oldImage, baseline)
-	var saved stockCheckpoint
+// stockStep is what this Pod has to do about the attempt that the state records.
+type stockStep int
+
+const (
+	stockStart stockStep = iota
+	stockResume
+	stockDone
+)
+
+// nextStep decides from the recorded attempt how the requested one goes on, and
+// returns the checkpoint it goes on from.
+func (s *LockedStock) nextStep(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (stockStep, stockCheckpoint, error) {
+	saved, err := s.savedCheckpoint(state)
+	if err != nil || saved == nil {
+		return stockStart, requested, err
+	}
+	if saved.ChildUID != requested.ChildUID {
+		return stockStart, requested, s.verifySuccession(ctx, baseline, *saved, requested)
+	}
+	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
+		return stockStart, requested, ErrStockRecoveryUnverified
+	}
+	if saved.Phase == stockCompleted {
+		return stockDone, *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
+	}
+	return stockResume, *saved, verifyStockResume(*saved, requested)
+}
+
+// savedCheckpoint decodes the last recorded attempt, nil when there was none.
+// The state ConfigMap is shared with the stock installer: fail closed.
+func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (*stockCheckpoint, error) {
 	record := state.Data[stockCheckpointKey]
-	if record == "" && s.mutationRecorded {
-		return saved, false, ErrStockRecoveryUnverified
+	if record == "" && !s.guard.stockMutationRecorded {
+		return nil, nil
 	}
-	if record == "" {
-		return saved, false, nil
-	}
+	var saved stockCheckpoint
 	decoded := json.Unmarshal([]byte(record), &saved) == nil && saved.StateUID == string(state.UID)
-	complete := saved.ChildUID != "" && saved.JobUID != "" && saved.PodUID != "" && saved.Image != "" && saved.TargetHash != "" && saved.BaselineHash != ""
+	complete := !slices.Contains([]string{saved.ChildUID, saved.JobUID, saved.PodUID, saved.Image, saved.TargetHash, saved.BaselineHash}, "")
 	knownPhase := slices.Contains([]stockPhase{stockApplying, stockRollingBack, stockRolledBack, stockCompleted, stockFailed}, saved.Phase)
 	if !decoded || !complete || !knownPhase {
-		// The state ConfigMap is shared with the stock installer: fail closed.
-		return saved, false, ErrStockRecoveryUnverified
+		return nil, ErrStockRecoveryUnverified
 	}
-	if saved.ChildUID != s.childUID {
-		if saved.Phase != stockApplying && saved.Phase != stockRollingBack {
-			return saved, false, nil
-		}
-		matches := saved.TargetHash == targetHash || (oldImage != "" && baseline != "" && effective == baseline)
-		if saved.BaselineHash != baselineHash || !matches {
-			return saved, false, ErrStockRecoveryUnverified
-		}
-		exited, err := s.previousJobExited(ctx, saved)
-		if err != nil {
-			return saved, false, executorInterrupted(ctx, err)
-		}
-		if !exited {
-			return saved, false, ErrStockRecoveryUnverified
-		}
-		return saved, false, nil
+	return &saved, nil
+}
+
+// verifyStockCompletion checks a completed attempt, which replaced the
+// baseline with its own release.
+func verifyStockCompletion(attemptUID string, installed stockBaseline, saved stockCheckpoint) error {
+	if attemptUID != saved.ChildUID || installed.image != saved.Image || stockHash(installed.config) != saved.TargetHash {
+		return ErrStockRecoveryUnverified
 	}
-	switch {
-	case saved.JobUID != s.jobUID || saved.Image != s.image || saved.TargetHash != targetHash:
-		return saved, true, ErrStockRecoveryUnverified
-	case saved.Phase == stockCompleted:
-		if state.Data[StockAttemptKey] != s.childUID || oldImage != s.image || stockHash(baseline) != targetHash {
-			return saved, true, ErrStockRecoveryUnverified
-		}
-	case saved.BaselineHash != baselineHash || saved.Phase == stockFailed:
-		return saved, true, ErrStockRecoveryUnverified
-	case saved.Phase == stockRolledBack:
-		return saved, true, ErrRolledBack
-	case !saved.Rollback || oldImage == "" || baseline == "":
-		return saved, true, ErrStockRecoveryUnverified
+	return nil
+}
+
+// verifyStockResume lets this Job's own interrupted attempt roll back. Rollback
+// is recorded only for a restorable baseline, which the equal hash still proves.
+func verifyStockResume(saved, requested stockCheckpoint) error {
+	if saved.BaselineHash != requested.BaselineHash || saved.Phase == stockFailed {
+		return ErrStockRecoveryUnverified
 	}
-	return saved, true, nil
+	if saved.Phase == stockRolledBack {
+		return ErrRolledBack
+	}
+	if !saved.Rollback {
+		return ErrStockRecoveryUnverified
+	}
+	return nil
+}
+
+// verifySuccession admits a new attempt after another one's checkpoint. An
+// interrupted one must agree on the target or baseline, and its Job must have stopped.
+func (s *LockedStock) verifySuccession(ctx context.Context, baseline stockBaseline, saved, requested stockCheckpoint) error {
+	if saved.Phase != stockApplying && saved.Phase != stockRollingBack {
+		return nil
+	}
+	sameTarget := saved.TargetHash == requested.TargetHash
+	restoresBaseline := baseline.restorable() && requested.TargetHash == stockHash(baseline.config)
+	if saved.BaselineHash != requested.BaselineHash || (!sameTarget && !restoresBaseline) {
+		return ErrStockRecoveryUnverified
+	}
+	exited, err := s.previousJobExited(ctx, saved)
+	if err != nil {
+		return executorInterrupted(ctx, err)
+	}
+	if !exited {
+		return ErrStockRecoveryUnverified
+	}
+	return nil
 }
 
 // stockAttempt is one checkpointed run of the native installer.
@@ -145,39 +189,46 @@ type stockAttempt struct {
 	effective string
 }
 
-func (a *stockAttempt) run(ctx context.Context, runner StockOperations, resume bool) error {
-	var err error
-	if !resume {
-		if err := a.write(ctx, stockApplying); err != nil {
-			return executorInterrupted(ctx, err)
-		}
-		if err := executorInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
-			return err
-		}
-		err = runner.Upgrade(ctx)
-		if err == nil {
-			return executorInterrupted(ctx, a.write(ctx, stockCompleted))
-		}
-		if interrupted := executorInterrupted(ctx, err); errors.Is(interrupted, ErrExecutorInterrupted) {
-			return interrupted
-		}
-		if !a.saved.Rollback {
-			return errors.Join(err, executorInterrupted(ctx, a.write(ctx, stockFailed)))
-		}
+func (a *stockAttempt) upgrade(ctx context.Context, runner StockOperations) error {
+	if err := a.write(ctx, stockApplying); err != nil {
+		return executorInterrupted(ctx, err)
 	}
-	if writeErr := a.write(ctx, stockRollingBack); writeErr != nil {
-		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
-	}
-	if err := executorInterrupted(ctx, a.beforeMutation(ctx)); err != nil {
+	if err := a.beforeMutation(ctx); err != nil {
 		return err
 	}
-	if rollbackErr := runner.Rollback(ctx); rollbackErr != nil {
-		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, rollbackErr))
+	err := runner.Upgrade(ctx)
+	if err == nil {
+		return executorInterrupted(ctx, a.write(ctx, stockCompleted))
 	}
-	if writeErr := a.write(ctx, stockRolledBack); writeErr != nil {
-		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, err, writeErr))
+	if interrupted := executorInterrupted(ctx, err); errors.Is(interrupted, ErrExecutorInterrupted) {
+		return interrupted
 	}
-	return errors.Join(ErrRolledBack, err)
+	if !a.saved.Rollback {
+		return errors.Join(err, executorInterrupted(ctx, a.write(ctx, stockFailed)))
+	}
+	return a.rollBack(ctx, runner, err)
+}
+
+func (a *stockAttempt) rollBack(ctx context.Context, runner StockOperations, upgradeErr error) error {
+	if err := a.write(ctx, stockRollingBack); err != nil {
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, upgradeErr, err))
+	}
+	if err := a.beforeMutation(ctx); err != nil {
+		return err
+	}
+	if err := runner.Rollback(ctx); err != nil {
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, upgradeErr, err))
+	}
+	if err := a.write(ctx, stockRolledBack); err != nil {
+		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, upgradeErr, err))
+	}
+	return errors.Join(ErrRolledBack, upgradeErr)
+}
+
+// beforeMutation also stops an attempt whose Pod was interrupted while the
+// record was written, before the installer changes anything.
+func (a *stockAttempt) beforeMutation(ctx context.Context) error {
+	return executorInterrupted(ctx, a.guard.recordStockMutation(ctx))
 }
 
 func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
@@ -195,17 +246,15 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 		if err := a.Check(call); err != nil {
 			return err
 		}
-		updated, err := a.state.Update(call, next, metav1.UpdateOptions{})
+		updated, err := a.member.CoreV1().ConfigMaps(Namespace).Update(call, next, metav1.UpdateOptions{})
 		if err != nil {
 			// A timed-out update may have succeeded before its response was lost.
-			current, readErr := a.ReadState(call)
+			current, readErr := a.readState(call)
 			if readErr != nil {
 				return errors.Join(err, readErr)
 			}
-			sameCheckpoint := current.UID == next.UID && current.Data[stockCheckpointKey] == next.Data[stockCheckpointKey]
-			sameRelease := current.Data["image"] == next.Data["image"] && current.Data["deploy-config"] == next.Data["deploy-config"] &&
-				current.Data[StockAttemptKey] == next.Data[StockAttemptKey]
-			if !sameCheckpoint || !sameRelease {
+			differs := func(key string) bool { return current.Data[key] != next.Data[key] }
+			if current.UID != next.UID || slices.ContainsFunc(stockRecordKeys, differs) {
 				return err
 			}
 			updated = current
@@ -214,13 +263,3 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 		return nil
 	})
 }
-
-func executorInterrupted(ctx context.Context, err error) error {
-	if context.Cause(ctx) != nil || errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrExecutorInterrupted) || TemporaryAPIError(err) {
-		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
-	}
-	return err
-}
-
-// RetainForRecovery stops renewing without dropping a recovering Job's slot.
-func (s *LockedStock) RetainForRecovery() { s.stop() }

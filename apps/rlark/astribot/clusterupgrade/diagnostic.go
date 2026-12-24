@@ -17,7 +17,7 @@ type Diagnostic struct {
 }
 
 var fieldName = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,79}$`)
-var holderName = regexp.MustCompile(`^(upgrade-job|rlarkctl-release)/[a-f0-9-]{36}$`)
+var holderName = regexp.MustCompile(`^(` + upgradeJobHolder + `|` + ReleaseHolder + `)[a-f0-9-]{36}$`)
 
 func PublicMessage(raw string) string {
 	if len(raw) > 512 {
@@ -32,8 +32,6 @@ func PublicMessage(raw string) string {
 		if fieldName.MatchString(diagnostic.Field) {
 			return "unsupported DeployConfig field " + diagnostic.Field
 		}
-	case "invalid-config":
-		return "invalid upgrade DeployConfig"
 	case "lock-conflict":
 		if holderName.MatchString(diagnostic.Holder) {
 			return "the target cluster is held by " + diagnostic.Holder

@@ -12,12 +12,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 )
 
-// NewStockDataPlane upgrades a data plane of the upstream components. With check, the upgrade runs inside the member
-// cluster and every write asks check first.
+// NewStockDataPlane upgrades a Kubernetes data plane of the upstream components. With check, the upgrade runs inside the
+// member cluster and every write asks check first.
 func NewStockDataPlane(cfg *types.DeployConfig, check func(context.Context) error) (*Upgrader, error) {
-	if cfg.Plane != types.PlaneData || cfg.Kubernetes == nil {
-		return nil, fmt.Errorf("stock upgrade requires a Kubernetes data-plane DeployConfig")
-	}
 	if check == nil {
 		return newUpgrader(cfg, component.StockDataPlaneComponents)
 	}

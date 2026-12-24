@@ -59,7 +59,7 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 	}
 
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: LockedStockJobName("child")},
-		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Spec: batchv1.JobSpec{ActiveDeadlineSeconds: ptr.To(int64(600)), Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: StockJobServiceAccount,
 			Containers: []corev1.Container{{Name: "upgrade", Image: image}},
 		}}}}
@@ -127,7 +127,7 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 		_, err = leases.Update(ctx, held, metav1.UpdateOptions{})
 		mustStockTest(t, err)
 		_, _, err = Acquire(ctx, leases, "rlarkctl-release/unrelated", "unrelated", func(ctx context.Context, holder, executor string) (bool, error) {
-			return ExecutorExited(ctx, member, holder, executor, "", "")
+			return ExecutorExited(ctx, member, holder, executor, nil)
 		})
 		var conflict *LeaseConflict
 		if !errors.As(err, &conflict) {
@@ -176,7 +176,7 @@ func runStockRecoveryFixture(ctx context.Context, config *rest.Config, identity 
 	if err != nil {
 		return err
 	}
-	defer stock.Release()
+	defer stock.Finish(ctx, nil)
 	return stock.Run("target", false, true, func(target, baseline string) (StockOperations, error) {
 		write := func(ctx context.Context, stage, clusterImage, nodeImage string) error {
 			if err := stock.Check(ctx); err != nil {

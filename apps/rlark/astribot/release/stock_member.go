@@ -10,7 +10,6 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,7 +61,7 @@ func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, err
 	if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
 		return nil, err
 	}
-	if err := clusterupgrade.ValidateExecutorImage(r.Desired.StockExecutor); err != nil {
+	if err := clusterupgrade.ValidatePinnedImage(r.Desired.StockExecutor); err != nil {
 		return nil, err
 	}
 	return &cluster, nil
@@ -165,7 +164,7 @@ func checkStockPolicy(policy *core.ConfigMap, cluster *rlark.Cluster) error {
 	if policy.Data["mode"] != clusterupgrade.DriverStock || (owner != "" && owner != string(cluster.UID)) || policy.DeletionTimestamp != nil {
 		return fmt.Errorf("member %s has an incompatible or differently owned upgrade policy", cluster.Name)
 	}
-	return clusterupgrade.ValidateExecutorImage(policy.Data["executorImage"])
+	return clusterupgrade.ValidatePinnedImage(policy.Data["executorImage"])
 }
 
 // initializeStockMembers initializes every stock member but those deferred; one busy with an upgrade is deferred.
@@ -209,11 +208,11 @@ func (r *Run) initializeStockMember(ctx context.Context, name string) error {
 	if len(plan.roles) == 0 && !plan.stateMissing && !plan.policyStale(r.Desired.StockExecutor) {
 		return nil
 	}
-	deployment, _, err := clusterAgent(ctx, member)
+	agent, err := clusterAgent(ctx, member)
 	if err != nil {
 		return err
 	}
-	reading, err := deploymentSettled(ctx, member, agentNamespace, deployment.Name, r.Desired.Clusters[name].Agent)
+	reading, err := deploymentSettled(ctx, member, agentNamespace, agent.Deployment.Name, r.Desired.Clusters[name].Agent)
 	if err != nil {
 		return err
 	}
@@ -274,9 +273,7 @@ func checkNoActiveStockJob(ctx context.Context, member kubernetes.Interface) err
 		return err
 	}
 	for _, job := range jobs.Items {
-		if !slices.ContainsFunc(job.Status.Conditions, func(c batch.JobCondition) bool {
-			return c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed)
-		}) {
+		if !clusterupgrade.JobTerminal(&job) {
 			return &stockDeferredError{reason: fmt.Sprintf("upgrade Job %s is still active", job.Name)}
 		}
 	}

@@ -34,14 +34,19 @@ type batchConfig struct {
 }
 
 type BatchPlan struct {
-	defaultImage, legacyDeployConfig string
-	timeout                          int64
-	batch                            *batchConfig
+	defaultImage, plainDeployConfig string
+	timeout                         int64
+	batch                           *batchConfig
+	managedImages                   ImagePlan
 }
 
+// BatchTarget is what the batch plans for one Cluster. Images and GrantLifetime
+// are set for a managed member only.
 type BatchTarget struct {
 	ExecutorImage, DeployConfig string
 	Managed                     bool
+	Images                      ImagePlan
+	GrantLifetime               time.Duration
 }
 
 // ParseBatchPlan preserves the existing stock input and accepts a versioned
@@ -51,7 +56,7 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	if spec.Image == "" {
 		return BatchPlan{}, errors.New("spec.image is required")
 	}
-	plan := BatchPlan{defaultImage: spec.Image, legacyDeployConfig: spec.ConfigPatch, timeout: spec.Strategy.TimeoutSeconds}
+	plan := BatchPlan{defaultImage: spec.Image, plainDeployConfig: spec.ConfigPatch, timeout: spec.Strategy.TimeoutSeconds}
 	var meta struct {
 		Kind       string `yaml:"kind"`
 		APIVersion string `yaml:"apiVersion"`
@@ -72,61 +77,76 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		return BatchPlan{}, errors.New("invalid Astribot BatchDeployConfig")
 	}
 	if batch.Stock != nil && *batch.Stock != "" {
-		stock, err := types.ParseDeployConfig([]byte(*batch.Stock))
-		if err != nil {
-			return BatchPlan{}, errors.New("invalid stock DeployConfig in batch")
-		}
-		if stock.Plane != types.PlaneData || stock.Kubernetes == nil {
-			return BatchPlan{}, errors.New("stock batches require a Kubernetes data-plane DeployConfig")
-		}
-		if err := stock.ValidateForUpgrade(); err != nil {
-			return BatchPlan{}, fmt.Errorf("stock DeployConfig: %w", err)
+		if err := validateStockConfig(*batch.Stock, "stock batch"); err != nil {
+			return BatchPlan{}, err
 		}
 	}
 	if batch.Managed != nil {
-		if _, err := pinnedImage(batch.Managed.ExecutorImage); err != nil {
+		if ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return BatchPlan{}, errors.New("managed executorImage must be pinned by sha256 digest")
 		}
-		if _, _, err := parseImagePlan(batch.Managed.DeployConfig, true); err != nil {
+		images, err := ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode)
+		if err != nil {
 			return BatchPlan{}, fmt.Errorf("managed DeployConfig: %w", err)
 		}
+		plan.managedImages = images
 	}
 	plan.batch = &batch
 	return plan, nil
 }
 
+// validateStockConfig keeps the parser's details, which may quote the configuration, out of the error.
+func validateStockConfig(config, label string) error {
+	stock, err := types.ParseDeployConfig([]byte(config))
+	if err != nil {
+		return fmt.Errorf("invalid DeployConfig for %s", label)
+	}
+	return stock.ValidateStockUpgrade(label)
+}
+
 func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 	if cluster.Annotations[DriverAnnotation] == DriverImageOnly {
-		if p.batch == nil || p.batch.Managed == nil {
-			if _, err := ParseImages(p.legacyDeployConfig); err != nil && p.batch == nil {
-				return BatchTarget{}, err
-			}
-			return BatchTarget{}, errors.New("managed upgrade requires an Astribot BatchDeployConfig")
-		}
-		optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
-		ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
-		nodeAgents := cluster.Spec.NodeAgents != nil && cluster.Spec.NodeAgents.Enabled
-		if !optedIn || !ownNamespace || !nodeAgents {
-			return BatchTarget{}, errors.New("managed batch upgrades are not enabled for this cluster")
-		}
-		if _, err := pinnedImage(cluster.Spec.NodeAgents.Image); err != nil {
-			return BatchTarget{}, errors.New("the current node Agent image must be pinned by sha256 digest")
-		}
-		if _, err := managedGrantTTL(p.timeout); err != nil {
-			return BatchTarget{}, err
-		}
-		return BatchTarget{ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig, Managed: true}, nil
+		return p.managedTarget(cluster)
 	}
 	if err := ValidateStockTarget(cluster); err != nil {
 		return BatchTarget{}, err
 	}
 	if p.batch == nil {
-		return BatchTarget{ExecutorImage: p.defaultImage, DeployConfig: p.legacyDeployConfig}, nil
+		return BatchTarget{ExecutorImage: p.defaultImage, DeployConfig: p.plainDeployConfig}, nil
 	}
 	if p.batch.Stock == nil {
 		return BatchTarget{}, errors.New("the batch has no stockDeployConfig for a stock member")
 	}
 	return BatchTarget{ExecutorImage: p.defaultImage, DeployConfig: *p.batch.Stock}, nil
+}
+
+func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
+	if p.batch == nil {
+		// An unsupported field is the more specific error to report.
+		if _, err := ParseImagePlan(p.plainDeployConfig, ClusterOnlyMode); err != nil {
+			return BatchTarget{}, err
+		}
+	}
+	if p.batch == nil || p.batch.Managed == nil {
+		return BatchTarget{}, errors.New("managed upgrade requires an Astribot BatchDeployConfig")
+	}
+	optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
+	ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
+	nodeAgents := cluster.Spec.NodeAgents != nil && cluster.Spec.NodeAgents.Enabled
+	if !optedIn || !ownNamespace || !nodeAgents {
+		return BatchTarget{}, errors.New("managed batch upgrades are not enabled for this cluster")
+	}
+	if ValidatePinnedImage(cluster.Spec.NodeAgents.Image) != nil {
+		return BatchTarget{}, errors.New("the current node Agent image must be pinned by sha256 digest")
+	}
+	lifetime, err := managedGrantTTL(p.timeout)
+	if err != nil {
+		return BatchTarget{}, err
+	}
+	return BatchTarget{
+		ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig,
+		Managed: true, Images: p.managedImages, GrantLifetime: lifetime,
+	}, nil
 }
 
 // managedGrantTTL covers the Job and its rollback buffer.

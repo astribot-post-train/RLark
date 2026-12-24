@@ -3,6 +3,7 @@ package clusterupgrade
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	authv1 "k8s.io/api/authentication/v1"
@@ -28,20 +29,27 @@ type ExecutorIdentity struct {
 	ChildUID, ChildName, PodName, PodUID string
 }
 
-func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity) (*corev1.Pod, *batchv1.Job, error) {
-	return readOwnedExecutorJob(ctx, member, identity, JobName(identity.ChildUID), JobServiceAccount)
+// approvedExecutor is what the member policy lets run an attempt.
+type approvedExecutor struct{ jobName, account, image string }
+
+func imageOnlyExecutor(childUID, image string) approvedExecutor {
+	return approvedExecutor{jobName: JobName(childUID), account: JobServiceAccount, image: image}
 }
 
-func readOwnedExecutorJob(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, name, account string) (*corev1.Pod, *batchv1.Job, error) {
+// readExecutor returns the live Pod and Job of identity, or refuses them when
+// they are not the approved executor's.
+func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, approved approvedExecutor) (*corev1.Pod, *batchv1.Job, error) {
 	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
-	owner := metav1.GetControllerOf(pod)
-	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID && pod.Spec.ServiceAccountName == account
-	ownedByJob := owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String() && owner.Name == name
-	if !livePod || !ownedByJob {
+	owner := controllingJob(pod, approved.jobName)
+	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID && pod.Spec.ServiceAccountName == approved.account
+	if !livePod || owner == nil {
 		return nil, nil, ErrUnverifiedExecutor
+	}
+	if executorImage(pod) != approved.image {
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnverifiedExecutor, errUntrustedImage)
 	}
 	job, err := member.BatchV1().Jobs(Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 	if err != nil {
@@ -51,6 +59,16 @@ func readOwnedExecutorJob(ctx context.Context, member kubernetes.Interface, iden
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	return pod, job, nil
+}
+
+// controllingJob is the owner reference of the Job that controls pod, or nil
+// when no Job with one of these names does.
+func controllingJob(pod *corev1.Pod, names ...string) *metav1.OwnerReference {
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() || !slices.Contains(names, owner.Name) {
+		return nil
+	}
+	return owner
 }
 
 func leaseExecutor(pod *corev1.Pod) string {
@@ -86,26 +104,18 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	if !authenticated || !executorAccount || !boundToPod {
 		return ErrUnverifiedExecutor
 	}
-	pod, _, err := readExecutor(ctx, member, identity)
+	pod, _, err := readExecutor(ctx, member, identity, imageOnlyExecutor(identity.ChildUID, approvedImage))
 	if err != nil {
 		return err
 	}
 	// A container can start before the kubelet publishes PodRunning. The
 	// bound token and held lease still identify the executing Pod.
-	if (pod.Status.Phase != corev1.PodPending && pod.Status.Phase != corev1.PodRunning) || executorImage(pod) != approvedImage {
+	if pod.Status.Phase != corev1.PodPending && pod.Status.Phase != corev1.PodRunning {
 		return ErrUnverifiedExecutor
 	}
 	guard := Guard{
 		leases: member.CoordinationV1().Leases(Namespace),
-		holder: "upgrade-job/" + identity.ChildUID, executor: leaseExecutor(pod),
+		holder: upgradeJobHolder + identity.ChildUID, executor: leaseExecutor(pod),
 	}
-	err = guard.Check(ctx)
-	var conflict *LeaseConflict
-	if errors.As(err, &conflict) && conflict.Holder == guard.holder {
-		// Kept while a member may still run an executor from before Job UIDs
-		// were part of its Lease identity ("pod/uid" annotation).
-		guard.executor = identity.PodName + "/" + identity.PodUID
-		return guard.Check(ctx)
-	}
-	return err
+	return guard.Check(ctx)
 }

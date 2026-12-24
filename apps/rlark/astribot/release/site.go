@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -147,13 +148,15 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 	}
 
 	for name, member := range s.Members {
-		agent, at, err := clusterAgent(ctx, member)
+		agent, err := clusterAgent(ctx, member)
 		if err != nil {
 			return State{}, fmt.Errorf("cluster %s: %w", name, err)
 		}
-		container := agent.Spec.Template.Spec.Containers[at]
-		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"), Addons: map[string]AddonState{}}
-		current.agentShape = agentShapeOf(container.Resources.Limits.Memory().String(), argument(container.Args, "--metrics-bind-address"))
+		container := agent.Container
+		tools, _ := clusterupgrade.FindArgument(container.Args, "--image")
+		metrics, _ := clusterupgrade.FindArgument(container.Args, "--metrics-bind-address")
+		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Deployment.Name, Tools: tools.Value, Addons: map[string]AddonState{}}
+		current.agentShape = agentShapeOf(container.Resources.Limits.Memory().String(), metrics.Value)
 
 		if err := readStationDaemonSets(ctx, member, &current); err != nil {
 			return State{}, fmt.Errorf("cluster %s: %w", name, err)
@@ -261,65 +264,16 @@ func agreeing(read, image string) string {
 	return read + " | " + image
 }
 
-// clusterAgent is the cluster's agent, whatever it was named when it was installed: the Deployment of
-// rlark-system whose container runs the agent in its cluster mode (--mode=cluster), and that container's index.
-func clusterAgent(ctx context.Context, member kubernetes.Interface) (*appsv1.Deployment, int, error) {
-	deployments, err := member.AppsV1().Deployments(agentNamespace).List(ctx, metav1.ListOptions{})
+// clusterAgent is the cluster's one agent: its Deployment in rlark-system and the container that runs it.
+func clusterAgent(ctx context.Context, member kubernetes.Interface) (clusterupgrade.AgentContainer, error) {
+	agents, err := clusterupgrade.ClusterAgents(ctx, member.AppsV1().Deployments(agentNamespace))
 	if err != nil {
-		return nil, 0, err
+		return clusterupgrade.AgentContainer{}, err
 	}
-	var found []*appsv1.Deployment
-	at := 0
-	for i := range deployments.Items {
-		for c, container := range deployments.Items[i].Spec.Template.Spec.Containers {
-			if runsInClusterMode(slices.Concat(container.Command, container.Args)) {
-				found, at = append(found, &deployments.Items[i]), c
-			}
-		}
+	if len(agents) != 1 {
+		return clusterupgrade.AgentContainer{}, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(agents), agentNamespace)
 	}
-	if len(found) != 1 {
-		return nil, 0, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(found), agentNamespace)
-	}
-	return found[0], at, nil
-}
-
-// argument is the value of the flag name in args, given as name=value or as name value.
-func argument(args []string, name string) string {
-	for i, arg := range args {
-		if value, found := strings.CutPrefix(arg, name+"="); found {
-			return value
-		} else if arg == name && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
-}
-
-// setArgument gives the flag name in args value, in the form it is given; when appendMissing is true and name is
-// absent, it appends name=value.
-func setArgument(args []string, name, value string, appendMissing bool) []string {
-	for i, arg := range args {
-		if strings.HasPrefix(arg, name+"=") {
-			args[i] = name + "=" + value
-			return args
-		} else if arg == name && i+1 < len(args) {
-			args[i+1] = value
-			return args
-		}
-	}
-	if appendMissing {
-		return append(args, name+"="+value)
-	}
-	return args
-}
-
-func runsInClusterMode(args []string) bool {
-	for i, arg := range args {
-		if arg == "--mode=cluster" || arg == "--mode" && i+1 < len(args) && args[i+1] == "cluster" {
-			return true
-		}
-	}
-	return false
+	return agents[0], nil
 }
 
 // statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the

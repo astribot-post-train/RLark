@@ -37,7 +37,7 @@ func Run(ctx context.Context, mode string) (bool, int) {
 	case "":
 		return false, 0
 	case clusterupgrade.DriverStock:
-		if os.Getenv("RLARK_UPGRADE_STOCK_LOCK") != "1" {
+		if os.Getenv(clusterupgrade.StockLockEnv) != "1" {
 			return false, 0
 		}
 	case clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
@@ -52,34 +52,45 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
 		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
-	identity := clusterupgrade.ExecutorIdentity{ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID")}
+	identity := clusterupgrade.ExecutorIdentity{
+		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
+		PodName: os.Getenv(clusterupgrade.PodNameEnv), PodUID: os.Getenv(clusterupgrade.PodUIDEnv),
+	}
 	if mode == clusterupgrade.DriverStock {
 		return true, runLockedStock(ctx, config, identity)
 	}
+	return true, runImageOnly(ctx, mode, config, identity)
+}
+
+func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
+	logger := log.GetLogger()
 	data, err := os.ReadFile(config.DeployConfigPath)
 	if err != nil {
 		logger.Error(err, "read image-only upgrade config")
-		return true, ExitPrecheckFailed
+		return ExitPrecheckFailed
 	}
 	err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
-		JobUID: identity.ChildUID, PodName: identity.PodName, PodUID: identity.PodUID,
-		Mode: mode, Cluster: os.Getenv("RLARK_UPGRADE_CLUSTER"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
-		Deployment: os.Getenv("RLARK_UPGRADE_DEPLOYMENT"), DeployConfig: string(data),
-		AutoRollback: config.AutoRollback, HealthTimeout: config.HealthCheckTimeout,
+		ExecutorIdentity: identity,
+		Mode:             mode,
+		Cluster:          os.Getenv(clusterupgrade.ClusterEnv),
+		Deployment:       os.Getenv(clusterupgrade.DeploymentEnv),
+		DeployConfig:     string(data),
+		AutoRollback:     config.AutoRollback,
+		HealthTimeout:    config.HealthCheckTimeout,
 	})
 	if err != nil {
 		logger.Error(err, "image-only upgrade completed with an error")
 		clusterupgrade.WriteJobDiagnostic(err)
-		if isInterrupted(ctx, err) {
-			return true, ExitExecutorInterrupted
+		if clusterupgrade.Interrupted(ctx, err) {
+			return ExitExecutorInterrupted
 		}
 	}
-	return true, exitCode(err)
+	return exitCode(err)
 }
 
 func runLockedStock(ctx context.Context, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
 	logger := log.GetLogger()
-	fromState := os.Getenv("RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE") == "1"
+	fromState := os.Getenv(clusterupgrade.ConfigFromStateEnv) == "1"
 	var requested []byte
 	if !fromState {
 		var err error
@@ -93,7 +104,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 	if err != nil {
 		logger.Error(err, "acquire stock upgrade lease")
 		clusterupgrade.WriteJobDiagnostic(err)
-		if ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+		if clusterupgrade.Interrupted(ctx, err) {
 			return ExitExecutorInterrupted
 		}
 		return ExitPrecheckFailed
@@ -104,12 +115,9 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
 	})
-	// Keep the Lease of an interrupted attempt so its replacement Pod resumes it.
-	if isInterrupted(ctx, err) {
-		stock.RetainForRecovery()
+	if stock.Finish(ctx, err) {
 		return ExitExecutorInterrupted
 	}
-	stock.Release()
 	if err == nil {
 		logger.Info("stock upgrade completed successfully")
 	} else {
@@ -117,10 +125,6 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		clusterupgrade.WriteJobDiagnostic(err)
 	}
 	return exitCode(err)
-}
-
-func isInterrupted(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || errors.Is(err, clusterupgrade.ErrLeaseLost)
 }
 
 // exitCode maps a finished executor result onto the Job's Pod failure policy.

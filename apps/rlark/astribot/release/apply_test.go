@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	appsv1 "k8s.io/api/apps/v1"
@@ -194,7 +195,8 @@ func newFakeSite(t *testing.T) *fakeSite {
 			s.writes = append(s.writes, fmt.Sprintf("%s deployment %s %s", cluster, deployment.Name, deployment.Spec.Template.Spec.Containers[0].Image))
 			_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, deployment, deployment.Namespace)
 			s.rollDeployment(cluster, deployment)
-			if runsInClusterMode(deployment.Spec.Template.Spec.Containers[0].Args) && s.alsoRecreate != "" {
+			mode, _ := clusterupgrade.FindArgument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode")
+			if mode.Value == "cluster" && s.alsoRecreate != "" {
 				s.pod(cluster, "rlark-system", s.alsoRecreate, "DaemonSet", "", corev1.Container{Name: "robot", Image: oldRobot})
 			}
 			if s.cronJob != "" {
@@ -1152,15 +1154,12 @@ func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "something-else"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Args: []string{"--mode=node"}}}}}}},
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "rlark-cluster-agent"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar"}, {Name: "agent", Args: []string{"--mode=cluster"}}}}}}},
 	)
-	agent, at, err := clusterAgent(context.Background(), member)
-	if err != nil || agent.Name != "rlark-cluster-agent" || at != 1 {
-		t.Errorf("%v %d %v", agent, at, err)
+	agent, err := clusterAgent(context.Background(), member)
+	if err != nil || agent.Deployment.Name != "rlark-cluster-agent" || agent.Container.Name != "agent" {
+		t.Errorf("%+v %v", agent, err)
 	}
-	if _, _, err := clusterAgent(context.Background(), fake.NewClientset()); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
+	if _, err := clusterAgent(context.Background(), fake.NewClientset()); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
 		t.Errorf("no agent: %v", err)
-	}
-	if !runsInClusterMode([]string{"/agent", "--mode", "cluster"}) || runsInClusterMode([]string{"--mode"}) || runsInClusterMode([]string{"--mode", "node"}) {
-		t.Error("the mode is not read as it is given")
 	}
 }
 

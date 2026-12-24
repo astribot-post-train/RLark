@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -20,12 +22,10 @@ func outOfService(node corev1.Node) string {
 	if node.Spec.Unschedulable {
 		return "cordoned"
 	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-			return ""
-		}
+	if !rollout.NodeReady(&node) {
+		return "not Ready"
 	}
-	return "not Ready"
+	return ""
 }
 
 // deploymentSettled: every replica is of the current template, runs image
@@ -41,7 +41,7 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 		return fmt.Sprintf("%s/%s does not run %s", namespace, name, short(image)), nil
 	case status.ObservedGeneration < deployment.Generation:
 		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, deployment.Generation), nil
-	case status.UpdatedReplicas != replicas || status.Replicas != replicas || status.ReadyReplicas != replicas:
+	case !clusterupgrade.ReplicasSettled(deployment):
 		return fmt.Sprintf("%s/%s: %d of %d replicas updated, %d ready, %d in all", namespace, name, status.UpdatedReplicas, replicas, status.ReadyReplicas, status.Replicas), nil
 	}
 	return "", nil
@@ -95,7 +95,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 			continue
 		}
 		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := podReady(pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
+		current := rollout.PodReady(&pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 		for _, container := range pod.Spec.Containers {
 			if image, named := images[container.Name]; named || images[""] != "" {
 				if !named {
@@ -117,13 +117,4 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
 	}
 	return "", nil
-}
-
-func podReady(pod corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }

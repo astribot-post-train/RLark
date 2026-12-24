@@ -1,5 +1,23 @@
 package types
 
+import "fmt"
+
+// IsKubernetesDataPlane is what the stock installer can upgrade.
+func (c *DeployConfig) IsKubernetesDataPlane() bool {
+	return c.Plane == PlaneData && c.Kubernetes != nil
+}
+
+// ValidateStockUpgrade accepts a configuration the stock installer can upgrade. label names the request in the error.
+func (c *DeployConfig) ValidateStockUpgrade(label string) error {
+	if !c.IsKubernetesDataPlane() {
+		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
+	}
+	if err := c.ValidateForUpgrade(); err != nil {
+		return fmt.Errorf("validate %s: %w", label, err)
+	}
+	return nil
+}
+
 // InstallCredentialName is the pull Secret rlarkadm makes of a credential: the agent delivers the credential itself
 // under its own name.
 func InstallCredentialName(name string) string { return name + "-install" }

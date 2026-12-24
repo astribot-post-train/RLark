@@ -15,9 +15,8 @@ import (
 // Checkpoint identifies one immutable upgrade attempt. The actual Job must
 // persist it before changing either workload so a replacement can resume.
 type Checkpoint struct {
+	ImagePlan
 	Deployment  DeploymentTarget
-	Target      Images
-	NodeImage   string
 	NodeAgent   NodeAgentTarget
 	RollingBack bool
 	Completed   bool
@@ -33,7 +32,9 @@ type NodeAgentTarget struct {
 // managed node Agents. The implementation must also fence writes by Cluster UID.
 type NodeAgentImages interface {
 	Read(context.Context) (NodeAgentTarget, error)
-	CompareAndSet(ctx context.Context, snapshot NodeAgentTarget, from, to string, rollback bool) error
+	// Apply declares the attempt's target image and Restore the snapshot's own.
+	Apply(ctx context.Context, snapshot NodeAgentTarget) error
+	Restore(ctx context.Context, snapshot NodeAgentTarget) error
 	WaitReady(context.Context, NodeAgentTarget, string) error
 }
 
@@ -55,9 +56,7 @@ type Executor struct {
 var ErrRolledBack = errors.New("upgrade failed and the previous images were restored")
 var ErrRollbackFailed = errors.New("upgrade failed and rollback did not complete")
 
-func (e Executor) Run(ctx context.Context, target Images, nodeImage string, autoRollback bool) error {
-	checkLease := e.CheckLease
-	e.CheckLease = func(ctx context.Context) error { return retryMemberAPI(ctx, checkLease) }
+func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) error {
 	var checkpoint Checkpoint
 	var exists bool
 	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
@@ -68,10 +67,10 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 		return fmt.Errorf("load upgrade checkpoint: %w", executorInterrupted(ctx, err))
 	}
 	if !exists {
-		if checkpoint, err = e.newCheckpoint(ctx, target, nodeImage); err != nil {
+		if checkpoint, err = e.newCheckpoint(ctx, plan); err != nil {
 			return executorInterrupted(ctx, err)
 		}
-	} else if checkpoint.Target != target || checkpoint.NodeImage != nodeImage || checkpoint.Deployment.Name != e.ExpectedDeployment {
+	} else if checkpoint.ImagePlan != plan || checkpoint.Deployment.Name != e.ExpectedDeployment {
 		return errors.New("upgrade request differs from the persisted checkpoint")
 	}
 	switch {
@@ -80,18 +79,8 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	case checkpoint.Completed:
 		return e.verifyCompleted(ctx, checkpoint)
 	}
-	err = e.apply(ctx, checkpoint, checkpoint.Deployment.Before, target, checkpoint.NodeAgent.Before, checkpoint.NodeImage, false)
-	if err == nil {
-		checkpoint.Completed = true
-		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
-			if TemporaryAPIError(err) {
-				// The rollout has already converged. Retain the original
-				// baseline and let the same Job verify and record it again.
-				err = errors.Join(ErrExecutorInterrupted, err)
-			}
-			return fmt.Errorf("record completed upgrade: %w", err)
-		}
-		return nil
+	if err = e.upgrade(ctx, checkpoint); err == nil {
+		return e.recordCompletion(ctx, checkpoint)
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return errors.Join(err, cause)
@@ -99,7 +88,7 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	if !autoRollback || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost) {
 		return err
 	}
-	if leaseErr := e.CheckLease(ctx); leaseErr != nil {
+	if leaseErr := retryMemberAPI(ctx, e.CheckLease); leaseErr != nil {
 		return errors.Join(err, ErrRollbackFailed, leaseErr)
 	}
 	checkpoint.RollingBack = true
@@ -109,32 +98,42 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 	return e.rollback(ctx, checkpoint, err)
 }
 
+func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) error {
+	checkpoint.Completed = true
+	err := e.saveCheckpoint(ctx, checkpoint)
+	if TemporaryAPIError(err) {
+		// The rollout has already converged. Retain the original
+		// baseline and let the same Job verify and record it again.
+		err = errors.Join(ErrExecutorInterrupted, err)
+	}
+	if err != nil {
+		return fmt.Errorf("record completed upgrade: %w", err)
+	}
+	return nil
+}
+
 // newCheckpoint records the live baseline before the first write.
-func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage string) (Checkpoint, error) {
-	if err := e.CheckLease(ctx); err != nil {
+func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint, error) {
+	if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
 		return Checkpoint{}, err
 	}
-	var deployment DeploymentTarget
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		deployment, err = ReadDeploymentTarget(call, e.Deployments)
-		return err
-	}); err != nil {
+	deployment, err := readMemberAPI(ctx, func(call context.Context) (DeploymentTarget, error) {
+		return ReadDeploymentTarget(call, e.Deployments)
+	})
+	if err != nil {
 		return Checkpoint{}, err
 	}
 	if e.ExpectedDeployment != deployment.Name {
 		return Checkpoint{}, ErrTargetChanged
 	}
-	var nodes NodeAgentTarget
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		nodes, err = e.NodeAgents.Read(call)
-		return err
-	}); err != nil {
+	nodes, err := readMemberAPI(ctx, e.NodeAgents.Read)
+	if err != nil {
 		return Checkpoint{}, err
 	}
-	if (nodes.ClusterUID == "") != (nodeImage == "") {
+	if (nodes.ClusterUID == "") != (plan.NodeImage == "") {
 		return Checkpoint{}, errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
 	}
-	checkpoint := Checkpoint{Deployment: deployment, Target: target, NodeImage: nodeImage, NodeAgent: nodes}
+	checkpoint := Checkpoint{ImagePlan: plan, Deployment: deployment, NodeAgent: nodes}
 	if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
 		return Checkpoint{}, fmt.Errorf("persist upgrade checkpoint: %w", err)
 	}
@@ -144,11 +143,10 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 // verifyCompleted lets a replacement Pod confirm a recorded completion
 // without writing again.
 func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) error {
-	var deployment *appsv1.Deployment
-	if err := retryMemberAPI(ctx, func(call context.Context) (err error) {
-		deployment, err = e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
-		return err
-	}); err != nil {
+	deployment, err := readMemberAPI(ctx, func(call context.Context) (*appsv1.Deployment, error) {
+		return e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
+	})
+	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
 	ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target)
@@ -171,60 +169,86 @@ func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) err
 }
 
 func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeErr error) error {
-	if err := e.apply(ctx, checkpoint, checkpoint.Target, checkpoint.Deployment.Before, checkpoint.NodeImage, checkpoint.NodeAgent.Before, true); err != nil {
+	if err := e.restore(ctx, checkpoint); err != nil {
 		return errors.Join(ErrRollbackFailed, upgradeErr, err)
 	}
 	return errors.Join(ErrRolledBack, upgradeErr)
 }
 
-func (e Executor) apply(ctx context.Context, checkpoint Checkpoint, from, to Images, oldNodeImage, nodeImage string, rollback bool) error {
-	// Restore the managed declaration before waiting for the Deployment.
-	// A degraded cluster Agent must not prevent the second image rollback.
-	setNodeImage := func(ctx context.Context) error {
-		return retryMemberAPI(ctx, func(call context.Context) error {
-			if err := e.CheckLease(call); err != nil {
-				return err
-			}
-			return e.NodeAgents.CompareAndSet(call, checkpoint.NodeAgent, oldNodeImage, nodeImage, rollback)
-		})
-	}
-	var nodeRollbackErr error
-	if rollback && checkpoint.NodeAgent.ClusterUID != "" {
-		nodeRollbackErr = setNodeImage(ctx)
-	}
-	if err := retryMemberAPI(ctx, func(call context.Context) error {
-		return WriteDeploymentImages(call, e.Deployments, checkpoint.Deployment, from, to, e.CheckLease)
-	}); err != nil {
-		return errors.Join(nodeRollbackErr, err)
-	}
-	if nodeRollbackErr != nil {
-		return nodeRollbackErr
+// upgrade moves the cluster Agent and then the managed node Agents to the
+// checkpoint's target.
+func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
+	deployment, nodes := checkpoint.Deployment, checkpoint.NodeAgent
+	if err := e.writeDeployment(ctx, deployment, deployment.Before, checkpoint.Target); err != nil {
+		return err
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
 	defer cancel()
-	err := wait.PollUntilContextCancel(health, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := e.CheckLease(ctx); err != nil {
+	if err := e.waitDeployment(health, deployment, checkpoint.Target); err != nil {
+		return err
+	}
+	if nodes.ClusterUID == "" {
+		return nil
+	}
+	if err := e.writeNodeImage(health, nodes, e.NodeAgents.Apply); err != nil {
+		return err
+	}
+	return e.NodeAgents.WaitReady(health, nodes, checkpoint.NodeImage)
+}
+
+// restore returns both workloads to the checkpoint's baseline. The managed
+// declaration goes first and does not wait for the Deployment: a degraded
+// cluster Agent must not prevent the node image rollback, nor the reverse.
+func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
+	deployment, nodes := checkpoint.Deployment, checkpoint.NodeAgent
+	managedNodes := nodes.ClusterUID != ""
+	var nodeErr error
+	if managedNodes {
+		nodeErr = e.writeNodeImage(ctx, nodes, e.NodeAgents.Restore)
+	}
+	deploymentErr := e.writeDeployment(ctx, deployment, checkpoint.Target, deployment.Before)
+	if err := errors.Join(nodeErr, deploymentErr); err != nil {
+		return err
+	}
+	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
+	defer cancel()
+	if err := e.waitDeployment(health, deployment, deployment.Before); err != nil || !managedNodes {
+		return err
+	}
+	return e.NodeAgents.WaitReady(health, nodes, nodes.Before)
+}
+
+func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, from, to Images) error {
+	return retryMemberAPI(ctx, func(call context.Context) error {
+		return e.replaceImages(call, target, from, to)
+	})
+}
+
+func (e Executor) writeNodeImage(ctx context.Context, nodes NodeAgentTarget, write func(context.Context, NodeAgentTarget) error) error {
+	return retryMemberAPI(ctx, func(call context.Context) error {
+		if err := e.CheckLease(call); err != nil {
+			return err
+		}
+		return write(call, nodes)
+	})
+}
+
+func (e Executor) waitDeployment(ctx context.Context, target DeploymentTarget, images Images) error {
+	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
 			return false, err
 		}
-		deployment, err := e.Deployments.Get(ctx, checkpoint.Deployment.Name, metav1.GetOptions{})
+		deployment, err := e.Deployments.Get(ctx, target.Name, metav1.GetOptions{})
+		if TemporaryAPIError(err) {
+			return false, nil
+		}
 		if err != nil {
-			if TemporaryAPIError(err) {
-				return false, nil
-			}
 			return false, err
 		}
-		return DeploymentAtTarget(deployment, checkpoint.Deployment, to)
+		return DeploymentAtTarget(deployment, target, images)
 	})
 	if err != nil {
 		return fmt.Errorf("wait for cluster Agent rollout: %w", err)
 	}
-	if checkpoint.NodeAgent.ClusterUID == "" {
-		return nil
-	}
-	if !rollback {
-		if err := setNodeImage(health); err != nil {
-			return err
-		}
-	}
-	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, nodeImage)
+	return nil
 }

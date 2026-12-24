@@ -39,8 +39,8 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 		return false, nil
 	}
 	if checkpoint.NodeAgent.ClusterUID == "" {
-		images, err := clusterupgrade.ParseImages(job.Spec.ConfigPatch)
-		if err != nil || checkpoint.Target != images || checkpoint.NodeImage != "" {
+		plan, err := clusterupgrade.ParseImagePlan(job.Spec.ConfigPatch, clusterupgrade.ClusterOnlyMode)
+		if err != nil || checkpoint.ImagePlan != plan {
 			return false, nil
 		}
 	}
@@ -130,7 +130,7 @@ func (d *K8sDriver) configureJob(k8sJob *batchv1.Job, job *rlarkv1alpha1.Cluster
 		// Astribot's native component catalog uses a managed node Agent by
 		// default. Explicit stock selection keeps this Job on the upstream
 		// installer profile without adding the Astribot Lease or retry policy.
-		executor.Env = append(executor.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_MODE", Value: clusterupgrade.DriverStock})
+		executor.Env = append(executor.Env, corev1.EnvVar{Name: clusterupgrade.ModeEnv, Value: clusterupgrade.DriverStock})
 		return
 	}
 	// These executors read their rollback baseline themselves, under the member Lease.

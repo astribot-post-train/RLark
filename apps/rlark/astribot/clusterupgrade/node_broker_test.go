@@ -3,6 +3,8 @@ package clusterupgrade
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -31,7 +33,7 @@ const brokerDigest = "@sha256:1234567890abcdef1234567890abcdef1234567890abcdef12
 
 func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	ctx := t.Context()
-	id := ExecutorIdentity{ChildUID: "attempt", PodName: "executor", PodUID: "executor-pod"}
+	id := ExecutorIdentity{ChildUID: "attempt", ChildName: "batch-lab", PodName: "executor", PodUID: "executor-pod"}
 	grant := NodeImageGrant{
 		ClusterUID: "lab-uid", DaemonSetUID: "ds-uid", ChildUID: types.UID(id.ChildUID),
 		Before: "registry.example/node-old" + brokerDigest, Target: "registry.example/node-new" + brokerDigest,
@@ -98,10 +100,11 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	}}
 	server := httptest.NewTLSServer(broker)
 	t.Cleanup(server.Close)
-	newClient := func(cluster, token string) *BrokerNodeImages {
-		adapter, err := NewBrokerNodeImages(server.URL, cluster, grant.Target, grant.Deployment, id, func() (string, error) { return token, nil }, server.Client())
-		require.NoError(t, err)
-		return adapter
+	connection, err := newBrokerConnection(server.URL, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
+	require.NoError(t, err)
+	newClient := func(cluster, token string) *brokerNodeImages {
+		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, plan: ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
+			token: func() (string, error) { return token, nil }}
 	}
 
 	_, err = newClient("other", "bound-token").Read(ctx)
@@ -113,9 +116,12 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	snap, err := client.Read(ctx)
 	require.NoError(t, err)
 	require.Equal(t, NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
-	require.ErrorIs(t, client.CompareAndSet(ctx, snap, grant.Before, "unapproved", false), ErrNodeImageGrant)
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false))
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false))
+	unapproved := newClient("lab", "bound-token")
+	unapproved.plan.NodeImage = "unapproved"
+	require.ErrorIs(t, unapproved.Apply(ctx, snap), ErrNodeImageGrant)
+	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
+	require.NoError(t, client.Apply(ctx, snap))
+	require.NoError(t, client.Apply(ctx, snap))
 
 	observed, err := client.call(ctx, ObserveNodeRollout)
 	require.NoError(t, err)
@@ -128,8 +134,8 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, client.WaitReady(ctx, snap, grant.Target))
 
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Target, grant.Before, true))
-	require.ErrorIs(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false), ErrNodeImageGrant)
+	require.NoError(t, client.Restore(ctx, snap))
+	require.ErrorIs(t, client.Apply(ctx, snap), ErrNodeImageGrant)
 	current := readCluster()
 	require.Equal(t, cluster.Spec, current.Spec, "rollback preserves Cluster fields")
 	require.Equal(t, "preserve", current.Annotations["unrelated"])
@@ -145,7 +151,6 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 
 	// Exercise automatic issuance with the same live verifier fixture and
 	// a management child whose spec must agree with the owned parent.
-	id.ChildName = "batch-lab"
 	lease.Spec.HolderIdentity = ptr.To("upgrade-job/" + id.ChildUID)
 	_, err = member.CoordinationV1().Leases(Namespace).Update(ctx, lease, metav1.UpdateOptions{})
 	require.NoError(t, err)
@@ -224,7 +229,7 @@ func TestVerifyManagedCompletionRequiresAppliedAttemptAndSameReadyDaemonSet(t *t
 	job := &rlark.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{UID: grant.ChildUID},
 		Spec: rlark.ClusterUpgradeJobSpec{Image: grant.ExecutorImage, ConfigPatch: "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " +
 			images.Agent + "\n  image: " + images.Tools + "\n  node-agent-image: " + grant.Target + "\n"}}
-	checkpoint := Checkpoint{Target: images, NodeImage: grant.Target,
+	checkpoint := Checkpoint{ImagePlan: ImagePlan{Target: images, NodeImage: grant.Target},
 		NodeAgent: NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, Completed: true}
 	require.True(t, VerifyManagedNodeCompletion(cluster, daemon, job, checkpoint), "expired grant should still provide read-only evidence")
 	replaced := daemon.DeepCopy()
@@ -267,14 +272,14 @@ func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {
 	online, offline := node("online", corev1.ConditionTrue), node("offline", corev1.ConditionUnknown)
 	updated, stale := pod("online", target, corev1.ConditionTrue), pod("offline", old, corev1.ConditionFalse)
 	member := fake.NewClientset(online, offline, updated, stale)
-	ok, err := observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err := observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.True(t, ok, "confirmed offline node can be deferred")
 
 	offline.Status.Conditions[0].Status = corev1.ConditionTrue
 	_, err = member.CoreV1().Nodes().UpdateStatus(ctx, offline, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.False(t, ok, "a returning node must run the target image")
 
@@ -286,11 +291,48 @@ func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {
 	offline.Status.Conditions[0].Status = corev1.ConditionFalse
 	_, err = member.CoreV1().Nodes().UpdateStatus(ctx, offline, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.True(t, ok, "rollback verifies the restored online node while the other is offline")
 	require.NoError(t, member.CoreV1().Pods(Namespace).Delete(ctx, stale.Name, metav1.DeleteOptions{}))
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.False(t, ok, "missing Pods do not prove offline targets")
+}
+
+func TestDamagedGrantBlocksIssuing(t *testing.T) {
+	readable, err := json.Marshal(NodeImageGrant{ChildUID: "before", Expires: time.Now().Add(-time.Minute)})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name, grant, child string
+		want               bool
+	}{
+		{"no grant", "", "next", true},
+		{"another attempt", string(readable), "next", true},
+		{"same attempt", string(readable), "before", false},
+		{"damaged", "damaged", "next", false},
+		{"incomplete", "{}", "next", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{NodeImageGrantAnnotation: test.grant}}}
+			require.Equal(t, test.want, mayIssueGrant(cluster, ExecutorIdentity{ChildUID: test.child}))
+		})
+	}
+}
+
+func TestBrokerConnectionRequiresABareHTTPSOrigin(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	for origin, valid := range map[string]bool{
+		"https://broker.example": true, "https://10.0.0.1:8443": true, "https://[fd00::1]:8443": true, "HTTPS://broker.example": true,
+		"": false, "broker.example": false, "http://broker.example": false, "https://": false, "https://:8443": false,
+		"https:broker.example": false, "https://user@broker.example": false, "https://@broker.example": false,
+		"https://broker.example/": false, "https://broker.example/path": false, "https://broker.example?": false,
+		"https://broker.example?a=b": false, "https://broker.example#part": false,
+	} {
+		if _, err := newBrokerConnection(origin, ca); (err == nil) != valid {
+			t.Errorf("origin %q: %v", origin, err)
+		}
+	}
 }
