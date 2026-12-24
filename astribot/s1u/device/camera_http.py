@@ -28,7 +28,8 @@ def report(cameras, recovery, now, wall):
     else:
         overall = "degraded" if "slow" in states.values() or recovery.stops >= LINK_STOPS else "ok"
     return dict(state=overall, updated_at=round(wall(), 1), cameras={
-        view: dict(recovery.records[view], state=states[view], fps=cameras.fps(view), age_seconds=cameras.age(view, now))
+        view: dict(recovery.records[view], state=states[view],
+                   fps=cameras.fps(view), age_seconds=cameras.age(view, now))
         for view in cameras.views})
 
 
@@ -53,7 +54,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         if self.source_lease is None or not match or match[1] not in self.cameras.views:
             return self.refuse(404, "Not found")
         supplied = self.headers.get("X-RLark-Camera-Source-Key", "").encode()
-        if not self.source_key or not hmac.compare_digest(supplied, self.source_key.encode()):
+        if not hmac.compare_digest(supplied, self.source_key.encode()):
             return self.refuse(403, "Forbidden")
         if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
             return self.refuse(400, "Unexpected request body")
