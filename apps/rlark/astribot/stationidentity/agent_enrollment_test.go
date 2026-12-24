@@ -23,12 +23,12 @@ func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
 	digest := sha256.Sum256([]byte(config))
 	answer := NetworkEnrollmentAnswer{State: "pending"}
 	status := http.StatusOK
-	var requests []enrollmentRequest
+	var requests []NetworkEnrollmentRequest
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/network/enrollments" || r.Header.Get("Authorization") != "Bearer pod-token" {
 			t.Errorf("unexpected request: %s %s %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
 		}
-		var request enrollmentRequest
+		var request NetworkEnrollmentRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode enrollment: %v", err)
 		}

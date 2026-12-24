@@ -197,7 +197,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 
 	// The Hub's agent stores its answer in the same file: it is the same document.
 	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"robots": "robots"}}
-	enrolled, err := enroller.Enroll(context.Background(), Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, NetworkEnrollmentRequest{PublicKey: node.public()})
+	enrolled, err := enroller.Enroll(context.Background(), Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, NetworkEnrollmentRequest{PublicKey: node.public()}, "")
 	if err != nil || !bytes.Equal(enrolled.Config, answer.Config) || enrolled.ConfigHash != answer.ConfigHash {
 		t.Fatalf("the agent's document: %+v, %v", enrolled, err)
 	}

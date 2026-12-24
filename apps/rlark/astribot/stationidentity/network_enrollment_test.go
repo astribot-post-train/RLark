@@ -20,12 +20,13 @@ const testPublicKey = "Rpk1Y6lpJXIGOdNcgLMYs0J6mBG+67d85HVJs+upaR4="
 
 type testEnroller struct {
 	requests []NetworkEnrollmentRequest
+	sources  []string
 	answer   NetworkEnrollmentAnswer
 	err      error
 }
 
-func (e *testEnroller) Enroll(_ context.Context, _ Evidence, request NetworkEnrollmentRequest) (NetworkEnrollmentAnswer, error) {
-	e.requests = append(e.requests, request)
+func (e *testEnroller) Enroll(_ context.Context, _ Evidence, request NetworkEnrollmentRequest, observedSource string) (NetworkEnrollmentAnswer, error) {
+	e.requests, e.sources = append(e.requests, request), append(e.sources, observedSource)
 	return e.answer, e.err
 }
 
@@ -43,8 +44,8 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || answer.State != "enrolled" || string(answer.Config) != `{"interface":"st-wg0"}` {
 		t.Fatalf("answer %+v, %v", answer, err)
 	}
-	if len(enroller.requests) != 1 || enroller.requests[0].PublicKey != testPublicKey || enroller.requests[0].ObservedSource != "192.0.2.1" {
-		t.Fatalf("stored request %+v", enroller.requests)
+	if len(enroller.requests) != 1 || enroller.requests[0].PublicKey != testPublicKey || enroller.sources[0] != "192.0.2.1" {
+		t.Fatalf("stored request %+v from %v", enroller.requests, enroller.sources)
 	}
 
 	for name, test := range map[string]struct {
@@ -71,11 +72,11 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{NetworkEnrollmentGVR: "NetworkEnrollmentList"})
 	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"c": "agent-c"}}
 	evidence := validEvidence()
-	request := NetworkEnrollmentRequest{PublicKey: testPublicKey, Addresses: []string{"10.11.13.192"}, ObservedSource: "10.11.13.192"}
+	request := NetworkEnrollmentRequest{PublicKey: testPublicKey, Addresses: []string{"10.11.13.192"}}
 	resource := client.Resource(NetworkEnrollmentGVR).Namespace("agent-c")
 
 	// The node's first report makes its record; until then there is nothing to enroll.
-	if _, err := enroller.Enroll(context.Background(), evidence, request); !errors.Is(err, ErrNodeNotRecorded) {
+	if _, err := enroller.Enroll(context.Background(), evidence, request, "10.11.13.192"); !errors.Is(err, ErrNodeNotRecorded) {
 		t.Fatalf("no record yet: %v", err)
 	}
 	record := &unstructured.Unstructured{Object: map[string]interface{}{
@@ -86,7 +87,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	if _, err := resource.Create(context.Background(), record, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	answer, err := enroller.Enroll(context.Background(), evidence, request)
+	answer, err := enroller.Enroll(context.Background(), evidence, request, "10.11.13.192")
 	if err != nil || answer.State != "pending" {
 		t.Fatalf("first request: %+v, %v", answer, err)
 	}
@@ -106,14 +107,14 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	if _, err := resource.Update(context.Background(), stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	answer, err = enroller.Enroll(context.Background(), evidence, request)
+	answer, err = enroller.Enroll(context.Background(), evidence, request, "10.11.13.192")
 	if err != nil || answer.State != "enrolled" || answer.Address != "10.254.240.5" || string(answer.Config) != `{"interface":"st-wg0"}` || answer.ConfigHash != "abc" {
 		t.Fatalf("answered request: %+v, %v", answer, err)
 	}
 
 	// A new key is a new request: the answer for the old key is not returned.
 	request.PublicKey = "DwjZS7W8Yab4SZN62rtBuvKzrzWwoa6nHwObl1Ck2XM="
-	answer, err = enroller.Enroll(context.Background(), evidence, request)
+	answer, err = enroller.Enroll(context.Background(), evidence, request, "10.11.13.192")
 	if err != nil || answer.State != "pending" || len(answer.Config) != 0 {
 		t.Fatalf("rotated key: %+v, %v", answer, err)
 	}
@@ -121,14 +122,14 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	if key, _, _ := unstructured.NestedString(stored.Object, "spec", "publicKey"); key != request.PublicKey {
 		t.Fatalf("rotated key was not stored: %v", stored.Object["spec"])
 	}
-	if answer, err = enroller.Enroll(context.Background(), evidence, request); err != nil || answer.State != "pending" {
+	if answer, err = enroller.Enroll(context.Background(), evidence, request, "10.11.13.192"); err != nil || answer.State != "pending" {
 		t.Fatalf("status for the previous key must not be served: %+v, %v", answer, err)
 	}
 
 	// Another Node of the name, or the node once it is removed, changes nothing.
 	other := validEvidence()
 	other.NodeUID = "reinstalled"
-	if _, err := enroller.Enroll(context.Background(), other, NetworkEnrollmentRequest{PublicKey: testPublicKey}); !errors.Is(err, ErrNodeNotRecorded) {
+	if _, err := enroller.Enroll(context.Background(), other, NetworkEnrollmentRequest{PublicKey: testPublicKey}, ""); !errors.Is(err, ErrNodeNotRecorded) {
 		t.Fatalf("another Node of the name: %v", err)
 	}
 	stored, _ = resource.Get(context.Background(), "node", metav1.GetOptions{})
@@ -136,7 +137,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	if _, err := resource.Update(context.Background(), stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroller.Enroll(context.Background(), evidence, NetworkEnrollmentRequest{PublicKey: testPublicKey}); !errors.Is(err, ErrNodeNotRecorded) {
+	if _, err := enroller.Enroll(context.Background(), evidence, NetworkEnrollmentRequest{PublicKey: testPublicKey}, ""); !errors.Is(err, ErrNodeNotRecorded) {
 		t.Fatalf("a removed node: %v", err)
 	}
 	stored, _ = resource.Get(context.Background(), "node", metav1.GetOptions{})
@@ -147,7 +148,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	// Another cluster cannot take over the object.
 	foreign := validEvidence()
 	foreign.ClusterID = "d"
-	if _, err := (&KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"d": "agent-c"}}).Enroll(context.Background(), foreign, request); err == nil {
+	if _, err := (&KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"d": "agent-c"}}).Enroll(context.Background(), foreign, request, "10.11.13.192"); err == nil {
 		t.Fatal("foreign cluster took over an enrollment")
 	}
 }

@@ -19,9 +19,9 @@ import (
 // The private key never leaves the node; the public key is not a credential:
 // the request is bound to the node by its verified Pod token.
 type NetworkEnrollmentRequest struct {
-	PublicKey      string
-	Addresses      []string
-	ObservedSource string
+	ClusterID string   `json:"cluster_id"`
+	PublicKey string   `json:"public_key"`
+	Addresses []string `json:"addresses"`
 }
 
 // NetworkEnrollmentAnswer is the controller's current answer. Config is the
@@ -37,16 +37,11 @@ type NetworkEnrollmentAnswer struct {
 }
 
 type NetworkEnroller interface {
-	Enroll(context.Context, Evidence, NetworkEnrollmentRequest) (NetworkEnrollmentAnswer, error)
+	// Enroll takes the request of the node of evidence, which came from the address observedSource.
+	Enroll(ctx context.Context, evidence Evidence, request NetworkEnrollmentRequest, observedSource string) (NetworkEnrollmentAnswer, error)
 }
 
-type enrollmentRequest struct {
-	ClusterID string   `json:"cluster_id"`
-	PublicKey string   `json:"public_key"`
-	Addresses []string `json:"addresses"`
-}
-
-func (r enrollmentRequest) validate() error {
+func (r NetworkEnrollmentRequest) validate() error {
 	if _, valid := wireguardKey(r.PublicKey); !valid {
 		return errors.New("public_key must be a WireGuard public key")
 	}
@@ -62,7 +57,7 @@ func (r enrollmentRequest) validate() error {
 }
 
 func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
-	var req enrollmentRequest
+	var req NetworkEnrollmentRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
@@ -78,9 +73,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)
-	answer, err := a.Enrollments.Enroll(r.Context(), e, NetworkEnrollmentRequest{
-		PublicKey: req.PublicKey, Addresses: req.Addresses, ObservedSource: source,
-	})
+	answer, err := a.Enrollments.Enroll(r.Context(), e, req, source)
 	if errors.Is(err, ErrNodeNotRecorded) {
 		// The node's report makes or passes its record; the agent retries.
 		writeError(w, http.StatusConflict, "pending: the node record is not of this Node yet")
@@ -105,7 +98,9 @@ type KubernetesNetworkEnroller struct {
 	Namespaces ObservationNamespaceResolver
 }
 
-func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidence, request NetworkEnrollmentRequest) (NetworkEnrollmentAnswer, error) {
+func (s *KubernetesNetworkEnroller) Enroll(
+	ctx context.Context, evidence Evidence, request NetworkEnrollmentRequest, observedSource string,
+) (NetworkEnrollmentAnswer, error) {
 	namespace, err := s.Namespaces.ResolveObservationNamespace(ctx, evidence.ClusterID)
 	if err != nil {
 		return NetworkEnrollmentAnswer{}, fmt.Errorf("resolve enrollment namespace: %w", err)
@@ -124,12 +119,12 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
 	}
 	pending := NetworkEnrollmentAnswer{State: "pending", Reason: "waiting for station-controller"}
-	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == request.ObservedSource &&
+	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == observedSource &&
 		slices.Equal(spec.Addresses, request.Addresses)
 	if !recorded {
 		// The resourceVersion makes a concurrent writer lose instead of
 		// silently replacing a newer report.
-		spec.PublicKey, spec.ObservedSource, spec.Addresses = request.PublicKey, request.ObservedSource, request.Addresses
+		spec.PublicKey, spec.ObservedSource, spec.Addresses = request.PublicKey, observedSource, request.Addresses
 		if _, err := resource.Update(ctx, untyped(enrollment), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
 			return NetworkEnrollmentAnswer{}, fmt.Errorf("update NetworkEnrollment: %w", err)
 		}

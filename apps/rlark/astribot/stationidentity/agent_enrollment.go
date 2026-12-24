@@ -34,7 +34,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if err := json.Unmarshal(identity, &published); err != nil || published.PublicKey == "" {
 		return "", errors.New("gateway identity file is invalid")
 	}
-	request := enrollmentRequest{ClusterID: a.config.ClusterID, PublicKey: published.PublicKey}
+	request := NetworkEnrollmentRequest{ClusterID: a.config.ClusterID, PublicKey: published.PublicKey}
 	if address := a.localAddress(); address != "" {
 		request.Addresses = []string{address}
 	}
