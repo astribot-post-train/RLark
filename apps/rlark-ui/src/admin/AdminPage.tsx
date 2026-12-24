@@ -2057,6 +2057,7 @@ export function AdminPage({
           nodes={nodes}
           clusters={clusters}
           copy={c}
+          zh={zh}
           onRefresh={handleRefresh}
           refreshing={refreshing}
           onSelectNode={(name) => onNavigate(name)}

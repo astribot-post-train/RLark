@@ -412,6 +412,7 @@ export function ClustersPage({
             clusters={clusters}
             nodeWorkloads={nodeWorkloads}
             copy={c}
+            zh={zh}
             initialCategory={initialCategory}
             initialQuery={initialQuery}
             onRefresh={handleRefresh}

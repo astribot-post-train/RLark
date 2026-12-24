@@ -247,6 +247,7 @@ export function ClusterDetail({
           nodes={nodes}
           clusters={clusters}
           copy={copy}
+          zh={zh}
           onRefresh={onRefresh}
           refreshing={refreshing}
           onSelectNode={onSelectNode}

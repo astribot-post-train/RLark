@@ -92,6 +92,7 @@ interface NodeResourceBrowserProps {
   clusters: ClusterSummary[];
   nodeWorkloads?: Record<string, NodeWorkload>;
   copy: Copy;
+  zh: boolean;
   onSelectNode: (name: string) => void;
   onRefresh?: () => void | Promise<void>;
   refreshing?: boolean;
@@ -105,10 +106,9 @@ interface NodeResourceBrowserProps {
 }
 
 export function NodeResourceBrowser({
-  nodes, clusters, nodeWorkloads = {}, copy: c, onSelectNode, onRefresh, refreshing,
+  nodes, clusters, nodeWorkloads = {}, copy: c, zh, onSelectNode, onRefresh, refreshing,
   initialCategory = "all", initialQuery = "", selectedNodeKeys, onSelectionChange, onClearSelection, admin,
 }: NodeResourceBrowserProps) {
-  const zh = c.nav.overview === "总览";
   const t = bilingual(zh);
   const nodeNetworks = useNodeNetworks(nodes);
   const { activeRemovals, openDrawer } = useRemovalSync(clusters, nodes, onRefresh);
