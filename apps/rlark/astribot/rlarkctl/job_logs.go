@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/logquery"
 	"github.com/spf13/cobra"
 )
 
@@ -44,18 +45,21 @@ func (o *options) jobLogs() *cobra.Command {
 }
 
 // logPrinter prints what it has not printed: of the stored entries of one time, worker and text as many as told does not
-// count yet, of a Pod's own log what follows its end. notices are what the Gateway last said in place of a Pod's log.
+// count yet, of a Pod's own log what follows its end.
 type logPrinter struct {
-	cmd           *cobra.Command
-	told          map[string]int
-	pods, notices map[string]string
-	csv           *csv.Writer
-	asCSV         bool
+	cmd   *cobra.Command
+	told  map[string]int
+	pods  map[string]printedPod
+	csv   *csv.Writer
+	asCSV bool
 }
+
+// printedPod is what was last printed of a Pod: its own log, and what the Gateway said in place of a later one.
+type printedPod struct{ log, notice string }
 
 func newLogPrinter(cmd *cobra.Command, asCSV bool) *logPrinter {
 	return &logPrinter{
-		cmd: cmd, told: map[string]int{}, pods: map[string]string{}, notices: map[string]string{},
+		cmd: cmd, told: map[string]int{}, pods: map[string]printedPod{},
 		csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV,
 	}
 }
@@ -76,20 +80,23 @@ func freshLog(printed, log string) string {
 }
 
 // podLog prints what is new of a Pod's own log. A notice is printed once, and the log printed before it still counts.
-func (p *logPrinter) podLog(name, task, log string) {
-	fresh := freshLog(p.pods[name], log)
-	if podNotice.MatchString(log) {
-		if log == p.notices[name] {
-			return
-		}
-		p.notices[name], fresh = log, log
-	} else {
-		p.pods[name] = log
-		delete(p.notices, name)
+func (p *logPrinter) podLog(pod podLog) {
+	printed := p.pods[pod.Name]
+	if !podNotice.MatchString(pod.Logs) {
+		p.podLines(pod, freshLog(printed.log, pod.Logs))
+		p.pods[pod.Name] = printedPod{log: pod.Logs}
+		return
 	}
-	for _, line := range strings.Split(strings.TrimRight(fresh, "\n"), "\n") {
+	if pod.Logs != printed.notice {
+		p.podLines(pod, pod.Logs)
+		p.pods[pod.Name] = printedPod{log: printed.log, notice: pod.Logs}
+	}
+}
+
+func (p *logPrinter) podLines(pod podLog, text string) {
+	for line := range strings.SplitSeq(text, "\n") {
 		if line != "" {
-			p.line("", name, task, line)
+			p.line("", pod.Name, pod.Task, line)
 		}
 	}
 }
@@ -104,22 +111,14 @@ func (p *logPrinter) line(timestamp, worker, role, message string) {
 
 // logPage is an answer with a Job's logs: the stored entries, or the Pods' own logs.
 type logPage struct {
-	Pods []struct {
-		Name string `json:"podName"`
-		Task string `json:"taskName"`
-		Logs string `json:"logs"`
-	} `json:"pods"`
-	Entries    []logEntry `json:"entries"`
-	NextCursor string     `json:"nextCursor"`
+	logquery.Result
+	Pods []podLog `json:"pods"`
 }
 
-type logEntry struct {
-	Timestamp string `json:"timestamp"`
-	Line      string `json:"line"`
-	Labels    struct {
-		Pod  string `json:"pod"`
-		Task string `json:"task"`
-	} `json:"labels"`
+type podLog struct {
+	Name string `json:"podName"`
+	Task string `json:"taskName"`
+	Logs string `json:"logs"`
 }
 
 // print prints the log, and with follow goes on until interrupted.
@@ -152,11 +151,12 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 			return err
 		}
 		for _, pod := range page.Pods {
-			p.podLog(pod.Name, pod.Task, pod.Logs)
+			p.podLog(pod)
 		}
 		for _, entry := range page.Entries {
-			if at := p.entry(entry, found); at.After(last) {
-				last = at
+			p.entry(entry, found)
+			if entry.Timestamp.After(last) {
+				last = entry.Timestamp
 			}
 		}
 		if page.NextCursor == "" {
@@ -171,13 +171,12 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 	return nil
 }
 
-// entry prints a stored entry unless an earlier read did, and returns its time; found counts those of this read.
-func (p *logPrinter) entry(entry logEntry, found map[string]int) time.Time {
-	key := entry.Timestamp + "\x00" + entry.Labels.Pod + "\x00" + entry.Line
+// entry prints a stored entry unless an earlier read did; found counts those of this read.
+func (p *logPrinter) entry(entry logquery.Entry, found map[string]int) {
+	at, pod := entry.Timestamp.Format(time.RFC3339Nano), entry.Labels["pod"]
+	key := at + "\x00" + pod + "\x00" + entry.Line
 	if found[key]++; found[key] > p.told[key] {
 		p.told[key] = found[key]
-		p.line(entry.Timestamp, entry.Labels.Pod, entry.Labels.Task, entry.Line)
+		p.line(at, pod, entry.Labels["task"], entry.Line)
 	}
-	at, _ := time.Parse(time.RFC3339, entry.Timestamp)
-	return at
 }
