@@ -16,6 +16,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -73,18 +74,32 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage mount policy")
 			return
 		}
-		accessKeyID := ""
-		if stored.Type == storageref.TypeS3 {
-			accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
-		}
-		data[stored.Name] = &StorageClassData{
-			Name: stored.Name, Description: stored.Description, StorageClassName: id, Clusters: clusters,
-			Provider: stored.Provider, Endpoint: stored.Endpoint, Bucket: stored.Bucket, Region: stored.Region, PathStyle: stored.PathStyle,
-			AccessKeyId: accessKeyID, TenantID: tenant.IDOf(&secrets[i]), CreatedBy: secrets[i].Annotations[tenant.CreatedByAnnotation], CreatedAt: secrets[i].CreationTimestamp.UTC().Format(time.RFC3339),
-			ClassView: view,
-		}
+		data[stored.Name] = storageClassData(&secrets[i], id, stored, clusters, view)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data, "success": true})
+}
+
+func storageClassData(secret *corev1.Secret, id string, stored storedStorageClass, clusters []string, view storageconfig.ClassView) *StorageClassData {
+	accessKeyID := ""
+	if stored.Type == storageref.TypeS3 {
+		accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
+	}
+	return &StorageClassData{
+		Name:             stored.Name,
+		Description:      stored.Description,
+		StorageClassName: id,
+		Clusters:         clusters,
+		Provider:         stored.Provider,
+		Endpoint:         stored.Endpoint,
+		Bucket:           stored.Bucket,
+		Region:           stored.Region,
+		PathStyle:        stored.PathStyle,
+		AccessKeyId:      accessKeyID,
+		TenantID:         tenant.IDOf(secret),
+		CreatedBy:        secret.Annotations[tenant.CreatedByAnnotation],
+		CreatedAt:        secret.CreationTimestamp.UTC().Format(time.RFC3339),
+		ClassView:        view,
+	}
 }
 
 func parseStorageClassClusters(value string) map[string]struct{} {
