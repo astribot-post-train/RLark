@@ -113,7 +113,7 @@ export function StationsSelectionBar({ page }: { page: StationsPageModel }) {
     <>
       <div className="stations-selection">
         <RobotHolderBar
-          nodes={holderItems.map((item) => page.holderNodeOf(item))}
+          nodes={holderItems.map((item) => page.stationOf(item).holderNode)}
           chosen={new Set(chosenHolders.map(keyOf))}
           zh={zh}
           onChoose={(keys, on) =>

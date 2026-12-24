@@ -327,19 +327,28 @@ test("a robot that keeps its place without a record opens its details, in its ow
   const kept = { metadata: { namespace: "ns-one", name: "s1u-001" }, spec: {} };
   const { useStationsPage } = loadPage("useStationsPage.ts", {
     react,
-    "../components/useRobotMachines": { useRobotMachines: () => ({ machines: {} }) },
+    "../components/useRobotMachines": { useRobotMachines: () => ({ machines: {} }) }, "../i18n": i18n,
     "../lib/stationDisplay": stationDisplay, "../lib/stationKeys": stationKeys, "../lib/webBase": { publicEdition: () => false },
     "./useRobotFleetToggles": { useRobotFleetToggles: () => ({}) },
     "./useStationActions": { useStationActions: () => ({}) },
     "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
-    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]), metrics: { robots: 1 } }) },
-    "./useStationsData": { useStationsData: () => ({ items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }] }) },
+    "./useStationFleet": { useStationFleet: () => ({
+      fleetByKey: new Map([["ns-one/s1u-001", kept]]), metrics: { robots: 1 }, labelsOf() {}, isHolderItem: () => true,
+      powerNoteOf() {}, restartObservationOf() {},
+    }) },
+    "./useStationsData": { useStationsData: () => ({
+      items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }], nodesByKey: {}, siteNodeOf() {}, siteDataStateOf() {}, nodeOf() {},
+    }) },
     "./useStationsViewState": {
-      useStationsViewState: () => ({ filters: {}, viewState: {}, selection: {}, overlays: { openKey: "ns-one/s1u-001" } }),
+      useStationsViewState: () => ({ filters: {}, viewState: {}, selection: { chosen: new Set() }, overlays: { openKey: "ns-one/s1u-001" } }),
       useStationsViewSync: () => ({}),
     },
   });
-  assert.equal(render(() => useStationsPage(copy.en, () => {})).detailItem, kept);
+  const { detail } = render(() => useStationsPage(copy.en, () => {}));
+  assert.equal(detail.item, kept);
+  assert.deepEqual([detail.cluster.id, detail.zh, detail.expanded, detail.hasNode], ["one", false, true, false]);
+  // Its holder is switched on the Node under the station's own name while the Node itself is away.
+  assert.deepEqual(plain(detail.holder.node.metadata), { name: "s1u-001", namespace: "ns-one" });
   assert.equal(scope, "one");
 });
 

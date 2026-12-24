@@ -112,7 +112,7 @@ function useFleetItems({
   );
 
   const robotPlaces = useRobotPlaces(fleet, holderMachines, seenRobots);
-  return { places, fleet, robotPlaces };
+  return { fleet, robotPlaces };
 }
 
 // What the page asks of one station, by its key.
@@ -182,7 +182,7 @@ export function useStationFleet({
   chosen,
 }: useStationFleetProps) {
   const { clusters, nodesByKey } = data;
-  const { places, fleet, robotPlaces } = useFleetItems({
+  const { fleet, robotPlaces } = useFleetItems({
     data,
     admissionsByKey,
     holderMachines,
@@ -212,7 +212,6 @@ export function useStationFleet({
   return {
     ...lookups,
     ...pageFleet({ fleet, groupedItems, visibleRobots, isRobotItem, isRobotPlace, layout }),
-    places,
     metrics,
     robotPlaces,
     visible,

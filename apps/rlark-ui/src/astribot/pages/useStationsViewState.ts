@@ -14,6 +14,7 @@ import { selectionKey } from "../lib/stationKeys";
 import { useStationFilters } from "./useStationFilters";
 import { useStationOverlays } from "./useStationOverlays";
 
+// Browsers keep the view as its bare name, which usePersistentState, reading JSON, would drop.
 const VIEW_STORAGE_KEY = "rlark.stations.view";
 
 function savedViewMode(): FleetViewMode | null {

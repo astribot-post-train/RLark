@@ -1,11 +1,12 @@
 import { ChevronDown, Server } from "lucide-react";
 import type { StationItem } from "../api";
-import { NodeName, type NodeRef } from "../components/NodeName";
+import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
+import type { CameraFps } from "../lib/cameras";
 import { outstandingRestart, restartPhaseLabel, type NodeRestartOutstanding } from "../lib/nodeRestart";
 import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
-import { admissionStateLabel, machineModel, type NodeAdmission } from "../lib/siteNodeDisplay";
+import { admissionStateLabel, machineModel } from "../lib/siteNodeDisplay";
 import {
   shortUID,
   stationPhase,
@@ -14,34 +15,18 @@ import {
 } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
 import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
-import { keyOf, selectionKey } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import type { StationRestart } from "./StationTileActions";
-import type { StationsPageModel } from "./useStationsPage";
-
-interface StationPartProps {
-  page: StationsPageModel;
-  item: StationItem;
-}
+import type { StationRejoinControl } from "./StationTileRecovery";
+import type { StationActions, StationView } from "./useStationsPage";
 
 // The row's name, and under it the node's identity, how it was admitted and who holds the robot.
 function InventoryName({
-  node,
-  uid,
-  identityMismatch,
-  admission,
+  station: { node, item, siteNode, admission, holder, zh },
   admissionsRead,
-  holder,
-  zh,
 }: {
-  node: NodeRef;
-  uid: string;
-  identityMismatch: boolean;
-  admission?: NodeAdmission;
-  // The join codes were read, so a node without one is known to have none.
+  station: StationView;
   admissionsRead: boolean;
-  holder: ReturnType<StationsPageModel["holderOf"]>;
-  zh: boolean;
 }) {
   const t = bilingual(zh);
   return (
@@ -50,14 +35,14 @@ function InventoryName({
         <NodeName node={node} />
       </h3>
       <small>
-        {identityMismatch && (
+        {siteNode?.identity_verified === "False" && (
           <strong className="is-alert">{t("身份不匹配", "identity mismatch")}</strong>
         )}
         {admission && (
           <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
         )}
         {!admission && admissionsRead && <span>{t("未用入网码", "No code")}</span>}{" "}
-        <code className="inline-code">UID {shortUID(uid)}</code>
+        <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
       </small>
       {holder && <RobotHolderSwitch {...holder} zh={zh} />}
     </div>
@@ -95,38 +80,36 @@ function InventoryExpander({
 }
 
 // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a chevron.
-export function StationInventoryRow({ page, item }: StationPartProps) {
-  const { admissions, data, fleet, selection, overlayState, zh } = page;
+export function StationInventoryRow({
+  station,
+  admissionsRead,
+}: {
+  station: StationView;
+  // The join codes were read, so a node without one is known to have none.
+  admissionsRead: boolean;
+}) {
+  const { item, expanded, holder, zh } = station;
   const t = bilingual(zh);
-  const expanded = overlayState.openKey === keyOf(item);
-  const facts = stationFacts(item, page.clusterOf(item), data.now, zh);
+  const facts = stationFacts(item, station.cluster, station.now, zh);
   const phase = stationPhase(item);
   return (
     <div
       className={`station-inv${expanded ? " is-expanded" : ""}${phase === "Retired" ? " is-retired" : ""}`}
     >
       <div className="station-inv-row">
-        {fleet.isHolderItem(item) ? (
+        {holder ? (
           <input
             type="checkbox"
-            checked={selection.chosen.has(selectionKey(item))}
+            checked={station.chosen}
             aria-label={`${t("选择", "Select")} ${item.metadata.name}`}
-            onChange={(event) => selection.choose(item, event.target.checked)}
+            onChange={(event) => station.onChoose(event.target.checked)}
           />
         ) : (
           <span className="station-inv-icon" aria-hidden="true">
             <Server size={15} />
           </span>
         )}
-        <InventoryName
-          node={data.nodeOf(item)}
-          uid={item.spec.nodeUID}
-          identityMismatch={data.siteNodeOf(item)?.identity_verified === "False"}
-          admission={page.admissionOf(item)}
-          admissionsRead={overlayState.showAdmissions && !admissions.admissionsLoading}
-          holder={page.holderOf(item)}
-          zh={zh}
-        />
+        <InventoryName station={station} admissionsRead={admissionsRead} />
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}>
           <i />
           {stationPhaseLabel(phase, zh)}
@@ -139,12 +122,7 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
             </div>
           ))}
         </dl>
-        <InventoryExpander
-          item={item}
-          expanded={expanded}
-          zh={zh}
-          onToggle={() => overlayState.toggleOpen(item)}
-        />
+        <InventoryExpander item={item} expanded={expanded} zh={zh} onToggle={station.onToggle} />
       </div>
     </div>
   );
@@ -161,14 +139,14 @@ function blockedRestartText({ request, phase, why }: NodeRestartOutstanding, zh:
 }
 
 // Only an S1U has a whole-machine restart: the tuner that acts on the request is its Addon's.
-function restartControl(page: StationsPageModel, item: StationItem): StationRestart | undefined {
-  const { fleet, zh } = page;
-  const { restart, restartPress } = page.actions;
-  const isS1U = machineModel(fleet.labelsOf(item)).toLowerCase() === "s1u";
+function restartControl(
+  { item, key, labels, restartObservation: observation, zh }: StationView,
+  { restart, restartPress }: StationActions,
+): StationRestart | undefined {
+  const isS1U = machineModel(labels).toLowerCase() === "s1u";
   if (item.spec.retired || !isS1U) return undefined;
 
-  const request = restart.requests[keyOf(item)];
-  const observation = fleet.restartObservationOf(item);
+  const request = restart.requests[key];
   // A request of this page speaks for itself; one that another page wrote blocks a second.
   const outstanding = request ? undefined : outstandingRestart(observation);
   const beingSent = request
@@ -185,60 +163,69 @@ function restartControl(page: StationsPageModel, item: StationItem): StationRest
   };
 }
 
+function rejoinControl({ item, key, zh }: StationView, actions: StationActions): StationRejoinControl {
+  const task = actions.rejoinTasks[key];
+  return {
+    liveKey: key,
+    notice: actions.rejoinNotice[key],
+    pending: rejoinBusy(task),
+    task: task && rejoinObservation(task, zh),
+    reason: bilingual(zh)(
+      "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
+      "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
+    ),
+    press: () => actions.submitRobotRejoin(item, key),
+    manual: () => actions.manualRobotRejoin(item),
+  };
+}
+
 export function StationCardItem({
-  page,
-  item,
+  station,
+  actions,
+  liveEnabled,
+  fps,
   variant,
-}: StationPartProps & { variant: StationCardVariant }) {
-  const { actions, data, fleet, overlayState, selection, viewState, zh } = page;
-  const t = bilingual(zh);
-  const key = keyOf(item);
-  const cameraReport = page.cameraReportOf(item);
-  const rejoinTask = actions.rejoinTasks[key];
+}: {
+  station: StationView;
+  actions: StationActions;
+  liveEnabled: boolean;
+  fps: CameraFps;
+  variant: StationCardVariant;
+}) {
+  const { item, key, zh } = station;
   return (
     <StationCard
-      holderMachine={page.holderMachines[item.metadata.name]}
+      holderMachine={station.holderMachine}
       station={item}
-      cluster={page.clusterOf(item)}
-      node={data.nodeOf(item)}
-      siteNode={data.siteNodeOf(item)}
-      cameraReport={cameraReport}
-      admission={page.admissionOf(item)}
-      labels={fleet.labelsOf(item)}
-      powerNote={fleet.powerNoteOf(key)}
-      siteDataState={page.publicInventory && cameraReport ? "ready" : data.siteDataStateOf(item)}
-      now={data.now}
+      cluster={station.cluster}
+      node={station.node}
+      siteNode={station.siteNode}
+      cameraReport={station.cameraReport}
+      admission={station.admission}
+      labels={station.labels}
+      powerNote={station.powerNote}
+      siteDataState={station.cardDataState}
+      now={station.now}
       zh={zh}
-      expanded={overlayState.openKey === key}
-      liveEnabled={viewState.cardLive}
-      fps={viewState.fps}
-      chosen={selection.chosen.has(selectionKey(item))}
+      expanded={station.expanded}
+      liveEnabled={liveEnabled}
+      fps={fps}
+      chosen={station.chosen}
       power={{
         pending: actions.power.pending,
         request: actions.power.requests[key],
         press: (action, label) => actions.powerPress(item, action, label),
       }}
-      restart={restartControl(page, item)}
+      restart={restartControl(station, actions)}
       recheck={{
         pending: actions.recheckKey === key,
         run: () => void actions.recheck(item),
       }}
-      rejoin={{
-        liveKey: key,
-        notice: actions.rejoinNotice[key],
-        pending: rejoinBusy(rejoinTask),
-        task: rejoinTask && rejoinObservation(rejoinTask, zh),
-        reason: t(
-          "已入网的机器人按原 Machine 与 NodeClass 配置提交重接，不输入 SSH 口令。其他情况只说明原因并给出人工入口，不会新建记录。",
-          "A robot that already joined submits a rejoin with its Machine and NodeClass configuration, and no SSH password. Any other case only explains why and offers the manual entry. No record is created.",
-        ),
-        press: () => actions.submitRobotRejoin(item, key),
-        manual: () => actions.manualRobotRejoin(item),
-      }}
+      rejoin={rejoinControl(station, actions)}
       variant={variant}
-      onToggle={() => overlayState.toggleOpen(item)}
-      onChoose={(checked) => selection.choose(item, checked)}
-      onZoom={(camera, trigger) => page.openZoom(item, camera, trigger)}
+      onToggle={station.onToggle}
+      onChoose={station.onChoose}
+      onZoom={station.onZoom}
     />
   );
 }

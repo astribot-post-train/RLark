@@ -110,7 +110,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded=\{overlayState\.openKey === key\}/);
+  assert.match(page, /expanded: overlayState\.openKey === key,[\s\S]*?expanded=\{station\.expanded\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -370,7 +370,7 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
   assert.match(page, /<CameraPreviewDialog[\s\S]*?fps=\{fps\}/);
   assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /liveEnabled=\{viewState\.cardLive\}\s*fps=\{viewState\.fps\}/);
+  assert.match(page, /liveEnabled: viewState\.cardLive, fps: viewState\.fps \}/);
 });
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
@@ -499,7 +499,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
 
 test("an online S1U robot offers a confirmed whole-machine restart through the one-shot Node label", () => {
   // The entry exists only for a Bound S1U robot: the tuner that acts on the label is the robot Addon's.
-  assert.match(page, /machineModel\(fleet\.labelsOf\(item\)\)\.toLowerCase\(\) === "s1u"/);
+  assert.match(page, /machineModel\(labels\)\.toLowerCase\(\) === "s1u"/);
   assert.match(page, /stationPhase\(item\) === "Bound"/);
   assert.match(page, /const restartPress = async \(item: StationItem\)/);
   // The confirmation says someone must be on site and that a Run is interrupted, not waited for.
@@ -529,7 +529,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartLib, /export function outstandingRestart/);
   assert.match(page, /outstandingRestart\(observation\)/);
   assert.match(page, /blocked:\s*outstanding &&/);
-  assert.match(page, /restart\.requests\[keyOf\(item\)\]/);
+  assert.match(page, /restart\.requests\[key\]/);
   // The card shows the state and the control group; the request is followed on the Node by name on a bounded series.
   assert.match(card, /station-tile-restart/);
   assert.match(card, /station-tile-action-group is-restart/);

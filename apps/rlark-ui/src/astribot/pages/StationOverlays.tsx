@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check } from "lucide-react";
-import type { StationItem } from "../api";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { RobotStopButton } from "../components/RobotControls";
 import { bilingual } from "../i18n";
@@ -9,8 +8,7 @@ import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
-import { keyOf } from "../lib/stationKeys";
-import type { StationsPageModel } from "./useStationsPage";
+import type { StationActions, StationsPageModel, StationView } from "./useStationsPage";
 
 function OperationToast({
   state,
@@ -61,7 +59,7 @@ function OperationToast({
   );
 }
 
-type ToastProps<Name extends "power" | "restart"> = Pick<StationsPageModel["actions"], Name> & {
+type ToastProps<Name extends "power" | "restart"> = Pick<StationActions, Name> & {
   inDialog: boolean;
   zh: boolean;
 };
@@ -105,40 +103,53 @@ function RestartToast({ restart, inDialog, zh }: ToastProps<"restart">) {
   );
 }
 
-function StationDetail({ page, item }: { page: StationsPageModel; item: StationItem }) {
-  const { actions, data, fleet, overlayState, zh } = page;
+function StationDetail({
+  station,
+  actions,
+  readError,
+  cameraActive,
+  onClose,
+  onRefresh,
+}: {
+  station: StationView;
+  actions: StationActions;
+  // Why the page could not be read last time.
+  readError: string;
+  cameraActive: boolean;
+  onClose: () => void;
+  onRefresh: () => void;
+}) {
+  const { item, key } = station;
   const { actionError, admissionPending } = actions;
-  const key = keyOf(item);
-  const close = () => overlayState.closePanel(item);
   return (
-    <StationDetailDialog labelledBy={`${stationDetailsID(item)}-title`} onClose={close}>
+    <StationDetailDialog labelledBy={`${stationDetailsID(item)}-title`} onClose={onClose}>
       <StationDetailPanel
         key={`panel-${key}`}
         station={item}
-        cluster={page.clusterOf(item)}
-        siteNode={data.siteNodeOf(item)}
-        admission={page.admissionOf(item)}
-        hasNode={key in data.nodesByKey}
-        labels={fleet.labelsOf(item)}
-        powerNote={fleet.powerNoteOf(key)}
-        repairNote={data.nodesByKey[key]?.metadata.annotations?.["rlark.io/repair"]}
-        siteDataState={data.siteDataStateOf(item)}
-        refreshError={actionError?.key === key ? actionError.message : data.error}
-        now={data.now}
-        zh={zh}
+        cluster={station.cluster}
+        siteNode={station.siteNode}
+        admission={station.admission}
+        hasNode={station.hasNode}
+        labels={station.labels}
+        powerNote={station.powerNote}
+        repairNote={station.repairNote}
+        siteDataState={station.siteDataState}
+        refreshError={actionError?.key === key ? actionError.message : readError}
+        now={station.now}
+        zh={station.zh}
         deleting={actions.deletePending === key}
         admissionPending={admissionPending?.key === key ? admissionPending.kind : ""}
-        cameraActive={!overlayState.zoom}
+        cameraActive={cameraActive}
         onPower={(action, label) => actions.powerPress(item, action, label)}
-        onDismiss={close}
+        onDismiss={onClose}
         onDelete={() => void actions.removeRecord(item)}
         onReissue={() => void actions.actAdmission(item, "reissue")}
         onRevoke={() => void actions.actAdmission(item, "revoke")}
         onRefresh={() => {
           actions.setActionError(undefined);
-          void data.load();
+          onRefresh();
         }}
-        onZoom={(cameraView, trigger) => page.openZoom(item, cameraView, trigger)}
+        onZoom={station.onZoom}
       />
     </StationDetailDialog>
   );
@@ -147,14 +158,14 @@ function StationDetail({ page, item }: { page: StationsPageModel; item: StationI
 // The dialogs, the toasts and the page's stop. An open dialog covers the page, so what must stay in reach moves
 // into the dialog's own hosts.
 export function StationOverlays({ page }: { page: StationsPageModel }) {
-  const { detailItem, overlayState, viewState, zh } = page;
+  const { actions, data, detail, overlayState, viewState, zh } = page;
   const { zoom, toastHost, stopHost } = overlayState;
   const { heldRobots } = page.fleet;
-  const { power, restart } = page.actions;
+  const { power, restart } = actions;
   const { fps } = viewState;
   const inToastHost = (toast: ReactNode) => (toastHost ? createPortal(toast, toastHost) : toast);
   // The batch panel tells a batch's progress on the bare page; under a dialog the toast does.
-  const batchPanelHidden = !power.batch || detailItem || zoom;
+  const batchPanelHidden = !power.batch || detail || zoom;
   const stopAll = (
     <div className="stations-stop-all">
       <RobotStopButton robots={heldRobots} zh={zh} all />
@@ -173,9 +184,18 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           onDismiss={overlayState.closeZoom}
         />
       )}
-      {detailItem && <StationDetail page={page} item={detailItem} />}
+      {detail && (
+        <StationDetail
+          station={detail}
+          actions={actions}
+          readError={data.error}
+          cameraActive={!zoom}
+          onClose={() => overlayState.closePanel(detail.item)}
+          onRefresh={() => void data.load()}
+        />
+      )}
       {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
-      {!detailItem && !zoom && (
+      {!detail && !zoom && (
         <BatchProgressPanel
           batch={power.batch}
           retryFailed={power.retryFailed}

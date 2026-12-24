@@ -28,7 +28,7 @@ function StationsTable({ page }: { page: StationsPageModel }) {
     Boolean(outstandingRestart(fleet.restartObservationOf(item))) ||
     (restart.pending && restart.activeLabel === item.metadata.name);
   const holderSwitch = (item: StationItem) => {
-    const holder = page.holderOf(item);
+    const { holder } = page.stationOf(item);
     return holder && <RobotHolderSwitch {...holder} zh={zh} />;
   };
   // The first camera with a picture, or the first one there is.
@@ -38,7 +38,7 @@ function StationsTable({ page }: { page: StationsPageModel }) {
       cells.find(({ frames, present }) => frames && present !== false) ??
       cells.find(({ present }) => present !== false) ??
       cells[0];
-    if (cell) page.openZoom(item, cell.view, trigger);
+    if (cell) page.stationOf(item).onZoom(cell.view, trigger);
   };
   return (
     <StationsTableView
@@ -63,8 +63,10 @@ function StationsTable({ page }: { page: StationsPageModel }) {
 
 // One cluster's part of the current card page: control plane, robots, then the other nodes as rows.
 function StationCardGroup({ page, group }: { page: StationsPageModel; group: FleetGroup }) {
-  const { fleet, viewState } = page;
+  const { actions, admissions, fleet, overlayState, viewState, stationOf } = page;
   const { isRobotPlace } = fleet;
+  const card = { actions, liveEnabled: viewState.cardLive, fps: viewState.fps };
+  const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
   const pageItems = group.items.filter((item) => fleet.cardKeys.has(keyOf(item)));
   if (!pageItems.length && !viewState.collapsed.has(group.id)) return null;
 
@@ -76,19 +78,19 @@ function StationCardGroup({ page, group }: { page: StationsPageModel; group: Fle
   return (
     <StationGroup {...page.groupToggle(group)}>
       {controls.map((item) => (
-        <StationCardItem key={keyOf(item)} page={page} item={item} variant="control" />
+        <StationCardItem key={keyOf(item)} {...card} station={stationOf(item)} variant="control" />
       ))}
       {robots.length > 0 && (
         <CardGrid
           items={robots}
           className="is-robot-grid"
-          renderCard={(item) => <StationCardItem page={page} item={item} variant="robot" />}
+          renderCard={(item) => <StationCardItem {...card} station={stationOf(item)} variant="robot" />}
         />
       )}
       {others.length > 0 && (
         <div className="stations-inv-list">
           {others.map((item) => (
-            <StationInventoryRow key={keyOf(item)} page={page} item={item} />
+            <StationInventoryRow key={keyOf(item)} station={stationOf(item)} admissionsRead={admissionsRead} />
           ))}
         </div>
       )}
@@ -111,7 +113,7 @@ function StationsBody({ page }: { page: StationsPageModel }) {
         zh={zh}
         fps={fps}
         page={fleet.currentWallPage}
-        onPreview={page.openZoom}
+        onPreview={(item, camera, trigger) => page.stationOf(item).onZoom(camera, trigger)}
       />
     );
   }

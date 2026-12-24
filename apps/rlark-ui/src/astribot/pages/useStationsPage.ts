@@ -2,12 +2,13 @@ import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import { useRobotMachines } from "../components/useRobotMachines";
+import { isZh } from "../i18n";
 import type { CameraView } from "../lib/cameras";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import type { FleetGroup } from "../lib/stationFleetView";
-import { clusterNodeKey, keyOf } from "../lib/stationKeys";
+import { clusterNodeKey, keyOf, selectionKey } from "../lib/stationKeys";
 import { publicEdition } from "../lib/webBase";
 import { useRobotFleetToggles } from "./useRobotFleetToggles";
 import { useStationActions } from "./useStationActions";
@@ -41,39 +42,65 @@ function useStationsReads({
   return { data, admissions, holderMachines };
 }
 
-// What the page's reads say of one station: its cluster, its join code, its cameras' last report and, of a robot that
-// can change hands, its Node and machine.
-const stationLookups = (
-  { data: { clusters, nodesByKey }, admissions, holderMachines }: ReturnType<typeof useStationsReads>,
-  { fleetByKey, labelsOf, isHolderItem }: ReturnType<typeof useStationFleet>,
+type ViewState = ReturnType<typeof useStationsViewState>;
+
+// What the page's reads say of one station, and what a press on it opens.
+const stationView = (
+  item: StationItem,
+  { reads: { data, admissions, holderMachines }, fleet, selection, overlayState, publicInventory, zh }: {
+    reads: ReturnType<typeof useStationsReads>;
+    fleet: ReturnType<typeof useStationFleet>;
+    selection: ViewState["selection"];
+    overlayState: ViewState["overlays"];
+    publicInventory: boolean;
+    zh: boolean;
+  },
 ) => {
-  const { admissionsByKey } = admissions;
-  const clusterOf = (item: StationItem) => clusterForStation(clusters, item.metadata.namespace);
+  const key = keyOf(item);
+  const { name, namespace } = item.metadata;
+  const cluster = clusterForStation(data.clusters, namespace);
+  const node = data.nodesByKey[key];
+  const labels = fleet.labelsOf(item);
+  const siteNode = data.siteNodeOf(item);
+  const siteDataState = data.siteDataStateOf(item);
+  const cameraReport = fleet.fleetByKey.get(key)?.annotations?.["rlark.io/cameras"];
+  const holderMachine = holderMachines[name];
   // The Node with the labels the page shows for it; it may be away while the robot changes hands.
-  const holderNodeOf = (item: StationItem) => {
-    const node = nodesByKey[keyOf(item)];
-    const { name, namespace } = item.metadata;
-    const metadata = { ...node?.metadata, name, namespace, labels: labelsOf(item) };
-    return { ...node, metadata } as CRDNode;
-  };
+  const holderNode = { ...node, metadata: { ...node?.metadata, name, namespace, labels } } as CRDNode;
   return {
-    clusterOf,
-    holderNodeOf,
-    holderOf: (item: StationItem) =>
-      isHolderItem(item)
-        ? { node: holderNodeOf(item), machine: holderMachines[item.metadata.name] }
-        : undefined,
-    admissionOf: (item: StationItem) =>
-      admissionsByKey.get(clusterNodeKey(clusterOf(item)?.id, item.metadata.name)),
-    cameraReportOf: (item: StationItem) =>
-      fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"],
+    item, key, cluster, labels, siteNode, siteDataState, cameraReport, holderMachine, holderNode, zh,
+    now: data.now,
+    node: data.nodeOf(item),
+    hasNode: Boolean(node),
+    // The public list has no site data to wait for: its camera report is all a card shows.
+    cardDataState: publicInventory && cameraReport ? ("ready" as const) : siteDataState,
+    // A robot that can change hands: what its holder's switch needs.
+    holder: fleet.isHolderItem(item) ? { node: holderNode, machine: holderMachine } : undefined,
+    admission: admissions.admissionsByKey.get(clusterNodeKey(cluster?.id, name)),
+    powerNote: fleet.powerNoteOf(key),
+    repairNote: node?.metadata.annotations?.["rlark.io/repair"],
+    restartObservation: fleet.restartObservationOf(item),
+    expanded: overlayState.openKey === key,
+    chosen: selection.chosen.has(selectionKey(item)),
+    onToggle: () => overlayState.toggleOpen(item),
+    onChoose: (checked: boolean) => selection.choose(item, checked),
+    onZoom: (cameraView: CameraView, trigger: HTMLElement) =>
+      overlayState.openZoom(item, cameraView, trigger, {
+        siteNode,
+        cameraAnnotation: cameraReport,
+        zh,
+        camerasAvailable: publicInventory || siteDataState !== "unavailable",
+      }),
   };
 };
+
+export type StationView = ReturnType<typeof stationView>;
+export type StationActions = ReturnType<typeof useStationActions>;
 
 // What a cluster's fold-away heading shows, in the card groups and above the table.
 const groupHeading = (
   group: FleetGroup,
-  { collapsed, toggleGroup }: ReturnType<typeof useStationsViewState>["viewState"],
+  { collapsed, toggleGroup }: ViewState["viewState"],
   zh: boolean,
 ) => ({
   name: group.name,
@@ -89,7 +116,7 @@ const groupHeading = (
 export type StationsPageModel = ReturnType<typeof useStationsPage>;
 
 export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
-  const zh = copy.nav.overview === "总览";
+  const zh = isZh(copy);
   const publicInventory = publicEdition();
   const { filters, viewState, selection, overlays: overlayState } = useStationsViewState();
   const reads = useStationsReads({ clusterID: filters.clusterID, overlayState, publicInventory, zh });
@@ -106,32 +133,28 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     chosen: selection.chosen,
   });
   const { heldRobots, chosenEntries, isRobotItem, labelsOf } = fleet;
-  const lookups = stationLookups(reads, fleet);
-  const { admissionOf, cameraReportOf } = lookups;
+  const stationOf = (item: StationItem) =>
+    stationView(item, { reads, fleet, selection, overlayState, publicInventory, zh });
   const view = useStationsViewSync(viewState, {
     read: !data.loading && siteDataState !== "loading",
     robotCount: fleet.metrics.robots,
     cardRobots: fleet.cardRobots,
   });
   const toggles = useRobotFleetToggles({ heldRobots, chosenEntries, nodesByKey, zh, load });
-  const rejoin = { items, siteNodeOf, siteDataState, siteDataStateOf, isRobotItem, admissionOf, now: data.now };
+  const rejoin = {
+    items, siteNodeOf, siteDataState, siteDataStateOf, isRobotItem, now: data.now,
+    admissionOf: (item: StationItem) => stationOf(item).admission,
+  };
   const { updateNodes } = data;
   const actions = useStationActions({
     rejoin, clusters, nodesByKey, updateNodes, labelsOf, publicInventory, zh, load, onJoin,
   });
 
-  const openZoom = (item: StationItem, cameraView: CameraView, trigger: HTMLElement) =>
-    overlayState.openZoom(item, cameraView, trigger, {
-      siteNode: siteNodeOf(item),
-      cameraAnnotation: cameraReportOf(item),
-      zh,
-      camerasAvailable: publicInventory || siteDataStateOf(item) !== "unavailable",
-    });
-
+  const detailItem = fleet.fleetByKey.get(overlayState.openKey);
   return {
-    zh, publicInventory, filters, viewState, selection, overlayState, data, admissions, holderMachines, fleet, view,
-    toggles, actions, openZoom, ...lookups,
-    detailItem: fleet.fleetByKey.get(overlayState.openKey),
+    zh, filters, viewState, selection, overlayState, data, admissions, fleet, view, toggles, actions,
+    stationOf,
+    detail: detailItem && stationOf(detailItem),
     groupToggle: (group: FleetGroup) => groupHeading(group, viewState, zh),
   };
 }
