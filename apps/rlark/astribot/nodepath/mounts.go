@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -33,13 +34,7 @@ func ParseMountInfo(data string) []Mount {
 	var mounts []Mount
 	for _, line := range strings.Split(data, "\n") {
 		fields := strings.Fields(line)
-		separator := -1
-		for i, field := range fields {
-			if field == "-" {
-				separator = i
-				break
-			}
-		}
+		separator := slices.Index(fields, "-")
 		if len(fields) < 5 || separator < 0 || separator+1 >= len(fields) {
 			continue
 		}
