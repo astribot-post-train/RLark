@@ -7,6 +7,19 @@ const (
 	storageClasses  = "/api/v1/storage/storageclass"
 )
 
+// registryFields are a registry's; clustersMode is the field that says which clusters get its credential.
+func registryFields(clustersMode parameter) []parameter {
+	return []parameter{
+		{path: "name", required: true}, {path: "registry", required: true}, {path: "username"},
+		clustersMode, {path: "clusterSelection.clusters", kind: listField},
+	}
+}
+
+var (
+	storageFields  = []parameter{{path: "type", required: true}, {path: "description"}, {path: "clusters", kind: listField}}
+	storageSecrets = optional("access_key_secret", "password")
+)
+
 var storageGroups = []group{
 	{name: "registry", short: "Image registries", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: imageRegistries, short: "List registries",
@@ -18,20 +31,14 @@ var storageGroups = []group{
 			short: "Read a registry"},
 		{verb: "create", method: http.MethodPost, path: imageRegistries, short: "Add a registry",
 			body: bodyForm{
-				fields: []parameter{
-					{path: "name", required: true}, {path: "registry", required: true}, {path: "username"},
-					{path: "clusterSelection.mode", value: "None"}, {path: "clusterSelection.clusters", kind: listField},
-				},
+				fields:  registryFields(parameter{path: "clusterSelection.mode", value: "None"}),
 				secrets: required("password"),
 			},
 			note: "The clusters selected get its pull credential."},
 		{verb: "update", arguments: takes("id"), method: http.MethodPut, path: imageRegistries + "/{id}",
 			short: "Change a registry; its password stays without --password-file",
 			body: bodyForm{
-				fields: []parameter{
-					{path: "name", required: true}, {path: "registry", required: true}, {path: "username"},
-					{path: "clusterSelection.mode", required: true}, {path: "clusterSelection.clusters", kind: listField},
-				},
+				fields:  registryFields(parameter{path: "clusterSelection.mode", required: true}),
 				secrets: optional("password"),
 			},
 			note: "Clusters that are not selected lose its pull credential."},
@@ -67,22 +74,11 @@ var storageGroups = []group{
 		{verb: "providers", method: http.MethodGet, path: storageClasses + "/provider",
 			short: "The providers there are", answer: listOf([]column{{"NAME", "name"}, {"VALUE", "value"}})},
 		{verb: "create", method: http.MethodPost, path: storageClasses, short: "Create a storage class (--file)",
-			body: bodyForm{
-				fields: []parameter{
-					{path: "name", required: true}, {path: "type", required: true}, {path: "description"},
-					{path: "clusters", kind: listField},
-				},
-				secrets: optional("access_key_secret", "password"),
-			},
+			body:    bodyForm{fields: append(required("name"), storageFields...), secrets: storageSecrets},
 			unasked: "it is new: a name that exists is refused"},
 		{verb: "update", arguments: takes("name"), method: http.MethodPut, path: storageClasses + "/{name}",
 			short: "Replace a storage class (--file); empty secrets keep what is stored",
-			body: bodyForm{
-				fields: []parameter{
-					{path: "type", required: true}, {path: "description"}, {path: "clusters", kind: listField},
-				},
-				secrets: optional("access_key_secret", "password"),
-			},
+			body:  bodyForm{fields: storageFields, secrets: storageSecrets},
 			note: "The stored class becomes what is given: it leaves clusters that are not named, and another name in the " +
 				"body renames it, under which Jobs then have to mount it."},
 		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: storageClasses + "/{name}",

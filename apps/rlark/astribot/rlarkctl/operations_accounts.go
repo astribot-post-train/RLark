@@ -7,6 +7,10 @@ const (
 	serviceAccounts = "/api/v1/service-accounts"
 )
 
+var userFields = []parameter{
+	{path: "displayName", required: true}, {path: "role", required: true}, {path: "disabled", kind: boolField},
+}
+
 var accountGroups = []group{
 	{name: "sshkey", short: "SSH public keys", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: sshKeys, short: "List SSH public keys",
@@ -63,20 +67,12 @@ var accountGroups = []group{
 				{"LASTLOGIN", "lastLoginAt"},
 			})},
 		{verb: "create", method: http.MethodPost, path: consoleUsers, short: "Create a console user",
-			body: bodyForm{
-				fields: []parameter{
-					{path: "username", required: true}, {path: "displayName", required: true}, {path: "role", required: true},
-					{path: "disabled", kind: boolField},
-				},
-				secrets: required("password"),
-			},
+			body:    bodyForm{fields: append(required("username"), userFields...), secrets: required("password")},
 			unasked: "it is new: a name that exists is refused"},
 		{verb: "update", arguments: takesEach("id"), method: http.MethodPut, path: consoleUsers + "/{id}",
 			short: "Change a user's display name and role",
-			body: bodyForm{fields: []parameter{
-				{path: "displayName", required: true}, {path: "role", required: true}, {path: "disabled", kind: boolField},
-			}},
-			note: "Its role is what it may do from then on; a disabled user's sessions end."},
+			body:  bodyForm{fields: userFields},
+			note:  "Its role is what it may do from then on; a disabled user's sessions end."},
 		{verb: "delete", arguments: takesEach("id"), method: http.MethodDelete, path: consoleUsers + "/{id}", short: "Delete a user"},
 		{verb: "reset-password", arguments: takesEach("id"), method: http.MethodPost, path: consoleUsers + "/{id}/reset-password",
 			short: "Set a user's password", body: bodyForm{secrets: required("newPassword")}, note: "The user's sessions end."},

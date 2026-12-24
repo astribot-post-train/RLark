@@ -44,17 +44,19 @@ var (
 	}}
 )
 
+var jobQuery = optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order")
+
 var jobGroups = []group{
 	{name: "job", short: "Jobs", operations: append(jobResource.operations(), []operation{
 		{verb: "list", method: http.MethodGet, path: crds + "jobs", short: "List Jobs, archived ones too",
-			query: optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
+			query: jobQuery,
 			answer: listOf([]column{
 				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[" + stations.DisplayNameAnnotation + "]"}, {"PHASE", "status.phase"},
 				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"},
 				{"CREATED", "metadata.creationTimestamp"},
 			})},
 		{verb: "summaries", method: http.MethodGet, path: crds + "job-summaries", short: "List administrator job summaries",
-			query:  optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
+			query:  jobQuery,
 			answer: listOf([]column{{"NAME", "name"}, {"PHASE", "phase"}})},
 		{verb: "tags", method: http.MethodGet, path: crds + "jobs/tags", short: "List the tags Jobs carry",
 			answer: listOf([]column{{"KEY", "key"}, {"VALUES", "values"}})},
