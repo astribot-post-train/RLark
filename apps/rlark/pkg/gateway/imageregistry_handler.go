@@ -408,19 +408,10 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "username and password are left out to keep them, never empty")
 		return
 	}
-	selection, err := normalizeClusterSelection(req.ClusterSelection)
-	if err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return
-	}
-	// The stored account is read only below: a placeholder stands for what the request leaves out.
-	if _, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, "placeholder"), givenOr(req.Password, "placeholder"), selection); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return
-	}
 
 	var item imageRegistryItem
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	var invalid error
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		secret, err := getImageRegistrySecret(c.Request.Context(), g.rawClient, g.managementNamespace(), id)
 		if err != nil {
 			return err
@@ -431,6 +422,7 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		}
 		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), givenOr(req.Password, old.Password), req.ClusterSelection)
 		if err != nil {
+			invalid = err
 			return err
 		}
 		rebuilt, err := buildImageRegistryReplicationSecret(secret.Namespace, id, credential)
@@ -445,6 +437,10 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		item, err = imageRegistryItemFromSecret(updated)
 		return err
 	})
+	if invalid != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, invalid.Error())
+		return
+	}
 	if err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")

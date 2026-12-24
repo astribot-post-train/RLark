@@ -78,4 +78,12 @@ func TestImageRegistryPasswordAndKeptAccount(t *testing.T) {
 	require.NoError(t, json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &stored))
 	assert.Equal(t, storedImageRegistryCredential{Version: imageRegistryCredentialVersion, Name: "Harbor by name", Registry: "registry.rlark.internal:5443",
 		Username: "robot", Password: "secret", ClusterSelection: clusterSelection{Mode: clusterSelectionSelected, Clusters: []string{"ksyun-gpu"}}}, stored)
+
+	unnamed := performJSONRequest(t, router, http.MethodPut, "/api/v1/image-registries/"+item.ID, map[string]any{
+		"registry": "registry.rlark.internal:5443", "clusterSelection": map[string]any{"mode": "None"},
+	})
+	assert.Equal(t, http.StatusBadRequest, unnamed.Code)
+	kept, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), imageRegistryReplicationName(item.ID), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, secret.Data, kept.Data)
 }
