@@ -190,8 +190,7 @@ func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*Job
 	}
 	var last *corev1.ContainerStateTerminated
 	for _, pod := range pods.Items {
-		owner := metav1.GetControllerOf(&pod)
-		if owner == nil || owner.UID != job.UID || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() {
+		if !metav1.IsControlledBy(&pod, job) {
 			continue
 		}
 		for _, status := range pod.Status.ContainerStatuses {

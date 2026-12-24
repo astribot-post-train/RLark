@@ -57,7 +57,8 @@ func readExecutor(ctx context.Context, member kubernetes.Interface, identity Exe
 	if err != nil {
 		return nil, nil, err
 	}
-	if job.DeletionTimestamp != nil || job.UID != owner.UID || job.Labels[ChildUIDLabel] != identity.ChildUID {
+	liveJob := job.DeletionTimestamp == nil && job.UID == owner.UID && job.Labels[ChildUIDLabel] == identity.ChildUID
+	if !liveJob {
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	return pod, job, nil
@@ -67,7 +68,8 @@ func readExecutor(ctx context.Context, member kubernetes.Interface, identity Exe
 // when no Job with one of these names does.
 func controllingJob(pod *corev1.Pod, names ...string) *metav1.OwnerReference {
 	owner := metav1.GetControllerOf(pod)
-	if owner == nil || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() || !slices.Contains(names, owner.Name) {
+	isJob := owner != nil && owner.Kind == "Job" && owner.APIVersion == batchv1.SchemeGroupVersion.String()
+	if !isJob || !slices.Contains(names, owner.Name) {
 		return nil
 	}
 	return owner

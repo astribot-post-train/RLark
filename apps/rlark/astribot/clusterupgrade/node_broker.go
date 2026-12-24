@@ -225,10 +225,9 @@ func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, j
 	if err != nil {
 		return false
 	}
-	sameNodeAgent := grant.ClusterUID == types.UID(checkpoint.NodeAgent.ClusterUID) && grant.Before == checkpoint.NodeAgent.Before && grant.Target == plan.NodeImage
-	sameAttempt := grant.Phase == NodeImageApplied && grant.Deployment == plan.Target && grant.ExecutorImage == job.Spec.Image
-	if !sameNodeAgent || !sameAttempt {
-		return false
-	}
-	return ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
+	sameBaseline := checkpoint.NodeAgent == NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}
+	samePlan := plan == ImagePlan{Target: grant.Deployment, NodeImage: grant.Target}
+	applied := grant.Phase == NodeImageApplied && grant.ExecutorImage == job.Spec.Image
+	rolledOut := ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
+	return sameBaseline && samePlan && applied && rolledOut
 }
