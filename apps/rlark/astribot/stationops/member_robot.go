@@ -175,23 +175,28 @@ func checkOrder(labels map[string]string, uid string, next intent) (unchanged bo
 		// A repeated restart or hold is not written again; a power or pose intent is.
 		return ours && (next.kind == "restart" || next.kind == "hold"), nil
 	}
+	var follows bool
 	switch next.kind {
 	case "restart":
-		if ours && !restartReported(labels, existing) {
-			return false, ErrConflict
-		}
+		follows = !ours || restartReported(labels, existing)
 	case "hold":
-		if intentOrder(next.value) <= intentOrder(existing) {
-			return false, ErrConflict
-		}
+		follows = intentOrder(next.value) > intentOrder(existing)
 	default:
-		// A stop wins over another intent of the same millisecond.
-		written, issued := intentOrder(existing), intentOrder(next.value)
-		if written > issued || written == issued && !strings.HasPrefix(next.value, "stop.") {
-			return false, ErrConflict
-		}
+		follows = issuedAfter(next.value, existing)
+	}
+	if !follows {
+		return false, ErrConflict
 	}
 	return false, nil
+}
+
+// issuedAfter orders the power or pose intents (value.time) of a Node: a stop wins over another of the same millisecond.
+func issuedAfter(next, existing string) bool {
+	written, issued := intentOrder(existing), intentOrder(next)
+	if issued == written {
+		return strings.HasPrefix(next, "stop.")
+	}
+	return issued > written
 }
 
 // intentOrder is the part of a value that orders it, its second: the time of a power or pose intent
