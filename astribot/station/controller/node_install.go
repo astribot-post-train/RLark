@@ -20,10 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// installerStages are the stages of a Join that redeems a NodeAdmission: the
-// machine is installed by the installer an operator's typed command runs.
-var installerStages = []string{stagePreflight, stageUplink, stagePush, stageInstall, stageVerifyNode, stageVerifyRLark, stageVerifyAddons, stageRotateEntryHostKey}
-
 var (
 	//go:embed scripts/start-installer.sh
 	startInstallerScript string

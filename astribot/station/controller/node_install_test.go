@@ -169,7 +169,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		return robot.observation, 0
 	}
 	executor := &NodeLifecycleExecutor{Members: installMembers{member}, Installer: driver}
-	reconciler := NewNodeOperationReconciler(asStationController(t, statusClient), statusClient, testRegistrations{testNamespace: "cluster-a"}, executor)
+	reconciler := &NodeOperationReconciler{Client: asStationController(t, statusClient), Reader: statusClient, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(failedOperation)}); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local identity should stop the asynchronous operation: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
 	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
-	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, executor)
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)
 	}

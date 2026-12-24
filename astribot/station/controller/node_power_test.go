@@ -88,7 +88,7 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	if err := management.Status().Update(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	r := NewNodeOperationReconciler(management, management, testRegistrations{testNamespace: "cluster-a"}, &NodeLifecycleExecutor{Power: power})
+	r := &NodeOperationReconciler{Client: management, Reader: management, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: &NodeLifecycleExecutor{Power: power}}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
