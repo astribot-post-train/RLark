@@ -13,7 +13,7 @@ export const listNodeOperations = (clusterID: string, signal?: AbortSignal) =>
 // The same, newest first.
 export async function readNodeOperations(clusterID: string): Promise<NodeOperation[]> {
   const operations = await listNodeOperations(clusterID);
-  const createdAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
+  const createdAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp);
   return operations.sort((a, b) => createdAt(b) - createdAt(a));
 }
 

@@ -98,8 +98,8 @@ export function removalNoProgressMs(
   now = Date.now(),
 ): number | undefined {
   if (!removalIsActive(operation)) return undefined;
-  const since = Date.parse(progressing(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
-  return Number.isFinite(since) ? Math.max(0, now - since) : undefined;
+  const since = Date.parse(progressing(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp);
+  return Math.max(0, now - since);
 }
 
 export function removalLooksStuck(
@@ -128,8 +128,7 @@ export function latestRemovalOperation(
     )
     .sort(
       (left, right) =>
-        (Date.parse(right.metadata.creationTimestamp ?? "") || 0) -
-        (Date.parse(left.metadata.creationTimestamp ?? "") || 0),
+        Date.parse(right.metadata.creationTimestamp) - Date.parse(left.metadata.creationTimestamp),
     )[0];
 }
 
@@ -141,8 +140,8 @@ export function removalAppliesToNode(
   now = Date.now(),
 ): boolean {
   if (removalIsActive(operation)) return true;
-  const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-  if (!Number.isFinite(createdAt) || now - createdAt > maxRemovalAgeMs) return false;
+  const createdAt = Date.parse(operation.metadata.creationTimestamp);
+  if (now - createdAt > maxRemovalAgeMs) return false;
   const nodeIsNewer = Date.parse(nodeCreationTimestamp ?? "") > createdAt;
   return !(operation.status?.phase === "Succeeded" && nodeIsNewer);
 }
@@ -208,14 +207,6 @@ export function stationHasNodeUIDConflict(item: StationItem): boolean {
         condition.reason === "NodeUIDChanged",
     ) === true
   );
-}
-
-export function durationLabel(milliseconds: number, zh: boolean): string {
-  const totalMinutes = Math.floor(milliseconds / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (zh) return hours ? `${hours} 小时 ${minutes} 分钟` : `${totalMinutes} 分钟`;
-  return hours ? `${hours}h ${minutes}m` : `${totalMinutes}m`;
 }
 
 export function removalStuckState(operation: NodeOperation | undefined, zh: boolean) {

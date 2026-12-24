@@ -177,7 +177,7 @@ export async function readOperationPages(
 }
 
 function createdAt(operation: NodeOperation): number {
-  return Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
+  return Date.parse(operation.metadata.creationTimestamp);
 }
 
 // The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,

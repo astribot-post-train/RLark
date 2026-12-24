@@ -69,8 +69,7 @@ function useRemovalNotifications(zh: boolean) {
       // Notify on a transition this session saw, or on a terminal operation created just now,
       // not on historical Blocked operations loaded when the page opens.
       const transitioned = !!existing?.operation && removalIsActive(existing.operation);
-      const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-      const justCreated = Number.isFinite(createdAt) && Date.now() - createdAt < 60_000;
+      const justCreated = Date.now() - Date.parse(operation.metadata.creationTimestamp) < 60_000;
       const isNews = (transitioned || justCreated) && !finished.current.has(operationKey);
       if (outcome === "active" || !isNews) return;
       finished.current.add(operationKey);
@@ -90,12 +89,11 @@ function useRemovalNotifications(zh: boolean) {
 
 // What is kept of a removal once the server has it: when it was first seen here stays its start.
 function followedEntry(clusterID: string, operation: NodeOperation, existing?: RemovalEntry): RemovalEntry {
-  const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
   return {
     clusterID,
     nodeName: operation.spec.nodeName,
     nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
-    startedAt: existing?.startedAt ?? (createdAt || Date.now()),
+    startedAt: existing?.startedAt ?? Date.parse(operation.metadata.creationTimestamp),
     operation,
     operationName: operation.metadata.name,
   };

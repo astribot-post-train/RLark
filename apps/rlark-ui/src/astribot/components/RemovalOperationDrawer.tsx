@@ -1,9 +1,8 @@
 import { CheckCircle2, Circle, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { bilingual } from "../i18n";
-import {
-  durationLabel, removalFailureMessage, removalStageLabel, removalStages, removalStuckState,
-} from "../lib/nodeRemoval";
+import { removalFailureMessage, removalStageLabel, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { formatDuration } from "../lib/stationDisplay";
 import { entryOutcome, type RemovalOutcome } from "./removalEntries";
 import type { RemovalEntry } from "./removalProgressContext";
 
@@ -76,6 +75,7 @@ function RemovalOperationDetails({ operation, outcome, zh }: {
 }) {
   const t = bilingual(zh);
   const { done, stuck, noProgressMs, currentLabel, completedLabel } = removalStuckState(operation, zh);
+  const noProgress = formatDuration(noProgressMs / 1000, zh, 2);
   const conditions = operation?.status?.conditions ?? [];
   const powerOff = operation?.metadata.annotations?.["station.rlark.io/power-off"];
   return (
@@ -86,7 +86,7 @@ function RemovalOperationDetails({ operation, outcome, zh }: {
       </div>
       {stuck && (
         <div className="removal-stuck-callout" role="status">
-          <strong>{t(`长时间无进展 · 已 ${durationLabel(noProgressMs, true)}`, `No progress for ${durationLabel(noProgressMs, false)}`)}</strong>
+          <strong>{t(`长时间无进展 · 已 ${noProgress}`, `No progress for ${noProgress}`)}</strong>
           <span>
             {t(
               `最后完成阶段：${completedLabel}。成员集群或机器可能不可达；操作仍在服务端等待。`,

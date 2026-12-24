@@ -118,7 +118,7 @@ export interface StationRunningImage {
 
 export interface NodeOperation {
   // annotations: what a removal's PowerOff stage found (station.rlark.io/power-off).
-  metadata: { name: string; namespace: string; annotations?: Record<string, string>; creationTimestamp?: string; uid?: string };
+  metadata: { name: string; namespace: string; annotations?: Record<string, string>; creationTimestamp: string; uid?: string };
   spec: { action: "Join" | "Remove"; nodeName: string; clusterID?: string; requestID?: string; nodeUID?: string };
   status?: {
     phase?: "Pending" | "Running" | "Blocked" | "Succeeded" | "Failed";
