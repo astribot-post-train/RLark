@@ -59,20 +59,16 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 
 // ListAll reads every object of the resource, a page at a time.
 func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface) ([]T, error) {
-	var all []T
+	var items []unstructured.Unstructured
 	options := metav1.ListOptions{Limit: 500}
 	for {
 		page, err := resource.List(ctx, options)
 		if err != nil {
 			return nil, err
 		}
-		typed, err := DecodeAll[T](page.Items)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, typed...)
+		items = append(items, page.Items...)
 		if options.Continue = page.GetContinue(); options.Continue == "" {
-			return all, nil
+			return DecodeAll[T](items)
 		}
 	}
 }

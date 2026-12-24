@@ -242,12 +242,7 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 		return
 	}
 	// Never nil: no paths are answered as an empty list.
-	paths := []pathhealth.Path{}
-	for _, path := range inventory.Paths {
-		if query.matches(path) {
-			paths = append(paths, path)
-		}
-	}
+	paths := slices.DeleteFunc(append([]pathhealth.Path{}, inventory.Paths...), func(path pathhealth.Path) bool { return !query.matches(path) })
 	pathhealth.Sort(paths, query.Sort, query.Order == "desc")
 	// A newer snapshot can hold fewer paths than the one the cursor came from: that page is then empty.
 	shown, next := pageOf(offsetPage{offset: offset, limit: query.Limit}, paths)

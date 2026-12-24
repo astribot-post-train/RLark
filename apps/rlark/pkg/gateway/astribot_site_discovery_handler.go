@@ -72,13 +72,11 @@ func (r siteDiscoveryRequest) settings(site string) (*stationv1alpha1.SiteNetwor
 	case string(r.Discovery) == "null":
 		return nil, nil
 	}
+	// These two take the place of the settings' own, to tell what was left out from false and 0.
 	var value struct {
-		Enabled             *bool                                      `json:"enabled"`
-		Ranges              []string                                   `json:"ranges"`
-		IntervalSeconds     *int32                                     `json:"intervalSeconds"`
-		From                stationv1alpha1.SiteNetworkDiscoverySource `json:"from"`
-		IncludeUnclassified bool                                       `json:"includeUnclassified,omitempty"`
-		SSHPorts            []int32                                    `json:"sshPorts,omitempty"`
+		stationv1alpha1.SiteNetworkDiscovery
+		Enabled         *bool  `json:"enabled"`
+		IntervalSeconds *int32 `json:"intervalSeconds"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(r.Discovery))
 	decoder.DisallowUnknownFields()
@@ -88,10 +86,8 @@ func (r siteDiscoveryRequest) settings(site string) (*stationv1alpha1.SiteNetwor
 	if value.Enabled == nil {
 		return nil, refuse.Invalid("discovery.enabled is required")
 	}
-	discovery := &stationv1alpha1.SiteNetworkDiscovery{
-		Enabled: *value.Enabled, Ranges: value.Ranges, IntervalSeconds: *cmp.Or(value.IntervalSeconds, new(int32(30))),
-		From: value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts,
-	}
+	discovery := &value.SiteNetworkDiscovery
+	discovery.Enabled, discovery.IntervalSeconds = *value.Enabled, *cmp.Or(value.IntervalSeconds, new(int32(30)))
 	return discovery, checkSiteDiscovery(discovery)
 }
 

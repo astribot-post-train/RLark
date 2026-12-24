@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -79,31 +78,21 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	g.setClusterField(c, "cluster display name", displayName, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
 		was := cluster.Spec.DisplayName
 		if displayName != "" {
-			others, err := g.otherClusterNames(c.Request.Context(), cluster.Name)
+			clusters, err := g.registeredClusters(c.Request.Context())
 			if err != nil {
 				return was, err
 			}
-			if err := displayNameFree(displayName, others); err != nil {
+			var shown []shownNames
+			for _, other := range clusters {
+				shown = append(shown, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
+			}
+			if err := displayNameFree(displayName, cluster.Name, shown); err != nil {
 				return was, err
 			}
 		}
 		cluster.Spec.DisplayName = displayName
 		return was, nil
 	})
-}
-
-func (g *Gateway) otherClusterNames(ctx context.Context, clusterID string) ([]shownNames, error) {
-	clusters, err := g.registeredClusters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var others []shownNames
-	for _, other := range clusters {
-		if other.Name != clusterID {
-			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
-		}
-	}
-	return others, nil
 }
 
 // setClusterField updates the Cluster with set, which answers the field's value before, and audits the change.

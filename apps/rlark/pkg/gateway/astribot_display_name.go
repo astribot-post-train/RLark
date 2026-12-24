@@ -31,10 +31,10 @@ var errDisplayNameUsed = errors.New("display name already used")
 // shownNames are what an object is shown by, and id is what it is called in a refusal.
 type shownNames struct{ id, name, displayName string }
 
-// displayNameFree refuses a display name that one of the others has as its display name or its name.
-func displayNameFree(displayName string, others []shownNames) error {
-	for _, other := range others {
-		if other.name == displayName || other.displayName == displayName {
+// displayNameFree refuses a display name that another than the object of the id has as its display name or its name.
+func displayNameFree(displayName, id string, all []shownNames) error {
+	for _, other := range all {
+		if other.id != id && (other.name == displayName || other.displayName == displayName) {
 			return fmt.Errorf("%w by %s", errDisplayNameUsed, other.id)
 		}
 	}

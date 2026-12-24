@@ -56,13 +56,11 @@ func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, disp
 	if err != nil {
 		return refuseKubeError(err.Error(), err)
 	}
-	var others []shownNames
-	for _, other := range nodes.(*rlarkv1alpha1.NodeList).Items {
-		if other.Namespace != namespace || other.Name != name {
-			others = append(others, shownNames{id: other.Namespace + "/" + other.Name, name: other.Name, displayName: other.Spec.DisplayName})
-		}
+	var shown []shownNames
+	for _, node := range nodes.(*rlarkv1alpha1.NodeList).Items {
+		shown = append(shown, shownNames{id: node.Namespace + "/" + node.Name, name: node.Name, displayName: node.Spec.DisplayName})
 	}
-	if err := displayNameFree(displayName, others); err != nil {
+	if err := displayNameFree(displayName, namespace+"/"+name, shown); err != nil {
 		return refuse.Conflict(err.Error())
 	}
 	return nil
