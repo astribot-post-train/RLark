@@ -178,7 +178,6 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 	if err := u.Local.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the DaemonSet's Pods: %w", err)
 	}
-	generation := daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 	c, err := u.census(ctx, &daemonSet, pods.Items, policy)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -200,7 +199,7 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 		return reconcile.Result{}, reconcile.TerminalError(err)
 	}
 	for _, pod := range replace {
-		if err := u.replace(ctx, &daemonSet, pod, c, pulls[pod.Spec.NodeName], generation); err != nil {
+		if err := u.replace(ctx, &daemonSet, pod, c, pulls[pod.Spec.NodeName]); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
@@ -209,7 +208,7 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 
 // replace deletes an outdated Pod, and the Pod that pulled the new template's images on its node, once the node
 // holds them.
-func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod, generation string) error {
+func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod) error {
 	logger := log.FromContext(ctx).WithValues("daemonset", client.ObjectKeyFromObject(daemonSet))
 	waiting := ""
 	if pod.Spec.NodeName != "" {
@@ -225,7 +224,7 @@ func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod 
 	if err := u.Local.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete outdated Pod %s: %w", pod.Name, err)
 	}
-	logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", generation, "updated", c.updated, "readyNodes", c.readyNodes)
+	logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration], "updated", c.updated, "readyNodes", c.readyNodes)
 	if pull == nil {
 		return nil
 	}

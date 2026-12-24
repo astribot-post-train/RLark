@@ -15,8 +15,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // addonChanges are the Addons to install, and the versions and values of those installed. Only the values the
@@ -116,15 +114,11 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 		return fmt.Errorf("%s/%s: %w: required parameters are missing: %v", cluster, name, ErrRefused, missing)
 	}
 	object.Spec.Version, object.Spec.Values = meta.Version, values
-	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&object)
-	if err != nil {
-		return err
-	}
+	write := typedobject.Update[rlark.Addon]
 	if install {
-		_, err = client.Create(ctx, &unstructured.Unstructured{Object: content}, metav1.CreateOptions{})
-	} else {
-		_, err = client.Update(ctx, &unstructured.Unstructured{Object: content}, metav1.UpdateOptions{})
+		write = typedobject.Create[rlark.Addon]
 	}
+	_, err = write(ctx, client, &object)
 	return err
 }
 
@@ -157,8 +151,14 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 // A run back leaves out what is not Ready before it too, until it writes it: an Addon the new agents broke comes up
 // only once they are taken back, stages after the Addons' own.
 func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
-	kept, goesOn, err := r.readNotReadyAddons(path)
-	if err != nil {
+	var kept []string
+	data, err := os.ReadFile(path)
+	goesOn := err == nil
+	if goesOn {
+		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
+		err = json.Unmarshal(data, &kept)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if goesOn && !r.Back {
@@ -183,25 +183,10 @@ func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
 	if goesOn {
 		return nil
 	}
-	data, err := json.Marshal(notReady)
-	if err != nil {
+	if data, err = json.Marshal(notReady); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
-}
-
-// readNotReadyAddons reads the list a run that stopped left at path; goesOn is false where none did.
-func (r *Run) readNotReadyAddons(path string) (kept []string, goesOn bool, err error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
-	err = json.Unmarshal(data, &kept)
-	return kept, true, err
 }
 
 // addonsLeft are the stated Addons the run waits for that are not yet ready at their version.
