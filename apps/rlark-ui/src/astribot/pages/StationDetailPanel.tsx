@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { ChevronDown, Fingerprint } from "lucide-react";
 import type { StationItem } from "../api";
 import { NodeLinks } from "../components/NodeLinks";
@@ -21,6 +21,7 @@ import { StationHardware } from "./StationHardware";
 import { StationMetadataColumns } from "./StationMetadataColumns";
 import { StationRobotSection } from "./StationRobotSection";
 import { StationRunningImages } from "./StationRunningImages";
+import type { SiteDataState } from "./useSiteNodes";
 
 interface StationOverviewProps
   extends Pick<
@@ -31,7 +32,7 @@ interface StationOverviewProps
   labels?: Record<string, string>;
   powerNote?: string;
   repairNote?: string;
-  siteDataState: "loading" | "ready" | "unavailable";
+  siteDataState: SiteDataState;
   refreshError: string;
   now: number;
   cameraActive: boolean;
@@ -77,6 +78,37 @@ function StationNotices({
   );
 }
 
+// Closed until asked for: who the machine is, how it joined and what its hubs see of it.
+function StationMetadata(props: ComponentProps<typeof StationMetadataColumns>) {
+  const { siteNode, zh } = props;
+  return (
+    <details className="station-detail-metadata">
+      <summary>
+        <span>
+          <Fingerprint size={15} aria-hidden="true" />
+          {bilingual(zh)("身份、网络与条件", "Identity, network and conditions")}
+        </span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <StationMetadataColumns {...props} />
+      {siteNode && (
+        <NodeLinks
+          network={{
+            site: {
+              online: siteNode.online,
+              links: siteNode.network?.links ?? [],
+              summary: siteNode.network?.link_summary ?? "",
+              self: nodeSelfLink(siteNode.link),
+            },
+          }}
+          zh={zh}
+          collapsible
+        />
+      )}
+    </details>
+  );
+}
+
 function StationOverview({
   station,
   cluster,
@@ -94,7 +126,6 @@ function StationOverview({
   onRefresh,
   onZoom,
 }: StationOverviewProps) {
-  const t = bilingual(zh);
   const retired = stationPhase(station) === "Retired";
   const robot = isRobotNode(labels) && !retired;
   const bodyStateClusterID = cluster?.id ?? station.spec.clusterID;
@@ -131,39 +162,16 @@ function StationOverview({
         />
       )}
 
-      <details className="station-detail-metadata">
-        <summary>
-          <span>
-            <Fingerprint size={15} aria-hidden="true" />
-            {t("身份、网络与条件", "Identity, network and conditions")}
-          </span>
-          <ChevronDown size={16} aria-hidden="true" />
-        </summary>
-        <StationMetadataColumns
-          station={station}
-          cluster={cluster}
-          siteNode={siteNode}
-          admission={admission}
-          labels={labels}
-          siteDataState={siteDataState}
-          now={now}
-          zh={zh}
-        />
-        {siteNode && (
-          <NodeLinks
-            network={{
-              site: {
-                online: siteNode.online,
-                links: siteNode.network?.links ?? [],
-                summary: siteNode.network?.link_summary ?? "",
-                self: nodeSelfLink(siteNode.link),
-              },
-            }}
-            zh={zh}
-            collapsible
-          />
-        )}
-      </details>
+      <StationMetadata
+        station={station}
+        cluster={cluster}
+        siteNode={siteNode}
+        admission={admission}
+        labels={labels}
+        siteDataState={siteDataState}
+        now={now}
+        zh={zh}
+      />
 
       {!retired && (
         <StationRunningImages

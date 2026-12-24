@@ -4,14 +4,37 @@ import type { ClusterSummary } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
-import { cameraCells, publishedCameras } from "../lib/cameras";
+import { cameraCells, publishedCameras, type CameraCell } from "../lib/cameras";
 import { isRobotNode } from "../lib/robotPower.js";
 import { admissionStateClass, type NodeAdmission, type SiteNode } from "../lib/siteNodeDisplay";
 import { stationNetworkState, stationPhase } from "../lib/stationDisplay";
 import { admissionLabels, conditionView } from "../lib/stationDrawer";
 import { CopyValue, DetailField, NetworkBadge } from "./StationFields";
+import type { SiteDataState } from "./useSiteNodes";
 
-type SiteDataState = "loading" | "ready" | "unavailable";
+function DetailColumn({
+  icon,
+  title,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="station-detail-column" aria-label={title}>
+      <h4>
+        {icon}
+        {title}
+      </h4>
+      {children}
+    </section>
+  );
+}
+
+const worthShowing = (cell: CameraCell) =>
+  cell.present !== false &&
+  (cell.tone === "failed" || cell.tone === "pending" || Boolean(cell.note || cell.advice));
 
 function CameraIssues({
   siteNode,
@@ -24,11 +47,7 @@ function CameraIssues({
 }) {
   const t = bilingual(zh);
   const cells = cameraCells(publishedCameras(siteNode?.cameras), zh, siteDataState !== "unavailable");
-  const cameraIssues = cells.filter(
-    (cell) =>
-      cell.present !== false &&
-      (cell.tone === "failed" || cell.tone === "pending" || cell.note || cell.advice),
-  );
+  const cameraIssues = cells.filter(worthShowing);
   if (!cameraIssues.length) return null;
   return (
     <div className="station-detail-diagnostics">
@@ -64,11 +83,10 @@ function IdentityColumn({
 }) {
   const t = bilingual(zh);
   return (
-    <section className="station-detail-column" aria-label={t("身份", "Identity")}>
-      <h4>
-        <Fingerprint size={14} aria-hidden="true" />
-        {t("身份", "Identity")}
-      </h4>
+    <DetailColumn
+      icon={<Fingerprint size={14} aria-hidden="true" />}
+      title={t("身份", "Identity")}
+    >
       <dl className="station-detail-fields">
         <DetailField label={t("记录名", "Record name")}>
           <CopyValue value={station.metadata.name} zh={zh} />
@@ -105,7 +123,48 @@ function IdentityColumn({
         </DetailField>
       </dl>
       {children}
-    </section>
+    </DetailColumn>
+  );
+}
+
+function AdmissionFields({ admission, zh }: { admission?: NodeAdmission; zh: boolean }) {
+  const t = bilingual(zh);
+  const admissionText = admissionLabels(admission, zh);
+  return (
+    <>
+      <DetailField label={t("隧道地址", "Tunnel address")} wide>
+        <CopyValue value={admission?.tunnel_address} zh={zh} />
+      </DetailField>
+      <DetailField label={t("入网状态", "Admission status")}>
+        <span
+          className={`status ${admission ? admissionStateClass(admission.state) : "status-stopped"}`}
+        >
+          <i />
+          {admissionText.state}
+        </span>
+      </DetailField>
+      <DetailField label={t("发码人", "Issued by")}>
+        <strong>{admissionText.issuer}</strong>
+      </DetailField>
+      <DetailField label={t("过期时间", "Expires")}>
+        <strong>{formatChinaDateTime(admission?.expires_at)}</strong>
+      </DetailField>
+      <DetailField label={t("SSH 登录", "SSH login")} wide>
+        {admission?.ssh_login ? (
+          <code className="inline-code">{admission.ssh_login}</code>
+        ) : (
+          <strong>—</strong>
+        )}
+      </DetailField>
+      <DetailField label={t("SSH 主机指纹", "SSH host fingerprint")} wide>
+        <CopyValue value={admission?.ssh_host_key} zh={zh} />
+      </DetailField>
+      {admission?.reason && (
+        <DetailField label={t("入网说明", "Admission detail")} wide>
+          <strong>{admission.reason}</strong>
+        </DetailField>
+      )}
+    </>
   );
 }
 
@@ -123,13 +182,11 @@ function NetworkColumn({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const admissionText = admissionLabels(admission, zh);
   return (
-    <section className="station-detail-column" aria-label={t("网络与入网", "Network and admission")}>
-      <h4>
-        <KeyRound size={14} aria-hidden="true" />
-        {t("网络与入网", "Network and admission")}
-      </h4>
+    <DetailColumn
+      icon={<KeyRound size={14} aria-hidden="true" />}
+      title={t("网络与入网", "Network and admission")}
+    >
       {siteDataState === "loading" && (
         <p className="station-detail-note" role="status">
           {t("正在读取网络与入网信息…", "Loading network and admission details…")}
@@ -147,45 +204,14 @@ function NetworkColumn({
         <DetailField label={t("WireGuard 公钥", "WireGuard public key")} wide>
           <CopyValue value={siteNode?.network?.public_key ?? admission?.public_key} zh={zh} />
         </DetailField>
-        <DetailField label={t("隧道地址", "Tunnel address")} wide>
-          <CopyValue value={admission?.tunnel_address} zh={zh} />
-        </DetailField>
-        <DetailField label={t("入网状态", "Admission status")}>
-          <span
-            className={`status ${admission ? admissionStateClass(admission.state) : "status-stopped"}`}
-          >
-            <i />
-            {admissionText.state}
-          </span>
-        </DetailField>
-        <DetailField label={t("发码人", "Issued by")}>
-          <strong>{admissionText.issuer}</strong>
-        </DetailField>
-        <DetailField label={t("过期时间", "Expires")}>
-          <strong>{formatChinaDateTime(admission?.expires_at)}</strong>
-        </DetailField>
-        <DetailField label={t("SSH 登录", "SSH login")} wide>
-          {admission?.ssh_login ? (
-            <code className="inline-code">{admission.ssh_login}</code>
-          ) : (
-            <strong>—</strong>
-          )}
-        </DetailField>
-        <DetailField label={t("SSH 主机指纹", "SSH host fingerprint")} wide>
-          <CopyValue value={admission?.ssh_host_key} zh={zh} />
-        </DetailField>
-        {admission?.reason && (
-          <DetailField label={t("入网说明", "Admission detail")} wide>
-            <strong>{admission.reason}</strong>
-          </DetailField>
-        )}
+        <AdmissionFields admission={admission} zh={zh} />
       </dl>
       {siteDataState === "ready" && !siteNode && (
         <p className="station-detail-note">
           {t("该节点当前不在场站网络中。", "This node is not currently in the site network.")}
         </p>
       )}
-    </section>
+    </DetailColumn>
   );
 }
 
@@ -201,11 +227,10 @@ function ConditionsColumn({
   const t = bilingual(zh);
   const conditions = conditionView(station, now, zh);
   return (
-    <section className="station-detail-column" aria-label={t("条件", "Conditions")}>
-      <h4>
-        <ListFilter size={14} aria-hidden="true" />
-        {t("条件", "Conditions")}
-      </h4>
+    <DetailColumn
+      icon={<ListFilter size={14} aria-hidden="true" />}
+      title={t("条件", "Conditions")}
+    >
       {conditions.length > 0 ? (
         <ul className="station-condition-list">
           {conditions.map((condition) => (
@@ -236,7 +261,7 @@ function ConditionsColumn({
       ) : (
         <p className="station-detail-note">{t("暂无条件上报", "No conditions reported")}</p>
       )}
-    </section>
+    </DetailColumn>
   );
 }
 
