@@ -49,46 +49,36 @@ func admitOf(machine *stationv1alpha1.Machine) stationv1alpha1.MachineAdmit {
 	return ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{})
 }
 
-// decision is what a rule makes of a Machine as it was last read: the change of its spec to write, nil for none, or
-// why there is none, and what else the rule found for its caller.
-type decision[T any] struct {
-	machine *stationv1alpha1.Machine
-	change  map[string]any
-	refused *refuse.Refusal
-	found   T
-}
-
-// changeSpec writes the change the rule decides on, as long as nothing of the Machine changed since it was judged.
-// Discovery and the Machine's reconciler write its status all the time, so a write that met only that is judged once
-// more; a changed spec is another asker's. The error is why a change was not written; the decision then has the
-// Machine as it is now.
-func changeSpec[T any](
-	ctx context.Context, machines dynamic.ResourceInterface, machine *stationv1alpha1.Machine,
-	judge func(*stationv1alpha1.Machine) decision[T],
-) (decision[T], error) {
+// changeSpec writes the change the rule makes of the Machine's spec, nil for none, as long as nothing of the Machine
+// changed since it was judged. Discovery and the Machine's reconciler write its status all the time, so a write that met
+// only that is judged once more; a changed spec is another asker's. It answers the Machine as it is then, and the error
+// is why a change was not written.
+func changeSpec(
+	ctx context.Context, machines dynamic.ResourceInterface, machine stationv1alpha1.Machine,
+	rule func(*stationv1alpha1.Machine) (change map[string]any, refused *refuse.Refusal),
+) (stationv1alpha1.Machine, *refuse.Refusal, error) {
 	for retried := false; ; retried = true {
-		decided := judge(machine)
-		decided.machine = machine
-		if decided.refused != nil || decided.change == nil {
-			return decided, nil
+		change, refused := rule(&machine)
+		if refused != nil || change == nil {
+			return machine, refused, nil
 		}
 		patch, _ := json.Marshal(map[string]any{
-			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": decided.change,
+			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": change,
 		})
-		_, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+		written, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 		if patchErr == nil {
-			return decided, nil
+			now, err := typedobject.Decode[stationv1alpha1.Machine](written)
+			return now, nil, err
 		}
 		latest, readErr := typedobject.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 		if readErr != nil {
-			return decided, patchErr
+			return machine, nil, patchErr
 		}
 		onlyStatusMoved := apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
-		decided.machine = &latest
+		machine = latest
 		if retried || !onlyStatusMoved {
-			return decided, patchErr
+			return machine, nil, patchErr
 		}
-		machine = &latest
 	}
 }
 

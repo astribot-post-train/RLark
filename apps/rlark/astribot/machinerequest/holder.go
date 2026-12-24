@@ -66,23 +66,26 @@ func (s Service) SetHolder(
 	if joined == nil {
 		return false, refuse.New(http.StatusNotFound, "", "no robot joined from the list of machines is this node")
 	}
-	decided, err := changeSpec(ctx, s.Machines, joined, func(machine *stationv1alpha1.Machine) decision[string] {
+	var was string
+	_, refused, err := changeSpec(ctx, s.Machines, *joined, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
 		holder, stopped, refused := s.holder(ctx, machine, namespace)
-		if refused != nil || holder == request.Holder && !stopped {
-			return decision[string]{refused: refused}
+		asked = refused == nil && (holder != request.Holder || stopped)
+		if !asked {
+			return nil, refused
 		}
-		return decision[string]{found: holder, change: map[string]any{"admit": map[string]any{
+		was = holder
+		return map[string]any{"admit": map[string]any{
 			// Without an admission, the cluster the robot is to change hands in is the one it joined.
 			"clusterID": cmp.Or(admitOf(machine).ClusterID, machine.Status.ClusterID),
 			"holder":    request.Holder, "offline": request.Offline,
 			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
-		}}}
+		}}, nil
 	})
-	if decided.refused != nil || decided.change == nil {
-		return false, decided.refused
+	if !asked {
+		return false, refused
 	}
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
-		"node", decided.machine.Status.NodeName, "was", decided.found, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+		"node", nodeName, "was", was, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 	if apierrors.IsConflict(err) {
 		return false, refuse.Conflict("the robot changed meanwhile; try again")
 	}
