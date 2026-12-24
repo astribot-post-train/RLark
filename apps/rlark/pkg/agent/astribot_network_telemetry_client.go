@@ -29,10 +29,7 @@ func (c Config) networkTelemetryClient(options networkTelemetryConfig) (*http.Cl
 		return nil, fmt.Errorf("read network telemetry leaf certificate: %w", err)
 	}
 	meta, _ := cert.GetX509CertMeta(leaf)
-	certified := observability.NodeRef{
-		ClusterID: meta[observability.CertMetaCluster], Name: meta[observability.CertMetaNode], UID: meta[observability.CertMetaNodeUID],
-	}
-	if meta[apis.MetaCertRole] != observability.CertificateRole || certified != options.Source {
+	if meta[apis.MetaCertRole] != observability.CertificateRole || observability.CertifiedNode(meta) != options.Source {
 		return nil, fmt.Errorf("network telemetry certificate must match the configured source instance")
 	}
 	tlsConfig := &tls.Config{

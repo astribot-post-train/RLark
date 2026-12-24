@@ -31,6 +31,11 @@ type NodeRef struct {
 	UID       string `json:"uid"`
 }
 
+// CertifiedNode is the node a telemetry certificate's metadata names.
+func CertifiedNode(meta map[string]string) NodeRef {
+	return NodeRef{ClusterID: meta[CertMetaCluster], Name: meta[CertMetaNode], UID: meta[CertMetaNodeUID]}
+}
+
 func (n NodeRef) Valid() bool {
 	return n.UID != "" && len(n.UID) <= 64 &&
 		len(validation.IsDNS1123Subdomain(n.ClusterID)) == 0 &&

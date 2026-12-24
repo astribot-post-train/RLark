@@ -35,19 +35,10 @@ func decodeNetworkRequest(c *gin.Context, dst any, limit int64) bool {
 	return false
 }
 
+// handleNetworkBatch stores the windows of a node's batch whose destinations are registered and names the others.
 func (s *Server) handleNetworkBatch(c *gin.Context) {
-	meta := GetCertMetaFromContext(c)
-	if meta[apis.MetaCertRole] != observability.CertificateRole {
-		c.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate required"})
-		return
-	}
-	var batch observability.Batch
-	if !decodeNetworkRequest(c, &batch, observability.MaxBatchBytes) {
-		return
-	}
-	source := observability.NodeRef{ClusterID: meta[observability.CertMetaCluster], Name: meta[observability.CertMetaNode], UID: meta[observability.CertMetaNodeUID]}
-	if batch.Source != source {
-		c.JSON(http.StatusForbidden, gin.H{"error": "source does not match certificate"})
+	batch, certified := readNetworkBatch(c)
+	if !certified {
 		return
 	}
 	now := time.Now().UTC()
@@ -55,19 +46,10 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	refs := map[observability.NodeRef]struct{}{source: {}}
-	for _, window := range batch.Windows {
-		refs[window.Destination] = struct{}{}
-	}
-	registrations := s.authorizeNetworkNodes(c, refs)
+	registrations := s.authorizeNetworkBatch(c, batch)
 	if registrations == nil {
 		return
 	}
-	if registration, exists := registrations[source]; !exists || registration.uid != meta[observability.CertMetaClusterUID] {
-		c.JSON(http.StatusForbidden, gin.H{"error": "source instance does not match certificate or registration"})
-		return
-	}
-
 	accepted, receipt := splitWindows(batch, registrations)
 	if len(accepted.Windows) > 0 && !s.storeNetworkBatch(c, accepted, now) {
 		return
@@ -77,6 +59,43 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// readNetworkBatch reads the batch of the node the request's telemetry certificate names; if it is not certified, the
+// request has been answered.
+func readNetworkBatch(c *gin.Context) (batch observability.Batch, certified bool) {
+	meta := GetCertMetaFromContext(c)
+	if meta[apis.MetaCertRole] != observability.CertificateRole {
+		c.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate required"})
+		return batch, false
+	}
+	if !decodeNetworkRequest(c, &batch, observability.MaxBatchBytes) {
+		return batch, false
+	}
+	if batch.Source != observability.CertifiedNode(meta) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "source does not match certificate"})
+		return batch, false
+	}
+	return batch, true
+}
+
+// authorizeNetworkBatch returns the registrations of the batch's nodes, its source among them as the instance its
+// certificate was issued to; nil when the request has been answered.
+func (s *Server) authorizeNetworkBatch(c *gin.Context, batch observability.Batch) map[observability.NodeRef]networkClusterRegistration {
+	refs := map[observability.NodeRef]struct{}{batch.Source: {}}
+	for _, window := range batch.Windows {
+		refs[window.Destination] = struct{}{}
+	}
+	registrations := s.authorizeNetworkNodes(c, refs)
+	if registrations == nil {
+		return nil
+	}
+	source, exists := registrations[batch.Source]
+	if !exists || source.uid != GetCertMetaFromContext(c)[observability.CertMetaClusterUID] {
+		c.JSON(http.StatusForbidden, gin.H{"error": "source instance does not match certificate or registration"})
+		return nil
+	}
+	return registrations
 }
 
 // splitWindows returns batch with only the windows whose destination is registered in the namespace they name, and the
