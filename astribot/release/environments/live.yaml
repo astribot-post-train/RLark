@@ -80,9 +80,11 @@ addons:
       nodeSelector: kubernetes.io/hostname=server008
       volumeSize: 60G
       imagePullSecret: ir-8be41d25ef634987
-    # The relay's sends cross to the cloud over a lossy link, where BBR keeps a connection's rate and CUBIC halves it.
+    # What the robots (inference requests) and the management machine (the relay) send crosses to the cloud over a lossy
+    # link, where BBR keeps a connection's rate and CUBIC halves it at every loss; CUBIC also starts slowly again after
+    # each pause between two requests. Every node of the cluster: the label is the kubelet's own.
     node-kernel:
-      nodeSelector: kubernetes.io/hostname=server008
+      nodeSelector: kubernetes.io/os=linux
       modules: tcp_bbr
       sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
     # People's keys of the SSH key page on every node but the robots (theirs are s1u-robot's), for the account people
@@ -111,6 +113,11 @@ addons:
     node-ssh-keys: {accounts: root, sshd: install}
     shared-workspace: {address: 10.254.240.1, accounts: shuaisong}
   rlark-ksyun-gpu:
+    # The hub sends the robots their inference replies over the same lossy link.
+    node-kernel:
+      nodeSelector: kubernetes.io/hostname=10-0-2-57
+      modules: tcp_bbr
+      sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
     node-ssh-keys: {accounts: root}
 # The records of runs. The release's Addons follow it in every cluster that has them installed; the robots' values
 # other than the release's (powerOff, reboot, ...) stay as the site set them.
