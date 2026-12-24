@@ -35,7 +35,7 @@ preflight_settings() {
       "command's to decide"
   fi
   if [ -e $K/kubelet.conf ]; then
-    have=$("$kubelet" --version | awk '{print $2}')
+    have=$(kubelet_version "$kubelet")
     [ "$have" = "$VERSION" ] ||
       fail "this machine's kubelet is $have and this installer's Kubernetes is $VERSION. Upgrade the node in its" \
         "cluster to $VERSION first (upgrade-cluster.sh), or use the installer of $have"

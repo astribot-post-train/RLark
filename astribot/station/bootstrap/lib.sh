@@ -56,6 +56,8 @@ install_programs() {
 }
 # kubelet_binary: the program kubelet.service runs, or nothing.
 kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
+# kubelet_version BINARY: the Kubernetes version of a kubelet.
+kubelet_version() { "$1" --version | awk '{print $2}'; }
 # kubelet_healthy: the node's kubelet answers its local health probe.
 kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&1; }
 
@@ -160,16 +162,17 @@ restore_old_cluster() {
   systemctl start kubelet
 }
 
-# install_spec SETTINGS: what a node is installed from, the bundle's tag and a digest of the
+# install_spec DIGEST: what a node is installed from, the bundle's tag and the digest of the
 # site settings: the same on every node of a kind.
-install_spec() { echo "$(cat "$B/tag").$(settings_digest "$1")"; }
+install_spec() { echo "$(cat "$B/tag").$1"; }
 settings_digest() { printf '%s' "$1" | sha256sum | cut -c1-12; }
 # node_install SETTINGS STATE: the node's annotations, written with the kubelet's
 # credentials: the spec and the state ("ok" or a short reason). The digest stays on
 # the node for the upgrade, which changes the bundle and not the settings.
 node_install() {
   install -d /etc/rlark
-  settings_digest "$1" > /etc/rlark/node-install
-  as_node annotate node "$NODE_NAME" --overwrite \
-    "rlark.io/node-install-spec=$(install_spec "$1")" "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
+  digest=$(settings_digest "$1")
+  echo "$digest" > /etc/rlark/node-install
+  as_node annotate node "$NODE_NAME" --overwrite "rlark.io/node-install-spec=$(install_spec "$digest")" \
+    "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
 }

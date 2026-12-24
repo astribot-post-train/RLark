@@ -2,21 +2,28 @@
 # The kubelet as a service of the machine, and its settings of this bundle. A file that
 # is written anew sets kubelet_changed. Sourced after lib.sh by install.sh, control-plane.sh and upgrade.sh.
 
+KUBELET_CONF_D=/etc/kubernetes/kubelet.conf.d
+# kubelet_drop_in FILE: FILE holds the settings on standard input, which the kubelet reads when it starts.
+kubelet_drop_in() {
+  drop_in=$(printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\n' && cat)
+  [ "$(cat "$1" 2>/dev/null)" != "$drop_in" ] || return 0
+  install -d "${1%/*}"
+  printf '%s\n' "$drop_in" > "$1" || fail "write $1"
+  kubelet_changed=yes
+}
+
 # kubelet_settings: what every node's kubelet is told, as a drop-in. Swap
 # stays on for the machine's own software; pods get none. Images are pulled
 # four at a time: one after the other, a node that lost its images (a disk
 # that was full) waits for the largest before it has the smallest.
 kubelet_settings() {
-  cat > "$B/10-rlark.conf" <<CONF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
+  kubelet_drop_in $KUBELET_CONF_D/10-rlark.conf <<CONF
 failSwapOn: false
 memorySwap:
   swapBehavior: NoSwap
 serializeImagePulls: false
 maxParallelImagePulls: 4
 CONF
-  if update_file "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; then kubelet_changed=yes; fi
 }
 
 # own_kubelet_settings KUBECTL CLUSTER_FILE PATCH_FILE: what this node's kubelet
@@ -32,13 +39,10 @@ own_kubelet_settings() {
 # kubeadm's system verification fails there. On a machine still on v1 a
 # drop-in tells the kubelet, and the check kubeadm is to skip is printed (for
 # ignorePreflightErrors).
-CGROUP_V1_CONF=/etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
+CGROUP_V1_CONF=$KUBELET_CONF_D/90-rlark-cgroup-v1.conf
 cgroup_v1() {
   [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] || return 0
-  install -d "${CGROUP_V1_CONF%/*}"
-  cat > "$CGROUP_V1_CONF" <<CONF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
+  kubelet_drop_in "$CGROUP_V1_CONF" <<CONF
 failCgroupV1: false
 CONF
   echo SystemVerification
@@ -48,20 +52,16 @@ CONF
 # site's where its network declares them (SiteNetwork, sites, dns), else the
 # machine's own. A robot's computer has none of its own to give.
 kubelet_name_servers() {
-  dns=/etc/kubernetes/kubelet.conf.d/15-rlark-dns.conf
-  [ ! -e $dns ] || return 0
-  cat > $dns <<CONF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
+  if [ -e $KUBELET_CONF_D/15-rlark-dns.conf ]; then return 0; fi
+  kubelet_drop_in $KUBELET_CONF_D/15-rlark-dns.conf <<CONF
 resolvConf: /etc/rlark/station/resolv.conf
 CONF
-  kubelet_changed=yes
 }
 
 # kubelet_unit: the kubelet of the bundle as a service that reads drop-ins
-# from /etc/kubernetes/kubelet.conf.d.
+# from KUBELET_CONF_D.
 kubelet_unit() {
-  install -d /etc/kubernetes/kubelet.conf.d /etc/systemd/system/kubelet.service.d
+  install -d /etc/systemd/system/kubelet.service.d
   kubelet_settings
   kubelet_name_servers
   cat > "$B/kubelet.service" <<UNIT
@@ -81,7 +81,7 @@ UNIT
   cat > "$B/zz-rlark.conf" <<UNIT
 [Service]
 Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
-Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml --config-dir=/etc/kubernetes/kubelet.conf.d"
+Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml --config-dir=$KUBELET_CONF_D"
 EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
 ExecStart=
 ExecStart=/opt/rlark/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS

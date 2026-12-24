@@ -32,7 +32,7 @@ phase_kubelet() {
     grep -v -E 'Failed to ensure lease|Unable to register node|node .* not found' "$keep/kubelet-failed.log" | tail -15 >&2
     fail "the kubelet of $KUBE_VERSION was not healthy 2 min after its start; its log is $keep/kubelet-failed.log. $(cat "$WATCH/restored")"
   fi
-  stamp "kubelet $("$BIN/kubelet" --version | awk '{print $2}') healthy"
+  stamp "kubelet $(kubelet_version "$BIN/kubelet") healthy"
 }
 
 # arm_watchdog: the way back needs neither the kubelet, nor the API, nor this

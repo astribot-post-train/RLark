@@ -28,7 +28,7 @@ find_node() {
   [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
   SOCKET=$(kubelet_socket)
   [ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
-  from=$("$BIN/kubelet" --version | awk '{print $2}')
+  from=$(kubelet_version "$BIN/kubelet")
   keep=/var/backups/rlark-kube-upgrade/$from
   node=${NODE_NAME:-$(node_name)}
   # kubectl and kubeadm are the node's own where it has them; a node joined by
@@ -93,17 +93,19 @@ phase_confirm() {
   stamp "watchdog removed: the node stays on $KUBE_VERSION"
   renew_tunnel_service
   # The kubelet's settings of this bundle, on a node the installer made.
-  if [ -e /etc/kubernetes/kubelet.conf.d/10-rlark.conf ]; then
+  if [ -e $KUBELET_CONF_D/10-rlark.conf ]; then
     kubelet_changed=
     kubelet_settings
-    [ -z "$kubelet_changed" ] || systemctl restart kubelet
+    if [ -n "$kubelet_changed" ]; then systemctl restart kubelet; fi
     stamp "the kubelet has this bundle's settings"
   fi
   # The node's install annotations follow it (lib.sh, node_install): the
   # bundle is this one now, the site settings are the ones the node was
   # installed from. A node the installer did not make declares nothing.
-  [ ! -e /etc/rlark/node-install ] || as_node annotate node "$node" --overwrite \
-    "rlark.io/node-install-spec=$(cat "$B/tag").$(cat /etc/rlark/node-install)" rlark.io/node-install-state=ok >/dev/null
+  if [ -e /etc/rlark/node-install ]; then
+    as_node annotate node "$node" --overwrite "rlark.io/node-install-spec=$(install_spec "$(cat /etc/rlark/node-install)")" \
+      rlark.io/node-install-state=ok >/dev/null
+  fi
 }
 
 # renew_tunnel_service: a node whose tunnel is a host service gets the bundle's

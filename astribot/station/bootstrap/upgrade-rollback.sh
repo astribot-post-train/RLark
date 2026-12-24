@@ -16,7 +16,7 @@ phase_rollback() {
   systemctl start kubelet
   retry 90 2 "the kubelet is not healthy 3 min after the rollback: journalctl -u kubelet" kubelet_healthy
   rm -f "$keep/upgrading"
-  stamp "node back at $("$BIN/kubelet" --version | awk '{print $2}')"
+  stamp "node back at $(kubelet_version "$BIN/kubelet")"
 }
 
 # roll_back_control_plane: etcd's snapshot and /etc/kubernetes of before the

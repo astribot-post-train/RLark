@@ -161,18 +161,15 @@ install_runtime() {
 install_kubelet() {
   kubelet_changed=
   kubelet_unit
-  cat > "$B/20-rlark-control-plane.conf" <<CONF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
+  kubelet_drop_in $KUBELET_CONF_D/20-rlark-control-plane.conf <<CONF
 systemReserved:
   cpu: "$SYSTEM_RESERVED_CPU"
   memory: $SYSTEM_RESERVED_MEMORY
 CONF
-  if update_file "$B/20-rlark-control-plane.conf" $K/kubelet.conf.d/20-rlark-control-plane.conf; then kubelet_changed=yes; fi
   # A kubelet that is running reads its unit and its drop-ins when it starts.
   [ -n "$kubelet_changed" ] || return 0
   changed=kubelet
-  ! initialized || systemctl restart kubelet
+  if initialized; then systemctl restart kubelet; fi
 }
 
 # name_this_machine: the control plane's name, which this machine resolves by a line
@@ -204,7 +201,7 @@ if [ "${1:-}" = check ]; then checked_only; exit 0; fi
 settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU"
 settings="$settings reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS"
 settings="$settings snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
-spec=$(install_spec "$settings")
+spec=$(install_spec "$(settings_digest "$settings")")
 handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
