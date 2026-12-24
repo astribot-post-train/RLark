@@ -335,14 +335,7 @@ func (g *Gateway) patchNodeLabelsRelay(c *gin.Context) {
 
 	// Build the strategic merge patch body that the data-plane K8s API accepts.
 	// We wrap the caller's labels dict into a standard metadata.labels patch.
-	patch := map[string]any{}
-	if len(body.Labels) > 0 {
-		patch["metadata"] = map[string]any{"labels": body.Labels}
-	}
-	if body.Taints != nil {
-		patch["spec"] = map[string]any{"taints": *body.Taints}
-	}
-	patchBody, err := json.Marshal(patch)
+	patchBody, err := json.Marshal(nodeMergePatch(body))
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, fmt.Sprintf("build patch: %v", err))
 		return
