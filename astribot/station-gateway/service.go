@@ -23,7 +23,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // nodeFiles are the files on the node a gateway reads and keeps besides its
@@ -72,13 +71,12 @@ func runTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) {
 	}
 }
 
-// tunnel is what the passes of runTunnel share.
 type tunnel struct {
 	// latest is the document the last pass read, nil when none was usable: what the other goroutines go by.
 	latest  atomic.Pointer[config.Desired]
 	from    config.Sources
 	files   nodeFiles
-	key     wgtypes.Key
+	device  *wireguard.Interface
 	links   *heal.Healer
 	program string
 	origin  statelog.Last
@@ -104,22 +102,24 @@ func newTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) *tu
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}
-	links := heal.New(filepath.Join(directory, "link.json"), api, time.Now())
-	return &tunnel{from: from, files: files, key: key, links: links, program: program}
+	device := &wireguard.Interface{Key: key}
+	links := heal.New(filepath.Join(directory, "link.json"), api, device, time.Now())
+	return &tunnel{from: from, files: files, device: device, links: links, program: program}
 }
 
 // pass reconciles the kernel with the first usable document and publishes
 // what came of it.
 func (t *tunnel) pass() {
-	data, d, source, err := t.from.Read()
+	configured, err := t.from.Read()
+	d := configured.Desired
 	t.latest.Store(d)
 	if err == nil {
-		t.origin.Say("", "using the "+source+" configuration")
+		t.origin.Say("", "using the "+configured.Origin+" configuration")
 		// Before apply: a pass whose apply fails (the uplink lost its
 		// address) is the one that most needs it.
 		current, _ := wireguard.Read(d.Interface)
 		t.links.Pass(d, current, time.Now())
-		err = wireguard.Apply(d, t.key, &t.links.Dialling)
+		err = t.device.Apply(d)
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)
@@ -128,23 +128,23 @@ func (t *tunnel) pass() {
 		return
 	}
 	t.followDocument(d)
-	t.publish(data, d, source)
+	t.publish(configured)
 }
 
 // publish keeps a computed document that was reconciled and tells the probes
 // and station-agent of the pass.
-func (t *tunnel) publish(data []byte, d *config.Desired, source string) {
-	if source == "computed" {
-		if _, err := nodefile.Store(t.from.LastApplied, data, 0600); err != nil {
+func (t *tunnel) publish(configured config.Configuration) {
+	if configured.Origin == "computed" {
+		if _, err := nodefile.Store(t.from.LastApplied, configured.Data, 0600); err != nil {
 			log.Printf("keep last applied configuration: %v", err)
 		}
 	}
-	if err := report.WriteReady(report.ReadinessPath, data, time.Now()); err != nil {
+	if err := report.WriteReady(report.ReadinessPath, configured.Data, time.Now()); err != nil {
 		log.Printf("publish readiness: %v", err)
 		remove(report.ReadinessPath, "readiness", log.Printf)
 	}
 	if t.files.observation != "" {
-		if err := report.PublishObservation(t.files.observation, d, time.Now(), t.program); err != nil {
+		if err := report.PublishObservation(t.files.observation, configured.Desired, time.Now(), t.program); err != nil {
 			log.Printf("publish interface observation: %v", err)
 			remove(t.files.observation, "interface observation", log.Printf)
 		}

@@ -37,7 +37,7 @@ func TestConfigurationSourcesPreferComputedThenLastApplied(t *testing.T) {
 		return []byte(`{"interface":"st-wg0","address":"` + address + `/32","listenPort":51820,"mtu":1380}`)
 	}
 	from := Sources{Static: filepath.Join(dir, "static.json"), Computed: filepath.Join(dir, "computed.json"), LastApplied: filepath.Join(dir, "last-applied.json")}
-	if _, _, _, err := from.Read(); err == nil {
+	if _, err := from.Read(); err == nil {
 		t.Fatal("no file is not a configuration")
 	}
 	write := func(path string, data []byte) {
@@ -47,28 +47,28 @@ func TestConfigurationSourcesPreferComputedThenLastApplied(t *testing.T) {
 		}
 	}
 	write(from.Static, document("10.254.240.5"))
-	if _, d, origin, err := from.Read(); err != nil || origin != "static" || d.Address.IPNet.String() != "10.254.240.5/32" {
-		t.Fatalf("before enrollment the static file applies: %s %v", origin, err)
+	if c, err := from.Read(); err != nil || c.Origin != "static" || c.Desired.Address.IPNet.String() != "10.254.240.5/32" {
+		t.Fatalf("before enrollment the static file applies: %s %v", c.Origin, err)
 	}
 	write(from.LastApplied, document("10.254.240.6"))
-	if _, _, origin, _ := from.Read(); origin != "last-applied" {
-		t.Fatalf("after a restart without Station API: %s", origin)
+	if c, _ := from.Read(); c.Origin != "last-applied" {
+		t.Fatalf("after a restart without Station API: %s", c.Origin)
 	}
 	write(from.Computed, document("10.254.240.7"))
-	if _, d, origin, _ := from.Read(); origin != "computed" || d.Address.IPNet.String() != "10.254.240.7/32" {
-		t.Fatalf("enrolled node: %s", origin)
+	if c, _ := from.Read(); c.Origin != "computed" || c.Desired.Address.IPNet.String() != "10.254.240.7/32" {
+		t.Fatalf("enrolled node: %s", c.Origin)
 	}
 	write(from.Computed, []byte(`{"interface":"st-wg0","routes":["0.0.0.0/0"]}`))
-	if _, _, origin, _ := from.Read(); origin != "last-applied" {
-		t.Fatalf("an invalid computed document must not be applied: %s", origin)
+	if c, _ := from.Read(); c.Origin != "last-applied" {
+		t.Fatalf("an invalid computed document must not be applied: %s", c.Origin)
 	}
 	// A pod's gateway has no static file.
-	if _, _, origin, _ := (&Sources{Computed: from.Computed, LastApplied: from.LastApplied}).Read(); origin != "last-applied" {
-		t.Fatalf("pod gateway: %s", origin)
+	if c, _ := (&Sources{Computed: from.Computed, LastApplied: from.LastApplied}).Read(); c.Origin != "last-applied" {
+		t.Fatalf("pod gateway: %s", c.Origin)
 	}
 	// Without enrollment only the static file is ever read.
-	if _, _, origin, _ := (&Sources{Static: from.Static}).Read(); origin != "static" {
-		t.Fatalf("static-only deployment: %s", origin)
+	if c, _ := (&Sources{Static: from.Static}).Read(); c.Origin != "static" {
+		t.Fatalf("static-only deployment: %s", c.Origin)
 	}
 }
 

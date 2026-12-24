@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/vishvananda/netlink"
 )
 
@@ -53,7 +54,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The site's declaration: the gateway alone.
-	if err := ApplyUplinks([]Uplink{{Destination: hub, Gateway: net.ParseIP("192.168.0.11")}}); err != nil {
+	if err := ApplyUplinks([]config.Uplink{{Destination: hub, Gateway: net.ParseIP("192.168.0.11")}}); err != nil {
 		t.Fatal(err)
 	}
 	found := routes(hub)
@@ -72,7 +73,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 	if left := routes(other); len(left) != 0 {
 		t.Fatalf("a route the document dropped stayed: %+v", left)
 	}
-	if err := ApplyUplinks([]Uplink{{Destination: hub, Gateway: net.ParseIP("192.168.1.1")}}); err == nil {
+	if err := ApplyUplinks([]config.Uplink{{Destination: hub, Gateway: net.ParseIP("192.168.1.1")}}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
 }

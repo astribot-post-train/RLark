@@ -33,7 +33,7 @@ func TestKernelStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := wireguard.Apply(d, private, &wireguard.Redial{}); err != nil {
+	if err := (&wireguard.Interface{Key: private}).Apply(d); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := filepath.Join(t.TempDir(), "observation.json")

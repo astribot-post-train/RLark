@@ -6,21 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 )
 
-// forwardTo is a forward as parse makes it.
-func forwardTo(t *testing.T, destination string, sources ...string) Forward {
-	t.Helper()
-	forwards, err := Parse([]tunneldoc.Forward{{Destination: destination, Sources: sources}})
-	if err != nil {
-		t.Fatal(err)
+func forwardTo(destination string, sources ...string) config.Forward {
+	f := config.Forward{Destination: netip.MustParsePrefix(destination)}
+	for _, source := range sources {
+		f.Sources = append(f.Sources, netip.MustParseAddr(source))
 	}
-	return forwards[0]
+	return f
 }
 
 func TestForwardRulesAreWhatIptablesLists(t *testing.T) {
-	filter, nat := forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4").rules(
+	filter, nat := rulesOf(forwardTo("10.11.5.12/32", "10.254.240.2", "10.254.240.4"),
 		egress{link: "enp5s0", source: netip.MustParseAddr("10.11.14.128")}, "st-wg0")
 	wantFilter := []string{
 		"-A RLARK-STATION-FORWARD -s 10.254.240.2/32 -d 10.11.5.12/32 -i st-wg0 -o enp5s0 -j ACCEPT",

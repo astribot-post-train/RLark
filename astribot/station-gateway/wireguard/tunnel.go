@@ -13,6 +13,12 @@ import (
 
 const owner = "rlark-station-gateway/v1"
 
+// Interface is the node's WireGuard interface, reconciled pass after pass.
+type Interface struct {
+	Key    wgtypes.Key
+	redial redial
+}
+
 // owned is whether the interface is the WireGuard device this program made and marked.
 func owned(link netlink.Link) bool {
 	return link.Type() == "wireguard" && link.Attrs().Alias == owner
@@ -60,8 +66,8 @@ func ownInterface(d *config.Desired) (netlink.Link, error) {
 
 // Apply reconciles the kernel with d, and removes the routes it installed on
 // its own interface that d no longer lists.
-func Apply(d *config.Desired, key wgtypes.Key, dialling *Redial) error {
-	if d.PublicKey != (wgtypes.Key{}) && d.PublicKey != key.PublicKey() {
+func (i *Interface) Apply(d *config.Desired) error {
+	if d.PublicKey != (wgtypes.Key{}) && d.PublicKey != i.Key.PublicKey() {
 		return errors.New("configured interface public key does not match the host key")
 	}
 	link, err := ownInterface(d)
@@ -76,7 +82,7 @@ func Apply(d *config.Desired, key wgtypes.Key, dialling *Redial) error {
 	if err != nil {
 		return err
 	}
-	if err = configureDevice(d, key, dialling); err != nil {
+	if err = i.configureDevice(d); err != nil {
 		return err
 	}
 	if err = netlink.LinkSetMTU(link, d.MTU); err != nil {
@@ -93,7 +99,7 @@ func Apply(d *config.Desired, key wgtypes.Key, dialling *Redial) error {
 
 // Remove removes the WireGuard device this program made and says what came of
 // it; the Apply that follows makes it anew, and dials afresh.
-func Remove(name string, dialling *Redial) string {
+func (i *Interface) Remove(name string) string {
 	l, err := netlink.LinkByName(name)
 	var notFound netlink.LinkNotFoundError
 	switch {
@@ -107,6 +113,6 @@ func Remove(name string, dialling *Redial) string {
 	if err := netlink.LinkDel(l); err != nil {
 		return err.Error()
 	}
-	*dialling = Redial{}
+	i.redial = redial{}
 	return name + " removed, made anew by this pass"
 }

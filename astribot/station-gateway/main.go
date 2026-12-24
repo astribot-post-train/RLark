@@ -73,9 +73,9 @@ func main() {
 	case *status:
 		printStatus(from)
 	case *check:
-		data, _, _, err := from.Read()
+		configured, err := from.Read()
 		if err == nil {
-			err = report.CheckReady(data, report.ReadinessPath, time.Now())
+			err = report.CheckReady(configured.Data, report.ReadinessPath, time.Now())
 		}
 		if err != nil {
 			log.Printf("not ready: %v", err)
@@ -97,11 +97,11 @@ func loadKey(path string) wgtypes.Key {
 }
 
 func printStatus(from config.Sources) {
-	_, configured, _, err := from.Read()
+	configured, err := from.Read()
 	if err != nil {
 		log.Fatalf("read config: %v", err)
 	}
-	device, err := wireguard.Read(configured.Interface)
+	device, err := wireguard.Read(configured.Desired.Interface)
 	if err != nil {
 		log.Fatal(err)
 	}

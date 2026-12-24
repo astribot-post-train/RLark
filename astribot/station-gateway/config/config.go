@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/astribot/station-gateway/forward"
-	"github.com/rlinf/rlark/astribot/station-gateway/routes"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
@@ -46,8 +44,8 @@ type Desired struct {
 	Address    *netlink.Addr
 	Peers      []wgtypes.PeerConfig
 	Routes     []*net.IPNet
-	Uplinks    []routes.Uplink
-	Forwards   []forward.Forward
+	Uplinks    []Uplink
+	Forwards   []Forward
 	Names      []tunneldoc.HostName
 	DNS        []string
 	Discovery  *tunneldoc.Discovery
@@ -92,28 +90,13 @@ func Parse(data []byte) (*Desired, error) {
 	if d.Routes, err = parseRoutes(c.Routes); err != nil {
 		return nil, err
 	}
-	if d.Uplinks, err = routes.ParseUplinks(c.UplinkRoutes); err != nil {
+	if d.Uplinks, err = parseUplinks(c.UplinkRoutes); err != nil {
 		return nil, err
 	}
-	if d.Forwards, err = forward.Parse(c.Forwards); err != nil {
+	if d.Forwards, err = parseForwards(c.Forwards); err != nil {
 		return nil, err
 	}
 	return d, nil
-}
-
-func parseRoutes(declared []string) ([]*net.IPNet, error) {
-	var parsed []*net.IPNet
-	for _, text := range declared {
-		_, network, err := net.ParseCIDR(text)
-		if err != nil {
-			return nil, fmt.Errorf("route: %w", err)
-		}
-		if network.String() == "0.0.0.0/0" || network.String() == "::/0" {
-			return nil, errors.New("default routes are forbidden")
-		}
-		parsed = append(parsed, network)
-	}
-	return parsed, nil
 }
 
 // validate checks the fields of the document that Parse does not turn into
@@ -171,7 +154,6 @@ func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
 	return configs, nil
 }
 
-// config is the peer as the kernel takes it.
 func (p peer) config() (wgtypes.PeerConfig, error) {
 	key, err := wgtypes.ParseKey(p.PublicKey)
 	if err != nil {
@@ -217,9 +199,16 @@ type Sources struct {
 	passedOver statelog.Last
 }
 
-// Read returns the first document that exists and parses, and its origin. A
-// source without a path does not exist.
-func (s *Sources) Read() ([]byte, *Desired, string, error) {
+// Configuration is a source's document as Read found it.
+type Configuration struct {
+	Data    []byte
+	Desired *Desired
+	Origin  string
+}
+
+// Read returns the first document that exists and parses. A source without a
+// path does not exist.
+func (s *Sources) Read() (Configuration, error) {
 	var firstErr error
 	candidates := []struct{ origin, path string }{
 		{"computed", s.Computed}, {"last-applied", s.LastApplied}, {"static", s.Static},
@@ -235,7 +224,7 @@ func (s *Sources) Read() ([]byte, *Desired, string, error) {
 		}
 		d, err := Parse(data)
 		if err == nil {
-			return data, d, candidate.origin, nil
+			return Configuration{data, d, candidate.origin}, nil
 		}
 		// A document this program cannot read is passed over for the
 		// next source, and said once: the node then runs on an older
@@ -243,5 +232,5 @@ func (s *Sources) Read() ([]byte, *Desired, string, error) {
 		s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		firstErr = cmp.Or(firstErr, err)
 	}
-	return nil, nil, "", cmp.Or(firstErr, errors.New("no configuration is available yet"))
+	return Configuration{}, cmp.Or(firstErr, errors.New("no configuration is available yet"))
 }

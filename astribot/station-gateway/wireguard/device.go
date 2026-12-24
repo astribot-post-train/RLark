@@ -50,9 +50,7 @@ func deviceConfig(d *config.Desired, key wgtypes.Key, current *wgtypes.Device) (
 	for _, p := range current.Peers {
 		existing[p.PublicKey] = p
 	}
-	wanted := make(map[wgtypes.Key]bool, len(d.Peers))
 	for _, want := range d.Peers {
-		wanted[want.PublicKey] = true
 		got, ok := existing[want.PublicKey]
 		endpointMoved := want.Endpoint != nil && (got.Endpoint == nil || want.Endpoint.String() != got.Endpoint.String())
 		keepaliveChanged := *want.PersistentKeepaliveInterval != got.PersistentKeepaliveInterval
@@ -62,18 +60,18 @@ func deviceConfig(d *config.Desired, key wgtypes.Key, current *wgtypes.Device) (
 		}
 	}
 	for _, got := range current.Peers {
-		if !wanted[got.PublicKey] {
+		if !slices.ContainsFunc(d.Peers, func(p wgtypes.PeerConfig) bool { return p.PublicKey == got.PublicKey }) {
 			cfg.Peers = append(cfg.Peers, wgtypes.PeerConfig{PublicKey: got.PublicKey, Remove: true})
 		}
 	}
 	return cfg, cfg.PrivateKey != nil || cfg.ListenPort != nil || len(cfg.Peers) > 0
 }
 
-// Redial is what a node without a listen port of its own remembers between
+// redial is what a node without a listen port of its own remembers between
 // passes. A NAT entry that outlived a restart can stop carrying answers while
 // both ends keep it alive, so the node takes another port when a dialled peer
 // does not answer: after half a minute, then twice as long each time.
-type Redial struct {
+type redial struct {
 	since time.Time
 	wait  time.Duration
 }
@@ -85,7 +83,7 @@ const (
 	HandshakeAge = 3 * time.Minute
 )
 
-func (r *Redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) bool {
+func (r *redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) bool {
 	unanswered := slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
 		return d.Dials(p.PublicKey) && now.Sub(p.LastHandshakeTime) > HandshakeAge
 	})
@@ -103,13 +101,13 @@ func (r *Redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) 
 // configureDevice sends the kernel device what differs from d. A node that
 // dials and listens on no port of its own takes another port when redial is
 // due, and nudges every peer that answers so that it learns the new port.
-func configureDevice(d *config.Desired, key wgtypes.Key, dialling *Redial) error {
+func (i *Interface) configureDevice(d *config.Desired) error {
 	current, err := Read(d.Interface)
 	if err != nil {
 		return err
 	}
-	change, changed := deviceConfig(d, key, current)
-	otherPort := d.ListenPort == 0 && dialling.due(d, current, time.Now())
+	change, changed := deviceConfig(d, i.Key, current)
+	otherPort := d.ListenPort == 0 && i.redial.due(d, current, time.Now())
 	if otherPort {
 		log.Printf("a dialled peer has not answered from port %d: taking another port", current.ListenPort)
 		change.ListenPort, changed = new(int), true

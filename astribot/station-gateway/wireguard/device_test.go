@@ -82,7 +82,7 @@ func TestNodeUIDOwnershipMetadataIsOptionalAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Apply(desired, other, &Redial{}); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
+	if err := (&Interface{Key: other}).Apply(desired); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
 		t.Fatalf("mismatched configured public key: %v", err)
 	}
 }
@@ -96,12 +96,12 @@ func TestRedialTakesAnotherPortOnlyWhileADialledPeerStaysAway(t *testing.T) {
 	device := func(hubHandshake time.Time) *wgtypes.Device {
 		return &wgtypes.Device{Peers: []wgtypes.Peer{{PublicKey: hub.PublicKey(), LastHandshakeTime: hubHandshake}, {PublicKey: leaf.PublicKey()}}}
 	}
-	var r Redial
+	var r redial
 	// A peer that is not dialled never counts, and neither does an answering one.
 	if r.due(d, device(now.Add(-time.Minute)), now) || r.due(d, device(now.Add(59*time.Minute)), now.Add(time.Hour)) {
 		t.Fatal("an answering peer asked for another port")
 	}
-	r = Redial{}
+	r = redial{}
 	var taken []time.Duration
 	for at := time.Duration(0); at <= 2*time.Hour; at += 10 * time.Second {
 		if r.due(d, device(time.Time{}), now.Add(at)) {

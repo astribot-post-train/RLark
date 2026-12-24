@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/vishvananda/netlink"
 )
 
@@ -56,7 +57,7 @@ func TestKernelForwards(t *testing.T) {
 		}
 	}
 
-	forwards := []Forward{forwardTo(t, "198.51.100.0/24", "10.253.0.2", "10.253.0.4")}
+	forwards := []config.Forward{forwardTo("198.51.100.0/24", "10.253.0.2", "10.253.0.4")}
 	if err := Apply(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A source fewer.
-	forwards[0].sources = forwards[0].sources[1:]
+	forwards[0].Sources = forwards[0].Sources[1:]
 	if err := Apply(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Apply([]Forward{forwardTo(t, "203.0.113.0/24", "10.253.0.2")}, "tun-test"); err == nil {
+	if err := Apply([]config.Forward{forwardTo("203.0.113.0/24", "10.253.0.2")}, "tun-test"); err == nil {
 		t.Fatal("forwarded a network routed back into the tunnel")
 	}
 	if err := Apply(nil, "tun-test"); err != nil {
@@ -114,7 +115,7 @@ func TestKernelForwardsTheNAS(t *testing.T) {
 	if os.Getenv("STATION_FORWARD_TOPOLOGY") != "1" {
 		t.Skip("run by tests/forward-namespace.sh")
 	}
-	if err := Apply([]Forward{forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4")}, "wg-test"); err != nil {
+	if err := Apply([]config.Forward{forwardTo("10.11.5.12/32", "10.254.240.2", "10.254.240.4")}, "wg-test"); err != nil {
 		t.Fatal(err)
 	}
 }

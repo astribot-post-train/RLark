@@ -20,7 +20,7 @@ import (
 // once; restarts that do not hold the tunnel wait twice as long each time.
 func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	h := Healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
+	h := Healer{tunnel: &wireguard.Interface{}, link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
 	l := &h.link
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	steps := func(d time.Duration, answered bool, keepUplink string) string {
@@ -87,7 +87,7 @@ func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	h := Healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
+	h := Healer{tunnel: &wireguard.Interface{}, link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
 	l := &h.link
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
 		l.observe(false, start.Add(d))
@@ -147,7 +147,7 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h := New(filepath.Join(directory, "link.json"), &stationapi.Client{}, start)
+		h := New(filepath.Join(directory, "link.json"), &stationapi.Client{}, &wireguard.Interface{}, start)
 		for _, after := range []time.Duration{wireguard.HandshakeAge, wireguard.HandshakeAge + tunnelAfter, wireguard.HandshakeAge + restartAfter} {
 			h.Pass(d, nil, start.Add(after))
 		}

@@ -19,26 +19,33 @@ type link struct {
 	nodeapi.Link
 }
 
-// The steps an outage takes, each once except the restart.
+// The steps an outage takes, each once except the restart, the states of the
+// tunnel, and what else the record notes.
 const (
 	stepUplink    = "uplink"
 	stepWireguard = "wireguard"
 	stepRestart   = "restart"
+
+	stateUp   = "up"
+	stateDown = "down"
+	recovered = "recovered"
+	rlark     = "rlark"
+	unowned   = "unowned"
 )
 
 // observe takes whether a dialled peer answered within HandshakeAge; a node
 // that dials no one is never down.
 func (l *link) observe(answered bool, now time.Time) {
 	if !answered {
-		if l.State != "down" {
-			l.State, l.Since, l.Done = "down", now.Unix(), nil
-			l.record(now, "down", fmt.Sprintf("no peer this node dials has answered for %s", wireguard.HandshakeAge))
+		if l.State != stateDown {
+			l.State, l.Since, l.Done = stateDown, now.Unix(), nil
+			l.record(now, stateDown, fmt.Sprintf("no peer this node dials has answered for %s", wireguard.HandshakeAge))
 		}
 		return
 	}
-	if l.State == "down" {
-		l.record(now, "recovered", fmt.Sprintf("the tunnel answers again after %s", time.Duration(now.Unix()-l.Since)*time.Second))
-		l.State, l.Since, l.Done = "up", now.Unix(), nil
+	if l.State == stateDown {
+		l.record(now, recovered, fmt.Sprintf("the tunnel answers again after %s", time.Duration(now.Unix()-l.Since)*time.Second))
+		l.State, l.Since, l.Done = stateUp, now.Unix(), nil
 	}
 	if now.Unix()-l.Since >= int64(settled/time.Second) {
 		l.Restarts = 0
@@ -47,7 +54,7 @@ func (l *link) observe(answered bool, now time.Time) {
 
 // step is what the outage calls for now, "" for nothing.
 func (l *link) step(now time.Time) string {
-	if l.State != "down" {
+	if l.State != stateDown {
 		return ""
 	}
 	elapsed := now.Sub(time.Unix(l.Since, 0))
@@ -84,9 +91,9 @@ func (l *link) noteStationAPI(asked bool, reached, now, started time.Time) {
 	lost := now.Sub(last) > wireguard.HandshakeAge
 	switch {
 	case lost && !l.RLarkLost:
-		l.record(now, "rlark", fmt.Sprintf("Station API has not answered for %s", wireguard.HandshakeAge))
+		l.record(now, rlark, fmt.Sprintf("Station API has not answered for %s", wireguard.HandshakeAge))
 	case !lost && l.RLarkLost:
-		l.record(now, "rlark", "Station API answers again")
+		l.record(now, rlark, "Station API answers again")
 	}
 	l.RLarkLost = lost
 }

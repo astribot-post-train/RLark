@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/routes"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // tableChain is a chain this program owns, entered from the top of its table's
@@ -22,32 +22,6 @@ var (
 	forwardChain = tableChain{"filter", "FORWARD", "RLARK-STATION-FORWARD"}
 	snatChain    = tableChain{"nat", "POSTROUTING", "RLARK-STATION-SNAT"}
 )
-
-// Forward is a network beyond this node it carries the traffic of sources to.
-type Forward struct {
-	destination netip.Prefix
-	sources     []netip.Addr
-}
-
-func Parse(declared []tunneldoc.Forward) ([]Forward, error) {
-	var forwards []Forward
-	for _, d := range declared {
-		destination, err := netip.ParsePrefix(d.Destination)
-		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(d.Sources) == 0 {
-			return nil, errors.New("a forward requires a non-default IPv4 destination prefix and sources")
-		}
-		f := Forward{destination: destination}
-		for _, text := range d.Sources {
-			source, err := netip.ParseAddr(text)
-			if err != nil || !source.Is4() {
-				return nil, errors.New("a forward's sources are IPv4 addresses")
-			}
-			f.sources = append(f.sources, source)
-		}
-		forwards = append(forwards, f)
-	}
-	return forwards, nil
-}
 
 // egress is where the node sends what it forwards to destination: the
 // interface and source address of its own route there.
@@ -71,10 +45,10 @@ func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 	return egress{link: link.Attrs().Name, source: source}, nil
 }
 
-// rules are the forward's in the two chains, as `iptables -S` lists them.
-func (f Forward) rules(way egress, tunnel string) (filter, nat []string) {
-	destination := f.destination.Masked()
-	for _, source := range f.sources {
+// rulesOf are the forward's in the two chains, as `iptables -S` lists them.
+func rulesOf(f config.Forward, way egress, tunnel string) (filter, nat []string) {
+	destination := f.Destination.Masked()
+	for _, source := range f.Sources {
 		filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
 			forwardChain.name, source, destination, tunnel, way.link))
 		nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s",
@@ -129,7 +103,6 @@ func (c tableChain) script(rules, listed []string) string {
 	return "*" + c.table + "\n" + strings.Join(commands, "\n") + "\nCOMMIT\n"
 }
 
-// keep makes the chain the rules in the kernel.
 func (c tableChain) keep(rules []string) error {
 	listed, err := runIptables("iptables", "", "-w", "5", "-t", c.table, "-S")
 	if err != nil {
@@ -157,14 +130,14 @@ func runIptables(program, stdin string, args ...string) (string, error) {
 // Apply keeps the node's two chains what forwards states: rules for
 // these sources only, the packets leaving from the node's address on the way
 // to each network. A node that forwards nothing has neither chain.
-func Apply(forwards []Forward, tunnel string) error {
+func Apply(forwards []config.Forward, tunnel string) error {
 	var filter, nat []string
 	for _, f := range forwards {
-		way, err := egressOf(f.destination, tunnel)
+		way, err := egressOf(f.Destination, tunnel)
 		if err != nil {
 			return err
 		}
-		accept, translate := f.rules(way, tunnel)
+		accept, translate := rulesOf(f, way, tunnel)
 		filter, nat = append(filter, accept...), append(nat, translate...)
 	}
 	return errors.Join(forwardChain.keep(filter), snatChain.keep(nat))

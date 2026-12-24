@@ -90,10 +90,11 @@ func heard(answer propagation, err error, waited, longest time.Duration) (messag
 // Peers is --await-peers: the node of the document at configPath waits for the peers it dials.
 func Peers(configPath string, key wgtypes.Key) error {
 	from := config.Sources{Static: configPath}
-	_, d, _, err := from.Read()
+	configured, err := from.Read()
 	if err != nil {
 		return err
 	}
+	d := configured.Desired
 	dialled := map[string]bool{}
 	keepalive := 25 * time.Second
 	for _, p := range d.Dialled() {
@@ -121,7 +122,6 @@ func Peers(configPath string, key wgtypes.Key) error {
 	return a.run(dialled, keepalive)
 }
 
-// lastHandshakes are the interface's, by the peer's key.
 func lastHandshakes(name string) (map[string]time.Time, error) {
 	device, err := wireguard.Read(name)
 	if err != nil {

@@ -3,15 +3,14 @@
 package routes
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net"
+	"slices"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
-
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // The protocol and metric of the routes this program installs, all in the
@@ -46,12 +45,9 @@ func InTunnel(link netlink.Link, wanted []*net.IPNet) (existing, stale []netlink
 	if err != nil {
 		return nil, nil, err
 	}
-	listed := make(map[string]bool, len(wanted))
-	for _, dst := range wanted {
-		listed[dst.String()] = true
-	}
 	for _, r := range existing {
-		if r.Priority == Priority && !listed[r.Dst.String()] {
+		listed := slices.ContainsFunc(wanted, func(dst *net.IPNet) bool { return dst.String() == r.Dst.String() })
+		if r.Priority == Priority && !listed {
 			stale = append(stale, r)
 		}
 	}
@@ -61,14 +57,11 @@ func InTunnel(link netlink.Link, wanted []*net.IPNet) (existing, stale []netlink
 // ReplaceInTunnel adds the wanted routes that are not among the existing,
 // then removes the stale ones.
 func ReplaceInTunnel(link netlink.Link, wanted []*net.IPNet, existing, stale []netlink.Route) error {
-	installed := map[string]bool{}
-	for _, r := range existing {
-		if r.Priority == Priority && r.Gw == nil && r.Type == unix.RTN_UNICAST {
-			installed[r.Dst.String()] = true
-		}
-	}
 	for _, dst := range wanted {
-		if installed[dst.String()] {
+		installed := slices.ContainsFunc(existing, func(r netlink.Route) bool {
+			return r.Priority == Priority && r.Gw == nil && r.Type == unix.RTN_UNICAST && r.Dst.String() == dst.String()
+		})
+		if installed {
 			continue
 		}
 		route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Protocol: Protocol,
@@ -107,34 +100,14 @@ func uplinkVia(gateway net.IP) (netlink.Link, net.IP, error) {
 	return nil, nil, fmt.Errorf("no address of this node is in the network of the uplink gateway %s", gateway)
 }
 
-// Uplink is the way to one address outside the tunnel through a gateway of
-// the node's own network.
-type Uplink struct {
-	Destination *net.IPNet // an IPv4 /32
-	Gateway     net.IP
-}
-
-func ParseUplinks(routes []tunneldoc.UplinkRoute) ([]Uplink, error) {
-	var uplinks []Uplink
-	for _, route := range routes {
-		ip, dst, err := net.ParseCIDR(route.Destination)
-		gateway := net.ParseIP(route.Gateway).To4()
-		if err != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || gateway == nil {
-			return nil, errors.New("uplink route requires an IPv4 /32 destination and gateway")
-		}
-		uplinks = append(uplinks, Uplink{dst, gateway})
-	}
-	return uplinks, nil
-}
-
 // ApplyUplinks keeps this program's routes (its protocol and metric) through
 // the uplink gateways as the document has them, replaced in one step and
 // removed when it drops them. A route of another origin at another metric is left
 // alone; while its metric is lower the kernel uses it.
-func ApplyUplinks(uplinks []Uplink) error {
+func ApplyUplinks(uplinks []config.Uplink) error {
 	wanted := map[string]bool{}
 	for _, uplink := range uplinks {
-		if err := uplink.set(); err != nil {
+		if err := setUplink(uplink); err != nil {
 			return err
 		}
 		wanted[uplink.Destination.String()] = true
@@ -157,8 +130,7 @@ func ApplyUplinks(uplinks []Uplink) error {
 	return nil
 }
 
-// set puts the route in place unless it is there already.
-func (u Uplink) set() error {
+func setUplink(u config.Uplink) error {
 	link, src, err := uplinkVia(u.Gateway)
 	if err != nil {
 		return err

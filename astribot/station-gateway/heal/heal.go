@@ -47,13 +47,12 @@ type Healer struct {
 	Path    string
 	api     *stationapi.Client
 	started time.Time
-	// Dialling is of the device the node has now: one made anew starts afresh.
-	Dialling wireguard.Redial
+	tunnel  *wireguard.Interface
 	link
 }
 
-func New(path string, api *stationapi.Client, now time.Time) *Healer {
-	h := &Healer{Path: path, api: api, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
+func New(path string, api *stationapi.Client, tunnel *wireguard.Interface, now time.Time) *Healer {
+	h := &Healer{Path: path, api: api, tunnel: tunnel, started: now, link: link{Link: nodeapi.Link{State: stateUp, Since: now.Unix()}}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &h.link); err != nil {
 			log.Printf("link: %s is unreadable, starting afresh: %v", path, err)
@@ -110,17 +109,21 @@ func tunnelAnswers(d *config.Desired, current *wgtypes.Device, url string, now t
 // perform does the step, or asks for it, and records what came of it.
 // keepUplink, when not "", is why the uplink is not taken up again.
 func (h *Healer) perform(step, device, keepUplink string, now time.Time) {
-	switch {
-	case step == stepUplink && keepUplink != "":
-		h.record(now, step, "skipped: "+keepUplink)
-	case step == stepUplink:
-		h.record(now, step, uplinkAgain(h.Uplink))
-	case step == stepWireguard:
-		h.record(now, step, wireguard.Remove(device, &h.Dialling))
-	case step == stepRestart && h.RestartOwner == "":
-		h.record(now, "unowned", "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
-	case step == stepRestart:
-		h.askRestart(now)
+	switch step {
+	case stepUplink:
+		result := "skipped: " + keepUplink
+		if keepUplink == "" {
+			result = uplinkAgain(h.Uplink)
+		}
+		h.record(now, step, result)
+	case stepWireguard:
+		h.record(now, step, h.tunnel.Remove(device))
+	case stepRestart:
+		if h.RestartOwner == "" {
+			h.record(now, unowned, "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
+		} else {
+			h.askRestart(now)
+		}
 	}
 	h.Done = append(h.Done, step)
 }
