@@ -148,7 +148,7 @@ func (s Service) rejoinIdentityMatches(ctx context.Context, asked rejoin) *refus
 	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot && classModel == "" {
 		return refuse.New(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
-	// An older NodeAdmission may name no model; the Machine's own admission does.
+	// A robot admitted while its class named no model has the one it was given only in its Machine's admission.
 	admittedModel := cmp.Or(admission.Spec.Machine.Model, admitOf(&asked.machine).Model)
 	if refused := rejoinModelRefusal(admittedModel, asked.RobotModel, classModel); refused != nil {
 		return refused
