@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"slices"
@@ -17,28 +16,12 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
-
-// document is the file as a machine may hold it. Parse refuses unknown
-// fields: the ownership fields, which station-controller does not write, are
-// those of documents laid down by hand. Nothing reads a node UID.
-type document struct {
-	tunneldoc.NodeConfig
-	Peers     []peer `json:"peers"` // in place of NodeConfig's
-	NodeUID   string `json:"nodeUID,omitempty"`
-	PublicKey string `json:"publicKey,omitempty"`
-}
-type peer struct {
-	tunneldoc.Peer
-	NodeUID string `json:"nodeUID,omitempty"`
-}
 
 // Desired is the document in the types it is applied in.
 type Desired struct {
 	Interface  string
-	PublicKey  wgtypes.Key // the interface's, zero when the document does not say
 	ListenPort int
 	MTU        int
 	Address    *netlink.Addr
@@ -60,27 +43,28 @@ func (d *Desired) Dials(key wgtypes.Key) bool {
 	return slices.ContainsFunc(d.Dialled(), func(p wgtypes.PeerConfig) bool { return p.PublicKey == key })
 }
 
+// Parse reads a document station-controller computed: what the SiteNetwork's
+// schema or the computation bounds is not checked again. A field it does not
+// know is refused, since a newer document's meaning would be lost.
 func Parse(data []byte) (*Desired, error) {
-	var c document
+	var c tunneldoc.NodeConfig
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("configuration must contain exactly one JSON object")
+	// The schema bounds only the name's length. Refused here, a name the kernel
+	// does not take leaves the node on the document before, and its tunnel.
+	if c.Interface == "" || strings.ContainsAny(c.Interface, "/: \t\n") {
+		return nil, errors.New("invalid interface name")
 	}
-	if err := c.validate(); err != nil {
-		return nil, err
+	// Station API puts the site's Secret into the document whatever it holds.
+	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
+		return nil, errors.New("invalid discovery relay token")
 	}
 	d := &Desired{Interface: c.Interface, ListenPort: c.ListenPort, MTU: c.MTU,
 		Names: c.Names, DNS: c.DNS, Discovery: c.Discovery}
 	var err error
-	if c.PublicKey != "" {
-		if d.PublicKey, err = wgtypes.ParseKey(c.PublicKey); err != nil {
-			return nil, errors.New("invalid interface public key")
-		}
-	}
 	if d.Address, err = netlink.ParseAddr(c.Address); err != nil {
 		return nil, fmt.Errorf("address: %w", err)
 	}
@@ -99,68 +83,22 @@ func Parse(data []byte) (*Desired, error) {
 	return d, nil
 }
 
-// validate checks the fields of the document that Parse does not turn into
-// kernel values.
-func (c *document) validate() error {
-	const longestName = unix.IFNAMSIZ - 1
-	if c.Interface == "" || len(c.Interface) > longestName || strings.ContainsAny(c.Interface, "/ \t\n") {
-		return errors.New("invalid interface name")
-	}
-	validPort := c.ListenPort >= 0 && c.ListenPort <= 65535
-	validMTU := c.MTU >= 576 && c.MTU <= 9000
-	if !validPort || !validMTU {
-		return errors.New("invalid listen port or MTU")
-	}
-	// Station API puts the site's Secret into the document whatever it holds.
-	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
-		return errors.New("invalid discovery relay token")
-	}
-	for _, name := range c.Names {
-		if net.ParseIP(name.Address) == nil || name.Name == "" || strings.ContainsAny(name.Name, " \t\n#") {
-			return errors.New("a name requires a host name and an address")
-		}
-	}
-	for _, server := range c.DNS {
-		if net.ParseIP(server) == nil {
-			return errors.New("a name server is an address")
-		}
-	}
-	return nil
-}
-
-// peerConfigs turns the document's peers into the kernel's, refusing a key or
-// an allowed prefix that two peers share.
-func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
+func peerConfigs(peers []tunneldoc.Peer) ([]wgtypes.PeerConfig, error) {
 	var configs []wgtypes.PeerConfig
-	keys := map[wgtypes.Key]bool{}
-	prefixes := map[string]bool{}
 	for _, p := range peers {
-		config, err := p.config()
+		config, err := peerConfig(p)
 		if err != nil {
 			return nil, err
-		}
-		if keys[config.PublicKey] {
-			return nil, errors.New("duplicate peer key")
-		}
-		keys[config.PublicKey] = true
-		for _, allowed := range config.AllowedIPs {
-			if prefixes[allowed.String()] {
-				return nil, fmt.Errorf("duplicate allowed prefix %s", &allowed)
-			}
-			prefixes[allowed.String()] = true
 		}
 		configs = append(configs, config)
 	}
 	return configs, nil
 }
 
-func (p peer) config() (wgtypes.PeerConfig, error) {
+func peerConfig(p tunneldoc.Peer) (wgtypes.PeerConfig, error) {
 	key, err := wgtypes.ParseKey(p.PublicKey)
 	if err != nil {
 		return wgtypes.PeerConfig{}, fmt.Errorf("peer public key: %w", err)
-	}
-	if p.KeepaliveSeconds < 0 || p.KeepaliveSeconds > 3600 {
-		return wgtypes.PeerConfig{}, errors.New("invalid keepalive")
 	}
 	keepalive := time.Duration(p.KeepaliveSeconds) * time.Second
 	config := wgtypes.PeerConfig{PublicKey: key, ReplaceAllowedIPs: true, PersistentKeepaliveInterval: &keepalive}

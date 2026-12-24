@@ -67,9 +67,6 @@ func ownInterface(d *config.Desired) (netlink.Link, error) {
 // Apply reconciles the kernel with d, and removes the routes it installed on
 // its own interface that d no longer lists.
 func (i *Interface) Apply(d *config.Desired) error {
-	if d.PublicKey != (wgtypes.Key{}) && d.PublicKey != i.Key.PublicKey() {
-		return errors.New("configured interface public key does not match the host key")
-	}
 	link, err := ownInterface(d)
 	if err != nil {
 		return err
