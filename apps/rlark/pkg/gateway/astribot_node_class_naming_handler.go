@@ -35,7 +35,7 @@ func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 	if err != nil && !apierrors.IsNotFound(err) {
 		log.FromContext(ctx).Error(err, "set the naming of a NodeClass", "class", name)
 	}
-	if answerRefusal(c, refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed)) {
+	if answerRefusal(c, refuse.Lookup(err, "no such NodeClass", refuse.NodeClassRequestFailed)) {
 		return
 	}
 	answer, _, _ := unstructured.NestedMap(class.Object, "spec", "naming")

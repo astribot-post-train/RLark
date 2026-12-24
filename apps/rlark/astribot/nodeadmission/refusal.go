@@ -20,6 +20,6 @@ func writeError(ctx context.Context, err error) *refuse.Refusal {
 		return refuse.Invalid("the management plane rejected the admission")
 	default:
 		log.FromContext(ctx).Error(err, "write NodeAdmission")
-		return refuse.Unavailable("NodeAdmission request failed")
+		return refuse.Unavailable(refuse.AdmissionRequestFailed)
 	}
 }

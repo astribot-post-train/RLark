@@ -26,7 +26,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
-		respondUnavailable(c, admissionRequestFailed)
+		respondUnavailable(c, refuse.AdmissionRequestFailed)
 		return
 	}
 	joins, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
@@ -127,7 +127,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 		return nil, false
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
-	if answerRefusal(c, refuse.Lookup(err, "node admission not found", admissionRequestFailed)) {
+	if answerRefusal(c, refuse.Lookup(err, "node admission not found", refuse.AdmissionRequestFailed)) {
 		return nil, false
 	}
 	return &admission, true

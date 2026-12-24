@@ -38,7 +38,7 @@ func (g *Gateway) handleListStations(c *gin.Context) {
 	}
 	records, err := scope.List(c.Request.Context(), options)
 	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 		return
 	}
 	for i := range records.Items {
@@ -67,7 +67,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondUnavailable(c, clusterRequestFailed)
+		respondUnavailable(c, refuse.ClusterRequestFailed)
 		return nil, nil, false
 	}
 	names := map[string]string{}
@@ -76,7 +76,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	records, err := g.enrollmentsWithNodes(c.Request.Context(), scope)
 	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 		return nil, nil, false
 	}
 	return records, names, true
@@ -148,7 +148,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if answerRefusal(c, refuse.Lookup(err, "site node not found", stationRequestFailed)) {
+	if answerRefusal(c, refuse.Lookup(err, "site node not found", refuse.StationRequestFailed)) {
 		return
 	}
 	unstructured.RemoveNestedField(record.Object, "status", "config")

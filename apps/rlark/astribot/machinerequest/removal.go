@@ -79,7 +79,7 @@ func (s Service) removalRefusal(ctx context.Context, namespace, name string, req
 	if request.NodeUID == "" {
 		record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, s.Enrollments(namespace), request.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
-			return refuse.Unavailable("Station API request failed")
+			return refuse.Unavailable(refuse.StationRequestFailed)
 		}
 		if err == nil && stations.HasNodeUIDConflict(&record) {
 			return refuse.Conflict("the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
@@ -91,7 +91,7 @@ func (s Service) removalRefusal(ctx context.Context, namespace, name string, req
 			return refuse.Conflict("the node is in the cluster: only the record of a name without a node is cleared here")
 		}
 		if !apierrors.IsNotFound(err) {
-			return refuse.Unavailable("Station API request failed")
+			return refuse.Unavailable(refuse.StationRequestFailed)
 		}
 	}
 	// One removal at a time per node: a second operation while one is still pending or running would power, drain, reset,

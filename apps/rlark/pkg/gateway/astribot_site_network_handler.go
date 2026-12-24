@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -113,7 +114,7 @@ func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
-		respondKubeError(c, nodeClassRequestFailed, err)
+		respondKubeError(c, refuse.NodeClassRequestFailed, err)
 		return
 	}
 	c.JSON(http.StatusOK, siteNetworkViewOf(&network, classes))

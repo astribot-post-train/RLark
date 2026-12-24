@@ -12,6 +12,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -35,7 +36,7 @@ func (g *Gateway) cameraWHEPSource(c *gin.Context) (source camerarelay.Source, o
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondUnavailable(c, clusterRequestFailed)
+		respondUnavailable(c, refuse.ClusterRequestFailed)
 		return source, false
 	}
 	if !slices.ContainsFunc(clusters, func(cluster rlarkv1alpha1.Cluster) bool { return cluster.Spec.AgentNamespace == namespace }) {

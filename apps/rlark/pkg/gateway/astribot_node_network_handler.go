@@ -26,7 +26,8 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](c.Request.Context(), g.clusters(), clusterID)
-	if apierrors.IsNotFound(err) || err == nil && cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin" {
+	hidden := cluster.Spec.Delisted && !isAdmin(c)
+	if apierrors.IsNotFound(err) || hidden {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "cluster not found")
 		return
 	}

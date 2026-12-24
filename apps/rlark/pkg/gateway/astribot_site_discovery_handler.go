@@ -35,7 +35,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
-		respondKubeError(c, nodeClassRequestFailed, err)
+		respondKubeError(c, refuse.NodeClassRequestFailed, err)
 		return
 	}
 	updated, err := typedobject.Update(ctx, g.siteNetworks(), network)

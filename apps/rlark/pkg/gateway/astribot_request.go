@@ -14,16 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// Messages more than one handler answers with.
-const (
-	stationRequestFailed   = "Station API request failed"
-	nodeClassRequestFailed = "NodeClass request failed"
-	clusterRequestFailed   = "Cluster API request failed"
-	machineRequestFailed   = "Machine request failed"
-	admissionRequestFailed = "NodeAdmission request failed"
-	operationRequestFailed = "NodeOperation request failed"
-)
-
 // refusalCodes are the codes of the refusals whose status says it all.
 var refusalCodes = map[int]string{
 	http.StatusBadRequest:          CodeInvalidRequest,

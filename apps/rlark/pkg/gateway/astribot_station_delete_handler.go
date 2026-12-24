@@ -1,79 +1,35 @@
 package gateway
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// handleDeleteStation answers DELETE /api/v1/station/stations/:name?cluster_id=: the site node's record (its
-// NetworkEnrollment) is deleted when its node was removed (retired), when another Node reports under the name
-// (Conflict), or when the node does not report (is not Bound) and RLark has no Node of the name. It is deleted as it
-// was read: one that changed meanwhile answers 409. A record that is gone already is deleted: the request can be
-// made again.
+// handleDeleteStation answers DELETE /api/v1/station/stations/:name?cluster_id=: the record of a site node that is not in
+// its cluster (stations.DeleteEnrollment). One that changed meanwhile answers 409; one that is gone already is deleted:
+// the request can be made again.
 func (g *Gateway) handleDeleteStation(c *gin.Context) {
 	clusterID, namespace, ok := g.clusterNamespace(c)
 	if !ok {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.enrollments(namespace)
-	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
-	if apierrors.IsNotFound(err) {
-		c.Status(http.StatusOK)
+	found, refused := stations.DeleteEnrollment(ctx, g.enrollments(namespace), g.rlarkNodes(namespace), name)
+	if answerRefusal(c, refused) {
 		return
 	}
-	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
-		return
+	if found {
+		log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
+			"actor", actorOf(c), "cluster", clusterID, "node", name)
 	}
-	if stations.HasNodeUIDConflict(&record) {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "use the UID-bound action to clear this conflicting enrollment")
-		return
-	}
-	if answerRefusal(c, g.stationInUse(ctx, &record)) {
-		return
-	}
-	asRead := &metav1.Preconditions{UID: &record.UID, ResourceVersion: &record.ResourceVersion}
-	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: asRead})
-	if apierrors.IsConflict(err) {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the record changed while it was being deleted: look at it again")
-		return
-	}
-	if err != nil && !apierrors.IsNotFound(err) {
-		respondUnavailable(c, stationRequestFailed)
-		return
-	}
-	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
-		"actor", actorOf(c), "cluster", clusterID, "node", name)
 	c.Status(http.StatusOK)
-}
-
-// stationInUse refuses to delete the record of a node that is in its cluster; nil when the record may go.
-func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *refuse.Refusal {
-	phase := stations.EnrollmentPhase(record)
-	if record.Spec.Retired || phase == "Conflict" {
-		return nil
-	}
-	_, err := g.rlarkNodes(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return refuse.Unavailable(stationRequestFailed)
-	}
-	if err == nil || phase == "Bound" {
-		return refuse.Conflict("the node is in the cluster: remove it first")
-	}
-	return nil
 }
 
 // handleForgetConflictingStation clears only the selected enrollment instance.
@@ -94,7 +50,7 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 	case errors.Is(err, stations.ErrEnrollmentChanged):
 		respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
 	case err != nil:
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 	default:
 		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
 			"actor", actorOf(c), "cluster", clusterID, "node", name, "recordUID", uid)
