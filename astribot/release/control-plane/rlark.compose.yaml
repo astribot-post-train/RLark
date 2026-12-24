@@ -186,7 +186,7 @@ services:
     environment:
       RLARK_GATEWAY_URL: http://rlark-gateway:8080
       ASTRIBOT_IAM_URL: http://astribot-iam:8081
-      STATION_OPERATOR_URL: ${STATION_OPERATOR_URL:-http://127.0.0.1:9}
+      STATION_OPERATOR_URL: ${STATION_OPERATOR_URL:?the environment's controlPlane.variables}
     ports:
       - "80:80"
       - "5141:5141"
