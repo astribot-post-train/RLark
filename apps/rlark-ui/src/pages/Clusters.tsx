@@ -70,7 +70,7 @@ import {
   NodeDetailTitle,
   RobotDetail,
 } from "../astribot/components/NodeDetailParts";
-import { nodeLabel } from "../astribot/lib/displayName";
+import { nodeLabel, withSavedNode } from "../astribot/lib/displayName";
 import { formatChinaDateTime } from "../utils/time";
 import {
   formatDurationSince,
@@ -290,16 +290,7 @@ export function ClustersPage({
           node={selectedNodeObj}
           copy={c}
           onTaskNavigate={onTaskNavigate}
-          onNodeSaved={(saved) =>
-            setRealNodes((current) =>
-              current.map((n) =>
-                n.metadata.namespace === saved.metadata.namespace &&
-                n.metadata.name === saved.metadata.name
-                  ? saved
-                  : n,
-              ),
-            )
-          }
+          onNodeSaved={(saved) => setRealNodes((current) => withSavedNode(current, saved))}
         />
       </div>
     );

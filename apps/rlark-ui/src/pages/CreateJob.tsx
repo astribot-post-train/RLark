@@ -73,7 +73,7 @@ import { imageReferenceHasWhitespace } from "../utils/imageReference";
 import { RoleNameInput } from "../components/create";
 import { RegistryImagePicker } from "../astribot/components/RegistryImagePicker";
 import { StorageMountOptions } from "../astribot/components/StorageMountOptions";
-import { defaultMountAccess, type MountField } from "../astribot/lib/storageVolume";
+import { defaultMountAccess, listMountableStorages, type MountField } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { CodeEditorField } from "../components/CodeEditor";
 import { TagEditor } from "../components/TagEditor";
@@ -453,20 +453,7 @@ export function CreateJobModal({
     setStorageClassLoading(true);
     setStorageClassFetched(false);
     try {
-      const data = await storageClassesApi.list<{
-        storageClassName: string;
-        name: string;
-        description?: string;
-        bucket?: string;
-      }>(cluster);
-      // A Job's volume names the storage; RLark resolves the StorageClass.
-      const storageClassList = Object.values(data).map((sc) => ({
-        id: sc.name,
-        name: sc.name,
-        description: sc.description || "",
-        bucket: sc.bucket || "",
-      }));
-      setStorageClasses(storageClassList);
+      setStorageClasses(await listMountableStorages(cluster));
     } catch (e) {
       console.warn("Failed to fetch storage classes:", e);
       setStorageClasses([]);
@@ -2230,6 +2217,5 @@ import {
   imagesApi,
   jobsApi,
   sshKeysApi,
-  storageClassesApi,
   tasksApi,
 } from "../backend";

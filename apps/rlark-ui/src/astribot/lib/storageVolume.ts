@@ -1,5 +1,6 @@
 import type { CRDVolume } from "../../crdModels";
 import type { MountType } from "../../data";
+import { storageClassesApi } from "../../backend.js";
 import { bilingual } from "../i18n.js";
 
 /** The CSI driver name with which a volume names an RLark storage. */
@@ -20,6 +21,12 @@ export interface JobMount extends MountAccess {
   mountPath: string;
   hostPath: string;
   rawVolume?: CRDVolume;
+}
+
+/** The storages a cluster's Job can mount. Its volume names the storage; RLark resolves the StorageClass. */
+export async function listMountableStorages(cluster?: string) {
+  const storages = await storageClassesApi.list<{ name: string; description: string; bucket: string }>(cluster);
+  return Object.values(storages).map(({ name, description, bucket }) => ({ id: name, name, description, bucket }));
 }
 
 export type MountField = Exclude<keyof JobMount, "rawVolume">;

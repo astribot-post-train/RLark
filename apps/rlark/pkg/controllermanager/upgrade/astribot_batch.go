@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
@@ -66,6 +67,54 @@ func settledClusters(job *rlarkv1alpha1.UpgradeJob, children []rlarkv1alpha1.Clu
 		}
 	}
 	return settled, active
+}
+
+// createNextChildren creates the ClusterUpgradeJobs of the next clusters, as many as the strategy's concurrency leaves.
+func (r *Reconciler) createNextChildren(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) error {
+	targets, remaining, err := r.nextTargets(ctx, job)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if remaining == 0 {
+			break
+		}
+		child, err := r.childFor(job, target)
+		if err != nil {
+			return err
+		}
+		err = r.Create(ctx, child)
+		if apierrors.IsAlreadyExists(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("create cluster upgrade job: %w", err)
+		}
+		remaining--
+	}
+	return nil
+}
+
+func (r *Reconciler) childFor(job *rlarkv1alpha1.UpgradeJob, target plannedTarget) (*rlarkv1alpha1.ClusterUpgradeJob, error) {
+	child := &rlarkv1alpha1.ClusterUpgradeJob{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace:   target.cluster,
+			Name:        fmt.Sprintf("%s-%s", job.Name, target.cluster),
+			Labels:      map[string]string{"rlark.io/upgrade-job": job.Name, "rlark.io/cluster": target.cluster},
+			Annotations: target.annotations,
+		},
+		Spec: rlarkv1alpha1.ClusterUpgradeJobSpec{
+			UpgradeJobName: job.Name,
+			Image:          target.ExecutorImage,
+			ConfigPatch:    target.DeployConfig,
+			TimeoutSeconds: job.Spec.Strategy.TimeoutSeconds,
+			AutoRollback:   job.Spec.Strategy.AutoRollback,
+		},
+	}
+	if err := controllerutil.SetControllerReference(job, child, r.Scheme); err != nil {
+		return nil, fmt.Errorf("set owner reference: %w", err)
+	}
+	return child, nil
 }
 
 // nextTargets are the clusters whose child is created next, in the job's order, and how many of them may be. There is

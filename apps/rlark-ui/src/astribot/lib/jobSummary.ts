@@ -9,7 +9,7 @@ export interface PublicJobSummary {
   type: JobType;
   phase: Phase;
   submittedBy?: string;
-  submittedAt: string | null;
+  submittedAt: string;
   stoppedAt?: string;
   workers: number;
   runningWorkers: number;
@@ -18,8 +18,7 @@ export interface PublicJobSummary {
 }
 
 export function summaryToJob(summary: PublicJobSummary): Job {
-  const { name, phase, workers, runningWorkers } = summary;
-  const submittedAt = summary.submittedAt ?? "—";
+  const { name, phase, workers, runningWorkers, submittedAt } = summary;
   return {
     id: name,
     name,
