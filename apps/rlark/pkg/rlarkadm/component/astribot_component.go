@@ -12,9 +12,6 @@ import (
 // StockDataPlaneComponents retains the separate cluster and node Agent
 // workloads for the explicitly opted-in stock installer.
 func StockDataPlaneComponents(cfg *types.DeployConfig) []types.Component {
-	if cfg.Plane != types.PlaneData || cfg.Kubernetes == nil {
-		return nil
-	}
 	return componentsForPlane(cfg, components)
 }
 
