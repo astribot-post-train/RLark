@@ -73,7 +73,8 @@ ENV
     # No phase takes this long. A kubelet phase that does not end has left a
     # node without a kubelet, the old one included: its Job never reports.
     if (( $(date +%s) - began > watchdog + 300 )); then
-      fail "phase $phase on $node has not ended after $(( watchdog + 300 )) s: the node needs a person; on it, /var/lib/rlark/kube-upgrade/restored says what its watchdog did"
+      fail "phase $phase on $node has not ended after $(( watchdog + 300 )) s: the node needs a person; on it," \
+        "/var/lib/rlark/kube-upgrade/restored says what its watchdog did"
     fi
     # A node that cannot pull the bundle would be waited for for ever.
     if k -n "$NS" get pods -l "job-name=$name" -o jsonpath='{.items[*].status.containerStatuses[*].state.waiting.reason}' 2>/dev/null |
@@ -117,7 +118,8 @@ renew_certificates() {
     wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on $node"
     url=$(k -n kube-system get pod "etcd-$node" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
     etcdctl_by k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
-      fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm would fail after replacing etcd"
+      fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm" \
+        "would fail after replacing etcd"
   done
 }
 
@@ -153,7 +155,8 @@ renew_device_plugins() {
   old=$(plugin_pods | cut -d' ' -f1)
   for pod in $old; do k -n "${pod%/*}" delete pod "${pod#*/}" >/dev/null; done
   wait_seconds 180 plugins_back ||
-    fail "$node: 180 s after its device plugins were made anew they are not all Ready or the node offers fewer devices than it has: ${missing:-}"
+    fail "$node: 180 s after its device plugins were made anew they are not all Ready or the node offers fewer devices" \
+      "than it has: ${missing:-}"
 }
 
 # cordoned_before NODE DRAIN: whether the node was cordoned before its upgrade (true or

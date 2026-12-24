@@ -11,7 +11,8 @@ phase_control() {
     install -d "$keep/patches"
     cp "$keep/kubelet-overrides.yaml" "$keep/patches/kubeletconfiguration+merge.yaml"
     options="--patches $keep/patches"
-    stamp "kept from this node's kubelet configuration: $(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
+    stamp "kept from this node's kubelet configuration:" \
+      "$(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
   preflight=$(cgroup_v1)

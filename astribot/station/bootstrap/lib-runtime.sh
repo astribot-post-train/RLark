@@ -91,9 +91,12 @@ registry() {
   case $answer in
   *401*|*nauthorized*|*"authorization failed"*|*"access denied"*) ;;
   *x509*|*certificate*)
-    fail "the container runtime at $SOCKET does not trust the site's registry $REGISTRY (it reads its registries' certificates in ${hosts:-no directory: config_path is not set in ${config:-/etc/containerd/config.toml}}): $answer" ;;
+    fail "the container runtime at $SOCKET does not trust the site's registry $REGISTRY (it reads its registries'" \
+      "certificates in ${hosts:-no directory: config_path is not set in ${config:-/etc/containerd/config.toml}}):" \
+      "$answer" ;;
   *)
-    fail "the container runtime at $SOCKET does not reach the site's registry $REGISTRY ($(getent hosts "${REGISTRY%:*}" | awk '{print $1}')): $answer" ;;
+    fail "the container runtime at $SOCKET does not reach the site's registry $REGISTRY" \
+      "($(getent hosts "${REGISTRY%:*}" | awk '{print $1}')): $answer" ;;
   esac
 }
 

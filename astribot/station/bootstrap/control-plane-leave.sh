@@ -59,5 +59,7 @@ leave() {
     stamp "no longer a worker of its cluster, whose control plane it takes over; runtime $SOCKET and its images are kept"
     return 0
   fi
-  stamp "left the old cluster; runtime $SOCKET and its images are kept. Its Node object $node stays there, cordoned, until an administrator of that cluster removes it (kubectl delete node $node); undo needs it gone only if the name is given to another machine"
+  stamp "left the old cluster; runtime $SOCKET and its images are kept. Its Node object $node stays there, cordoned," \
+    "until an administrator of that cluster removes it (kubectl delete node $node); undo needs it gone only if the" \
+    "name is given to another machine"
 }

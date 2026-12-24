@@ -90,7 +90,8 @@ room() {
     held=$(du -skx "$path" 2>/dev/null | cut -f1) held=${held:-0}
     size=$(($(volume_bytes "$volume") / 1024))
     [ $((held * 100)) -le $((size * 80)) ] ||
-      fail "$path holds $(numfmt --to=iec $((held * 1024))): the volume ${volume%%=*} of $(volume_size "$volume") would be more than 80 % full"
+      fail "$path holds $(numfmt --to=iec $((held * 1024))): the volume ${volume%%=*} of $(volume_size "$volume")" \
+        "would be more than 80 % full"
     [ -e "$(volume_image "$volume")" ] || need=$((need + size))
   done
   avail=$(df -P -k /var/lib/rlark | awk 'NR == 2 {print $4}')

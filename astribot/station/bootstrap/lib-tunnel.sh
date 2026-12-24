@@ -9,7 +9,8 @@
 node_address() {
   target=$(getent ahostsv4 "$1" | awk 'NR == 1 {print $1}')
   [ -n "$target" ] ||
-    fail "this machine cannot resolve $1, the name of its cluster's control plane: it is not among the names its site network gave it (SiteNetwork, names)"
+    fail "this machine cannot resolve $1, the name of its cluster's control plane: it is not among the names its site" \
+      "network gave it (SiteNetwork, names)"
   ip -4 route get "$target" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
 }
 

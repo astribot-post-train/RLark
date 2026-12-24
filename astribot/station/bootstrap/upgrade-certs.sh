@@ -85,8 +85,10 @@ INIT
 . $B/lib.sh
 tar -xpf $dir/etc-kubernetes.tar -C / etc/kubernetes/pki && kill \$(port_pid ${client##*:}) \$(port_pid ${endpoint##*:})
 UNDO
-  stamp "kept in $dir: /etc/kubernetes (etc-kubernetes.tar), etcd (etcd-snapshot.db), the cluster's kubeadm configuration (ClusterConfiguration.before.yaml)"
-  stamp "to put the old certificates back, as root on this node (the kubelet starts etcd and the API server again, the API is away for about a minute; the names stay in the kubeadm configuration): sh $dir/undo.sh"
+  stamp "kept in $dir: /etc/kubernetes (etc-kubernetes.tar), etcd (etcd-snapshot.db), the cluster's kubeadm" \
+    "configuration (ClusterConfiguration.before.yaml)"
+  stamp "to put the old certificates back, as root on this node (the kubelet starts etcd and the API server again, the" \
+    "API is away for about a minute; the names stay in the kubeadm configuration): sh $dir/undo.sh"
 }
 
 # reissue_cert CRT DIR: kubeadm keeps a certificate it finds, so the old one is moved

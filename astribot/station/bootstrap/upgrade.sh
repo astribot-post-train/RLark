@@ -50,7 +50,9 @@ swap_would_stop_a_kubelet() {
 prepare_node() {
   install -d "$keep"
   ! swap_would_stop_a_kubelet ||
-    fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it (failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for the node, then upgrade it"
+    fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it" \
+      "(failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for" \
+      "the node, then upgrade it"
 }
 
 phase_images() {

@@ -12,7 +12,8 @@ disk() {
     [ -e "$(volume_image "$volume")" ] || need=$((need + $(volume_bytes "$volume") / 1024))
     path=$(volume_path "$volume")
     mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
-      fail "$path holds data and is not the volume ${volume%%=*}: the data of a node is moved into its volumes with node-volumes.sh, the node stopped meanwhile"
+      fail "$path holds data and is not the volume ${volume%%=*}: the data of a node is moved into its volumes with" \
+        "node-volumes.sh, the node stopped meanwhile"
   done
   free=$(df -P -k /var/lib | awk -v need=$need 'NR == 2 {print int(($4 - need) * 100 / $2)}')
   at=$(df -P /var/lib | awk 'NR == 2 {print $6}')
@@ -21,9 +22,11 @@ disk() {
   if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
   [ -z "${NODE_VOLUMES:-}" ] || made=" once the node's volumes are made ($NODE_VOLUMES)"
   [ "$free" -ge $floor ] ||
-    fail "the filesystem of /var/lib ($at) has $free % free${made:-}: the installer requires at least $floor % free. Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
+    fail "the filesystem of /var/lib ($at) has $free % free${made:-}: the installer requires at least $floor % free." \
+      "Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
   [ $floor = 0 ] || [ "$at" != "$(df -P /home | awk 'NR == 2 {print $6}')" ] ||
-    stamp "note: /var/lib shares its filesystem ($at, $free % free) with /home: files written there also reduce the disk space available to the node"
+    stamp "note: /var/lib shares its filesystem ($at, $free % free) with /home: files written there also reduce the" \
+      "disk space available to the node"
 }
 
 # volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as fallocate
@@ -54,7 +57,8 @@ volume_make() {
   image=$(volume_image "$1")
   if [ -e "$image" ]; then
     [ "$(stat -c %s "$image")" = "$(volume_bytes "$1")" ] ||
-      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared $(volume_size "$1"): a volume is not resized"
+      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared" \
+        "$(volume_size "$1"): a volume is not resized"
     return 0
   fi
   install -d /var/lib/rlark/volumes

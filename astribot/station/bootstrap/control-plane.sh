@@ -145,8 +145,10 @@ install_tunnel() {
   fi
   tunnel_service
   "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
-    fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane here. station-gateway --config $(tunnel_document) --status"
-  [ "$(tunnel_ip)" = "$ADDRESS" ] || fail "the tunnel service is running, but $TUNNEL_INTERFACE does not hold $ADDRESS: journalctl -u rlark-station-gateway"
+    fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane" \
+      "here. station-gateway --config $(tunnel_document) --status"
+  [ "$(tunnel_ip)" = "$ADDRESS" ] || fail "the tunnel service is running, but $TUNNEL_INTERFACE does not hold" \
+    "$ADDRESS: journalctl -u rlark-station-gateway"
 }
 
 # install_runtime: the runtime the machine has, or one of its own, with the bundle's images.
@@ -194,7 +196,8 @@ name_this_machine() {
   hosts_name "$ADDRESS" "$name"
   resolves_here() { [ "$(getent hosts "$name" | awk 'NR == 1 {print $1}')" = "$ADDRESS" ]; }
   wait_for 30 1 resolves_here ||
-    fail "$name does not resolve to $ADDRESS on this machine ($(getent hosts "$name" || echo "not at all")): /etc/hosts, journalctl -u rlark-station-gateway"
+    fail "$name does not resolve to $ADDRESS on this machine" \
+      "($(getent hosts "$name" || echo "not at all")): /etc/hosts, journalctl -u rlark-station-gateway"
 }
 
 case ${1:-} in
@@ -233,7 +236,8 @@ rlark_label
 workloads_taint
 rm -rf "$B/images"
 if [ -z "$changed" ]; then
-  echo "Nothing to do: this machine is the control plane at https://$name:6443 (Kubernetes $VERSION, node $NODE_NAME, installed from $spec). Nothing was changed."
+  echo "Nothing to do: this machine is the control plane at https://$name:6443 (Kubernetes $VERSION, node $NODE_NAME," \
+    "installed from $spec). Nothing was changed."
 else
   echo "Done: this machine is the control plane at https://$name:6443 (node $NODE_NAME, installed from $spec)."
   echo "A node joins at $name:6443 (NodeAdmission, apiServer) and resolves the name to $ADDRESS by its site's names (SiteNetwork, names)."

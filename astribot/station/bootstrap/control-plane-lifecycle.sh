@@ -25,7 +25,8 @@ stop_control_plane() {
   for component in kube-apiserver kube-controller-manager kube-scheduler; do hold_pod $component; done
   retry 90 2 "the API server has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 6443
   stamp "the API is stopped: nothing is written any more"
-  /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" 2>&1 || fail "the last etcd snapshot: $(cat "$S/last-snapshot"). \"control-plane resume\" starts the API again"
+  /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" 2>&1 ||
+    fail "the last etcd snapshot: $(cat "$S/last-snapshot"). \"control-plane resume\" starts the API again"
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
   hold_pod etcd
   retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 2379
@@ -66,7 +67,8 @@ resume() {
   [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
   name=$(cat "$S/name")
   elsewhere=$(named_elsewhere "$name" "$ADDRESS")
-  [ -z "$elsewhere" ] || fail "the site network gives $name to another machine ($elsewhere): the nodes look for the control plane there. Give the name back first (SiteNetwork, names)"
+  [ -z "$elsewhere" ] || fail "the site network gives $name to another machine ($elsewhere): the nodes look for the" \
+    "control plane there. Give the name back first (SiteNetwork, names)"
   stop_serving_snapshot
   mv "$S"/held/*.yaml $K/manifests/
   systemctl enable --now kubelet >/dev/null 2>&1
@@ -116,9 +118,11 @@ undo() {
 refuse_while_nodes_need_it() {
   [ ! -e "$S/handed-over" ] && [ -z "$(named_elsewhere "$name" "$ADDRESS")" ] || return 0
   adm get --raw /readyz >/dev/null 2>&1 ||
-    fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster: start it first (systemctl start kubelet)"
+    fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster:" \
+      "start it first (systemctl start kubelet)"
   others=$(adm get nodes -o name | grep -v "^node/$NODE_NAME\$" | tr '\n' ' ')
-  [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane. Move them to another cluster first"
+  [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane." \
+    "Move them to another cluster first"
 }
 # keep_what_is_removed: /etc/kubernetes and, unless the last snapshot is made
 # already, etcd's data, in $keep.

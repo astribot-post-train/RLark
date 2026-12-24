@@ -18,7 +18,9 @@ handed_over_snapshot() {
       "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"
   }
   wait_for 120 5 fetched ||
-    fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
+    fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min" \
+      "($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with" \
+      "SUCCESSOR=$node)"
 }
 
 # component_patches: kubeadm's patches with the requests and limits of RESOURCES.

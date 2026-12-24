@@ -76,13 +76,16 @@ withdraw() {
 # What the node has now is what it keeps.
 read -r old_namespace address < <(enrollment) || true
 [[ -n ${old_namespace:-} ]] ||
-  fail "$NODE has no Enrolled NetworkEnrollment in the management plane: it is not a node of the site network under that name (kubectl get networkenrollments.station.rlark.io -A)"
+  fail "$NODE has no Enrolled NetworkEnrollment in the management plane: it is not a node of the site network under" \
+    "that name (kubectl get networkenrollments.station.rlark.io -A)"
 old_cluster=$(mgmt -n "$old_namespace" get networkenrollments.station.rlark.io "$NODE" -o jsonpath='{.spec.clusterID}')
 uplink=$(declared_uplink)
 ! old get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$NODE" ||
-  fail "$NODE is the control plane of $old_cluster: that cluster would end with it. A control plane moves to another machine with its cluster (the installer's control-plane mode, FROM_SNAPSHOT)"
+  fail "$NODE is the control plane of $old_cluster: that cluster would end with it. A control plane moves to another" \
+    "machine with its cluster (the installer's control-plane mode, FROM_SNAPSHOT)"
 [[ $old_cluster != "$CLUSTER" ]] ||
-  fail "$NODE is a node of $CLUSTER already. A cluster whose control plane moves to another machine keeps its nodes where they are (the installer's control-plane mode, FROM_SNAPSHOT)"
+  fail "$NODE is a node of $CLUSTER already. A cluster whose control plane moves to another machine keeps its nodes" \
+    "where they are (the installer's control-plane mode, FROM_SNAPSHOT)"
 new_namespace=$(mgmt get clusters.rlinf.io "$CLUSTER" -o jsonpath='{.spec.agentNamespace}')
 stamp "$NODE: $old_cluster -> $CLUSTER, keeps $address${uplink:+ uplink $uplink}"
 
@@ -93,7 +96,8 @@ start_move "$code"
 stamp "$NODE: the move is running on the node"
 if ! wait_seconds $(( TIMEOUT - $(elapsed) )) over; then
   withdraw
-  fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its join fails: old get node $NODE"
+  fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its" \
+    "join fails: old get node $NODE"
 fi
 if stayed && ! ready_since; then
   echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
@@ -103,7 +107,8 @@ if stayed && ! ready_since; then
 fi
 stamp "$NODE: Ready in $CLUSTER after $(elapsed) s"
 wait_seconds 300 joined ||
-  fail "$NODE is Ready in $CLUSTER, and its admission is not Joined after 5 min: it has not enrolled from there (its station-agent, its NetworkEnrollment there). Its admission keeps it among its peers meanwhile"
+  fail "$NODE is Ready in $CLUSTER, and its admission is not Joined after 5 min: it has not enrolled from there (its" \
+    "station-agent, its NetworkEnrollment there). Its admission keeps it among its peers meanwhile"
 stamp "$NODE: enrolled in $CLUSTER under its own identity after $(elapsed) s"
 
 # What it left behind.

@@ -73,7 +73,8 @@ wait_for_api_to_stop() {
     fi
     if (( $(date +%s) - started > 300 )); then
       k -n "$NS" delete job "$from_job" --ignore-not-found >/dev/null
-      fail "the API at $from still answers 5 min after its handover was started. Its Job is deleted and $name stays with it; whether a handover still runs there is in $from: $LOG"
+      fail "the API at $from still answers 5 min after its handover was started. Its Job is deleted and $name stays" \
+        "with it; whether a handover still runs there is in $from: $LOG"
     fi
   done
 }
@@ -83,7 +84,8 @@ give_name() {
   mgmt -n station-system patch sitenetwork default --type=json -p "[
     {\"op\": \"test\", \"path\": \"/spec/names/$1/name\", \"value\": \"$name\"},
     {\"op\": \"replace\", \"path\": \"/spec/names/$1/address\", \"value\": \"$new\"}]" >/dev/null ||
-    fail "the site network was not told: give $name the address $new (SiteNetwork default, spec.names), the nodes look for the control plane at $old until then"
+    fail "the site network was not told: give $name the address $new (SiteNetwork default, spec.names), the nodes look" \
+      "for the control plane at $old until then"
 }
 nodes_ready() { api_ready k && k wait --for=condition=Ready "node/$TO" $nodes --timeout=10s; }
 
@@ -100,12 +102,15 @@ tainted=$(k get node "$from" -o jsonpath='{.spec.taints[?(@.key=="node-role.kube
 workloads=yes; [[ -z $tainted ]] || workloads=no
 offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, {.status.allocatable.memory} of {.status.capacity.memory} memory')
 stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
-stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a machine of its size"
+stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps" \
+  "for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a" \
+  "machine of its size"
 
 # Everything that can refuse does so while the old control plane runs.
 names=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}')
 line=$(echo "$names" | grep -n -x -F "$name" | cut -d: -f1) ||
-  fail "the site network does not declare $name (SiteNetwork default, spec.names): the nodes could not be told where it goes. Nothing was changed"
+  fail "the site network does not declare $name (SiteNetwork default, spec.names): the nodes could not be told where" \
+    "it goes. Nothing was changed"
 start_successor
 start_handover
 started=$(date +%s)
@@ -114,7 +119,8 @@ wait_for_api_to_stop
 stamp "the API at $from has stopped; the site network is told that $name is $new"
 give_name $((line - 1))
 wait_seconds $(( started + ${TIMEOUT:-600} - $(date +%s) )) nodes_ready ||
-  fail "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO and on $from: $LOG. Back: give $name the address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO"
+  fail "the nodes are not Ready under $TO after ${TIMEOUT:-600} s. On $TO and on $from: $LOG. Back: give $name the" \
+    "address $old again, \"control-plane resume\" on $from, \"control-plane undo\" on $TO"
 stamp "the nodes are Ready under $TO $(( $(date +%s) - started )) s after the handover began"
 k get nodes -o wide
 echo "$from keeps what it had, stopped. When the cluster is seen to be well: \"$IMAGE control-plane undo\" on $from."

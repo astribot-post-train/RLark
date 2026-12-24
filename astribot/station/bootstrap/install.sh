@@ -104,7 +104,8 @@ install_tunnel() {
     fail "no peer has answered through the tunnel: station-gateway --config /etc/rlark/station/bootstrap.json --status"
   # The peers may have answered an interface that runs on another document than this join's.
   tunnel_ip | grep -qx "$TUNNEL_ADDRESS" ||
-    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $TUNNEL_ADDRESS ($(tunnel_ip | tr '\n' ' ')): journalctl -u rlark-station-gateway says why the document was not taken"
+    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $TUNNEL_ADDRESS ($(tunnel_ip | tr '\n' ' ')):" \
+      "journalctl -u rlark-station-gateway says why the document was not taken"
   stamp "tunnel up: $TUNNEL_ADDRESS on $TUNNEL_INTERFACE"
 }
 
