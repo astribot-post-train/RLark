@@ -55,6 +55,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
       "./requestID.js": requestID,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
+    "../lib/pollSerially": pollingOn(browser),
     "../lib/stationKeys": stationKeys,
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
     "../lib/robotRejoin": { assessRobotRejoin: () => ({ kind: "joined-offline" }) },
@@ -69,14 +70,19 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
   return { ...browser, reads, show, task, submit: () => mounted.current.submitRobotRejoin(props.items[0], "site/s1u-01") };
 }
 
+// Fires each waiting timer once.
+const runTimers = async (timers) => {
+  for (const [id, step] of [...timers]) { timers.delete(id); step(); }
+  await settled();
+};
+
 test("a finished rejoin goes once the robot is back, and does not explain its next time offline", async () => {
   const operations = [rejoin("one", "Running", 1)];
   const { show, task, timers } = mountRejoin(operations);
   await settled();
   assert.equal(task().operation.status.phase, "Running");
   operations[0] = rejoin("one", "Succeeded", 1);
-  for (const tick of [...timers.values()]) tick();
-  await settled();
+  await runTimers(timers);
   assert.equal(task().operation.status.phase, "Succeeded");
   await show("Bound");
   assert.equal(task(), undefined);
@@ -99,10 +105,7 @@ test("a rejoin that never appeared is given up and no longer read", async () => 
   await settled();
   submit();
   await settled();
-  for (let round = 0; round < 12; round++) {
-    for (const tick of [...timers.values()]) tick();
-    await settled();
-  }
+  for (let round = 0; round < 12; round++) await runTimers(timers);
   assert.match(task().error, /was not readable/);
   assert.equal(timers.size, 0);
   assert.equal(reads.length, 10);
@@ -406,8 +409,9 @@ test("a camera opened again shows its latency from the last clock sample, and ke
     "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
     "../lib/cameras": { camerasPath: () => "/cameras" },
     "../lib/cameraLatency": cameraLatency,
+    "../lib/pollSerially": pollingOn({ window: { ...browser.window, setTimeout } }, document),
   }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
-    AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },
+    AbortSignal, performance: { now: () => clock.now },
   });
   await settled();
   assert.equal(asked, 3);

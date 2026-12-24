@@ -152,6 +152,11 @@ test("a preview the Gateway refuses says why, shows a still and connects again; 
     assert.deepEqual(seen.slice(-2), ["disconnected ", "hidden"]);
     mock.timers.tick(60000);
     assert.equal(connections(), 2);
+
+    // Shown again it connects at once, and only once however often the tab says so.
+    globalThis.document.hidden = false;
+    for (const listener of listeners) { listener(); listener(); }
+    assert.equal(connections(), 3);
   } finally {
     close();
     assert.equal(listeners.size, 0);

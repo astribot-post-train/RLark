@@ -5,6 +5,7 @@ import { stationsApi, type StationItem } from "../api";
 import { bilingual } from "../i18n";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
+import { pollSerially } from "../lib/pollSerially";
 import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
 import { findRejoins, submitRejoin } from "../lib/robotRejoinRequest";
@@ -103,24 +104,12 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
     .join("|");
   useEffect(() => {
     if (!underWay) return;
-    const controller = new AbortController();
-    let running = false;
-    const tick = async () => {
-      if (running) return;
-      running = true;
+    return pollSerially(async (signal) => {
       await Promise.all(
-        Object.entries(latest.current).map(
-          ([key, task]) => task.track && rejoinBusy(task) && read(key, task.track, controller.signal),
-        ),
+        Object.entries(latest.current).map(([key, task]) => task.track && rejoinBusy(task) && read(key, task.track, signal)),
       );
-      running = false;
-    };
-    const timer = window.setInterval(() => void tick(), REJOIN_POLL_MS);
-    void tick();
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-    };
+      return REJOIN_POLL_MS;
+    });
     // Only a change of the tasks under way starts the polling anew.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [underWay]);

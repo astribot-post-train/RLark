@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { requestJson } from "../../api";
 import { camerasPath, type CameraMediaClient, type CamerasReport } from "../lib/cameras";
 import { cameraClockSample, type CameraClock } from "../lib/cameraLatency";
+import { pollWhileVisible } from "../lib/pollSerially";
 
 const RECALIBRATE_MS = 15000;
 const CACHE_MS = 60000;
@@ -41,43 +42,20 @@ export function useCameraClock(
   const loadJson = options.requestJson ?? requestJson;
   useEffect(() => {
     if (!enabled) return;
-    let active: AbortController | undefined;
-    let retry = 0;
-    const schedule = (delay: number) => {
-      retry = window.setTimeout(() => void calibrate(), delay);
-    };
-    const calibrate = async () => {
-      window.clearTimeout(retry);
-      if (document.hidden || active) return;
-      const controller = new AbortController();
-      active = controller;
-      const best = await sampleBestClock(path, loadJson, controller.signal);
-      if (active !== controller) return;
-      sample.current = best;
-      if (best) clockCache.set(cacheKey, best);
-      active = undefined;
-      if (!document.hidden) schedule(RECALIBRATE_MS);
-    };
-    const stop = () => {
-      active?.abort();
-      active = undefined;
-      sample.current = undefined;
-      window.clearTimeout(retry);
-    };
-    const visibility = () => {
-      if (document.hidden) stop();
-      else void calibrate();
-    };
-    document.addEventListener("visibilitychange", visibility);
     const cached = clockCache.get(cacheKey);
     const age = cached ? performance.now() - cached.sampledAt : Infinity;
-    if (age < CACHE_MS) sample.current = cached;
-    if (age < RECALIBRATE_MS) schedule(RECALIBRATE_MS - age);
-    else void calibrate();
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      stop();
+    sample.current = age < CACHE_MS ? cached : undefined;
+    const calibrate = async (signal: AbortSignal) => {
+      const best = await sampleBestClock(path, loadJson, signal);
+      if (signal.aborted) return;
+      sample.current = best;
+      if (best) clockCache.set(cacheKey, best);
+      return RECALIBRATE_MS;
     };
+    return pollWhileVisible(calibrate, {
+      firstDelayMs: age < RECALIBRATE_MS ? RECALIBRATE_MS - age : undefined,
+      onStop: () => { sample.current = undefined; },
+    });
   }, [enabled, cacheKey, path, loadJson]);
   return sample;
 }
