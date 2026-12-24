@@ -23,6 +23,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
+	"github.com/rlinf/rlark/astribot/station/jobsecret"
 )
 
 // A service account is how a program, not a person, calls this API: Fleet's
@@ -278,7 +279,7 @@ func (g *Gateway) deleteServiceAccount(c *gin.Context) {
 		return
 	}
 	if delivered := string(secret.Data["deliver-secret"]); delivered != "" {
-		err := secrets.Delete(c.Request.Context(), jobSecretReplicationName(delivered), metav1.DeleteOptions{})
+		err := secrets.Delete(c.Request.Context(), jobsecret.DeclarationName(delivered), metav1.DeleteOptions{})
 		if err != nil && !errors.IsNotFound(err) {
 			respondKubeError(c, fmt.Sprintf("remove delivered token: %v", err), err)
 			return

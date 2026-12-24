@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
+	"github.com/rlinf/rlark/astribot/station/jobsecret"
 )
 
 func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
@@ -86,7 +87,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	}
 
 	// The values are in the secret the class names, beside what was there; the class names the sudo password.
-	declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName("orin-access"), metav1.GetOptions{})
+	declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName("orin-access"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	if status, body := nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"another"}`); status != 200 {
 		t.Fatalf("entered again: %d %s", status, body)
 	}
-	declaration, _ = g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName("orin-access"), metav1.GetOptions{})
+	declaration, _ = g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName("orin-access"), metav1.GetOptions{})
 	if stored, _ := readJobSecret(declaration); stored.Data["x86_password"] != "another" || stored.Data["x86_password_sudo"] != "sudo-secret" {
 		t.Fatal("entering the node's password again changed the sudo password or kept the old one")
 	}

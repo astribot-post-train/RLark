@@ -18,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
+	"github.com/rlinf/rlark/astribot/station/jobsecret"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -58,8 +59,6 @@ type storedJobSecret struct {
 	CreatedBy   string   `json:"createdBy,omitempty"`
 	CreatedAt   string   `json:"createdAt,omitempty"`
 }
-
-func jobSecretReplicationName(name string) string { return "js-" + name + "-replication" }
 
 // declared validates the request: it is what the declaration stores of itself.
 func (req jobSecretRequest) declared() (storedJobSecret, error) {
@@ -127,7 +126,7 @@ func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secr
 	replicationConfig, _ := yaml.Marshal(replication)
 	stored, _ := json.Marshal(declared)
 	return &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: jobSecretReplicationName(declared.Name), Namespace: namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: jobsecret.DeclarationName(declared.Name), Namespace: namespace, Labels: labels},
 		Type:       distribution.ReplicationSecretType,
 		Data:       map[string][]byte{"secret": stored, "config": replicationConfig, "manifests": delivery},
 	}, nil
@@ -205,7 +204,7 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 	}
 	req.Name = c.Param("name")
 	ctx := c.Request.Context()
-	current, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(req.Name), metav1.GetOptions{})
+	current, err := g.managementSecrets().Get(ctx, jobsecret.DeclarationName(req.Name), metav1.GetOptions{})
 	if err != nil {
 		g.respondJobSecretError(c, err)
 		return
@@ -253,7 +252,7 @@ func (g *Gateway) listJobSecrets(c *gin.Context) {
 }
 
 func (g *Gateway) deleteJobSecret(c *gin.Context) {
-	declaration := jobSecretReplicationName(c.Param("name"))
+	declaration := jobsecret.DeclarationName(c.Param("name"))
 	if err := g.managementSecrets().Delete(c.Request.Context(), declaration, metav1.DeleteOptions{}); err != nil {
 		g.respondJobSecretError(c, err)
 		return
@@ -265,22 +264,16 @@ func (g *Gateway) deleteJobSecret(c *gin.Context) {
 // of the Secret its delivery declares.
 func readJobSecret(declaration *v1.Secret) (jobSecretRequest, error) {
 	var stored storedJobSecret
-	var deliveries, delivered []v1.Secret
 	if err := json.Unmarshal(declaration.Data["secret"], &stored); err != nil {
 		return jobSecretRequest{}, err
 	}
-	if err := yaml.Unmarshal(declaration.Data["manifests"], &deliveries); err != nil || len(deliveries) != 1 {
-		return jobSecretRequest{}, fmt.Errorf("the declaration of %s holds no delivery: %v", declaration.Name, err)
-	}
-	if err := yaml.Unmarshal(deliveries[0].Data["manifests"], &delivered); err != nil || len(delivered) != 1 {
-		return jobSecretRequest{}, fmt.Errorf("the delivery of %s holds no secret: %v", declaration.Name, err)
-	}
-	return jobSecretRequest{Name: stored.Name, Description: stored.Description, Clusters: stored.Clusters, Data: delivered[0].StringData}, nil
+	values, err := jobsecret.Values(declaration)
+	return jobSecretRequest{Name: stored.Name, Description: stored.Description, Clusters: stored.Clusters, Data: values}, err
 }
 
 // storedJobSecretOf is the declaration of the job secret name and the request it was built from.
 func (g *Gateway) storedJobSecretOf(ctx context.Context, name string) (*v1.Secret, jobSecretRequest, error) {
-	declaration, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+	declaration, err := g.managementSecrets().Get(ctx, jobsecret.DeclarationName(name), metav1.GetOptions{})
 	if err != nil {
 		return nil, jobSecretRequest{}, err
 	}
