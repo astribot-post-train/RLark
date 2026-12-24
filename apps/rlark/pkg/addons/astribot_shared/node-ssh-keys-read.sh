@@ -23,10 +23,11 @@ client_keys() {
     h sh -c "cut -d' ' -f1,2 $home/.ssh/id_*.pub 2> /dev/null" || true
   done
 }
-# The lines on stdin as the elements of a JSON list inside a JSON string.
-quoted() { sort -u | sed 's/.*/\\"&\\"/' | tr '\n' , | sed 's/,$//'; }
-host=$(h sh -c "cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub" | quoted)
-clients=$(client_keys | quoted)
+# The lines on stdin as the elements of a JSON list.
+elements() { sort -u | sed 's/.*/"&"/' | tr '\n' , | sed 's/,$//'; }
+host=$(h sh -c "cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub" | elements)
+clients=$(client_keys | elements)
 set -- $present
-printf '{"metadata": {"annotations": {"rlark.io/ssh-keys": "{\\"account\\": \\"%s\\", \\"host\\": [%s], \\"clients\\": [%s]}"}}}\n' \
-  "${1:-}" "$host" "$clients" > /shared/node.json
+keys=$(printf '{"account": "%s", "host": [%s], "clients": [%s]}' "${1:-}" "$host" "$clients")
+# The annotation's value is a string, so the quotes of its JSON are escaped in the patch.
+printf '{"metadata": {"annotations": {"rlark.io/ssh-keys": "%s"}}}\n' "$(echo "$keys" | sed 's/"/\\"/g')" > /shared/node.json
