@@ -165,6 +165,7 @@ func (r *Run) Apply(ctx context.Context) error {
 	return r.applyLocked(ctx)
 }
 
+// applyLocked walks the stages while the run holds the site and its members, from a reading taken under those leases.
 func (r *Run) applyLocked(ctx context.Context) error {
 	r.progress = newProgress()
 	current, err := r.Site.Read(ctx)

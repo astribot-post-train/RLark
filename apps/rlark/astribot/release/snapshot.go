@@ -112,29 +112,34 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 	}
 	for clusterID, cluster := range clusters {
 		snapshot.Clusters[clusterID] = string(cluster.Status.Phase)
-		namespace := cluster.Spec.AgentNamespace
-
-		nodes, err := list[rlark.Node](ctx, client.Resource(nodeGVR).Namespace(namespace))
-		if err != nil {
+		if err := snapshot.readCluster(ctx, client, clusterID, cluster.Spec.AgentNamespace); err != nil {
 			return Snapshot{}, err
 		}
-		for name, node := range nodes {
-			snapshot.Nodes[clusterID+"/"+name] = string(node.Status.Phase)
-		}
-
-		addons, err := list[rlark.Addon](ctx, client.Resource(addonGVR).Namespace(namespace))
-		if err != nil {
-			return Snapshot{}, err
-		}
-		for name, addon := range addons {
-			snapshot.Addons[clusterID+"/"+name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
-		}
-
-		if err := snapshot.readEnrollments(ctx, client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), clusterID, now); err != nil {
+		enrollments := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(cluster.Spec.AgentNamespace)
+		if err := snapshot.readEnrollments(ctx, enrollments, clusterID, now); err != nil {
 			return Snapshot{}, err
 		}
 	}
 	return snapshot, nil
+}
+
+// readCluster reads a cluster's nodes and Addons, which the management plane keeps in namespace.
+func (snapshot *Snapshot) readCluster(ctx context.Context, client dynamic.Interface, clusterID, namespace string) error {
+	nodes, err := list[rlark.Node](ctx, client.Resource(nodeGVR).Namespace(namespace))
+	if err != nil {
+		return err
+	}
+	for name, node := range nodes {
+		snapshot.Nodes[clusterID+"/"+name] = string(node.Status.Phase)
+	}
+	addons, err := list[rlark.Addon](ctx, client.Resource(addonGVR).Namespace(namespace))
+	if err != nil {
+		return err
+	}
+	for name, addon := range addons {
+		snapshot.Addons[clusterID+"/"+name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
+	}
+	return nil
 }
 
 // readEnrollments reads a cluster's enrollments and the last observation of each node.

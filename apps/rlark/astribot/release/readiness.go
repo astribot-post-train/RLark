@@ -76,15 +76,27 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if err != nil {
 		return "", err
 	}
+	behind, withPod := podsBehind(pods.Items, nodes.Items, daemonSet, asStated)
+	if len(behind) > 0 {
+		return fmt.Sprintf("%s/%s not yet replaced and ready on %s", namespace, name, strings.Join(behind, ", ")), nil
+	}
+	// A Pod deleted and not made again yet is in no list. The DaemonSet controller makes one for a node that is off too.
+	if missing := int(daemonSet.Status.DesiredNumberScheduled+daemonSet.Status.NumberMisscheduled) - withPod; missing > 0 {
+		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
+	}
+	return "", nil
+}
+
+// podsBehind are the nodes in service whose Pod is not current, sorted, and how many nodes have a Pod at all.
+func podsBehind(pods []corev1.Pod, nodes []corev1.Node, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) (behind []string, withPod int) {
 	inService := map[string]bool{}
-	for _, node := range nodes.Items {
+	for _, node := range nodes {
 		inService[node.Name] = outOfService(node) == ""
 	}
-	var behind []string
-	withPod := map[string]bool{}
-	for _, pod := range pods.Items {
+	have := map[string]bool{}
+	for _, pod := range pods {
 		node, placed := podNode(pod)
-		withPod[node] = true
+		have[node] = true
 		if !inService[node] || podCurrent(pod, daemonSet, asStated) {
 			continue
 		}
@@ -93,15 +105,8 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 		}
 		behind = append(behind, node)
 	}
-	if len(behind) > 0 {
-		slices.Sort(behind)
-		return fmt.Sprintf("%s/%s not yet replaced and ready on %s", namespace, name, strings.Join(behind, ", ")), nil
-	}
-	// A Pod deleted and not made again yet is in no list. The DaemonSet controller makes one for a node that is off too.
-	if missing := int(daemonSet.Status.DesiredNumberScheduled+daemonSet.Status.NumberMisscheduled) - len(withPod); missing > 0 {
-		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
-	}
-	return "", nil
+	slices.Sort(behind)
+	return behind, len(have)
 }
 
 // podNode is the node a DaemonSet's Pod is on, or, when the scheduler found no room for it (placed is false), the one
@@ -117,18 +122,9 @@ func podNode(pod corev1.Pod) (name string, placed bool) {
 // podCurrent: the Pod is ready, runs what is stated, and is of the DaemonSet's current template by the DaemonSet
 // controller's own marks, which the cluster agent's rollout replaces Pods by.
 func podCurrent(pod corev1.Pod, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) bool {
-	return podReady(pod) &&
+	return rollout.PodReadySince(&pod) != nil &&
 		pod.Labels[rollout.TemplateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration] &&
 		!slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool { return !asStated(container) })
-}
-
-func podReady(pod corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 // printOutOfService prints the nodes the run leaves out of its reading back (outOfService).

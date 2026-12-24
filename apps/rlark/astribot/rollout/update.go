@@ -128,18 +128,20 @@ func PullFails(status corev1.ContainerStatus) bool {
 	return waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff")
 }
 
-// podAvailable reports whether pod has been ready for minReadySeconds.
-func podAvailable(pod *corev1.Pod, minReadySeconds int32, now time.Time) bool {
-	if pod.DeletionTimestamp != nil {
-		return false
-	}
+// PodReadySince is when pod became ready, nil while it is not.
+func PodReadySince(pod *corev1.Pod) *metav1.Time {
 	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			availableAt := condition.LastTransitionTime.Add(time.Duration(minReadySeconds) * time.Second)
-			return condition.Status == corev1.ConditionTrue && !availableAt.After(now)
+		if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
+			return &condition.LastTransitionTime
 		}
 	}
-	return false
+	return nil
+}
+
+// podAvailable reports whether pod has been ready for minReadySeconds.
+func podAvailable(pod *corev1.Pod, minReadySeconds int32, now time.Time) bool {
+	since := PodReadySince(pod)
+	return pod.DeletionTimestamp == nil && since != nil && !since.Add(time.Duration(minReadySeconds)*time.Second).After(now)
 }
 
 func (u *Updater) daemonSets(ctx context.Context, _ client.Object) []reconcile.Request {
