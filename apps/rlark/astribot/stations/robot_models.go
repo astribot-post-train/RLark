@@ -116,7 +116,6 @@ func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelR
 	}
 	for _, node := range nodes {
 		seen[nodeOfModel{node.Labels[stationv1alpha1.RobotModelLabel], node.Namespace, node.Name}] = true
-		seen[nodeOfModel{node.Labels[stationv1alpha1.MachineModelLabel], node.Namespace, node.Name}] = true
 	}
 	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, r.Station.Resource(r.Enrollments), metav1.ListOptions{})
 	if err != nil {
