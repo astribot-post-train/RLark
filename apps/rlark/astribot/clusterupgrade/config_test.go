@@ -30,6 +30,9 @@ func TestParseImagePlan(t *testing.T) {
 			t.Fatalf("accepted invalid configuration: %s", input)
 		}
 	}
+	if _, err := ParseImagePlan(imagesConfig, ManagedNodeMode); err == nil {
+		t.Fatal("a managed node Agent upgrade accepted a missing node image")
+	}
 	_, err := ParseImagePlan(imagesConfig+"  image-pull-secrets: [secret]\n", ClusterOnlyMode)
 	var field *FieldError
 	if !errors.As(err, &field) || field.Field != "kubernetes.image-pull-secrets" {

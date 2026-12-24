@@ -22,14 +22,14 @@ type Checkpoint struct {
 	Completed   bool
 }
 
+// NodeAgentTarget is empty for a member without managed node Agents.
 type NodeAgentTarget struct {
 	ClusterUID string
 	Before     string
 }
 
 // NodeAgentImages is the restricted management-plane adapter for the
-// Cluster.spec.nodeAgents.image declaration. An empty Cluster UID means there are no
-// managed node Agents. The implementation must also fence writes by Cluster UID.
+// Cluster.spec.nodeAgents.image declaration. It must fence writes by Cluster UID.
 type NodeAgentImages interface {
 	Read(context.Context) (NodeAgentTarget, error)
 	// Apply declares the attempt's target image and Restore the snapshot's own.
@@ -41,10 +41,11 @@ type NodeAgentImages interface {
 type Executor struct {
 	Deployments        apps.DeploymentInterface
 	ExpectedDeployment string
-	NodeAgents         NodeAgentImages
-	Checkpoints        ConfigMapCheckpoint
-	CheckLease         func(context.Context) error
-	HealthTimeout      time.Duration
+	// NodeAgents is nil for a member without managed node Agents.
+	NodeAgents    NodeAgentImages
+	Checkpoints   ConfigMapCheckpoint
+	CheckLease    func(context.Context) error
+	HealthTimeout time.Duration
 }
 
 var ErrRolledBack = errors.New("upgrade failed and the previous images were restored")
@@ -79,9 +80,6 @@ func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) er
 	if Interrupted(ctx, err) || !autoRollback {
 		return errors.Join(err, context.Cause(ctx))
 	}
-	if leaseErr := retryMemberAPI(ctx, e.CheckLease); leaseErr != nil {
-		return errors.Join(err, ErrRollbackFailed, leaseErr)
-	}
 	checkpoint.RollingBack = true
 	if saveErr := e.saveCheckpoint(ctx, checkpoint); saveErr != nil {
 		return errors.Join(err, ErrRollbackFailed, saveErr)
@@ -105,9 +103,6 @@ func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) e
 
 // newCheckpoint records the live baseline before the first write.
 func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint, error) {
-	if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
-		return Checkpoint{}, err
-	}
 	deployment, err := readMemberAPI(ctx, func(call context.Context) (DeploymentTarget, error) {
 		return ReadDeploymentTarget(call, e.Deployments)
 	})
@@ -117,12 +112,11 @@ func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint
 	if e.ExpectedDeployment != deployment.Name {
 		return Checkpoint{}, ErrTargetChanged
 	}
-	nodes, err := readMemberAPI(ctx, e.NodeAgents.Read)
-	if err != nil {
-		return Checkpoint{}, err
-	}
-	if (nodes.ClusterUID == "") != (plan.NodeImage == "") {
-		return Checkpoint{}, errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
+	var nodes NodeAgentTarget
+	if e.NodeAgents != nil {
+		if nodes, err = readMemberAPI(ctx, e.NodeAgents.Read); err != nil {
+			return Checkpoint{}, err
+		}
 	}
 	checkpoint := Checkpoint{ImagePlan: plan, Deployment: deployment, NodeAgent: nodes}
 	if err := e.saveCheckpoint(ctx, checkpoint); err != nil {

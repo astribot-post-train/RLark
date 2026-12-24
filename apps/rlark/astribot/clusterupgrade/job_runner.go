@@ -92,29 +92,15 @@ func (a imageAttempt) run(lease *executorLease) error {
 	return executor.Run(lease.work, a.plan, a.request.AutoRollback)
 }
 
-// nodeAgentImages is the mode's node Agent adapter. Under the held Lease,
+// nodeAgentImages is the mode's node Agent adapter, nil in ClusterOnlyMode. Under the held Lease,
 // topology and grants are rechecked on every recovery.
 func (a imageAttempt) nodeAgentImages(ctx context.Context, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
 	if a.policy.Mode == ClusterOnlyMode {
-		return clusterOnlyNodeImages{}, ValidateClusterOnly(ctx, a.reader)
+		return nil, ValidateClusterOnly(ctx, a.reader)
 	}
 	broker := &brokerNodeImages{
 		broker: a.policy.broker, cluster: a.request.Cluster, identity: a.request.ExecutorIdentity,
 		plan: a.plan, token: readBrokerToken,
 	}
 	return broker, broker.verifyRecovery(ctx, checkpoint)
-}
-
-var errClusterOnly = errors.New("node Agents are outside cluster-only upgrade mode")
-
-// clusterOnlyNodeImages is the adapter of a member without managed node Agents.
-type clusterOnlyNodeImages struct{}
-
-func (clusterOnlyNodeImages) Read(context.Context) (NodeAgentTarget, error) {
-	return NodeAgentTarget{}, nil
-}
-func (clusterOnlyNodeImages) Apply(context.Context, NodeAgentTarget) error   { return errClusterOnly }
-func (clusterOnlyNodeImages) Restore(context.Context, NodeAgentTarget) error { return errClusterOnly }
-func (clusterOnlyNodeImages) WaitReady(context.Context, NodeAgentTarget, string) error {
-	return errClusterOnly
 }
