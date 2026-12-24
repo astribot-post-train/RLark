@@ -24,6 +24,18 @@ def record():
     return f"{node_host.HOST}/link-restart.json"
 
 
+def refusal(tried, held, mine):
+    """Why the robot is not held for the restart now, or "": ``tried`` is what became of it, ``held`` the lease, which
+    is ``mine`` when it was taken for it."""
+    if tried.get("given_up"):
+        return "it was given up; the gateway asks again later"
+    if held.get("held") and not mine:
+        return "another maintenance holds the robot"
+    told = f"{node_host.HOST}/power-state"
+    power = open(told).read() if os.path.exists(told) else ""
+    return "the robot is in %s" % power if not mine and power in ("estop", "fault") else ""
+
+
 def relink():
     """Whether a restart the gateway asks for holds the robot: lowers it, restarts it once it is down. Each request is
     tried once."""
@@ -35,14 +47,9 @@ def relink():
         tried = {}
     of, now = "link restart %d" % asked["id"], time.time()
     mine = held.get("of") == of
-    if tried.get("given_up"):  # the gateway asks again later
-        return False
-    if held.get("held") and not mine:  # another maintenance holds the robot: its restart is the one
-        return False
-    told = f"{node_host.HOST}/power-state"
-    power = open(told).read() if os.path.exists(told) else ""
-    if not mine and power in ("estop", "fault"):
-        print("%s waits: the robot is in %s" % (of, power), flush=True)
+    refused = refusal(tried, held, mine)
+    if refused:
+        print("%s waits: %s" % (of, refused), flush=True)
         return False
     since = held["since"] if mine else now
     if now - tried.get("restarted_at", since) > LOWER_SECONDS:
@@ -52,14 +59,9 @@ def relink():
         return False
     lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since,
           held=True)
-    if not tried:  # a second restart would cut into the vendor's of the Orin and the x86
-        restart_once_down(asked, of, now)
-    return True
-
-
-def restart_once_down(asked, of, now):
-    up = lowered("host")
+    up = "" if tried else lowered("host")  # a second restart would cut into the vendor's of the Orin and the x86
     if up:
         print("%s: lowering the robot: %s" % (of, up), flush=True)
-    elif node_host.host("reboot")[0] == 0:
+    elif not tried and node_host.host("reboot")[0] == 0:
         kube.replace(record(), json.dumps(dict(id=asked["id"], restarted_at=now)))
+    return True
