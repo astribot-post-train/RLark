@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -43,7 +44,7 @@ func pullManagementLabels(mgmtNode *rlarkv1alpha1.Node, localNode *corev1.Node) 
 		}
 	}
 	for key, value := range mgmtNode.Annotations {
-		if isCategoryKey(key) {
+		if rlarkv1alpha1.IsNodeCategoryKey(key) {
 			declared[key] = value
 		}
 	}
@@ -64,12 +65,7 @@ func pullManagementLabels(mgmtNode *rlarkv1alpha1.Node, localNode *corev1.Node) 
 }
 
 func isManagementOwnedNodeLabel(key string) bool {
-	return isCategoryKey(key) || isSiteOwnedNodeLabel(key)
-}
-
-// isCategoryKey: the node's category, or one of its category tags (rlark.io/node-category-<category>).
-func isCategoryKey(key string) bool {
-	return key == rlarkv1alpha1.LabelNodeCategory || strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-")
+	return rlarkv1alpha1.IsNodeCategoryKey(key) || isSiteOwnedNodeLabel(key)
 }
 
 // pullManagementAnnotations puts downwardNodeAnnotations of the management Node on the local Node, and answers
@@ -105,7 +101,8 @@ var siteOwnedLabels []string
 func SetManagementOwnedLabels(entries []string) error {
 	for _, entry := range entries {
 		domain, _, named := strings.Cut(entry, "/")
-		if !named || domain == "" || domain == "kubernetes.io" || domain == "k8s.io" || strings.HasSuffix(domain, ".kubernetes.io") || strings.HasSuffix(domain, ".k8s.io") {
+		kubernetes := strings.HasSuffix("."+domain, ".kubernetes.io") || strings.HasSuffix("."+domain, ".k8s.io")
+		if !named || domain == "" || kubernetes {
 			return fmt.Errorf("management node label %q: a label of a domain other than Kubernetes' own, as domain/name or domain/ for all of them", entry)
 		}
 	}
@@ -118,19 +115,17 @@ func isSiteOwnedNodeLabel(key string) bool {
 	if strings.HasPrefix(key, nodeRobotLabelPrefix) || managementNodeLabels[key] {
 		return true
 	}
-	for _, entry := range siteOwnedLabels {
-		if key == entry || (strings.HasSuffix(entry, "/") || strings.HasSuffix(entry, "-")) && strings.HasPrefix(key, entry) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(siteOwnedLabels, func(entry string) bool {
+		isPrefix := strings.HasSuffix(entry, "/") || strings.HasSuffix(entry, "-")
+		return key == entry || isPrefix && strings.HasPrefix(key, entry)
+	})
 }
 
 // isSiteOwnedNodeAnnotation: what the management plane says of a robot beside its labels (who set its desired power),
 // and the node's link record, which Station API writes from what the node's station-gateway reports.
 func isSiteOwnedNodeAnnotation(key string) bool {
 	// Every category tag an administrator sets (rlark.io/node-category-<category>), the ones added here too.
-	return strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") || strings.HasPrefix(key, nodeRobotLabelPrefix) || key == stationMarkSetAnnotation || key == rlarkv1alpha1.NodeLinkAnnotation
+	return rlarkv1alpha1.IsNodeCategoryKey(key) || strings.HasPrefix(key, nodeRobotLabelPrefix) || key == stationMarkSetAnnotation || key == rlarkv1alpha1.NodeLinkAnnotation
 }
 
 // nodeReport is one report of a node onto its management Node, written as a merge patch of only the fields the

@@ -17,7 +17,7 @@ import (
 
 // declaredCategory is a category an administrator set on the management Node; it goes before what the node reports.
 func declaredCategory(node *rlarkv1alpha1.Node, key string) (string, bool) {
-	if key != rlarkv1alpha1.LabelNodeCategory && !strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") {
+	if !rlarkv1alpha1.IsNodeCategoryKey(key) {
 		return "", false
 	}
 	value, declared := node.Annotations[key]
