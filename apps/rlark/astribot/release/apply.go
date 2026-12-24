@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -168,7 +167,7 @@ func (r *Run) Apply(ctx context.Context) error {
 }
 
 func (r *Run) applyLocked(ctx context.Context) error {
-	r.stockDeferred = map[string]string{}
+	r.addonVersions, r.stockDeferred = map[string]string{}, map[string]string{}
 	defer func() { r.stockDeferred = nil }()
 	current, err := r.Site.Read(ctx)
 	if err != nil {
@@ -195,20 +194,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	}
 	for _, stage := range stages {
 		if err := r.stage(ctx, stage, baseline); err != nil {
-			// A lease lost cancels the work: the cause says which, and who holds it.
-			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				err = context.Cause(ctx)
-			}
-			// Whatever stopped it, the site may be between two states: where, and the way back.
-			var stopped *StageError
-			if !errors.As(err, &stopped) {
-				stopped = &StageError{Stage: stage.Name, Reading: err.Error()}
-			}
-			stopped.Before = before
-			r.log.printf("STOPPED at %s: %s", stopped.Stage, stopped.Reading)
-			r.log.printf("to take the site back to how it was: %s", r.RollbackCommand(before))
-			r.log.printf("to go on from here: the same command again (a stage that is as the release states is passed)")
-			return stopped
+			return r.stopped(ctx, stage.Name, before, err)
 		}
 	}
 	if err := os.Remove(notReady); err != nil {
@@ -225,6 +211,24 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	return r.record(ctx, current)
 }
 
+// stopped says where err stopped the run, which may have left the site between two states, and the way back.
+func (r *Run) stopped(ctx context.Context, stage, before string, err error) error {
+	// A lease lost cancels the work: the cause says which, and who holds it.
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		err = context.Cause(ctx)
+	}
+	var stopped *StageError
+	if !errors.As(err, &stopped) {
+		stopped = &StageError{Stage: stage, Reading: err.Error()}
+	}
+	stopped.Before = before
+	r.log.printf("STOPPED at %s: %s", stopped.Stage, stopped.Reading)
+	r.log.printf("to take the site back to how it was: %s", r.RollbackCommand(before))
+	r.log.printf("to go on from here: the same command again (a stage that is as the release states is passed)")
+	return stopped
+}
+
+// stage does one stage: its changes, its gates, its writes, and the reading back until it is settled.
 func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	started := time.Now()
 	current, err := r.Site.Read(ctx)
@@ -251,25 +255,8 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 		}
 		r.log.printf("%s: as the release states but not settled (%s): done again", stage.Name, cmp.Or(reading, fmt.Sprint(err)))
 	}
-	for _, gate := range stage.Gate {
-		// A gate with a level is for documents of a level the site does not have yet: a member that is off for long
-		// and states none holds up only the release that raises it.
-		if gate.Level > 0 {
-			running, err := r.Site.Station.DocumentLevel(ctx)
-			if err != nil {
-				r.log.printf("%s: the running controller does not say its document level (%v): gate %s is read", stage.Name, err, gate)
-			} else if running >= gate.Level {
-				r.log.printf("%s: gate %s passed: the running controller already writes level %d", stage.Name, gate, running)
-				continue
-			}
-		}
-		snapshot, err := Read(ctx, r.Site.Management, time.Now())
-		if err != nil {
-			return err
-		}
-		if result := gate.Verify(baseline, snapshot, r.addonVersions); !result.OK {
-			return &StageError{Stage: stage.Name, Reading: "gate " + gate.String() + ": " + result.Reading}
-		}
+	if err := r.passGates(ctx, stage, baseline); err != nil {
+		return err
 	}
 	podsBefore, err := r.Site.Pods(ctx)
 	if err != nil {
@@ -292,6 +279,39 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	return r.checkRecreated(ctx, stage, current, podsBefore, started)
 }
 
+// passGates fails with the first gate of the stage that does not hold.
+func (r *Run) passGates(ctx context.Context, stage Stage, baseline Snapshot) error {
+	for _, gate := range stage.Gate {
+		if gate.Level > 0 && r.levelWritten(ctx, stage.Name, gate) {
+			continue
+		}
+		snapshot, err := Read(ctx, r.Site.Management, time.Now())
+		if err != nil {
+			return err
+		}
+		if result := gate.Verify(baseline, snapshot, r.addonVersions); !result.OK {
+			return &StageError{Stage: stage.Name, Reading: "gate " + gate.String() + ": " + result.Reading}
+		}
+	}
+	return nil
+}
+
+// levelWritten: the running controller already writes documents of the gate's level. A gate with a level is for
+// documents the site does not have yet: a member that is off for long and states none holds up only the release that
+// raises it.
+func (r *Run) levelWritten(ctx context.Context, stage string, gate Condition) bool {
+	running, err := r.Site.Station.DocumentLevel(ctx)
+	if err != nil {
+		r.log.printf("%s: the running controller does not say its document level (%v): gate %s is read", stage, err, gate)
+		return false
+	}
+	if running < gate.Level {
+		return false
+	}
+	r.log.printf("%s: gate %s passed: the running controller already writes level %d", stage, gate, running)
+	return true
+}
+
 // checkRecreated logs the Pods made anew since before and fails for those that took the place of another, of an owner
 // the stage does not replace. What only gained Pods meanwhile, such as a Run submitted during the stage, stops nothing.
 func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, before map[string]podOwner, started time.Time) error {
@@ -299,38 +319,44 @@ func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, be
 	if err != nil {
 		return err
 	}
-	recreated := map[string]int{}
+	recreates := slices.Clone(stage.Recreates)
+	if of := stageKinds[stage.Name].recreates; of != nil {
+		recreates = append(recreates, of(current)...)
+	}
+	recreated, replaced := recreatedOwners(before, after)
+	var made, unexpected []string
+	for _, owner := range slices.Sorted(maps.Keys(recreated)) {
+		made = append(made, fmt.Sprintf("%s(%d)", owner, recreated[owner]))
+		_, object, _ := strings.Cut(owner, " ")
+		ofTheStage := slices.ContainsFunc(recreates, func(pattern string) bool { return matched(pattern, object) })
+		if replaced[owner] && !ofTheStage {
+			unexpected = append(unexpected, owner)
+		}
+	}
+	if len(made) == 0 {
+		made = []string{"none"}
+	}
+	r.log.printf("%s: done in %s; Pods made anew: %s", stage.Name, time.Since(started).Round(time.Second), strings.Join(made, " "))
+	if len(unexpected) > 0 {
+		return errors.New("Pods were made anew that this stage does not replace: " + strings.Join(unexpected, ", "))
+	}
+	return nil
+}
+
+// recreatedOwners are the owners with Pods made since before, with how many, and the owners that lost one or may have.
+func recreatedOwners(before, after map[string]podOwner) (recreated map[string]int, replaced map[string]bool) {
+	recreated, replaced = map[string]int{}, map[string]bool{}
 	for uid, owner := range after {
 		if _, was := before[uid]; !was {
 			recreated[owner.name]++
 		}
 	}
-	replaced := map[string]bool{}
 	for uid, owner := range before {
 		if _, stays := after[uid]; !stays || owner.surges {
 			replaced[owner.name] = true
 		}
 	}
-	// The cluster agents' Deployments are named as each was when it was installed.
-	recreates := slices.Clone(stage.Recreates)
-	if stage.Name == "cluster-agents" {
-		for _, cluster := range current.Clusters {
-			recreates = append(recreates, agentNamespace+"/"+cluster.AgentDeployment)
-		}
-	}
-	var made, unexpected []string
-	for _, owner := range slices.Sorted(maps.Keys(recreated)) {
-		made = append(made, fmt.Sprintf("%s(%d)", owner, recreated[owner]))
-		_, namespaced, _ := strings.Cut(owner, " ")
-		if replaced[owner] && !slices.ContainsFunc(recreates, func(pattern string) bool { matched, _ := path.Match(pattern, namespaced); return matched }) {
-			unexpected = append(unexpected, owner)
-		}
-	}
-	r.log.printf("%s: done in %s; Pods made anew: %s", stage.Name, time.Since(started).Round(time.Second), strings.Join(append(made, "none")[:max(len(made), 1)], " "))
-	if len(unexpected) > 0 {
-		return errors.New("Pods were made anew that this stage does not replace: " + strings.Join(unexpected, ", "))
-	}
-	return nil
+	return recreated, replaced
 }
 
 // act changes what the stage changes, nothing else: its own writes, then the control plane's services it starts anew.
@@ -356,7 +382,8 @@ func (r *Run) retryWrite(ctx context.Context, write func() error) error {
 		switch {
 		case err == nil:
 			return "", nil
-		case errors.Is(err, ErrRefused), errors.Is(err, nodeagent.ErrImageDeclarationChanged), apierrors.IsForbidden(err), apierrors.IsInvalid(err), apierrors.IsNotFound(err),
+		case errors.Is(err, ErrRefused), errors.Is(err, nodeagent.ErrImageDeclarationChanged),
+			apierrors.IsForbidden(err), apierrors.IsInvalid(err), apierrors.IsNotFound(err),
 			apierrors.IsBadRequest(err), apierrors.IsUnauthorized(err), apierrors.IsAlreadyExists(err):
 			return "", err
 		}

@@ -12,9 +12,12 @@ import (
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
+// putAddons writes the Addons that are not as stated, and waits for each before the next: one others pull through (a
+// site's cache) is ready before they are written.
 func (r *Run) putAddons(ctx context.Context, current State) error {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range addonOrder(r.Desired.Clusters[cluster].Addons, r.Desired) {
+			id := cluster + "/" + name
 			was, installed := current.Clusters[cluster].Addons[name]
 			want := r.Desired.Clusters[cluster].Addons[name]
 			if installed && was.Version == want.Version && maps.Equal(was.Values, Merged(was, want).Values) {
@@ -29,21 +32,16 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 				return err
 			}
 			if was.Version != want.Version {
-				if r.addonVersions == nil {
-					r.addonVersions = map[string]string{}
-				}
-				r.addonVersions[cluster+"/"+name] = want.Version
+				r.addonVersions[id] = want.Version
 			}
-			id := cluster + "/" + name
 			if r.Back && !slices.Contains(r.notReadyBefore, id) {
 				r.notReadyAddons = slices.DeleteFunc(r.notReadyAddons, func(other string) bool { return other == id })
 			}
 			if slices.Contains(r.notReadyAddons, id) {
 				continue
 			}
-			// An Addon others pull through (a site's cache) is ready before the next is written.
-			if err := r.wait(ctx, "addons: "+cluster+"/"+name, r.Timeout, func() (string, error) { return r.addonSettled(ctx, cluster, name) }); err != nil {
-				return fmt.Errorf("%s/%s: %w", cluster, name, err)
+			if err := r.wait(ctx, "addons: "+id, r.Timeout, func() (string, error) { return r.addonSettled(ctx, cluster, name) }); err != nil {
+				return fmt.Errorf("%s: %w", id, err)
 			}
 		}
 	}
@@ -58,7 +56,11 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 	placed := map[string]bool{}
 	for len(ordered) < len(names) {
 		for _, name := range names {
-			if placed[name] || slices.ContainsFunc(desired.AddonsAfter[name], func(before string) bool { _, has := installed[before]; return has && !placed[before] }) {
+			waits := slices.ContainsFunc(desired.AddonsAfter[name], func(before string) bool {
+				_, has := installed[before]
+				return has && !placed[before]
+			})
+			if placed[name] || waits {
 				continue
 			}
 			placed[name] = true
@@ -106,7 +108,8 @@ func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 	var left []string
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters[cluster].Addons)) {
-			if slices.Contains(r.notReadyAddons, cluster+"/"+name) {
+			id := cluster + "/" + name
+			if slices.Contains(r.notReadyAddons, id) {
 				continue
 			}
 			reading, err := r.addonSettled(ctx, cluster, name)
@@ -114,7 +117,7 @@ func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 				return nil, err
 			}
 			if reading != "" {
-				left = append(left, cluster+"/"+name+": "+reading)
+				left = append(left, id+": "+reading)
 			}
 		}
 	}

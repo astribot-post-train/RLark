@@ -82,6 +82,15 @@ func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterStat
 	return deployment.Name, err
 }
 
+// clusterAgentOwners are the cluster agents' Deployments, each named as it was when it was installed.
+func clusterAgentOwners(current State) []string {
+	var owners []string
+	for _, cluster := range current.Clusters {
+		owners = append(owners, agentNamespace+"/"+cluster.AgentDeployment)
+	}
+	return owners
+}
+
 // clusterAgent is the cluster's agent, whatever it was named when it was installed: the Deployment of
 // rlark-system whose container runs the agent in its cluster mode (--mode=cluster), and that container's index.
 func clusterAgent(ctx context.Context, member kubernetes.Interface) (*appsv1.Deployment, int, error) {

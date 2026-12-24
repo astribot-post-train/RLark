@@ -98,6 +98,8 @@ type stageKind struct {
 	act     func(r *Run, ctx context.Context, current State) error
 	// left is what keeps what the stage changed from being ready, beside its changes still to make.
 	left func(r *Run, ctx context.Context, baseline Snapshot) ([]string, error)
+	// recreates are owners whose Pods the stage replaces beside its Recreates, which are named as each cluster has them.
+	recreates func(current State) []string
 	// always: the stage has no changes of its own, it acts on every run.
 	always bool
 }
@@ -113,7 +115,7 @@ func init() {
 		"gateway":         {services: []string{"rlark-gateway"}, diff: composeChanges},
 		"station-api":     {services: []string{stationAPI}, act: (*Run).layInstaller, left: (*Run).stationAPIReady},
 		"controller":      {services: []string{stationController}, left: (*Run).controllerReady},
-		"cluster-agents":  {diff: agentChanges, act: (*Run).setAgents},
+		"cluster-agents":  {diff: agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
 		"node-agents":     {diff: nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
 		"station-agents":  {diff: stationAgentDiff, changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
 		"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
