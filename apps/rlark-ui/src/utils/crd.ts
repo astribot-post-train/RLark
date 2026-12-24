@@ -1,5 +1,10 @@
-import { STORAGE_DRIVER, storageMount } from "../astribot/lib/storageVolume.js";
-import type { Job, JobTag, JobType, MountType, Phase } from "../data";
+import {
+  defaultMountAccess,
+  STORAGE_DRIVER,
+  storageMount,
+  type JobMount,
+} from "../astribot/lib/storageVolume.js";
+import type { Job, JobTag, JobType, Phase } from "../data";
 import type { CRDJob, CRDJobTask, CRDVolume, CRDWorkflow } from "../crdModels";
 import { JOB_TYPE_LABEL } from "./job.js";
 
@@ -16,16 +21,6 @@ export function tagId(key: string, value: string): string {
     .padStart(8, "0")}`;
 }
 
-type JobMount = {
-  type: MountType;
-  objectStorage: string;
-  mountPath: string;
-  hostPath: string;
-  profile: string;
-  readOnly: boolean;
-  rawVolume?: CRDVolume;
-};
-
 // 把 Pod 模板里的一个 volume 映射成表单可消费的挂载项。
 // 表单只能编辑 hostPath 与按名字引用 RLark 存储（csi driver storage.rlark.io）两类卷；
 // 其余卷源（emptyDir、configMap、secret、PVC、写死 StorageClass 的 ephemeral 等）
@@ -36,7 +31,7 @@ export function toJobMount(
   mountPath: string,
 ): JobMount {
   if (vol?.csi?.driver === STORAGE_DRIVER) return storageMount(vol.csi, mountPath);
-  const base = { objectStorage: "", mountPath, profile: "", readOnly: false };
+  const base = { objectStorage: "", mountPath, ...defaultMountAccess };
   if (vol?.hostPath) return { type: "host", hostPath: vol.hostPath.path, ...base };
   if (vol) return { type: "opaque", hostPath: "", rawVolume: vol, ...base };
   // volumeMount 找不到对应的 volume：按空主机目录展示，提示用户补全。

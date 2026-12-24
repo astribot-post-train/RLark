@@ -47,7 +47,8 @@ type Config struct {
 	KubeClientConfig configs.KubernetesClientConfig
 
 	// DBConfigPath is the file path to the database configuration (e.g., YAML or JSON).
-	DBConfigPath         string
+	DBConfigPath string
+
 	NetworkObservability bool
 
 	// PeerServiceName is the DNS name of the peer service for clustering (optional).

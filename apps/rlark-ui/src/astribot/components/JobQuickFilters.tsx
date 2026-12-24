@@ -3,10 +3,11 @@ import type { Job } from "../../data";
 import { effectiveJobPhase } from "../../utils/jobPhase";
 import { bilingual } from "../i18n";
 import { isActiveGPUJob } from "../lib/jobQuickFilters";
+import { publicEdition } from "../lib/webBase";
 import "./jobQuickFilters.css";
 
 // The one-click filters beside the Job search. Running is the status column's own filter, so the two never disagree;
-// the GPU filter combines with every other one, and is left out (no onGPUOnly) where the Jobs do not say their GPUs.
+// the GPU filter combines with every other one, and is left out of the public edition, whose Jobs do not say their GPUs.
 export function JobQuickFilters({
   jobs,
   phases,
@@ -19,7 +20,7 @@ export function JobQuickFilters({
   phases: string[];
   onPhases: (phases: string[]) => void;
   gpuOnly: boolean;
-  onGPUOnly?: (on: boolean) => void;
+  onGPUOnly: (on: boolean) => void;
   zh: boolean;
 }) {
   const t = bilingual(zh);
@@ -39,7 +40,7 @@ export function JobQuickFilters({
           {jobs.filter((job) => effectiveJobPhase(job) === "Running").length}
         </strong>
       </button>
-      {onGPUOnly && (
+      {!publicEdition() && (
         <button
           type="button"
           className="secondary-button job-quick-filter"

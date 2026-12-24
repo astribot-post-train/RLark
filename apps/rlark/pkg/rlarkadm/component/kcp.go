@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os/exec"
-	"time"
 
 	"github.com/rlinf/rlark/api/config"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
@@ -17,7 +15,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/runtime"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
@@ -37,14 +34,10 @@ func PostDeployKCP(ctx context.Context, cfg *types.DeployConfig) error {
 		return fmt.Errorf("kubeconfig not found in context")
 	}
 
-	return PostDeployKCPWithIdentity(ctx, clientset, kubeconfig, func(_ string, admin []byte) error {
-		return saveKCPKubeconfig(ctx, clientset, admin)
-	})
-}
+	if err := issueKCPIdentities(ctx, clientset, kubeconfig); err != nil {
+		return err
+	}
 
-// PostDeployKCPWithIdentity initializes KCP using an explicitly supplied
-// identity publisher. Astribot issues separate credentials for each component.
-func PostDeployKCPWithIdentity(ctx context.Context, clientset kubernetes.Interface, kubeconfig string, publish func(string, []byte) error) error {
 	// Install CRDs via exec
 	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "app=" + constants.ComponentKCP,
@@ -57,14 +50,6 @@ func PostDeployKCPWithIdentity(ctx context.Context, clientset kubernetes.Interfa
 	}
 	podName := pods.Items[0].Name
 
-	admin, err := readKCPAdminKubeconfig(ctx, kubeconfig, podName)
-	if err != nil {
-		return err
-	}
-	if err := publish(podName, admin); err != nil {
-		return err
-	}
-
 	installer := &ExecCRDInstaller{
 		PodName:    podName,
 		Kubeconfig: kubeconfig,
@@ -75,45 +60,6 @@ func PostDeployKCPWithIdentity(ctx context.Context, clientset kubernetes.Interfa
 
 	// Create UI auth secret
 	return createUIAuthSecretInKCP(ctx, clientset, kubeconfig)
-}
-
-func readKCPAdminKubeconfig(ctx context.Context, kubeconfig, podName string) ([]byte, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	for {
-		cmd := kubectlCommand(kubeconfig, "-n", constants.Namespace, "exec", podName, "--", "cat", constants.KCPDataDir+"/admin.kubeconfig")
-		output, err := exec.CommandContext(waitCtx, cmd.Path, cmd.Args[1:]...).Output()
-		if err == nil && len(output) > 0 {
-			return output, nil
-		}
-		select {
-		case <-waitCtx.Done():
-			return nil, fmt.Errorf("wait for kcp admin kubeconfig: %w", waitCtx.Err())
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-func saveKCPKubeconfig(ctx context.Context, clientset kubernetes.Interface, admin []byte) error {
-	logger := log.GetLogger()
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "rlark-kcp-kubeconfig"},
-		Data:       map[string]string{"admin.kubeconfig": string(admin)},
-	}
-	_, err := clientset.CoreV1().ConfigMaps(constants.Namespace).Create(ctx, cm, metav1.CreateOptions{})
-	if err != nil {
-		if errors.IsAlreadyExists(err) {
-			_, err = clientset.CoreV1().ConfigMaps(constants.Namespace).Update(ctx, cm, metav1.UpdateOptions{})
-			if err != nil {
-				return fmt.Errorf("update kcp kubeconfig configmap: %w", err)
-			}
-		} else {
-			return fmt.Errorf("create kcp kubeconfig configmap: %w", err)
-		}
-	}
-
-	logger.Info("extracted admin.kubeconfig to ConfigMap")
-	return nil
 }
 
 // readCRDFiles reads all embedded CRD files.

@@ -18,13 +18,12 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// SnapshotsLiveState reports whether the Job captures its own rollback baseline.
-	SnapshotsLiveState() bool
-	// OwnsStockState reports whether the stock executor writes rlark-state under the member lock.
-	OwnsStockState() bool
+	// FindsOwnBaseline reports that the workload reads what it rolls back to by itself,
+	// so that it can roll back on a cluster without recorded state.
+	FindsOwnBaseline() bool
 
-	// VerifyMissingJobSuccess checks durable evidence for an attempt that captured live state.
-	VerifyMissingJobSuccess(context.Context, *rlarkv1alpha1.ClusterUpgradeJob) (bool, error)
+	// OwnsState reports whether the recorded state can speak for this attempt.
+	OwnsState(state *ClusterState) bool
 
 	// PrepareConfig persists the deploy config for an upgrade attempt.
 	// It returns an opaque configRef that is passed to StartUpgrade.
@@ -41,9 +40,9 @@ type UpgradeDriver interface {
 	// configRef is the value returned by PrepareConfig.
 	StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (jobName string, err error)
 
-	// CheckJobResult returns the outcome of the upgrade workload. Drivers must
-	// return JobStatusNotFound when the workload no longer exists.
-	CheckJobResult(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob) (*JobResult, error)
+	// CheckJobResult returns the state of a running or finished job. It returns JobStatusNotFound
+	// when the job no longer exists (e.g. TTL-cleared) and the recorded state has to tell its outcome.
+	CheckJobResult(ctx context.Context, jobName string) (*JobResult, error)
 }
 
 // JobResult extends JobStatus with the container exit code, so the caller
@@ -73,6 +72,7 @@ const (
 
 // ClusterState represents the current version and config of a data-plane cluster.
 type ClusterState struct {
+	// AttemptUID is the attempt whose own Job wrote this state, empty when the agent did.
 	AttemptUID string
 	// Image is the currently deployed rlark-upgrade image tag.
 	Image string
@@ -94,3 +94,7 @@ const (
 	StateStoreName      = "rlark-state"
 	StateStoreNamespace = "rlark-system"
 )
+
+func upgradeConfigMapName(jobName string) string {
+	return "upgrade-" + jobName + "-config"
+}

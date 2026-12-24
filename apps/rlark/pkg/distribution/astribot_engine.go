@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,6 +35,13 @@ func applyObject(ctx context.Context, target dynamic.ResourceInterface, existing
 		return nil, err
 	}
 	return target.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options)
+}
+
+// sameStatus reports whether the stored status ConfigMap already says what status does.
+func sameStatus(stored, status *corev1.ConfigMap) bool {
+	return equality.Semantic.DeepEqual(stored.Labels, status.Labels) &&
+		equality.Semantic.DeepEqual(stored.OwnerReferences, status.OwnerReferences) &&
+		equality.Semantic.DeepEqual(stored.Data, status.Data)
 }
 
 // namespaceReplaced reports whether the namespace an item was recorded in has since been replaced (the cluster was

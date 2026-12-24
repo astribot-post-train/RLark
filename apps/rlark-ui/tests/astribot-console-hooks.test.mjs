@@ -445,7 +445,7 @@ test("the node search finds the nodes that run a task", () => {
   const nodes = ["a", "b"].map((name) => ({ metadata: { name: `node-${name}`, namespace: "agent" }, spec: {} }));
   const mounted = mountHook("components/useNodeBrowserFilters.ts", {
     "../../utils/nodes": { categoryLabels: new Proxy({}, { get: () => ({ zh: "", en: "" }) }), getNodeCategories: () => ["edge"], getNodeLocation: () => "" },
-    "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
+    "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}), NODE_CATEGORIES: [] },
     "../../utils/nodeWorkloads": nodeWorkloads,
     "../lib/nodeRole": { isControlPlaneLabels: () => false },
     "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/stationDisplay": stationDisplay,

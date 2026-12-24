@@ -239,10 +239,10 @@ export const jobsApi = {
   // Office callers keep resourceApi.list on /jobs. The public prefix list
   // uses the summary route and the same query string.
   async listSummaries(query: Record<string, string | undefined> = {}) {
-    const response = await requestJson<{ items?: PublicJobSummary[] }>(
+    const response = await requestJson<{ items: PublicJobSummary[] }>(
       withQuery(`${crdRoot}/job-summaries`, query),
     );
-    return response.items ?? [];
+    return response.items;
   },
   async listTags<T = { key: string; values: string[] }>() {
     const response = await requestJson<ItemList<T>>(

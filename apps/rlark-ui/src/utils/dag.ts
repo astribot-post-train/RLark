@@ -1,3 +1,4 @@
+import { defaultMountAccess } from "../astribot/lib/storageVolume.js";
 import type { JobType } from "../data";
 import type { DAGNode, DAGEdge, RoleResource } from "../types";
 
@@ -14,8 +15,7 @@ export function makeDefaultRoleResources(
         objectStorage: "",
         mountPath: "/mnt/dataset",
         hostPath: "/host/dataset",
-        profile: "",
-        readOnly: false,
+        ...defaultMountAccess,
       },
     ];
     rr[role] = {

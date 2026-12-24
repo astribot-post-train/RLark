@@ -82,7 +82,7 @@ func TestValidatePerNodeTaskTemplates(t *testing.T) {
 }
 
 func robotNode(name, namespace, category string, phase rlarkv1alpha1.NodePhase) *rlarkv1alpha1.Node {
-	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"rlark.io/node-category": category}}, Status: rlarkv1alpha1.NodeStatus{Phase: phase}}
+	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Status: rlarkv1alpha1.NodeStatus{Phase: phase, ObservedNodeLabels: map[string]string{"rlark.io/node-category": category}}}
 }
 
 // A per-node Task goes to the cluster of its class of nodes even when every

@@ -19,12 +19,7 @@ const RequeueInterval = 30 * time.Second
 
 // pullReconciler reconciles ClusterUpgradeJob CRs.
 type pullReconciler struct {
-	c *Controller
-}
-
-// A pass keeps the selected driver and logger local to one upgrade attempt.
-type pullRun struct {
-	*pullReconciler
+	c      *Controller
 	log    logr.Logger
 	driver UpgradeDriver
 }
@@ -33,23 +28,19 @@ type pullRun struct {
 // Docker and Raw modes are not yet implemented; the reconciler returns an
 // error for unsupported modes so the ClusterUpgradeJob surfaces as failed.
 func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (UpgradeDriver, error) {
-	if rlarkv1alpha1.AgentType(r.c.AgentType) != rlarkv1alpha1.AgentTypeKubernetes {
+	switch rlarkv1alpha1.AgentType(r.c.AgentType) {
+	case rlarkv1alpha1.AgentTypeKubernetes:
+		return r.attemptDriver(ctx, job)
+	default:
 		return nil, fmt.Errorf("unsupported agent type %q for upgrade", r.c.AgentType)
 	}
-	driver := NewK8sDriver(r.c.LocalKubeClient, r.c.ManagementNamespace)
-	driver.management = r.c.ManagementClient
-	policy, err := r.jobPolicy(ctx, job)
-	if err != nil {
-		return nil, err
-	}
-	driver.policy = policy
-	return driver, nil
 }
 
 // Reconcile handles a ClusterUpgradeJob CR.
 func (r *pullReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	run := &pullRun{pullReconciler: r, log: log.FromContext(ctx)}
-	run.log.Info("reconciling cluster upgrade job", "name", req.Name)
+	// Passes run side by side: the driver and the logger belong to one attempt's pass.
+	r = &pullReconciler{c: r.c, log: log.FromContext(ctx)}
+	r.log.Info("reconciling cluster upgrade job", "name", req.Name)
 
 	var clusterUpgradeJob rlarkv1alpha1.ClusterUpgradeJob
 	if err := r.c.ManagementClient.Get(ctx, req.NamespacedName, &clusterUpgradeJob); err != nil {
@@ -60,30 +51,30 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	if !r.shouldHandle(&clusterUpgradeJob) {
-		run.log.V(1).Info("cluster upgrade job not for this cluster, skipping", "name", req.Name)
+		r.log.V(1).Info("cluster upgrade job not for this cluster, skipping", "name", req.Name)
 		return ctrl.Result{}, nil
 	}
 
 	if r.isCompleted(&clusterUpgradeJob) {
-		run.log.V(1).Info("cluster upgrade job already completed", "name", req.Name)
+		r.log.V(1).Info("cluster upgrade job already completed", "name", req.Name)
 		return ctrl.Result{}, nil
 	}
 
 	driver, err := r.newDriver(ctx, &clusterUpgradeJob)
 	if err != nil {
-		run.log.Error(err, "failed to create upgrade driver")
+		r.log.Error(err, "failed to create upgrade driver")
 		if policyUnreadable(err) {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, run.updateStatus(ctx, &clusterUpgradeJob, rlarkv1alpha1.ClusterUpgradeJobFailed, "", err.Error())
+		return ctrl.Result{}, r.updateStatus(ctx, &clusterUpgradeJob, rlarkv1alpha1.ClusterUpgradeJobFailed, "", err.Error())
 	}
-	run.driver = driver
+	r.driver = driver
 
 	switch clusterUpgradeJob.Status.Phase {
 	case "", rlarkv1alpha1.ClusterUpgradeJobPending:
-		return run.startUpgrade(ctx, &clusterUpgradeJob)
+		return r.startUpgrade(ctx, &clusterUpgradeJob)
 	case rlarkv1alpha1.ClusterUpgradeJobUpgrading:
-		return run.monitorUpgrade(ctx, &clusterUpgradeJob)
+		return r.monitorUpgrade(ctx, &clusterUpgradeJob)
 	default:
 		// Terminal state, nothing to do
 		return ctrl.Result{}, nil
@@ -100,25 +91,25 @@ func (r *pullReconciler) isCompleted(job *rlarkv1alpha1.ClusterUpgradeJob) bool 
 		job.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack
 }
 
-func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
+func (r *pullReconciler) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("starting upgrade", "name", job.Name, "image", job.Spec.Image)
 
-	var currentImage string
-	newConfig := job.Spec.ConfigPatch
-	stock := !r.driver.SnapshotsLiveState()
-	if stock {
-		state, err := r.driver.StateStore().Get(ctx)
-		switch {
-		case apierrors.IsNotFound(err):
+	var currentImage, currentConfig string
+	state, err := r.driver.StateStore().Get(ctx)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
 			r.log.Info("previous upgrade record absent")
-		case err != nil:
+		} else {
 			return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("get state: %v", err))
-		default:
-			currentImage = state.Image
-			if newConfig == "" {
-				newConfig = state.DeployConfig
-			}
 		}
+	} else {
+		currentImage = state.Image
+		currentConfig = state.DeployConfig
+	}
+
+	newConfig := job.Spec.ConfigPatch
+	if newConfig == "" {
+		newConfig = currentConfig
 	}
 
 	configRef, err := r.driver.PrepareConfig(ctx, job, newConfig)
@@ -127,7 +118,7 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 	}
 
 	effectiveJob := job
-	if stock && !r.driver.OwnsStockState() && currentImage == "" && job.Spec.AutoRollback {
+	if currentImage == "" && job.Spec.AutoRollback && !r.driver.FindsOwnBaseline() {
 		r.log.Info("first upgrade, disabling auto rollback")
 		jobCopy := job.DeepCopy()
 		jobCopy.Spec.AutoRollback = false
@@ -143,10 +134,12 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 	return ctrl.Result{RequeueAfter: RequeueInterval}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobUpgrading, jobName, "")
 }
 
-func (r *pullRun) monitorUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
+func (r *pullReconciler) monitorUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("monitoring upgrade", "name", job.Name, "jobName", job.Status.JobName)
 
-	result, err := r.driver.CheckJobResult(ctx, job)
+	// Use CheckJobResult to get the exit code, which tells us whether a
+	// failed upgrade was rolled back successfully (exit code 2) or not.
+	result, err := r.driver.CheckJobResult(ctx, job.Status.JobName)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -172,20 +165,7 @@ func (r *pullRun) monitorUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 
 // handleJobNotFound determines the outcome when the upgrade job disappears
 // before we can read its status (e.g. TTL-cleared or manually deleted).
-func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
-	if r.driver.SnapshotsLiveState() {
-		verified, err := r.driver.VerifyMissingJobSuccess(ctx, job)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if verified {
-			return r.handleUpgradeSuccess(ctx, job)
-		}
-		return r.handleUpgradeFailure(ctx, job, JobResult{
-			ExitCode: -1,
-			Message:  "the upgrade Job disappeared and its outcome could not be verified for this attempt",
-		})
-	}
+func (r *pullReconciler) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("upgrade job not found, determining result from spec image", "name", job.Name)
 
 	observed := job.Spec.Image
@@ -200,8 +180,7 @@ func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.Clus
 		stateImage = state.Image
 	}
 
-	lockedStock := r.driver.OwnsStockState()
-	if stateImage == observed && observed != "" && (!lockedStock || state.AttemptUID == string(job.UID)) {
+	if stateImage == observed && observed != "" && r.driver.OwnsState(state) {
 		r.log.Info("state image matches spec target, upgrade succeeded", "image", stateImage)
 		return r.handleUpgradeSuccess(ctx, job)
 	}
@@ -210,19 +189,18 @@ func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.Clus
 	return r.handleUpgradeFailure(ctx, job, JobResult{ExitCode: -1})
 }
 
-// The stock installer consumes rlark-state for its next run. Image-only Jobs
-// write their own completion checkpoint before releasing the member lease.
-func (r *pullRun) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
+// handleUpgradeSuccess persists state and marks the job succeeded.
+// A Save failure is returned as an error so the controller retries before
+// declaring success.
+func (r *pullReconciler) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("upgrade succeeded", "name", job.Name)
 
-	if !r.driver.SnapshotsLiveState() && !r.driver.OwnsStockState() {
-		if err := r.driver.StateStore().Save(ctx, &ClusterState{
-			Image:        job.Spec.Image,
-			DeployConfig: job.Spec.ConfigPatch,
-		}); err != nil {
-			r.log.Error(err, "save state")
-			return ctrl.Result{}, fmt.Errorf("save state after upgrade: %w", err)
-		}
+	if err := r.driver.StateStore().Save(ctx, &ClusterState{
+		Image:        job.Spec.Image,
+		DeployConfig: job.Spec.ConfigPatch,
+	}); err != nil {
+		r.log.Error(err, "save state")
+		return ctrl.Result{}, fmt.Errorf("save state after upgrade: %w", err)
 	}
 
 	if err := r.driver.CleanupConfig(ctx, job); err != nil {
@@ -232,7 +210,7 @@ func (r *pullRun) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.C
 	return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobSucceeded, "", "")
 }
 
-func (r *pullRun) handleUpgradeFailure(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, result JobResult) (ctrl.Result, error) {
+func (r *pullReconciler) handleUpgradeFailure(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, result JobResult) (ctrl.Result, error) {
 	r.log.Info("upgrade failed", "name", job.Name, "exitCode", result.ExitCode)
 
 	// Rollback is handled inside the upgrade Pod itself (AUTO_ROLLBACK env).
@@ -249,20 +227,13 @@ func (r *pullRun) handleUpgradeFailure(ctx context.Context, job *rlarkv1alpha1.C
 	return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", upgradeFailureMessage("upgrade job failed", result.Message))
 }
 
-func upgradeFailureMessage(summary, detail string) string {
-	if detail == "" {
-		return summary
-	}
-	return summary + ": " + detail
-}
-
 // updateStatus updates the ClusterUpgradeJob status.
-func (r *pullRun) updateStatus(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, phase rlarkv1alpha1.ClusterUpgradeJobPhase, jobName, message string) error {
+func (r *pullReconciler) updateStatus(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, phase rlarkv1alpha1.ClusterUpgradeJobPhase, jobName, message string) error {
 	return r.updateStatusInternal(ctx, job, phase, jobName, "", message)
 }
 
 // updateStatusInternal updates the ClusterUpgradeJob status.
-func (r *pullRun) updateStatusInternal(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, phase rlarkv1alpha1.ClusterUpgradeJobPhase, jobName, rollbackJobName, message string) error {
+func (r *pullReconciler) updateStatusInternal(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, phase rlarkv1alpha1.ClusterUpgradeJobPhase, jobName, rollbackJobName, message string) error {
 	job.Status.Phase = phase
 	if jobName != "" {
 		job.Status.JobName = jobName

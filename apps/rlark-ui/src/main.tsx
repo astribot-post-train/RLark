@@ -32,5 +32,11 @@ function start() {
 }
 
 // The mock fixtures load only in mock mode, so they stay out of the production bundle.
-if (isMockMode) void import("./mockBackend").then((mock) => { mock.installMockBackend(); start(); });
-else start();
+if (isMockMode) {
+  void import("./mockBackend").then((mock) => {
+    mock.installMockBackend();
+    start();
+  });
+} else {
+  start();
+}

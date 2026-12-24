@@ -23,7 +23,7 @@ const shared = {
     getNodeCategories: () => ["cloud"], getNodeLocation: () => "", hasNodeCategory: () => true,
     getNodeResourceSummary: () => ({ lines: [] }),
   },
-  "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
+  "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}), NODE_CATEGORIES: [] },
   "../i18n": { bilingual },
   "../lib/displayName": displayName,
   "../lib/nodeNetwork": nodeNetwork,

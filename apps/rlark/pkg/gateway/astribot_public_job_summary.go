@@ -52,6 +52,19 @@ func summarizePublicJob(job rlarkiov1alpha1.Job) publicJobSummary {
 	}
 }
 
+// handleListJobSummaries lists the same Jobs as handleListJobs, each as its public summary.
+func (g *Gateway) handleListJobSummaries(c *gin.Context) {
+	if g.persistenceBackend != nil {
+		if result, ok := g.listFromPersistence(c, "jobs"); ok {
+			respondStoredJobSummaries(c, result)
+		}
+		return
+	}
+	if jobs, limit, ok := g.listJobsKube(c); ok {
+		respondJobSummaries(c, jobs, limit)
+	}
+}
+
 // jobSubmitter is who submitted the Job. A Job without one was made by the person who created it, unless a service
 // account did.
 func jobSubmitter(job rlarkiov1alpha1.Job) string {

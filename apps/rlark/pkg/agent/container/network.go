@@ -209,7 +209,7 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 	if target.Node == "" || target.IP == "" {
 		return func(context.Context) (net.Conn, error) { return nil, fmt.Errorf("server not found") }, nil
 	}
-	return a.containerDial(ctx, domain, target, cred.DomainID, true)
+	return a.containerDial(ctx, domain, target, cred.DomainID, recordBusinessDial)
 }
 
 func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*v1alpha1.DomainPeer, v1alpha1.DomainPodInfo, error) {
@@ -225,8 +225,8 @@ func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*
 	return domain, v1alpha1.DomainPodInfo{}, nil
 }
 
-// Probe dials pass business=false so dial_total keeps describing business traffic.
-func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string, business bool) (utils.Dial, error) {
+// containerDial tells record how each dial of a route type ended.
+func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string, record func(route string, err error)) (utils.Dial, error) {
 	logger := log.FromContext(ctx)
 	// 1. 如果在同一个集群内，可以直接通过节点访问
 	if targetPod.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
@@ -235,7 +235,7 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 			var dialer net.Dialer
 			// 直接通过目标 Pod 的 LocalIP 访问其 5700 端口（proxy 端口）
 			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(targetPod.LocalIP, "5700"))
-			recordDialMetric(business, "direct", err)
+			record("direct", err)
 			return a.routedConnection(conn, targetPod, observability.DirectTCP, "direct"), err
 		}, nil
 	}
@@ -257,7 +257,7 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 				PrivateKey:  dpeer.Spec.Key,
 			})
 			conn, err := dialer.DialContext(ctx, "tcp", target)
-			recordDialMetric(business, "ssh", err)
+			record("ssh", err)
 			return a.routedConnection(conn, targetPod, observability.SSHRelay, observability.SSHRouteID(a.sshAddr)), err
 		}, nil
 	}

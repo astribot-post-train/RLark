@@ -48,22 +48,25 @@ func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(child).WithObjects(child).Build()
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&batchv1.Job{}).Build()
-	driver := NewK8sDriver(kube, "lab")
-	driver.policy = &clusterupgrade.JobPolicy{Deployment: "agent", ExecutorImage: image}
-	driver.stateStore = blockedStateStore{t}
-	run := &pullRun{
-		pullReconciler: &pullReconciler{c: NewClusterUpgradeJobController(base.Controller{ManagementClient: management})},
-		driver:         driver, log: logr.Discard(),
+	upstream := NewK8sDriver(kube, "lab")
+	upstream.stateStore = blockedStateStore{t}
+	policy := &clusterupgrade.JobPolicy{Deployment: "agent", ExecutorImage: image}
+	run := &pullReconciler{
+		c:      NewClusterUpgradeJobController(base.Controller{ManagementClient: management}),
+		log:    logr.Discard(),
+		driver: driverUnder(policy, upstream, management, child),
 	}
 	_, err := run.startUpgrade(t.Context(), child)
 	require.NoError(t, err)
 	require.Equal(t, rlark.ClusterUpgradeJobUpgrading, child.Status.Phase)
 	var job batchv1.Job
 	require.NoError(t, kube.Get(t.Context(), client.ObjectKey{Namespace: StateStoreNamespace, Name: child.Status.JobName}, &job))
+	// The first upgrade rolls back too: the Job finds its baseline itself.
+	require.Contains(t, job.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: "AUTO_ROLLBACK", Value: "true"})
 	// A stale or unrelated Job must not be accepted through a reused name.
 	unowned := child.DeepCopy()
 	unowned.UID = "different-attempt"
-	foreign, err := driver.CheckJobResult(t.Context(), unowned)
+	foreign, err := driverUnder(policy, upstream, management, unowned).CheckJobResult(t.Context(), child.Status.JobName)
 	require.NoError(t, err)
 	require.Equal(t, JobStatusFailed, foreign.Status)
 	job.Status.Succeeded = 1

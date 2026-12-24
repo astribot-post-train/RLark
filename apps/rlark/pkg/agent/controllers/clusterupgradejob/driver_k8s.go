@@ -20,11 +20,9 @@ import (
 // It runs upgrade/rollback as batchv1.Job and stores configs in ConfigMaps.
 type K8sDriver struct {
 	client            client.Client
-	management        client.Reader
 	namespace         string
 	managementCluster string
 	stateStore        StateStore
-	policy            *clusterupgrade.JobPolicy
 }
 
 // NewK8sDriver creates a K8sDriver.
@@ -45,10 +43,7 @@ func (d *K8sDriver) StateStore() StateStore {
 // PrepareConfig stores the merged deploy config as a ConfigMap.
 // The configRef returned is the ConfigMap name.
 func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, config string) (string, error) {
-	if err := d.validateAttempt(ctx, job, config); err != nil {
-		return "", err
-	}
-	cmName := d.attemptName(job) + "-config"
+	cmName := upgradeConfigMapName(job.Name)
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      cmName,
@@ -58,15 +53,11 @@ func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.Cluste
 			"deploy-config.yaml": config,
 		},
 	}
-	d.bindConfig(cm, job)
 	if err := d.client.Create(ctx, cm); err != nil {
 		// Tolerate AlreadyExists in case the agent restarted after creating
 		// the ConfigMap but before recording the job status.
 		if !apierrors.IsAlreadyExists(err) {
 			return "", fmt.Errorf("create upgrade configmap: %w", err)
-		}
-		if err := d.verifyExistingConfig(ctx, cm); err != nil {
-			return "", err
 		}
 	}
 	return cmName, nil
@@ -76,7 +67,7 @@ func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.Cluste
 func (d *K8sDriver) CleanupConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) error {
 	err := d.client.Delete(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      d.attemptName(job) + "-config",
+			Name:      upgradeConfigMapName(job.Name),
 			Namespace: d.namespace,
 		},
 	})
@@ -86,8 +77,8 @@ func (d *K8sDriver) CleanupConfig(ctx context.Context, job *rlarkv1alpha1.Cluste
 	return nil
 }
 
-// StartUpgrade creates a batchv1.Job that runs the rlark-upgrade image.
-func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
+// upgradeJob is the batchv1.Job that runs the rlark-upgrade image.
+func (d *K8sDriver) upgradeJob(job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) *batchv1.Job {
 	timeout := job.Spec.TimeoutSeconds
 	if timeout == 0 {
 		timeout = 600
@@ -131,8 +122,8 @@ func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 
 	// Use a stable job name so that a restarted agent can find the existing job
 	// instead of creating a duplicate.
-	jobName := d.attemptName(job)
-	k8sJob := &batchv1.Job{
+	jobName := "upgrade-" + job.Name
+	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      jobName,
 			Namespace: d.namespace,
@@ -168,27 +159,27 @@ func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 			},
 		},
 	}
+}
 
-	d.configureJob(k8sJob, job)
+// StartUpgrade creates a batchv1.Job that runs the rlark-upgrade image.
+func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
+	k8sJob := d.upgradeJob(job, rollbackImage, configRef)
+	selectStockComponents(k8sJob)
 	if err := d.client.Create(ctx, k8sJob); err != nil {
 		// If the job already exists (e.g. agent restarted after creating it),
 		// return the existing job name so the caller can resume monitoring.
 		if apierrors.IsAlreadyExists(err) {
-			if err := d.verifyExistingJob(ctx, job, k8sJob); err != nil {
-				return "", err
-			}
-			return jobName, nil
+			return k8sJob.Name, nil
 		}
 		return "", fmt.Errorf("create upgrade job: %w", err)
 	}
-	return jobName, nil
+	return k8sJob.Name, nil
 }
 
 // CheckJobResult reads a batchv1.Job and returns its status plus the container
 // exit code, so the caller can distinguish "upgrade failed, rollback succeeded"
 // (exit code 2) from "upgrade failed, rollback also failed" (other non-zero).
-func (d *K8sDriver) CheckJobResult(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob) (*JobResult, error) {
-	jobName := child.Status.JobName
+func (d *K8sDriver) CheckJobResult(ctx context.Context, jobName string) (*JobResult, error) {
 	var k8sJob batchv1.Job
 	err := d.client.Get(ctx, types.NamespacedName{
 		Namespace: d.namespace,
@@ -199,15 +190,6 @@ func (d *K8sDriver) CheckJobResult(ctx context.Context, child *rlarkv1alpha1.Clu
 			return &JobResult{Status: JobStatusNotFound}, nil
 		}
 		return nil, err
-	}
-
-	if d.policy != nil {
-		if !d.ownsAttempt(child, &k8sJob) {
-			return &JobResult{Status: JobStatusFailed, ExitCode: -1, Message: "the local upgrade Job does not belong to this attempt"}, nil
-		}
-		if k8sJob.Spec.PodFailurePolicy != nil {
-			return d.retriedJobResult(ctx, &k8sJob)
-		}
 	}
 
 	if k8sJob.Status.Active > 0 {

@@ -116,11 +116,7 @@ func (d *Installer) InstallTo(ctx context.Context, restConfig *rest.Config, cfg 
 		}
 
 		// Post-deploy hook
-		if c.Name == constants.ComponentKCP {
-			if err := d.postDeployKCP(ctx, clientset); err != nil {
-				return err
-			}
-		} else if c.PostDeployFn != nil {
+		if c.PostDeployFn != nil {
 			if err := c.PostDeployFn(ctx, cfg); err != nil {
 				return err
 			}

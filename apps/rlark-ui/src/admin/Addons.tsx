@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Package } from "lucide-react";
 import { confirmInPage } from "../astribot/components/ConfirmDialog";
+import { bilingual } from "../astribot/i18n";
 import type { Lang } from "../i18n";
 
 export function AddonsPage({ lang }: { lang: Lang }) {
@@ -253,7 +254,7 @@ export function AddonsPage({ lang }: { lang: Lang }) {
                                 zh
                                   ? `确定从集群 ${a.clusterId} 卸载组件“${label}”吗？`
                                   : `Uninstall “${label}” from ${a.clusterId}?`,
-                                zh ? "卸载" : "Uninstall",
+                                bilingual(zh)("卸载", "Uninstall"),
                                 zh,
                               ))
                             )

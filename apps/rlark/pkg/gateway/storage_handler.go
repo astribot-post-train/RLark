@@ -7,16 +7,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
-	"k8s.io/apimachinery/pkg/api/errors"
 )
 
 // StorageClassData 定义StorageClass的响应数据结构.
@@ -74,16 +71,7 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage mount policy")
 			return
 		}
-		accessKeyID := ""
-		if stored.Type == storageref.TypeS3 {
-			accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
-		}
-		data[stored.Name] = &StorageClassData{
-			Name: stored.Name, Description: stored.Description, StorageClassName: class.ID, Clusters: clusters,
-			Provider: stored.Provider, Endpoint: stored.Endpoint, Bucket: stored.Bucket, Region: stored.Region, PathStyle: stored.PathStyle,
-			AccessKeyId: accessKeyID, TenantID: tenant.IDOf(&secrets[i]), CreatedBy: secrets[i].Annotations[tenant.CreatedByAnnotation], CreatedAt: secrets[i].CreationTimestamp.UTC().Format(time.RFC3339),
-			ClassView: view,
-		}
+		data[stored.Name] = storageClassData(class, clusters, view)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data, "success": true})
 }
@@ -126,14 +114,10 @@ func (g *Gateway) listProvider(c *gin.Context) {
 
 const CodeStorageClassRequiredFields = "STORAGE_CLASS_REQUIRED_FIELDS"
 
-type storedStorageClass = storageconfig.StoredClass
-
-type CreateStorageClassRequest = storageconfig.ClassRequest
-
 // createStorageClass stores a Replication declaration. The Replication and
 // Delivery controllers apply the StorageClass bundle to selected clusters.
 func (g *Gateway) createStorageClass(c *gin.Context) {
-	var req CreateStorageClassRequest
+	var req storageconfig.ClassRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
 		return
@@ -172,7 +156,7 @@ func (g *Gateway) createStorageClass(c *gin.Context) {
 // name route while retaining its stable internal identity.
 func (g *Gateway) updateStorageClass(c *gin.Context) {
 	name := c.Param("name")
-	var req CreateStorageClassRequest
+	var req storageconfig.ClassRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
 		return
@@ -195,14 +179,9 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 	}
 	class.Stored = stored
 	if err := storageconfig.UpdateClass(c.Request.Context(), g.rawClient, class); err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("update storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "update", err)
 		return
 	}
-	g.invalidateStorageClients(name)
 	if !g.storageDeclarationWritten(c, class, name, stored.Name) {
 		return
 	}
@@ -215,19 +194,11 @@ func (g *Gateway) deleteStorageClass(c *gin.Context) {
 	name := c.Param("name")
 	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "get", err)
 		return
 	}
 	if err := storageconfig.DeleteDeclaration(c.Request.Context(), g.rawClient, class.Secret); err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return
-		}
-		respondKubeError(c, fmt.Sprintf("delete storage class replication: %v", err), err)
+		respondStorageDeclarationError(c, "delete", err)
 		return
 	}
 	class.Stored.ClusterMountEndpoints = nil // its endpoint declarations go with it
@@ -255,18 +226,16 @@ func respondStorageClassCredentialValidationError(c *gin.Context, err error) {
 
 // --- Storage class file operation handlers ---
 
-// getStorageClient resolves the storage.Client from the management-plane
-// StorageClass declaration rather than reading data-plane resources.
-func (g *Gateway) invalidateStorageClients(name string) {
+func (g *Gateway) invalidateStorageClients(names ...string) {
 	g.storageClientsMu.Lock()
 	defer g.storageClientsMu.Unlock()
-	for cacheKey := range g.storageClients {
-		if strings.HasSuffix(cacheKey, "/"+name) {
-			delete(g.storageClients, cacheKey)
-		}
+	for _, name := range names {
+		delete(g.storageClients, name)
 	}
 }
 
+// getStorageClient resolves the storage.Client from the management-plane
+// StorageClass declaration rather than reading data-plane resources.
 func (g *Gateway) getStorageClient(ctx context.Context, name string) (*storage.Client, error) {
 	cacheKey := name
 	g.storageClientsMu.RLock()

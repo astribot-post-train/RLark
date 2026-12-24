@@ -402,26 +402,16 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "invalid request body")
 		return
 	}
-	if req.Password != nil && *req.Password == "" || req.Username != nil && strings.TrimSpace(*req.Username) == "" {
+	emptyPassword := req.Password != nil && *req.Password == ""
+	emptyUsername := req.Username != nil && strings.TrimSpace(*req.Username) == ""
+	if emptyPassword || emptyUsername {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "username and password are left out to keep them, never empty")
-		return
-	}
-	selection, err := normalizeClusterSelection(req.ClusterSelection)
-	if err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return
-	}
-	password := "placeholder"
-	if req.Password != nil {
-		password = *req.Password
-	}
-	if _, err := normalizeImageRegistryCredential(req.Name, req.Registry, "kept", password, selection); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
 
 	var item imageRegistryItem
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	var invalid error
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		secret, err := getImageRegistrySecret(c.Request.Context(), g.rawClient, g.managementNamespace(), id)
 		if err != nil {
 			return err
@@ -430,12 +420,9 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		if err := json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &old); err != nil {
 			return fmt.Errorf("decode stored credential: %w", err)
 		}
-		password := old.Password
-		if req.Password != nil {
-			password = *req.Password
-		}
-		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), password, req.ClusterSelection)
+		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), givenOr(req.Password, old.Password), req.ClusterSelection)
 		if err != nil {
+			invalid = err
 			return err
 		}
 		rebuilt, err := buildImageRegistryReplicationSecret(secret.Namespace, id, credential)
@@ -450,6 +437,10 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		item, err = imageRegistryItemFromSecret(updated)
 		return err
 	})
+	if invalid != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, invalid.Error())
+		return
+	}
 	if err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")

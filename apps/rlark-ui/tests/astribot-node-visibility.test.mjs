@@ -2,21 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isBusinessWorkerNode } from "../dist/test/utils/nodeVisibility.js";
 
-function node(name, labels = {}) {
-  return { metadata: { name, labels } };
-}
-
-test("shows explicitly managed control-plane nodes with workload resources", () => {
-  const controlPlane = node("gpu-control-plane", {
-    "node-role.kubernetes.io/control-plane": "",
-    "rlark.io/enabled": "true",
+test("the enabled marker alone makes a node a worker, whatever its Kubernetes role", () => {
+  const node = (labels, observedNodeLabels) => ({
+    metadata: { name: "gpu", labels },
+    status: { allocatable: { "nvidia.com/gpu": "8" }, observedNodeLabels },
   });
-  controlPlane.status = { allocatable: { "nvidia.com/gpu": "8" } };
-  assert.equal(isBusinessWorkerNode(controlPlane), true);
-  assert.equal(isBusinessWorkerNode(node("management", {
-    "node-role.kubernetes.io/control-plane": "",
-    "rlark.io/enabled": "true",
-  })), false);
+  const enabled = { "rlark.io/enabled": "true" };
+  assert.equal(isBusinessWorkerNode(node(enabled, { ...enabled, "node-role.kubernetes.io/control-plane": "" })), true);
+  assert.equal(isBusinessWorkerNode(node({ "rlark.io/node-category": "cloud" }, {})), false);
+  // What the agent saw on the Kubernetes Node counts, not the copy on the management Node.
+  assert.equal(isBusinessWorkerNode(node(enabled, { "rlark.io/enabled": "false" })), false);
+  assert.equal(isBusinessWorkerNode(node(enabled, {})), false);
 });
 
 test("a cluster's control plane is the node its Kubernetes role says, with its InternalIP", async () => {
@@ -32,5 +28,6 @@ test("a cluster's control plane is the node its Kubernetes role says, with its I
   assert.deepEqual(controlPlanesOf(nodes, "rlark-local-dev-gpu"), [{ name: "cailiang", displayName: undefined, address: "10.11.14.128" }]);
   assert.deepEqual(controlPlanesOf(nodes, "managed"), []);
   assert.equal(isControlPlaneLabels({ "kubernetes.io/hostname": "wendychen" }), false);
+  assert.equal(isControlPlaneLabels({ "node-role.kubernetes.io/control-plane": "" }), true);
   assert.equal(isControlPlaneLabels(undefined), false);
 });

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -101,9 +100,7 @@ func (s *Server) getAgentDialer(ctx context.Context, agentID, nodeName string) r
 			if err != nil {
 				continue
 			}
-			if clientKey != agentID && nodeName == "" {
-				log.FromContext(ctx).Info("Cluster agent has no session; dialing a node agent", "agentID", agentID, "clientKey", clientKey)
-			}
+			logNodeAgentStandIn(ctx, agentID, nodeName, clientKey)
 			conn, err := d(ctx, network, addr)
 			if err != nil {
 				return nil, err
@@ -204,23 +201,16 @@ func (s *Server) handleProxyConnect(ctx *gin.Context) {
 			ctx.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("agent registration failed: %v", err)})
 			return
 		}
-		// The heartbeat is kept for a tunnel whose agent says it is ready. An agent that is connected
-		// and not ready (its first watches have not synced) can be reached through its tunnel, and
-		// its cluster or node reads Offline until it connects anew as ready.
-		if ctx.Request.Header.Get(apis.RemoteDialerReadyHeader) == "true" {
-			role := ctx.Request.Header.Get(apis.RemoteDialerRoleHeader)
-			if err := s.startAgentHeartbeat(ctx.Request.Context(), agentID, role, uuid.NewString()); err != nil {
-				logger.Error(err, "Start agent broadcaster failed", "agentID", agentID)
-				ctx.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("start agent broadcaster failed: %v", err)})
-				return
-			}
+		// 在接入期间维护该 Agent 的心跳 Lease，向控制面广播它的连接状态
+		role := ctx.Request.Header.Get(apis.RemoteDialerRoleHeader)
+		if err := s.startHeartbeatWhenReady(ctx.Request, agentID, role); err != nil {
+			logger.Error(err, "Start agent heartbeat failed", "agentID", agentID)
+			ctx.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("start agent heartbeat failed: %v", err)})
+			return
 		}
 	}
 
-	// ServeHTTP blocks for the whole session, so these two lines bracket it.
-	logger.Info("Agent tunnel session started", "clientID", clientID, "role", ctx.Request.Header.Get(apis.RemoteDialerRoleHeader), "ready", ctx.Request.Header.Get(apis.RemoteDialerReadyHeader))
-	s.dialerFactory.ServeHTTP(ctx.Writer, ctx.Request)
-	logger.Info("Agent tunnel session ended", "clientID", clientID, "role", ctx.Request.Header.Get(apis.RemoteDialerRoleHeader))
+	s.serveTunnel(ctx, clientID)
 }
 
 // 由于 remotedialer 默认的 Peer-to-Peer 连接无法进行任何证书配置，所以这里在 http server 实现了一个代理
@@ -261,15 +251,8 @@ func (s *Server) handleProxy(ctx *gin.Context) {
 
 	path := ctx.Param("path")
 
-	// Cluster-wide Kubernetes reads need the cluster agent: a node agent's narrower RBAC would
-	// answer 403 (Pods, logs) in the seconds the cluster agent's tunnel is down after a restart.
-	if strings.HasPrefix(path, "/api/kubernetes/") {
-		if _, err := s.dialerFactory.GetDialer(ctx.Request.Context(), target); err != nil {
-			log.FromContext(ctx).Info("Cluster agent tunnel is not connected", "agentID", target, "path", path)
-			ctx.Header("Retry-After", "5")
-			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": fmt.Sprintf("cluster agent %s has no active tunnel session", target)})
-			return
-		}
+	if s.refuseWithoutClusterAgent(ctx, target, path) {
+		return
 	}
 
 	ctx.Request.URL.Path = path

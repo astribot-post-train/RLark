@@ -19,8 +19,8 @@ import (
 func TestStorageMountEndpointLifecycle(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	original := validateStorageClassCredentials
-	var validated storedStorageClass
-	validateStorageClassCredentials = func(_ context.Context, stored storedStorageClass) error {
+	var validated storageconfig.StoredClass
+	validateStorageClassCredentials = func(_ context.Context, stored storageconfig.StoredClass) error {
 		validated = stored
 		return nil
 	}
@@ -93,10 +93,10 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 
 func TestNormalizeMountEndpointRejectsInvalidAndSMB(t *testing.T) {
 	for _, endpoint := range []string{"ftp://internal.example.com", "https://", "https://internal.example.com\nkey=value"} {
-		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket"}, MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
+		_, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{Name: "cloud", Clusters: []string{"cloud"}, S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket"}, MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
 		require.ErrorContains(t, err, "mount_endpoint")
 	}
-	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+	_, err := storageconfig.NormalizeClass(storageconfig.ClassRequest{
 		Name: "nas", Clusters: []string{"cloud"}, Type: "smb", Password: "password",
 		MountSettings: storageconfig.MountSettings{Host: "nas.example.com", Share: "share", Username: "user", MountEndpoint: "https://internal.example.com"},
 	})

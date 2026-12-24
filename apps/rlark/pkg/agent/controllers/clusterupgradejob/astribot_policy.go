@@ -12,6 +12,29 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 )
 
+// attemptDriver is the driver of one attempt, chosen by the policy it runs under.
+func (r *pullReconciler) attemptDriver(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (UpgradeDriver, error) {
+	policy, err := r.jobPolicy(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	return driverUnder(policy, NewK8sDriver(r.c.LocalKubeClient, r.c.ManagementNamespace), r.c.ManagementClient, job), nil
+}
+
+// driverUnder is the driver a member's policy selects; without a policy the upstream installer runs.
+func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, management client.Reader, child *rlarkv1alpha1.ClusterUpgradeJob) UpgradeDriver {
+	if policy == nil {
+		return upstream
+	}
+	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
+	if policy.Mode == clusterupgrade.DriverStock {
+		attempt.jobName, attempt.serviceAccount = clusterupgrade.LockedStockJobName(string(child.UID)), clusterupgrade.StockJobServiceAccount
+		return lockedStockDriver{attempt}
+	}
+	attempt.jobName, attempt.serviceAccount = clusterupgrade.JobName(string(child.UID)), clusterupgrade.JobServiceAccount
+	return &imagesDriver{policyDriver: attempt, management: management}
+}
+
 // jobPolicy is the member policy an attempt runs under; nil is the upstream installer.
 func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (*clusterupgrade.JobPolicy, error) {
 	if job.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobUpgrading {

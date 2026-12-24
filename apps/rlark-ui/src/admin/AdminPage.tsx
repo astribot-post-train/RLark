@@ -1,6 +1,11 @@
 import { ClusterName } from "../astribot/components/ClusterName";
 import { NodeName } from "../astribot/components/NodeName";
 import { useClusters } from "../astribot/components/useClusters";
+import {
+  drainQuestion,
+  pauseSchedulingQuestion,
+  resumeSchedulingQuestion,
+} from "../astribot/lib/schedulingQuestions";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -29,11 +34,9 @@ import {
   getNodeGPUModel,
   getNodeLocation,
 } from "../utils/nodes";
+import { isNodeCategory, NODE_CATEGORIES } from "../utils/nodeVisibility";
 import { buildNodeWorkloads } from "../utils/nodeWorkloads";
-import {
-  NODE_CATEGORY_KEYS,
-  getRemovedLabelKeys,
-} from "../utils/nodeBatchMetadata";
+import { getRemovedLabelKeys } from "../utils/nodeBatchMetadata";
 import { useAutoRefresh } from "../hooks";
 import { MetricCard, RefreshOverlay, StatusBadge } from "../components/shared";
 import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser";
@@ -51,15 +54,16 @@ const NODE_FREE_TEXT_ANNOTATION_KEYS = [
 
 const NODE_MANAGED_ANNOTATION_KEYS = [
   ...NODE_FREE_TEXT_ANNOTATION_KEYS,
-  "rlark.io/node-category-cloud",
-  "rlark.io/node-category-edge",
-  "rlark.io/node-category-robot",
-  "rlark.io/node-category-dev",
-] as const;
+  ...NODE_CATEGORIES.map(
+    (category) => `rlark.io/node-category-${category}` as const,
+  ),
+];
 
+// Also holds the legacy comma-separated category key, which is read as a
+// fallback but must never be written as an annotation.
 const NODE_MANAGED_KEYS = new Set<string>([
   ...NODE_MANAGED_ANNOTATION_KEYS,
-  ...NODE_CATEGORY_KEYS,
+  NODE_CATEGORY_LABEL,
 ]);
 
 type BatchMetadataField = "location" | "categories" | "gpu" | "device";
@@ -544,7 +548,7 @@ export function NodeDetailPanel({
               <div className="admin-node-managed-field admin-node-managed-categories">
                 <label>{zh ? "节点分类" : "Node categories"}</label>
                 <div className="admin-node-category-chips">
-                  {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
+                  {NODE_CATEGORIES.map(
                     (category) => {
                       const key = `rlark.io/node-category-${category}`;
                       const selected = ctx.annotationDraft[key] === "true";
@@ -1086,7 +1090,7 @@ export function AdminPage({
       "";
     for (const rawCategory of legacyCategories.split(",")) {
       const category = rawCategory.trim();
-      if (category === "cloud" || category === "edge" || category === "robot" || category === "dev") {
+      if (isNodeCategory(category)) {
         annotationValues[`rlark.io/node-category-${category}`] = "true";
       }
     }
@@ -1210,12 +1214,8 @@ export function AdminPage({
     if (
       !confirm(
         willCordon
-          ? zh
-            ? `确认对节点“${node.metadata.name}”执行暂停调度吗？执行后将停止把新的 RLark 任务调度到该节点，节点上的其他工作负载不受影响，已运行任务也不会被终止。`
-            : `Pause scheduling on node "${node.metadata.name}"? New RLark tasks will stop being scheduled to it. Other workloads on the node are unaffected and running tasks remain active.`
-          : zh
-            ? `确认恢复节点“${node.metadata.name}”的调度吗？被排空停止的任务需要显式启动对应的任务（Job）才会恢复。`
-            : `Resume scheduling on node "${node.metadata.name}"? Explicitly start the corresponding Job to resume tasks stopped by the drain.`,
+          ? pauseSchedulingQuestion(node.metadata.name, zh)
+          : resumeSchedulingQuestion(node.metadata.name, zh),
       )
     )
       return;
@@ -1281,14 +1281,7 @@ export function AdminPage({
   };
 
   const drainNode = async (node: CRDNode) => {
-    if (
-      !confirm(
-        zh
-          ? `确认排空节点“${node.metadata.name}”吗？系统会暂停向该节点调度新任务，并停止该节点上受排空影响的 RLark 任务。请显式启动对应的任务（Job）以恢复运行。`
-          : `Drain node "${node.metadata.name}"? This pauses new scheduling and stops affected RLark tasks on the node. Explicitly start the corresponding Job to resume them.`,
-      )
-    )
-      return;
+    if (!confirm(drainQuestion(node.metadata.name, zh))) return;
     setDrainingNode(node.metadata.name);
     setError("");
     try {
@@ -1403,12 +1396,7 @@ export function AdminPage({
           }
           if (batchFields.has("categories")) {
             const categories = new Set(batchCategories);
-            for (const category of [
-              "cloud",
-              "edge",
-              "robot",
-              "dev",
-            ] as NodeCategory[]) {
+            for (const category of NODE_CATEGORIES) {
               annotations[`rlark.io/node-category-${category}`] =
                 categories.has(category) ? "true" : null;
             }
@@ -1861,7 +1849,7 @@ export function AdminPage({
                     role="group"
                     aria-label={zh ? "节点分类" : "Node category"}
                   >
-                    {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
+                    {NODE_CATEGORIES.map(
                       (category) => (
                         <button
                           type="button"

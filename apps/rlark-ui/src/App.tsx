@@ -24,11 +24,7 @@ import { SSHKeysPage } from "./pages/SSHKeys";
 import { AdminApp } from "./admin/AdminApp";
 import { useBackendMode, usePersistentState } from "./hooks";
 import { clearAuthSession, hasAuthSession, UNAUTHORIZED_EVENT } from "./api";
-import {
-  addressPath,
-  signOutOfConsole,
-  type PortalAuthState,
-} from "./astribot/iam/portal";
+import type { PortalAuthState } from "./astribot/iam/portal";
 import { usePortalGate } from "./astribot/iam/usePortalGate";
 
 type NavigateOptions = {
@@ -141,13 +137,7 @@ export default function App({ iamState }: AppProps = {}) {
   }, [jobSubmitNotice]);
 
   if (portal?.screen) return portal.screen;
-  if (isAdmin)
-    return (
-      <AdminApp
-        portalRole={portal?.admin ? "admin" : undefined}
-        portalUserName={portal?.userName}
-      />
-    );
+  if (isAdmin) return <AdminApp portal={portal} />;
   if (!portal && !userLoggedIn && !(isTerminal && terminalLoggedIn)) {
     return (
       <UserLogin
@@ -290,10 +280,7 @@ export default function App({ iamState }: AppProps = {}) {
           userName={userName}
           onCreate={() => setCreateOpen(true)}
           onLogout={() => {
-            if (portal) {
-              void signOutOfConsole(addressPath(window.location));
-              return;
-            }
+            if (portal) return portal.signOut();
             clearAuthSession();
             setUserLoggedIn(false);
           }}

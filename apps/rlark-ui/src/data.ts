@@ -1,5 +1,6 @@
 import type { NodeEventEntry } from "./types";
 import type { CRDVolume, CRDWorkflow } from "./crdModels";
+import type { JobMount } from "./astribot/lib/storageVolume";
 
 /**
  * Mount kinds the create/clone form can express.
@@ -162,15 +163,7 @@ export interface Job {
     image: string;
     prepareScript: string;
     env: Array<{ key: string; value: string }>;
-    mounts: Array<{
-      type: MountType;
-      objectStorage: string;
-      mountPath: string;
-      hostPath: string;
-      profile: string;
-      readOnly: boolean;
-      rawVolume?: CRDVolume;
-    }>;
+    mounts: JobMount[];
     advanced?: {
       sharedMemorySize?: string;
     };

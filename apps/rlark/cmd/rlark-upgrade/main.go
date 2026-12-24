@@ -28,15 +28,6 @@ func main() {
 	logger.Info("starting rlark-upgrade")
 
 	mode := os.Getenv("RLARK_UPGRADE_MODE")
-	if handled, code := command.Run(ctx, mode); handled {
-		os.Exit(code)
-	}
-	os.Exit(runStock(ctx, mode))
-}
-
-// A separate call lets the Lease cleanup run before main exits.
-func runStock(ctx context.Context, mode string) int {
-	logger := log.GetLogger()
 	// Load configuration
 	config := &upgrade.Config{
 		StockDataPlane:      mode == "stock",
@@ -46,7 +37,16 @@ func runStock(ctx context.Context, mode string) int {
 		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
 		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
+	if handled, code := command.Run(ctx, mode, config); handled {
+		os.Exit(code)
+	}
+	os.Exit(runStock(ctx, config))
+}
 
+// runStock runs the upstream installer without a member Lease and returns the exit code: the agent's Job in stock mode,
+// or, without a mode, the standalone tool that pkg/upgrade/README.md describes.
+func runStock(ctx context.Context, config *upgrade.Config) int {
+	logger := log.GetLogger()
 	if config.DeployConfigPath == "" {
 		logger.Error(fmt.Errorf("DEPLOY_CONFIG is required"), "invalid config")
 		return command.ExitPrecheckFailed

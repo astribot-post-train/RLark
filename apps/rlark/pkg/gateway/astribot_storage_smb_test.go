@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func smbTestRequest() CreateStorageClassRequest {
-	return CreateStorageClassRequest{
+func smbTestRequest() storageconfig.ClassRequest {
+	return storageconfig.ClassRequest{
 		Name: "nas-post-train", Description: "local nas", Clusters: []string{"rlark-cluster-a"},
 		Type: "smb", SubPath: "/RL/", Password: "p@ss=word",
 		MountSettings: storageconfig.MountSettings{Host: "10.11.5.12", Share: "post-train_group", Username: "user", Domain: "ad.example.com"},
@@ -66,11 +66,11 @@ func newSMBTestGateway(t *testing.T, objects ...*v1.Secret) *Gateway {
 	}
 }
 
-func stubStorageValidation(t *testing.T) *storedStorageClass {
+func stubStorageValidation(t *testing.T) *storageconfig.StoredClass {
 	t.Helper()
 	original := validateStorageClassCredentials
-	var validated storedStorageClass
-	validateStorageClassCredentials = func(_ context.Context, stored storedStorageClass) error {
+	var validated storageconfig.StoredClass
+	validateStorageClassCredentials = func(_ context.Context, stored storageconfig.StoredClass) error {
 		validated = stored
 		return nil
 	}
@@ -137,19 +137,19 @@ func TestBuildSMBStorageClassWithoutSubPathOrDomain(t *testing.T) {
 func TestNormalizeSMBStorageClassValidation(t *testing.T) {
 	for _, test := range []struct {
 		name   string
-		mutate func(*CreateStorageClassRequest)
+		mutate func(*storageconfig.ClassRequest)
 		fields []string
 		err    string
 	}{
-		{name: "required fields", mutate: func(r *CreateStorageClassRequest) { r.Host, r.Share, r.Username, r.Password = "", "", "", "" },
+		{name: "required fields", mutate: func(r *storageconfig.ClassRequest) { r.Host, r.Share, r.Username, r.Password = "", "", "", "" },
 			fields: []string{"host", "share", "username", "password"}},
-		{name: "scheme stripped", mutate: func(r *CreateStorageClassRequest) { r.Host = "//10.11.5.12" }},
-		{name: "host with port", mutate: func(r *CreateStorageClassRequest) { r.Host = "10.11.5.12:445" }, err: "invalid smb host"},
-		{name: "host with path", mutate: func(r *CreateStorageClassRequest) { r.Host = "10.11.5.12/share" }, err: "invalid smb host"},
-		{name: "nested share", mutate: func(r *CreateStorageClassRequest) { r.Share = "a/b" }, err: "single share name"},
-		{name: "traversal", mutate: func(r *CreateStorageClassRequest) { r.SubPath = "RL/../../etc" }, err: "invalid sub_path"},
-		{name: "config injection", mutate: func(r *CreateStorageClassRequest) { r.Username = "user\nhost = evil" }, err: "line breaks"},
-		{name: "unknown type", mutate: func(r *CreateStorageClassRequest) { r.Type = "nfs" }, err: "unsupported storage type"},
+		{name: "scheme stripped", mutate: func(r *storageconfig.ClassRequest) { r.Host = "//10.11.5.12" }},
+		{name: "host with port", mutate: func(r *storageconfig.ClassRequest) { r.Host = "10.11.5.12:445" }, err: "invalid smb host"},
+		{name: "host with path", mutate: func(r *storageconfig.ClassRequest) { r.Host = "10.11.5.12/share" }, err: "invalid smb host"},
+		{name: "nested share", mutate: func(r *storageconfig.ClassRequest) { r.Share = "a/b" }, err: "single share name"},
+		{name: "traversal", mutate: func(r *storageconfig.ClassRequest) { r.SubPath = "RL/../../etc" }, err: "invalid sub_path"},
+		{name: "config injection", mutate: func(r *storageconfig.ClassRequest) { r.Username = "user\nhost = evil" }, err: "line breaks"},
+		{name: "unknown type", mutate: func(r *storageconfig.ClassRequest) { r.Type = "nfs" }, err: "unsupported storage type"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			req := smbTestRequest()

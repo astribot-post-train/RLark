@@ -2,18 +2,24 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { bilingual } from "../i18n";
 import { PortalError, PortalStatus } from "./PortalScreens";
 import {
+  addressPath,
   portalHomeRedirect,
   resolvePortalView,
   retryIamSession,
+  signOutOfConsole,
   type PortalAuthState,
+  type PortalView,
 } from "./portal";
 
-interface PortalGate {
+export interface PortalGate {
   admin: boolean;
   userName?: string;
+  signOut: () => void;
   // What is shown in place of the console until the server session lets the page through.
   screen?: ReactNode;
 }
+
+const signOut = () => void signOutOfConsole(addressPath(window.location));
 
 // The portal's say over the page; undefined in a console that is not behind the portal.
 export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean): PortalGate | undefined {
@@ -39,27 +45,27 @@ export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean
       if (next) setState(next);
     });
   };
-  const t = bilingual(zh);
   const userName = state.status === "authenticated" ? state.userName : undefined;
+  return { admin: view.kind === "admin", userName, signOut, screen: portalScreen(view, zh, retry) };
+}
+
+function portalScreen(view: PortalView, zh: boolean, retry: () => void): ReactNode {
+  const t = bilingual(zh);
   switch (view.kind) {
     case "error":
-      return { admin: false, userName, screen: <PortalError zh={zh} reason={view.reason} onRetry={retry} /> };
+      return <PortalError zh={zh} reason={view.reason} onRetry={retry} />;
     case "pending":
-      return { admin: false, userName, screen: <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} /> };
+      return <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} />;
     case "home":
-      return {
-        admin: false,
-        userName,
-        screen: (
-          <PortalStatus
-            message={t(
-              "当前账号没有管理后台权限，正在返回控制台…",
-              "This account has no admin access. Returning to the console…",
-            )}
-          />
-        ),
-      };
+      return (
+        <PortalStatus
+          message={t(
+            "当前账号没有管理后台权限，正在返回控制台…",
+            "This account has no admin access. Returning to the console…",
+          )}
+        />
+      );
     default:
-      return { admin: view.kind === "admin", userName };
+      return undefined;
   }
 }

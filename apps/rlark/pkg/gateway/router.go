@@ -244,7 +244,7 @@ func (g *Gateway) rlinfv1alpha1DeleteWorkflow(c *gin.Context) { g.handleKubeDele
 
 // --- Job handlers ---
 
-func (g *Gateway) rlinfv1alpha1ListJobs(c *gin.Context)    { g.listJobs(c, false) }
+func (g *Gateway) rlinfv1alpha1ListJobs(c *gin.Context)    { g.handleListJobs(c) }
 func (g *Gateway) rlinfv1alpha1ListJobTags(c *gin.Context) { g.handleListJobTags(c) }
 func (g *Gateway) rlinfv1alpha1CreateJob(c *gin.Context)   { g.handleKubeCreate("jobs")(c) }
 func (g *Gateway) rlinfv1alpha1GetJob(c *gin.Context)      { g.handleGet("jobs")(c) }
