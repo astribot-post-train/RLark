@@ -53,13 +53,11 @@ func normalizeS3Storage(req ClassRequest, stored StoredClass) (StoredClass, erro
 		stored.ClusterMountEndpoints[cluster] = normalized
 	}
 	stored.Type = storageref.TypeS3
+	stored.S3Connection = req.S3Connection
 	stored.Provider = provider.Value
 	stored.Endpoint = endpoint
 	stored.Region = strings.TrimSpace(req.Region)
 	stored.PathStyle = storage.EffectivePathStyle(provider.Value, req.PathStyle)
-	stored.AccessKeyID = req.AccessKeyId
-	stored.AccessKey = req.AccessKeySecret
-	stored.Bucket = req.Bucket
 	stored.Prefix = prefix
 	stored.MountEndpoint = mountEndpoint
 	stored.MountProfile = profile

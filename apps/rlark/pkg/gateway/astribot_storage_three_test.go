@@ -169,7 +169,7 @@ func TestStorageRenameKeepsIDAndRejectsTakenName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.Secret.Name, after.Secret.Name, "the storage keeps its id and StorageClasses")
 	stored := after.Stored
-	assert.Equal(t, "secret", stored.AccessKey)
+	assert.Equal(t, "secret", stored.AccessKeySecret)
 	view, _ := replicationView(t, after.Secret)
 	assert.Equal(t, "ks3", view.Name)
 	for _, part := range endpointSecrets(t, g) {

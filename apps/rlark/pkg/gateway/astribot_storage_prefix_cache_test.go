@@ -12,9 +12,8 @@ import (
 
 func TestStorageClassPrefixAndVFSCacheMode(t *testing.T) {
 	base := CreateStorageClassRequest{
-		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"}, Provider: "Other",
-		Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia",
-		AccessKeyId: "access", AccessKeySecret: "secret",
+		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"},
+		S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia", AccessKeyID: "access", AccessKeySecret: "secret"},
 	}
 
 	defaults, err := storageconfig.NormalizeClass(base)
@@ -53,9 +52,8 @@ func TestStorageClassPrefixAndVFSCacheMode(t *testing.T) {
 
 func TestNormalizeStorageClassRejectsInvalidPrefixAndCacheMode(t *testing.T) {
 	base := CreateStorageClassRequest{
-		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"}, Provider: "Other",
-		Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia",
-		AccessKeySecret: "secret",
+		Name: "fleet-ks3", Clusters: []string{"rlark-ksyun-gpu"},
+		S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://ks3-cn-ningxia.ksyuncs.com", Bucket: "stardust", Region: "cn-ningxia", AccessKeySecret: "secret"},
 	}
 	for _, prefix := range []string{"a//b", "../private", "a/../b", `a\\b`} {
 		base.Prefix = prefix

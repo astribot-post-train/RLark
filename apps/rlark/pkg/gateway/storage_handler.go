@@ -250,7 +250,7 @@ var validateStorageClassCredentials = storageconfig.ValidateClassCredentials
 
 func respondStorageClassCredentialValidationError(c *gin.Context, err error) {
 	log.FromContext(c.Request.Context()).Error(err, "storage credential validation failed")
-	respondError(c, http.StatusBadRequest, CodeInvalidRequest, storageconfig.CredentialErrorMessage(err, storageconfig.SMBPort))
+	respondError(c, http.StatusBadRequest, CodeInvalidRequest, storageconfig.CredentialErrorMessage(err))
 }
 
 // --- Storage class file operation handlers ---

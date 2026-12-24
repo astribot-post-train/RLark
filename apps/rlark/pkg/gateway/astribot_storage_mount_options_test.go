@@ -18,7 +18,7 @@ import (
 
 func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 	options := []string{"s3-chunk-size=64Mi", "s3-upload-concurrency=2", "low-level-retries=30"}
-	s, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret", MountSettings: storageconfig.MountSettings{MountProfile: "archive"}, MountOptions: &options})
+	s, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "archive", Clusters: []string{"cloud"}, S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "secret"}, MountSettings: storageconfig.MountSettings{MountProfile: "archive"}, MountOptions: &options})
 	require.NoError(t, err)
 	require.Equal(t, "off", s.VFSCacheMode)
 	declaration, err := storageconfig.RenderReplication("default", "sc-0123456789abcdef", s)
@@ -35,8 +35,9 @@ func TestStorageMountPolicyRenderBackendAndRoundTrip(t *testing.T) {
 
 func TestStorageClassRemoteNameIsStable(t *testing.T) {
 	archive, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "archive", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://s3.example.com",
-		Bucket: "bucket", AccessKeySecret: "archive-secret", MountSettings: storageconfig.MountSettings{MountProfile: "archive"},
+		Name: "archive", Clusters: []string{"cloud"},
+		S3Connection:  storageconfig.S3Connection{Provider: "Other", Endpoint: "https://s3.example.com", Bucket: "bucket", AccessKeySecret: "archive-secret"},
+		MountSettings: storageconfig.MountSettings{MountProfile: "archive"},
 	})
 	require.NoError(t, err)
 	secret, err := storageconfig.RenderReplication("default", "sc-archive", archive)
@@ -80,7 +81,7 @@ func TestStorageClassCredentialsFromExistingStorage(t *testing.T) {
 	class, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "read")
 	require.NoError(t, err)
 	read := class.Stored
-	require.Equal(t, []string{"https://public.example.com", "cn", "access", "secret", "data", "read"}, []string{read.Endpoint, read.Region, read.AccessKeyID, read.AccessKey, read.Prefix, read.MountProfile})
+	require.Equal(t, []string{"https://public.example.com", "cn", "access", "secret", "data", "read"}, []string{read.Endpoint, read.Region, read.AccessKeyID, read.AccessKeySecret, read.Prefix, read.MountProfile})
 	response = performJSONRequest(t, router, http.MethodPost, "/storage", map[string]any{"name": "other", "clusters": []string{"cloud"}, "credentials_from": "missing", "bucket": "bucket"})
 	require.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
 }

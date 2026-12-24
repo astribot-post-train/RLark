@@ -25,14 +25,7 @@ type ClassRequest struct {
 	Clusters []string `json:"clusters"`
 	Type     string   `json:"type"`
 
-	Provider        string `json:"provider"`
-	Endpoint        string `json:"endpoint"`
-	AccessKeyId     string `json:"access_key_id"`
-	AccessKeySecret string `json:"access_key_secret"`
-	Bucket          string `json:"bucket"`
-	Region          string `json:"region"`
-	PathStyle       bool   `json:"path_style"`
-
+	S3Connection
 	MountSettings
 	// ClusterMountEndpoints replaces the stored per-cluster endpoints when
 	// given; omitted on update keeps them.
@@ -113,7 +106,7 @@ func foreignFields(req ClassRequest, storageType string) []foreignField {
 			refuse("vfs_cache_mode", filled(req.VFSCacheMode)),
 			refuse("mount_profile", filled(req.MountProfile)),
 			refuse("mount_options", len(ptr.Deref(req.MountOptions, nil)) != 0),
-			refuse("access_key_id", filled(req.AccessKeyId)),
+			refuse("access_key_id", filled(req.AccessKeyID)),
 			refuse("access_key_secret", filled(req.AccessKeySecret)),
 			refuse("host", filled(req.Host)),
 			refuse("share", filled(req.Share)),
@@ -193,10 +186,11 @@ func normalizeClusters(requested []string) ([]string, error) {
 	return slices.Compact(clusters), nil
 }
 
-// CopyCredentials uses the endpoint and credentials of an existing declaration.
+// CopyCredentials uses the endpoint and credentials of an existing declaration; the bucket stays the request's.
 func (req *ClassRequest) CopyCredentials(source StoredClass) {
-	req.Provider, req.Endpoint, req.Region, req.PathStyle = source.Provider, source.Endpoint, source.Region, source.PathStyle
-	req.AccessKeyId, req.AccessKeySecret = source.AccessKeyID, source.AccessKey
+	bucket := req.Bucket
+	req.S3Connection = source.S3Connection
+	req.Bucket = bucket
 }
 
 // ApplyUpdateDefaults preserves existing fields omitted from an update.
@@ -223,11 +217,11 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 			req.Password = existing.Password
 		}
 	case storageref.TypeS3:
-		if req.AccessKeyId == "" || isMaskedStorageAccessKeyID(req.AccessKeyId) {
-			req.AccessKeyId = existing.AccessKeyID
+		if req.AccessKeyID == "" || isMaskedStorageAccessKeyID(req.AccessKeyID) {
+			req.AccessKeyID = existing.AccessKeyID
 		}
 		if req.AccessKeySecret == "" {
-			req.AccessKeySecret = existing.AccessKey
+			req.AccessKeySecret = existing.AccessKeySecret
 		}
 		if req.MountOptions == nil {
 			options := append([]string{}, existing.MountOptions...)

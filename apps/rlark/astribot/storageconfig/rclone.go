@@ -69,14 +69,9 @@ func renderRcloneRemote(stored StoredClass, mountEndpoint string) (rcloneRemote,
 	// The remote is "s3" for every class: a StorageClass's parameters are
 	// immutable, and the node plugin (astribot/csi-rclone-ks3) gives each
 	// published volume its own remote, so classes never share one.
-	request := struct {
-		Provider, Endpoint, AccessKeyId, AccessKeySecret, Region string
-		PathStyle                                                bool
-	}{
-		Provider: stored.Provider, Endpoint: mountEndpoint, AccessKeyId: stored.AccessKeyID, AccessKeySecret: stored.AccessKey,
-		Region: stored.Region, PathStyle: stored.PathStyle,
-	}
-	if err := s3RemoteTmpl.Execute(&config, request); err != nil {
+	connection := stored.S3Connection
+	connection.Endpoint = mountEndpoint
+	if err := s3RemoteTmpl.Execute(&config, connection); err != nil {
 		return rcloneRemote{}, err
 	}
 	remotePath := stored.Bucket
@@ -91,7 +86,7 @@ const s3RemoteTemplate = `
 type = s3
 provider = {{ .Provider }}
 endpoint = {{ .Endpoint }}
-access_key_id = {{ .AccessKeyId }}
+access_key_id = {{ .AccessKeyID }}
 secret_access_key = {{ .AccessKeySecret }}
 {{- if .Region }}
 region = {{ .Region}}

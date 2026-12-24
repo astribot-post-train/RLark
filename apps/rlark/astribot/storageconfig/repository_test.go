@@ -18,7 +18,7 @@ import (
 
 func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 	ctx := context.Background()
-	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountSettings: MountSettings{MountProfile: storageref.ProfileDefault}, Bucket: "bucket", Clusters: []string{"rlark-one"}}
+	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, S3Connection: S3Connection{Provider: "Other", Bucket: "bucket"}, MountSettings: MountSettings{MountProfile: storageref.ProfileDefault}, Clusters: []string{"rlark-one"}}
 	identity, err := RenderReplication("default", "sc-0123456789abcdef", stored)
 	require.NoError(t, err)
 	identity.ResourceVersion = "7"
@@ -58,8 +58,9 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 	ctx := context.Background()
 	const namespace, id, cluster = "default", "sc-0123456789abcdef", "rlark-two"
 	stored := StoredClass{
-		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", Bucket: "bucket",
-		Endpoint: "https://public.example.com", Clusters: []string{"rlark-one"},
+		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3,
+		S3Connection:  S3Connection{Provider: "Other", Bucket: "bucket", Endpoint: "https://public.example.com"},
+		Clusters:      []string{"rlark-one"},
 		MountSettings: MountSettings{MountProfile: storageref.ProfileDefault, MountEndpoint: "https://private.example.com"},
 	}
 	identity, err := RenderReplication(namespace, id, stored)

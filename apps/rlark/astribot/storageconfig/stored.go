@@ -20,6 +20,18 @@ func DeliveryName(id string) string { return id + "-delivery" }
 // storageEndpointSecretName identifies the declaration for a cluster with an endpoint of its own.
 func storageEndpointSecretName(id, cluster string) string { return id + "-at-" + cluster }
 
+// S3Connection is how an S3 storage's bucket is reached, as a request gives it
+// and its declaration keeps it. It holds the access key.
+type S3Connection struct {
+	Provider        string `json:"provider"`
+	Endpoint        string `json:"endpoint"`
+	AccessKeyID     string `json:"access_key_id"`
+	AccessKeySecret string `json:"access_key_secret"`
+	Bucket          string `json:"bucket"`
+	Region          string `json:"region"`
+	PathStyle       bool   `json:"path_style"`
+}
+
 // MountSettings is how a storage is mounted, as a request asks for it, its
 // declaration keeps it and its view shows it. It holds no secret. Which fields
 // are set depends on the storage's type.
@@ -49,14 +61,8 @@ type StoredClass struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
 	Clusters    []string `json:"clusters"`
-	Provider    string   `json:"provider"`
-	Endpoint    string   `json:"endpoint"`
-	AccessKeyID string   `json:"access_key_id"`
-	AccessKey   string   `json:"access_key_secret"`
-	Bucket      string   `json:"bucket"`
-	Region      string   `json:"region"`
-	PathStyle   bool     `json:"path_style"`
-	Type        string   `json:"type,omitempty"` // "s3", "smb" or "hostpath"
+	S3Connection
+	Type string `json:"type,omitempty"` // "s3", "smb" or "hostpath"
 	MountSettings
 	// ClusterMountEndpoints gives a cluster its own mount endpoint, for
 	// example a cloud's internal address for the clusters in that cloud.

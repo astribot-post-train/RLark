@@ -11,7 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 )
 
-const SMBPort = "445"
+const smbPort = "445"
 
 var errSMBUnreachable = errors.New("connect smb server")
 
@@ -19,7 +19,7 @@ var errSMBUnreachable = errors.New("connect smb server")
 func ValidateClassCredentials(ctx context.Context, stored StoredClass) error {
 	switch stored.Type {
 	case storageref.TypeSMB:
-		return validateSMBReachable(ctx, stored.Host, SMBPort)
+		return validateSMBReachable(ctx, stored.Host, smbPort)
 	case storageref.TypeHostPath:
 		// The directory lives on the nodes; a Pod that cannot mount it reports
 		// FailedMount on its node.
@@ -43,7 +43,7 @@ func NewBucketClient(stored StoredClass) (*storage.Client, error) {
 	config.Provider = stored.Provider
 	config.Endpoint = stored.Endpoint
 	config.AccessKeyId = stored.AccessKeyID
-	config.SecretAccessKey = stored.AccessKey
+	config.SecretAccessKey = stored.AccessKeySecret
 	config.Region = stored.Region
 	config.UsePathStyle = stored.PathStyle
 	config.Bucket = stored.Bucket
@@ -54,9 +54,9 @@ func NewBucketClient(stored StoredClass) (*storage.Client, error) {
 	return client, nil
 }
 
-func CredentialErrorMessage(err error, port string) string {
+func CredentialErrorMessage(err error) string {
 	if errors.Is(err, errSMBUnreachable) {
-		return "smb server is not reachable on port " + port
+		return "smb server is not reachable on port " + smbPort
 	}
 	return "storage credentials cannot access the configured bucket"
 }

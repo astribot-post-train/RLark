@@ -18,8 +18,8 @@ import (
 
 func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	object, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
-		Name: "object-storage", Clusters: []string{"rlark-cluster-a"}, Provider: "Minio",
-		Endpoint: "https://minio.example.com", AccessKeyId: "access", AccessKeySecret: "stored-secret", Bucket: "bucket",
+		Name: "object-storage", Clusters: []string{"rlark-cluster-a"},
+		S3Connection: storageconfig.S3Connection{Provider: "Minio", Endpoint: "https://minio.example.com", AccessKeyID: "access", AccessKeySecret: "stored-secret", Bucket: "bucket"},
 	})
 	require.NoError(t, err)
 	share, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
@@ -70,5 +70,5 @@ func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	class, err := storageconfig.ClassFromSecret(rewritten)
 	require.NoError(t, err)
 	stored := class.Stored
-	assert.Equal(t, "stored-secret", stored.AccessKey)
+	assert.Equal(t, "stored-secret", stored.AccessKeySecret)
 }

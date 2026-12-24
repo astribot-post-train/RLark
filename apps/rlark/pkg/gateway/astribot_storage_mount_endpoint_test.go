@@ -52,7 +52,7 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 		assert.Equal(t, "off", stored.VFSCacheMode)
 		assert.Equal(t, "archive", stored.MountProfile)
 		assert.Equal(t, []string{"s3-chunk-size=32Mi", "s3-upload-concurrency=4"}, stored.MountOptions)
-		assert.Equal(t, "secret", stored.AccessKey)
+		assert.Equal(t, "secret", stored.AccessKeySecret)
 		replication, err := distribution.Parse(class.Secret.Data)
 		require.NoError(t, err)
 		data := nestedData(t, replication.Objects[0])
@@ -93,7 +93,7 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 
 func TestNormalizeMountEndpointRejectsInvalidAndSMB(t *testing.T) {
 	for _, endpoint := range []string{"ftp://internal.example.com", "https://", "https://internal.example.com\nkey=value"} {
-		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket", MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
+		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, S3Connection: storageconfig.S3Connection{Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket"}, MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
 		require.ErrorContains(t, err, "mount_endpoint")
 	}
 	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
