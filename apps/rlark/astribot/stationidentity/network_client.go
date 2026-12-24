@@ -15,6 +15,12 @@ import (
 	"time"
 )
 
+// httpsOrigin parses address and says whether it is https://host[:port] and nothing more.
+func httpsOrigin(address string) (origin *url.URL, valid bool) {
+	origin, err := url.Parse(address)
+	return origin, err == nil && origin.Host != "" && strings.TrimSuffix(address, "/") == "https://"+origin.Host
+}
+
 // newStationHTTPClient reaches Station API verified by the CA of caFile (read with read), and follows no redirect:
 // a redirect would carry the caller's credential elsewhere.
 func newStationHTTPClient(read func(string) ([]byte, error), caFile string, timeout time.Duration) (*http.Client, error) {
@@ -30,6 +36,20 @@ func newStationHTTPClient(read func(string) ([]byte, error), caFile string, time
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Station API redirects are not allowed") }}, nil
 }
 
+// readGatewayCredential reads what the Gateway shows Station API, as it is now: both sides read their file for each
+// request, so it can be rotated.
+func readGatewayCredential(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	credential := strings.TrimSpace(string(data))
+	if len(credential) < 32 || len(credential) > 4096 || strings.ContainsAny(credential, " \t\r\n") {
+		return "", errors.New("invalid Station credential")
+	}
+	return credential, nil
+}
+
 // NetworkClient reads node network observations from Station API.
 type NetworkClient struct {
 	endpoint, credentialFile string
@@ -41,8 +61,7 @@ var ErrNetworkCredentialRejected = errors.New("Station network service credentia
 
 // NewNetworkClient creates a Station API client that rereads its credential for each request.
 func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, error) {
-	u, err := url.Parse(address)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || credentialFile == "" {
+	if _, valid := httpsOrigin(address); !valid || credentialFile == "" {
 		return nil, errors.New("Station API HTTPS origin and credential file are required")
 	}
 	client, err := newStationHTTPClient(os.ReadFile, caFile, 12*time.Second)
@@ -55,18 +74,9 @@ func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, e
 // Read fetches one node’s network observation.
 func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (NodeNetworkSummary, error) {
 	var result NodeNetworkSummary
-	f, err := os.Open(s.credentialFile)
+	token, err := readGatewayCredential(s.credentialFile)
 	if err != nil {
 		return result, err
-	}
-	credential, err := io.ReadAll(io.LimitReader(f, 4097))
-	_ = f.Close()
-	if err != nil {
-		return result, err
-	}
-	token := strings.TrimSpace(string(credential))
-	if len(token) < 32 || len(token) > 4096 || strings.ContainsAny(token, " \t\r\n") {
-		return result, errors.New("invalid Station credential")
 	}
 	body, _ := json.Marshal(map[string]string{"cluster_id": cluster, "node_name": node})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))

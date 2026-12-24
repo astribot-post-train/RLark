@@ -45,12 +45,12 @@ type API struct {
 	Now                func() time.Time
 	Enrollments        NetworkEnroller
 	EnrollmentLimiter  *NodeLimiter
-	// Bootstrap, when set, admits machines that are not nodes yet by a one-time code.
+	// Bootstrap admits machines that are not nodes yet by a one-time code.
 	Bootstrap *Bootstrap
 	// Documents gives a node its document for its WireGuard key.
 	Documents *NetworkDocuments
-	// GatewayCredential, when set, is what the Gateway reads NetworkSummary with.
-	GatewayCredential func() ([]byte, error)
+	// GatewayCredentialFile holds what the Gateway reads NetworkSummary with.
+	GatewayCredentialFile string
 	NetworkSummary    *NodeNetworkSummaryReader
 }
 
@@ -67,12 +67,12 @@ func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
 	case route == "GET /healthz":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	case route == "GET /readyz":
-		if a.Ready == nil || a.Ready(r.Context()) != nil {
+		if a.Ready(r.Context()) != nil {
 			writeError(w, http.StatusServiceUnavailable, "station API dependencies are unavailable")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	case a.Bootstrap != nil && (strings.HasPrefix(r.URL.Path, "/b/") || strings.HasPrefix(r.URL.Path, "/v1/bootstrap/")):
+	case strings.HasPrefix(r.URL.Path, "/b/") || strings.HasPrefix(r.URL.Path, "/v1/bootstrap/"):
 		a.Bootstrap.ServeHTTP(w, r)
 	// For the node's WireGuard key, with no token: its own document, its link record, how far a new node's key has
 	// reached its peers, and what a hub found on its site's network.
@@ -106,16 +106,12 @@ func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {
-	if a.GatewayCredential == nil {
-		writeError(w, http.StatusServiceUnavailable, "network summary is not configured")
-		return
-	}
-	credential, err := a.GatewayCredential()
-	if err != nil || len(credential) < 32 || len(credential) > 4096 {
+	credential, err := readGatewayCredential(a.GatewayCredentialFile)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "network summary credential is unavailable")
 		return
 	}
-	expected := sha256.Sum256(credential)
+	expected := sha256.Sum256([]byte(credential))
 	provided := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
 		writeError(w, http.StatusUnauthorized, "invalid service credential")

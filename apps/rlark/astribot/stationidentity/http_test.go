@@ -165,14 +165,10 @@ func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 }
 
 func TestHTTPReadinessIsSeparateFromLiveness(t *testing.T) {
-	api := &API{}
+	api := &API{Ready: func(context.Context) error { return errors.New("private dependency detail") }}
 	if got := apiRequest(api, http.MethodGet, "/healthz", "", ""); got.Code != http.StatusOK {
 		t.Fatalf("health status=%d", got.Code)
 	}
-	if got := apiRequest(api, http.MethodGet, "/readyz", "", ""); got.Code != http.StatusServiceUnavailable {
-		t.Fatalf("unconfigured readiness status=%d", got.Code)
-	}
-	api.Ready = func(context.Context) error { return errors.New("private dependency detail") }
 	if got := apiRequest(api, http.MethodGet, "/readyz", "", ""); got.Code != http.StatusServiceUnavailable || strings.Contains(got.Body.String(), "private dependency detail") {
 		t.Fatalf("dependency failure leaked or wrong readiness status: %d %s", got.Code, got.Body.String())
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,15 +39,20 @@ func (s summaryRegistryStub) Reader(context.Context, string) (IdentityReader, er
 
 func TestNetworkSummaryEndpointRequiresDedicatedCredential(t *testing.T) {
 	registry := summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}
-	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}}, GatewayCredential: func() ([]byte, error) { return []byte(strings.Repeat("a", 32)), nil }}
+	credentialFile := filepath.Join(t.TempDir(), "token")
+	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}}, GatewayCredentialFile: credentialFile}
 	for _, tc := range []struct {
-		name, token string
-		status      int
+		name, credential, token string
+		status                  int
 	}{
-		{"wrong", strings.Repeat("b", 32), http.StatusUnauthorized},
-		{"correct", strings.Repeat("a", 32), http.StatusOK},
+		{"wrong", strings.Repeat("a", 32), strings.Repeat("b", 32), http.StatusUnauthorized},
+		{"correct", strings.Repeat("a", 32) + "\n", strings.Repeat("a", 32), http.StatusOK},
+		{"a credential too short to be one", "a", "a", http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(credentialFile, []byte(tc.credential), 0600); err != nil {
+				t.Fatal(err)
+			}
 			req := httptest.NewRequest(http.MethodPost, "/v1/internal/node-network", strings.NewReader(`{"cluster_id":"cluster","node_name":"node"}`))
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 			req.Header.Set("Content-Type", "application/json")

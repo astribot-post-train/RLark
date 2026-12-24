@@ -111,7 +111,8 @@ agents() { # cluster [id]
       "${AGENT_MANIFEST:-$REPO/astribot/station/deploy/station-agent.yaml}" | member "$1" apply -f - >/dev/null
 }
 
-# services (re)starts station-controller and station-api from the images of IMAGES_TAG.
+# services (re)starts station-controller and station-api from the images of IMAGES_TAG. No machine is admitted by a
+# code and no Gateway asks here: the installer and the credential station-api is told of are not there.
 services() {
   docker rm -f $X-station-api $X-station-controller >/dev/null 2>&1 || true
   docker run -d --restart unless-stopped --name $X-station-controller ${STATION_CONTROLLER_RUN:---network kind} \
@@ -120,7 +121,9 @@ services() {
   docker run -d --restart unless-stopped --name $X-station-api --network kind ${STATION_API_IP:+--ip $STATION_API_IP} --user 65532 \
     -v "$D/identity/station-api:/identity:ro" -v "$D/pki:/pki:ro" station-v2/rlark:"$TAG" \
     /usr/local/bin/station-api --addr=:18443 --kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials \
-    --tls-cert-file=/pki/$X-station-api.crt --tls-key-file=/pki/$X-station-api.key ${STATION_API_ARGS:-} >/dev/null
+    --tls-cert-file=/pki/$X-station-api.crt --tls-key-file=/pki/$X-station-api.key \
+    --gateway-credential-file=/pki/gateway-credential --bootstrap-ca-file=/pki/ca.crt --bootstrap-bundle-file=/pki/installer.bundle.tar \
+    ${STATION_API_ARGS:-} >/dev/null
 }
 
 # load puts the agent and gateway images of IMAGES_TAG on every node of a cluster.

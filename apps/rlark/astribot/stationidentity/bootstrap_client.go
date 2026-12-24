@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -22,20 +21,19 @@ type BootstrapClient struct {
 
 // NewBootstrapClient configures the machine-facing URL and the trusted origin.
 func NewBootstrapClient(bootstrapURL, origin, caFile string) (*BootstrapClient, error) {
-	machines, err := url.Parse(bootstrapURL)
-	if err != nil || machines.Scheme != "https" || machines.Port() == "" || machines.User != nil || (machines.Path != "" && machines.Path != "/") || machines.RawQuery != "" {
+	machines, valid := httpsOrigin(bootstrapURL)
+	if !valid || machines.Port() == "" {
 		return nil, errors.New("the Station API bootstrap URL must be https://host:port")
 	}
-	address := machines.Host
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	stationAPI, valid := httpsOrigin(origin)
+	if !valid {
 		return nil, errors.New("the Station API HTTPS origin is required to give out join codes")
 	}
 	client, err := newStationHTTPClient(os.ReadFile, caFile, 12*time.Second)
 	if err != nil {
 		return nil, err
 	}
-	return &BootstrapClient{address: address, tunnel: u.Host, origin: strings.TrimRight(origin, "/"), http: client}, nil
+	return &BootstrapClient{address: machines.Host, tunnel: stationAPI.Host, origin: strings.TrimRight(origin, "/"), http: client}, nil
 }
 
 // Address is the host and port advertised to a joining machine.

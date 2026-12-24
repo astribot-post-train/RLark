@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -71,8 +70,8 @@ func NewAgent(config AgentConfig) (*Agent, error) {
 
 func newAgent(config AgentConfig, read func(string) ([]byte, error), now func() time.Time) (*Agent, error) {
 	// The Pod's token goes to Station API over verified TLS only.
-	api, err := url.Parse(config.APIURL)
-	if err != nil || api.Scheme != "https" || api.Host == "" || config.ClusterID == "" || config.TokenFile == "" {
+	api, valid := httpsOrigin(config.APIURL)
+	if !valid || config.ClusterID == "" || config.TokenFile == "" {
 		return nil, errors.New("an HTTPS Station API URL, the cluster ID and the projected token path are required")
 	}
 	client, err := newStationHTTPClient(read, config.CAFile, config.RequestLimit)
