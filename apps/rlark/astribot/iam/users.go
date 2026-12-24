@@ -13,10 +13,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
-func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.requireAdmin(r); err != nil {
-		return err
-	}
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request, _ authContext) error {
 	users, err := s.store.ListUsers(r.Context())
 	if err != nil {
 		return err
@@ -25,11 +22,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.requireAdmin(r)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, a authContext) error {
 	var req struct {
 		Username    string `json:"username"`
 		DisplayName string `json:"displayName"`
@@ -49,7 +42,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error 
 		ID: "u_" + randomHex(16), Username: req.Username, DisplayName: req.DisplayName,
 		Role: req.Role, Disabled: req.Disabled, PasswordHash: hashPassword(req.Password),
 	}
-	err = s.store.CreateUser(r.Context(), u)
+	err := s.store.CreateUser(r.Context(), u)
 	if errors.Is(err, ErrConflict) {
 		s.audit(r, a.user, "user-create", req.Username, auditFailure, nil)
 		return &refusal{http.StatusConflict, "username already exists"}
@@ -66,11 +59,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error {
-	a, target, err := s.adminTarget(r)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, a authContext, target User) error {
 	if target.ID == a.user.ID {
 		return &refusal{http.StatusBadRequest, "cannot delete the current user"}
 	}
@@ -82,11 +71,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error {
-	a, target, err := s.adminTarget(r)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, a authContext, target User) error {
 	var req struct {
 		DisplayName string `json:"displayName"`
 		Role        Role   `json:"role"`
@@ -118,11 +103,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 	return nil
 }
 
-func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) error {
-	a, target, err := s.adminTarget(r)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request, a authContext, target User) error {
 	var req struct {
 		NewPassword string `json:"newPassword"`
 	}
@@ -137,23 +118,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
-// adminTarget authenticates an administrator and reads the user the path names.
-func (s *Server) adminTarget(r *http.Request) (authContext, User, error) {
-	a, err := s.requireAdmin(r)
-	if err != nil {
-		return a, User{}, err
-	}
-	target, err := s.store.GetUser(r.Context(), r.PathValue("id"))
-	if errors.Is(err, ErrNotFound) {
-		err = &refusal{http.StatusNotFound, "user not found"}
-	}
-	return a, target, err
-}
-
-func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) error {
-	if _, err := s.requireAdmin(r); err != nil {
-		return err
-	}
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, _ authContext) error {
 	query, limit := r.URL.Query(), 100
 	if n := query.Get("limit"); n != "" {
 		parsed, err := strconv.Atoi(n)
