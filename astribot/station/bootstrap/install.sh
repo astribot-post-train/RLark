@@ -206,7 +206,7 @@ confirm_ready() {
 }
 
 modprobe wireguard || fail "the kernel has no wireguard module"
-[ -n "$NODE_VOLUMES" ] || NODE_VOLUMES=$(volumes_kept)
+: "${NODE_VOLUMES:=$(volumes_kept)}"
 disk 10
 [ -n "${RLARK_MIGRATE:-}" ] || clear_leftover
 leave_old_cluster

@@ -25,7 +25,7 @@ esac`)
 		h.write(file, "")
 	}
 	return h.run("./install.sh", append([]string{"JOIN_API_SERVER=cp.test.rlark.internal:6443", "JOIN_TOKEN=token", "JOIN_CA_HASH=hash", "NODE_NAME=n1", "NODE_LABELS=",
-		"NODE_TAINTS=", "NODE_VOLUMES=", "TUNNEL_ADDRESS=198.18.99.8", "TUNNEL_INTERFACE=st-wg0"}, environment...)...)
+		"NODE_TAINTS=", "TUNNEL_ADDRESS=198.18.99.8", "TUNNEL_INTERFACE=st-wg0"}, environment...)...)
 }
 
 // A machine joins with its tunnel address, labels and taints, and says which Node it became.

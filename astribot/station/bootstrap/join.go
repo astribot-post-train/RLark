@@ -37,9 +37,6 @@ type answer struct {
 	} `json:"control_plane"`
 	Labels string `json:"labels"`
 	Taints string `json:"taints"`
-	// The node's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh). Station API names none, and a machine keeps the
-	// ones it has; the isolated run's stand-in (hack/e2e/stationstub) does.
-	Volumes string `json:"volumes"`
 }
 
 // join redeems the code at Station API and makes the machine a worker of its
@@ -75,7 +72,7 @@ func join() {
 	}
 	settings = append(settings, "TUNNEL_ADDRESS="+granted.TunnelAddress, "TUNNEL_INTERFACE="+tunnel,
 		"JOIN_API_SERVER="+granted.Join.APIServer, "JOIN_TOKEN="+granted.Join.Token, "JOIN_CA_HASH="+granted.Join.CACertHash,
-		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES="+granted.Volumes)
+		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints)
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
 		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"}, "RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")

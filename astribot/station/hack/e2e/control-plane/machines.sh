@@ -77,17 +77,17 @@ admit() {
     cat > "$D/stub/answers/$code.json.part" <<ANSWER
 {"state":"ready","cluster_id":"cpr","node_name":"$node","tunnel_address":"${TUN[$node]}","config":$(cat "$D/tunnel-$node.json"),
  "join":{"api_server":"$api","token":"$token","ca_cert_hash":"$hash"},
- "labels":"${LABELS:-}","taints":"${TAINTS:-}","volumes":"${VOLUMES:-}"}
+ "labels":"${LABELS:-}","taints":"${TAINTS:-}"}
 ANSWER
     mv "$D/stub/answers/$code.json.part" "$D/stub/answers/$code.json"
   ) >>"$D/admit.log" 2>&1 &
   echo "$code"
 }
-# worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine.
+# worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine, with the volumes VOLUMES.
 worker() {
   local code; code=$(admit "$@")
   docker run --rm --name "$P-run-$1" --privileged --net="container:$P-$1" --pid="container:$P-$1" -v "$D/pki/ca.crt:/ca.crt:ro" \
-    -e RLARK_SERVER=https://$P-station-api:18443 -e RLARK_CODE="$code" "$INSTALLER"
+    -e RLARK_SERVER=https://$P-station-api:18443 -e RLARK_CODE="$code" -e NODE_VOLUMES="${VOLUMES:-}" "$INSTALLER"
 }
 # join_worker NODE CONTROL_PLANE: NODE, made if it is not there, is a Ready worker of the robot cluster.
 join_worker() {
