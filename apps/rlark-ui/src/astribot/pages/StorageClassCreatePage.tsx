@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
 import type { StorageProvider } from "../../data";
-import { copy, type Copy } from "../../i18n";
+import type { Copy } from "../../i18n";
 import { useEscape } from "../components/dialogKeyboard";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { HostPathStorageFields } from "../components/HostPathStorageFields";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
-import { storageCopy } from "../i18n";
+import { isZh, storageCopy } from "../i18n";
 import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
 import { useStorageForm, useStorageFormOptions, type ProviderOption } from "./useStorageForm";
 
@@ -151,7 +151,7 @@ function StorageConnectionFields({
   }
   const Fields = value.type === "smb" ? SmbStorageFields : S3StorageFields;
   return (
-    <Fields copy={c} zh={c === copy.zh} isEdit={isEdit} value={value} onChange={onChange} />
+    <Fields copy={c} zh={isZh(c)} isEdit={isEdit} value={value} onChange={onChange} />
   );
 }
 

@@ -161,9 +161,11 @@ const storageClass = {
   },
 };
 
+export const isZh = (c: Copy) => c === copy.zh;
+
 // What our storage pages show: RLark's storage strings with ours.
 export function storageCopy(c: Copy) {
-  return { ...c.storageClass, ...storageClass[c === copy.zh ? "zh" : "en"] };
+  return { ...c.storageClass, ...storageClass[isZh(c) ? "zh" : "en"] };
 }
 
 // A text in both languages, as the tables of the pages hold it; bilingual(zh)(...pair) picks one.

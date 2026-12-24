@@ -9,12 +9,12 @@ import {
   RefreshOverlay,
   useColumnFilter,
 } from "../../components/shared";
-import { copy, type Copy } from "../../i18n";
+import type { Copy } from "../../i18n";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { useAction } from "../components/useAction";
-import { storageCopy } from "../i18n";
+import { isZh, storageCopy } from "../i18n";
 import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
 import { StorageClassCreatePage } from "./StorageClassCreatePage";
@@ -320,7 +320,7 @@ function StorageClassList({
   actions: StorageActions;
 }) {
   const s = storageCopy(c);
-  const zh = c === copy.zh;
+  const zh = isZh(c);
   const columnFilter = useColumnFilter();
   return (
     <>
@@ -374,7 +374,7 @@ export function StorageClassesPage({
   refreshKey?: number;
 }) {
   const s = storageCopy(c);
-  const zh = c === copy.zh;
+  const zh = isZh(c);
   const storages = useStorageClasses(refreshKey);
   const { classes, error, refresh, remove } = storages;
   const listing = useStorageListing(classes, zh);

@@ -155,13 +155,13 @@ function StateColumn({
   blocker: string;
 }) {
   const t = bilingual(zh);
-  const state = inProgress ? "joining" : machine.admissible ? "ready" : "blocked";
+  const idleState = machine.admissible ? "ready" : "blocked";
   const pills = {
     joining: ["status-pending", t("已在入网中", "Joining")],
     ready: ["status-online", t("可加入", "Ready to join")],
     blocked: ["status-failed", t("暂不可加入", "Cannot join yet")],
   };
-  const [tone, label] = pills[state];
+  const [tone, label] = pills[inProgress ? "joining" : idleState];
   return (
     <div className="join-machine-state">
       <StatusPill tone={tone}>{label}</StatusPill>
