@@ -27,7 +27,7 @@ const (
 // pose answers POST /api/v1/rlinf.io/v1alpha1/robots/pose: home (初始姿势) in one press and its stop, commands and no
 // desired state. Each reaches the robot's power service on the robot's Unix socket through the server and that node's
 // own Agent. Every robot is in the audit log with the actor.
-func (r ControlRoutes) pose(c *gin.Context) {
+func (r RobotRoutes) pose(c *gin.Context) {
 	var request struct {
 		Action    string     `json:"action" binding:"oneof=home stop roll_call roll_call_stop roll_call_status"`
 		Robots    []robotRef `json:"robots" binding:"required,dive"`
@@ -60,7 +60,7 @@ func (r ControlRoutes) pose(c *gin.Context) {
 
 // home has the robot permit a movement and then starts it on the permit. It ends with the caller's request: what was
 // not sent to the robot yet when the caller went away is not sent any more.
-func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
+func (r RobotRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
 	node, refused := r.robotNode(ctx, robot, allows)
@@ -91,7 +91,7 @@ func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(met
 
 // stop tells the robot until it says it took it. It reads no Node for a caller whom every robot is open to, so that it
 // goes out while the management plane is slow, and asks nothing about who holds the robot.
-func (r ControlRoutes) stop(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
+func (r RobotRoutes) stop(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
 	if allows != nil {
@@ -125,7 +125,7 @@ type poseAnswer struct {
 	Phase     string          `json:"phase"`
 }
 
-func (r ControlRoutes) askPose(ctx context.Context, robot robotRef, actor string, request map[string]any) (answer poseAnswer) {
+func (r RobotRoutes) askPose(ctx context.Context, robot robotRef, actor string, request map[string]any) (answer poseAnswer) {
 	body, _ := json.Marshal(request)
 	response, err := r.ForwardPose(ctx, strings.TrimPrefix(robot.Namespace, apis.RLarkAgentNamespacePrefix), robot.Name, actor, body)
 	if err != nil {

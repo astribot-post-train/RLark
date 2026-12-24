@@ -115,7 +115,7 @@ func newRobotFloor(t *testing.T, robots ...string) *robotFloor {
 		c.Set(authSubjectKey, "olga")
 		c.Set(authRoleKey, c.DefaultQuery("role", roleOperator))
 	})
-	f.g.robotControlRoutes().RegisterRobots(router.Group("/robots"), requireOperator())
+	f.g.robotsRoutes().Register(router.Group("/robots"), requireOperator())
 	gateway := httptest.NewServer(router)
 	t.Cleanup(gateway.Close)
 	f.address = gateway.URL
@@ -401,12 +401,12 @@ func TestEachRobotIsJudgedByItself(t *testing.T) {
 func TestARobotOfAnotherTenantIsNotThere(t *testing.T) {
 	f := newRobotFloor(t, "ours", "theirs")
 	f.nodes["theirs"].Labels[tenant.IDLabel] = "other"
-	routes := f.g.robotControlRoutes()
+	routes := f.g.robotsRoutes()
 	routes.TenantScope = func(*gin.Context) (func(metav1.Object) bool, bool) {
 		return func(node metav1.Object) bool { return tenant.IDOf(node) == tenant.DefaultID }, true
 	}
 	router := gin.New()
-	routes.RegisterRobots(router.Group("/robots", func(c *gin.Context) { c.Set(authSubjectKey, "olga") }), func(*gin.Context) {})
+	routes.Register(router.Group("/robots", func(c *gin.Context) { c.Set(authSubjectKey, "olga") }), func(*gin.Context) {})
 	server := httptest.NewServer(router)
 	defer server.Close()
 	f.address = server.URL

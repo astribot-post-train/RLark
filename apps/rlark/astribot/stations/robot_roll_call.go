@@ -24,7 +24,7 @@ func isUUIDv4(id string) bool {
 	return err == nil && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122 && parsed.String() == id
 }
 
-func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
+func (r RobotRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
 	identified := isUUIDv4(id) || action == "roll_call_status" && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody,
@@ -52,7 +52,7 @@ func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robo
 	}})
 }
 
-func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot robotRef, allows func(metav1.Object) bool, actor string) poseAnswer {
+func (r RobotRoutes) runRollCall(ctx context.Context, action, id string, robot robotRef, allows func(metav1.Object) bool, actor string) poseAnswer {
 	node, refused := r.robotNode(ctx, robot, allows)
 	if refused != nil {
 		return refused.answer()
@@ -68,7 +68,7 @@ func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot
 }
 
 // startRollCall has the robot permit the roll call and then starts it on the permit.
-func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node, robot robotRef, actor string, request map[string]any) poseAnswer {
+func (r RobotRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node, robot robotRef, actor string, request map[string]any) poseAnswer {
 	if refused := undriven(node); refused != nil {
 		return refused.answer()
 	}
@@ -89,7 +89,7 @@ func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.No
 	return rollCallAnswer(r.askRollCall(ctx, robot, actor, request), http.StatusGatewayTimeout, "unknown")
 }
 
-func (r ControlRoutes) askRollCall(ctx context.Context, robot robotRef, actor string, request map[string]any) poseAnswer {
+func (r RobotRoutes) askRollCall(ctx context.Context, robot robotRef, actor string, request map[string]any) poseAnswer {
 	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
 		return kubeFailure(err).answer()
 	}

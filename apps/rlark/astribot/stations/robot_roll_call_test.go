@@ -27,14 +27,14 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 		},
 	}}
 	var memberFails bool
-	routes := ControlRoutes{
-		GetNode: func(_ context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
+	routes := RobotRoutes{
+		NodeStore: NodeStore{GetNode: func(_ context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
 			if ns != node.Namespace || name != node.Name {
 				t.Fatalf("unexpected target %s/%s", ns, name)
 			}
 			events = append(events, "node")
 			return node, nil
-		},
+		}},
 		ValidateRobot: func(_ context.Context, found *rlarkv1alpha1.Node, uid string) error {
 			if found != node || uid != "actual-uid" {
 				t.Fatalf("unexpected management identity %s", uid)
@@ -98,14 +98,14 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 
 func TestRollCallRequiresSingleUIDBoundTarget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	routes := ControlRoutes{
+	routes := RobotRoutes{
 		TenantScope: func(*gin.Context) (func(metav1.Object) bool, bool) { return nil, true },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, reason string) {
 			c.String(status, reason)
 		},
 	}
 	router := gin.New()
-	routes.RegisterRobots(router.Group("/robots"), func(*gin.Context) {})
+	routes.Register(router.Group("/robots"), func(*gin.Context) {})
 	for _, body := range []string{
 		`{"action":"roll_call","request_id":"773576a1-5984-42d7-9db1-bad01837fd25","robots":[{"namespace":"agent-a","name":"r1"}]}`,
 		`{"action":"roll_call_stop","request_id":"bad","robots":[{"namespace":"agent-a","name":"r1","node_uid":"uid"}]}`,

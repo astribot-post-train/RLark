@@ -55,28 +55,30 @@ func (r ControlRoutes) restart(c *gin.Context) {
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) *nodeWrite {
-		if mark := node.GetLabels()[StationMarkLabel]; mark != "" {
-			r.robotBusy(c, "the station is marked "+mark, map[string]any{"mark": mark})
-			return nil
-		}
-		claim := robotClaimOf(node)
-		holds := claim != nil && claim.Holder == request.Holder && (claim.By == actor || r.IsOperator(c))
-		if !holds {
-			r.robotBusy(c, "the robot is not held by "+request.Holder+" for "+actor, map[string]any{"current": claim})
-			return nil
-		}
-		var previous RobotRestart
-		_ = json.Unmarshal([]byte(node.GetAnnotations()[RobotRestartAnnotation]), &previous)
-		if previous.ID == request.RequestID && previous.Holder == request.Holder {
-			c.JSON(http.StatusOK, previous)
-			return nil
-		}
-		restart := RobotRestart{
-			ID: request.RequestID, Level: request.Level, Holder: request.Holder, By: actor, At: time.Now().UTC().Truncate(time.Second),
-		}
-		record, _ := json.Marshal(restart)
-		return &nodeWrite{metadata: map[string]any{"annotations": map[string]string{RobotRestartAnnotation: string(record)}},
-			reply: restart, audit: []any{"holder", restart.Holder, "level", restart.Level, "id", restart.ID}}
+	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		return request.restart(node, actor, r.IsOperator(c))
 	})
+}
+
+// restart is the request on the robot's Node, or why the actor may not make it.
+func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, *refusal) {
+	if refused := marked(node); refused != nil {
+		return nodeWrite{}, refused
+	}
+	claim := robotClaimOf(node)
+	holds := claim != nil && claim.Holder == request.Holder && (claim.By == actor || operator)
+	if !holds {
+		return nodeWrite{}, busy("the robot is not held by "+request.Holder+" for "+actor, map[string]any{"current": claim})
+	}
+	var previous RobotRestart
+	_ = json.Unmarshal([]byte(node.Annotations[RobotRestartAnnotation]), &previous)
+	if previous.ID == request.RequestID && previous.Holder == request.Holder {
+		return nodeWrite{reply: previous}, nil
+	}
+	restart := RobotRestart{
+		ID: request.RequestID, Level: request.Level, Holder: request.Holder, By: actor, At: time.Now().UTC().Truncate(time.Second),
+	}
+	record, _ := json.Marshal(restart)
+	return nodeWrite{metadata: map[string]any{"annotations": map[string]string{RobotRestartAnnotation: string(record)}},
+		reply: restart, audit: []any{"holder", restart.Holder, "level", restart.Level, "id", restart.ID}}, nil
 }

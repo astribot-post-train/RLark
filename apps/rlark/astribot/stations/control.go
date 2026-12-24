@@ -3,6 +3,7 @@ package stations
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -15,24 +16,24 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// ControlRoutes binds the station operations to the Gateway’s node store and authorization.
+// NodeStore is the Gateway's store of management Nodes.
+type NodeStore struct {
+	GetNode   func(context.Context, string, string) (*rlarkv1alpha1.Node, error)
+	ListNodes func(context.Context, string, metav1.ListOptions) (*rlarkv1alpha1.NodeList, error)
+	PatchNode func(context.Context, string, string, []byte) (*rlarkv1alpha1.Node, error)
+}
+
+// ControlRoutes binds what is asked of one robot's Node to the Gateway's node store and authorization.
 type ControlRoutes struct {
-	GetNode       func(context.Context, string, string) (*rlarkv1alpha1.Node, error)
-	ListNodes     func(context.Context, string, metav1.ListOptions) (*rlarkv1alpha1.NodeList, error)
-	PatchNode     func(context.Context, string, string, []byte) (*rlarkv1alpha1.Node, error)
-	Admissions    func(string) dynamic.ResourceInterface
-	AuthorizeNode func(*gin.Context, string, string) bool
-	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
-	TenantScope             func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
+	NodeStore
+	Admissions              func(string) dynamic.ResourceInterface
+	AuthorizeNode           func(*gin.Context, string, string) bool
 	Actor                   func(*gin.Context) string
 	IsOperator              func(*gin.Context) bool
 	RespondError            func(*gin.Context, int, ErrorKind, string)
 	RespondErrorWithDetails func(*gin.Context, int, ErrorKind, string, map[string]any)
 	RespondKubeError        func(*gin.Context, string, error)
 	RespondWriteError       func(*gin.Context, error)
-	ValidateRobot           func(context.Context, *rlarkv1alpha1.Node, string) error
-	ValidateMemberRobot     func(context.Context, string, string, string) error
-	ForwardPose             func(context.Context, string, string, string, []byte) (*http.Response, error)
 }
 
 // Register mounts the station operations with the caller’s shared operator middleware.
@@ -62,13 +63,12 @@ func HeldByVendor(node *rlarkv1alpha1.Node) bool {
 	return node.Labels[RobotHolderLabel] == RobotHeldVendor && node.Status.KubernetesNodeUID == ""
 }
 
-// requireRobot refuses what only a robot's Node takes.
-func (r ControlRoutes) requireRobot(c *gin.Context, node *rlarkv1alpha1.Node) bool {
+// notRobot refuses what only a robot's Node takes.
+func notRobot(node *rlarkv1alpha1.Node) *refusal {
 	if node.Labels[RobotIDLabel] == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-		return false
+		return refuse(http.StatusBadRequest, InvalidRequest, "the node is not a robot")
 	}
-	return true
+	return nil
 }
 
 // notHeld refuses what drives a robot while its vendor holds it.
@@ -80,8 +80,8 @@ func (r ControlRoutes) notHeld(c *gin.Context) {
 	}
 }
 
-// nodeWrite is what a station route writes on a robot's Node: the patch's metadata, the reply (nil: the
-// patched Node) and the request's fields in the audit log.
+// nodeWrite is what a station route writes on a robot's Node: the patch's metadata (nil: the Node is as asked, and
+// nothing is written), the reply (nil: the patched Node) and the request's fields in the audit log.
 type nodeWrite struct {
 	metadata map[string]any
 	reply    any
@@ -101,19 +101,33 @@ func desiredRecord(desired, by string, at time.Time) string {
 	return string(record)
 }
 
+// fail answers a request that was not done: a refusal as it says, another error as the management API's.
+func (r ControlRoutes) fail(c *gin.Context, err error) {
+	if refused, ok := errors.AsType[*refusal](err); ok {
+		r.RespondErrorWithDetails(c, refused.status, refused.kind, refused.message, refused.details)
+		return
+	}
+	r.RespondKubeError(c, err.Error(), err)
+}
+
 // writeNode judges the Node with decide and writes its metadata at the version decide saw, so of two writers
-// of one version the API server refuses the second; on that conflict it reads and decides once more. decide
-// answers the request itself and returns nil when there is nothing to write. Every write is audited as what.
-func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) *nodeWrite) {
+// of one version the API server refuses the second; on that conflict it reads and decides once more. Every
+// write is audited as what.
+func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) (nodeWrite, *refusal)) {
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
 	for attempt := 0; ; attempt++ {
 		existing, err := r.GetNode(ctx, namespace, name)
 		if err != nil {
-			r.RespondKubeError(c, err.Error(), err)
+			r.fail(c, err)
 			return
 		}
-		write := decide(existing)
-		if write == nil {
+		write, refused := decide(existing)
+		if refused != nil {
+			r.fail(c, refused)
+			return
+		}
+		if write.metadata == nil {
+			c.JSON(http.StatusOK, write.reply)
 			return
 		}
 		result, err := r.PatchNode(ctx, namespace, name, patchAt(existing.ResourceVersion, write.metadata))
@@ -126,11 +140,10 @@ func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlark
 			r.RespondWriteError(c, err)
 			return
 		}
-		if write.reply != nil {
-			c.JSON(http.StatusOK, write.reply)
-		} else {
-			c.JSON(http.StatusOK, result)
+		if write.reply == nil {
+			write.reply = result
 		}
+		c.JSON(http.StatusOK, write.reply)
 		return
 	}
 }

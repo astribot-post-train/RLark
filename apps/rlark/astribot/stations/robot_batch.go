@@ -33,8 +33,20 @@ type robotOutcome struct {
 	reason string
 }
 
-// RegisterRobots mounts what is asked of several robots at once; one robot is a list of one.
-func (r ControlRoutes) RegisterRobots(robots gin.IRouter, requireOperator gin.HandlerFunc) {
+// RobotRoutes is what is asked of several robots at once: their power and their pose. One robot is a list of one.
+type RobotRoutes struct {
+	NodeStore
+	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
+	TenantScope         func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
+	Actor               func(*gin.Context) string
+	RespondError        func(*gin.Context, int, ErrorKind, string)
+	ValidateRobot       func(context.Context, *rlarkv1alpha1.Node, string) error
+	ValidateMemberRobot func(context.Context, string, string, string) error
+	ForwardPose         func(context.Context, string, string, string, []byte) (*http.Response, error)
+}
+
+// Register mounts the robots' routes with the caller's shared operator middleware.
+func (r RobotRoutes) Register(robots gin.IRouter, requireOperator gin.HandlerFunc) {
 	robots.PUT("/power", requireOperator, r.setPower)
 	robots.POST("/pose", requireOperator, r.pose)
 }
@@ -54,7 +66,7 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 }
 
 // robotNode reads a robot's Node, or says why the caller may not act on it (allows nil: on any).
-func (r ControlRoutes) robotNode(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, *robotOutcome) {
+func (r RobotRoutes) robotNode(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, *robotOutcome) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
 	if apierrors.IsNotFound(err) || err == nil && allows != nil && !allows(node) {
 		return nil, &robotOutcome{http.StatusNotFound, "not_found"}

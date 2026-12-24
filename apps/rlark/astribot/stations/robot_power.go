@@ -45,7 +45,7 @@ func unpowerable(node *rlarkv1alpha1.Node) *robotOutcome {
 // Node's label, with the time the request came so that the same state set again is a new value, and who set it; every
 // robot is in the audit log with the actor. The Node's own PATCH and PUT refuse the label, so that no change of it goes
 // unrecorded. What was asked is written even if the caller goes away meanwhile.
-func (r ControlRoutes) setPower(c *gin.Context) {
+func (r RobotRoutes) setPower(c *gin.Context) {
 	received := time.Now().UTC()
 	var request struct {
 		Desired string     `json:"desired" binding:"oneof=off powered ready"`
@@ -73,7 +73,7 @@ func (r ControlRoutes) setPower(c *gin.Context) {
 
 // setRobotPower writes the label on the version of the Node it judged, so that a request that came earlier but is
 // written late is refused and does not undo a later one. was is the label it found.
-func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (outcome robotOutcome, was string) {
+func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (outcome robotOutcome, was string) {
 	for { // the robot's own reports are written to the same Node: a conflict is judged anew until ctx ends
 		node, refused := r.robotNode(ctx, robot, allows)
 		if refused == nil {

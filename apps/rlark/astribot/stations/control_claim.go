@@ -59,9 +59,14 @@ func robotClaimOf(node metav1.Object) *RobotClaim {
 	return &claim
 }
 
-// robotBusy refuses what the robot's holder, or its station's mark, does not leave to the caller; details say which.
-func (r ControlRoutes) robotBusy(c *gin.Context, message string, details map[string]any) {
-	r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, message, details)
+// busy refuses what the robot's holder, or its station's mark, does not leave to the caller; details say which.
+func busy(message string, details map[string]any) *refusal {
+	return &refusal{http.StatusConflict, RobotBusy, message, details}
+}
+
+// held refuses what the claim keeps for its holder.
+func (claim *RobotClaim) held() *refusal {
+	return busy("the robot is held by "+claim.Holder, map[string]any{"current": claim})
 }
 
 // robotClaimMetadata is the patch metadata that puts the claim (nil: none) on a Node.
@@ -97,31 +102,33 @@ func (r ControlRoutes) claim(c *gin.Context) {
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot claim", func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		if mark := existing.GetLabels()[StationMarkLabel]; mark != "" {
-			r.robotBusy(c, "the station is marked "+mark, map[string]any{"current": nil, "mark": mark})
-			return nil
-		}
-		current := robotClaimOf(existing)
-		ours := current != nil && current.Holder == request.Holder && current.By == actor
-		if current != nil && !ours {
-			r.robotBusy(c, "the robot is held by "+current.Holder, map[string]any{"current": current})
-			return nil
-		}
-		if renew && !ours {
-			r.robotBusy(c, "the robot is held by nobody", map[string]any{"current": nil})
-			return nil
-		}
-		now := time.Now().UTC().Truncate(time.Second)
-		lease := time.Duration(request.LeaseSeconds) * time.Second
-		claim := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(lease)}
-		if ours {
-			claim.GrantedAt = current.GrantedAt
-			claim.Job = cmp.Or(claim.Job, current.Job) // a renewal that names no Job keeps the claim's
-		}
-		return &nodeWrite{metadata: robotClaimMetadata(&claim), reply: claim,
-			audit: []any{"action", "claim", "holder", claim.Holder, "job", claim.Job, "until", claim.Until, "renewed", ours}}
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		return request.claim(node, actor, renew, time.Now().UTC().Truncate(time.Second))
 	})
+}
+
+// claim is the robot's next claim, or why the actor does not get one.
+func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, renewOnly bool, now time.Time) (nodeWrite, *refusal) {
+	if refused := marked(node); refused != nil {
+		refused.details["current"] = nil
+		return nodeWrite{}, refused
+	}
+	current := robotClaimOf(node)
+	ours := current != nil && current.Holder == request.Holder && current.By == actor
+	if current != nil && !ours {
+		return nodeWrite{}, current.held()
+	}
+	if renewOnly && !ours {
+		return nodeWrite{}, busy("the robot is held by nobody", map[string]any{"current": nil})
+	}
+	lease := time.Duration(request.LeaseSeconds) * time.Second
+	next := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(lease)}
+	if ours {
+		next.GrantedAt = current.GrantedAt
+		next.Job = cmp.Or(next.Job, current.Job) // a renewal that names no Job keeps the claim's
+	}
+	return nodeWrite{metadata: robotClaimMetadata(&next), reply: next,
+		audit: []any{"action", "claim", "holder", next.Holder, "job", next.Job, "until", next.Until, "renewed", ours}}, nil
 }
 
 // release answers DELETE /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
@@ -138,19 +145,17 @@ func (r ControlRoutes) release(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "a forced release needs a reason")
 		return
 	}
-	r.writeNode(c, "robot claim", func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		current := robotClaimOf(existing)
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		current := robotClaimOf(node)
 		if current == nil {
-			c.JSON(http.StatusOK, gin.H{}) // nothing was held
-			return nil
+			return nodeWrite{reply: gin.H{}}, nil // nothing was held
 		}
 		ours := current.Holder == c.Query("holder") && current.By == actor
 		if !ours && !force {
-			r.robotBusy(c, "the robot is held by "+current.Holder, map[string]any{"current": current})
-			return nil
+			return nodeWrite{}, current.held()
 		}
-		return &nodeWrite{metadata: robotClaimMetadata(nil), reply: current, audit: []any{"action", "release",
-			"holder", current.Holder, "by", current.By, "job", current.Job, "forced", force, "reason", reason}}
+		return nodeWrite{metadata: robotClaimMetadata(nil), reply: current, audit: []any{"action", "release",
+			"holder", current.Holder, "by", current.By, "job", current.Job, "forced", force, "reason", reason}}, nil
 	})
 }
 

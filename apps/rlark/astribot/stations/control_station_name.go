@@ -1,6 +1,7 @@
 package stations
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -45,10 +46,15 @@ func (r ControlRoutes) setName(c *gin.Context) {
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
 	existing, err := r.GetNode(ctx, namespace, name)
 	if err != nil {
-		r.RespondKubeError(c, err.Error(), err)
+		r.fail(c, err)
 		return
 	}
-	if !r.requireRobot(c, existing) || !r.keepStation(c, namespace, name, request.Station) {
+	if refused := notRobot(existing); refused != nil {
+		r.fail(c, refused)
+		return
+	}
+	if err := r.keepStation(ctx, namespace, name, request.Station); err != nil {
+		r.fail(c, err)
 		return
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{StationLabel: request.Station}}})
@@ -62,40 +68,33 @@ func (r ControlRoutes) setName(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// keepStation writes station as the robot's NodeAdmission's own label, unless another Node or NodeAdmission has it, or
-// answers the request itself and says false.
-func (r ControlRoutes) keepStation(c *gin.Context, namespace, name, station string) bool {
-	ctx := c.Request.Context()
+// keepStation writes station as the robot's NodeAdmission's own label, unless another Node or NodeAdmission has it.
+func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station string) error {
 	others, err := r.ListNodes(ctx, namespace, metav1.ListOptions{LabelSelector: StationLabel + "=" + station})
 	if err != nil {
-		r.RespondKubeError(c, err.Error(), err)
-		return false
+		return err
 	}
 	admissions := r.Admissions(namespace)
 	list, err := listTyped[stationv1alpha1.NodeAdmission](ctx, admissions)
 	if err != nil {
-		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "NodeAdmission request failed")
-		return false
+		return badGateway("NodeAdmission request failed")
 	}
 	if holder := stationHolder(name, station, others.Items, list); holder != "" {
-		r.RespondError(c, http.StatusConflict, Conflict, station+" is the Station of "+holder)
-		return false
+		return refuse(http.StatusConflict, Conflict, station+" is the Station of "+holder)
 	}
 	index := slices.IndexFunc(list, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
 	if index < 0 {
 		// The admissions are where the station-controller sees which Stations are taken.
-		r.RespondError(c, http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
-		return false
+		return refuse(http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
 	}
-	patch := stationAdmissionPatch(list[index], station)
-	if _, err := admissions.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); apierrors.IsConflict(err) {
-		r.RespondError(c, http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
-		return false
-	} else if err != nil {
-		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "NodeAdmission request failed")
-		return false
+	_, err = admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list[index], station), metav1.PatchOptions{})
+	if apierrors.IsConflict(err) {
+		return refuse(http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
 	}
-	return true
+	if err != nil {
+		return badGateway("NodeAdmission request failed")
+	}
+	return nil
 }
 
 // stationAdmissionPatch makes station one of the admission's own labels, at the version that was read.

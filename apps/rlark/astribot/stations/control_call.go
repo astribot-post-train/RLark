@@ -110,20 +110,18 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want s
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		if !r.requireRobot(c, existing) {
-			return nil
+	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		if refused := notRobot(existing); refused != nil {
+			return nodeWrite{}, refused
 		}
 		if setting.of(existing) == want {
-			c.JSON(http.StatusOK, existing)
-			return nil
+			return nodeWrite{reply: existing}, nil
 		}
 		if judge != nil {
 			if refused := judge(existing); refused != nil {
-				r.RespondError(c, refused.status, InvalidRequest, refused.reason)
-				return nil
+				return nodeWrite{}, refuse(refused.status, InvalidRequest, refused.reason)
 			}
 		}
-		return &nodeWrite{metadata: setting.metadata(want, desiredRecord(want, actor, time.Now())), audit: []any{"desired", want}}
+		return nodeWrite{metadata: setting.metadata(want, desiredRecord(want, actor, time.Now())), audit: []any{"desired", want}}, nil
 	})
 }
