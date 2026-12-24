@@ -26,15 +26,26 @@
 #                     already writes level N: the release raises nothing.
 stages:
   - name: images
-    note: The robots' cluster pulls from the site's registry, whose store is its own disk; an image the release brings is there before anything of the release pulls it. The installer is not copied (Station API serves it as a file), nor is an image the release names by another registry (the control plane's machine's own). A site without registry.site pulls from the source itself and has nothing done here.
+    note: >-
+      The robots' cluster pulls from the site's registry, whose store is its own disk; an image the release
+      brings is there before anything of the release pulls it. The installer is not copied (Station API serves
+      it as a file), nor is an image the release names by another registry (the control plane's machine's own).
+      A site without registry.site pulls from the source itself and has nothing done here.
 
   - name: prewarm
     check:
       - nodes-unpressured
-    note: An image the machine cannot pull stops the run before anything changes. A member cluster's Pod pulls what it lacks when it starts.
+    note: >-
+      An image the machine cannot pull stops the run before anything changes. A member cluster's Pod pulls what
+      it lacks when it starts.
 
   - name: crds-rbac
-    note: A new station-api lists objects the old RBAC forbids, so the RBAC is there before it starts. The tree is the release's own commit (git archive), so its definitions are not an older tree's. Going back leaves them. A field or value a release's definitions dropped is then no longer accepted from the older build (pruned, or refused where it is an enum value), so a run does not go back past such a release with objects of that kind in flight.
+    note: >-
+      A new station-api lists objects the old RBAC forbids, so the RBAC is there before it starts. The tree is
+      the release's own commit (git archive), so its definitions are not an older tree's. Going back leaves
+      them. A field or value a release's definitions dropped is then no longer accepted from the older build
+      (pruned, or refused where it is an enum value), so a run does not go back past such a release with objects
+      of that kind in flight.
 
   - name: gateway
     back: true
@@ -44,39 +55,63 @@ stages:
   - name: station-api
     back: true
     check: [enrollments-enrolled, observations-fresh]
-    note: The installer holds the site registry's CA, so it is the environment's, not the release's. It is laid down before Station API is started on it and read back by what Station API serves (its SHA-256); the earlier installer's file stays beside it.
+    note: >-
+      The installer holds the site registry's CA, so it is the environment's, not the release's. It is laid down
+      before Station API is started on it and read back by what Station API serves (its SHA-256); the earlier
+      installer's file stays beside it.
 
   - name: controller
     back: true
     gate:
       - gateways-understand: 4
     check: [documents-unchanged, enrollments-enrolled, network-connected]
-    note: A gateway refuses a document with a field it does not know. The level is that of the document this build's controller writes, DocumentLevel in astribot/station/network, and the commit that raises that raises it here.
+    note: >-
+      A gateway refuses a document with a field it does not know. The level is that of the document this build's
+      controller writes, DocumentLevel in astribot/station/network, and the commit that raises that raises it
+      here.
 
   - name: cluster-agents
     back: true
     check: [clusters-online, addons-ready, nodes-ready, nodes-unpressured]
     recreates: [rlark-system/rlark-agent-node]
-    note: The agent renders the Addons from their packages and replaces nothing of them that did not change. The agent is the Deployment of rlark-system that runs it with --mode=cluster, whatever it was named when it was installed; its own Pods are the ones this stage replaces. It renders the node agents' DaemonSet too, and a new agent may render it otherwise with the same image (the Server's address it resolves in its node's network), which replaces the node agents' Pods in this stage.
+    note: >-
+      The agent renders the Addons from their packages and replaces nothing of them that did not change. The
+      agent is the Deployment of rlark-system that runs it with --mode=cluster, whatever it was named when it
+      was installed; its own Pods are the ones this stage replaces. It renders the node agents' DaemonSet too,
+      and a new agent may render it otherwise with the same image (the Server's address it resolves in its
+      node's network), which replaces the node agents' Pods in this stage.
 
   - name: node-agents
     back: true
     timeoutFactor: 3
     check: [clusters-online, nodes-ready, nodes-unpressured]
     recreates: [rlark-system/rlark-agent-node]
-    note: The cluster agent rolls them; a node that is off keeps its own until it is back and holds nobody up.
+    note: >-
+      The cluster agent rolls them; a node that is off keeps its own until it is back and holds nobody up.
 
   - name: station-agents
     back: true
     timeoutFactor: 3
     check: [observations-fresh, enrollments-enrolled, links-connected, documents-unchanged, network-connected, nodes-unpressured]
     recreates: [station-system/station-agent*]
-    note: A Station DaemonSet a cluster has is made what the tree's station-agent.yaml states, the whole spec but its selector, with the release's images in the same write, so that a template never runs another commit's binary and no field outlives the tree that stated it. The plan names each field that differs from what the cluster's API server makes of the stated one (a dry run), so what it fills in is no difference. The cluster agent replaces their Pods (OnDelete, rlark.io/rollout), every ready node at once, a robot only when it is idle, so the agents that roll them come first; a gateway that is a host service is replaced by the keeper. Going back (no tree) sets the images back and leaves the rest of the template, as crds-rbac leaves the definitions, so a run does not go back past a release whose template the older binaries do not start with.
+    note: >-
+      A Station DaemonSet a cluster has is made what the tree's station-agent.yaml states, the whole spec but
+      its selector, with the release's images in the same write, so that a template never runs another commit's
+      binary and no field outlives the tree that stated it. The plan names each field that differs from what the
+      cluster's API server makes of the stated one (a dry run), so what it fills in is no difference. The
+      cluster agent replaces their Pods (OnDelete, rlark.io/rollout), every ready node at once, a robot only
+      when it is idle, so the agents that roll them come first; a gateway that is a host service is replaced by
+      the keeper. Going back (no tree) sets the images back and leaves the rest of the template, as crds-rbac
+      leaves the definitions, so a run does not go back past a release whose template the older binaries do not
+      start with.
 
   - name: server
     back: true
     check: [clusters-online, nodes-ready]
-    note: The server keeps the heartbeat only of an agent whose tunnel says it is ready. An agent of a build before that says nothing and would read Offline, so every cluster's agent and node agents come first, and a run that goes back takes the server back first.
+    note: >-
+      The server keeps the heartbeat only of an agent whose tunnel says it is ready. An agent of a build before
+      that says nothing and would read Offline, so every cluster's agent and node agents come first, and a run
+      that goes back takes the server back first.
 
   - name: console
     back: true
@@ -88,4 +123,6 @@ stages:
     recreates: ["*/*"]
 
   - name: stock-upgrades
-    note: Initialize the shared upgrade policy after the release's cluster Agent is running. No workloads are changed in this stage.
+    note: >-
+      Initialize the shared upgrade policy after the release's cluster Agent is running. No workloads are
+      changed in this stage.
