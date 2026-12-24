@@ -35,7 +35,9 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false
-      @shared chosen-node.yaml
+      @shared node-selector.yaml
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
       initContainers:
         - name: prewarm
           image: {{ .Values.image }}
@@ -63,12 +65,9 @@ spec:
       containers:
         - name: idle
           image: {{ .Values.image }}
-          imagePullPolicy: IfNotPresent
-          command: [sh, -c, "while :; do sleep 3600; done"]
+          @shared idle.yaml
           resources:
-            requests:
-              cpu: 1m
-              memory: 4Mi
+            requests: {cpu: 1m, memory: 4Mi}
       volumes:
         - name: script
           configMap:

@@ -1,0 +1,6 @@
+image: {{ .Values.image }}
+imagePullPolicy: IfNotPresent
+# The script of args in the node's own namespaces: its systemd mounts what is made (systemctl does nothing from a chroot).
+command: [nsenter, -t, "1", -m, -u, -i, -n, -p, --, /bin/sh, -euc]
+securityContext:
+  privileged: true
