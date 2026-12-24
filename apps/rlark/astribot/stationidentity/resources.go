@@ -26,6 +26,9 @@ var (
 // stationNamespace holds the SiteNetwork and the Machines on the management plane.
 const stationNamespace = "station-system"
 
+// hubRole is the role station-controller gives the members others dial (NetworkEnrollment status.role).
+const hubRole = "Hub"
+
 // The rlinf.io resources Station API reads.
 var (
 	RLarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
@@ -36,12 +39,6 @@ var (
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.
 func NodeOperationName(clusterID, requestID string) string {
 	return "node-op-" + hexDigest([]byte(clusterID + "\x00" + requestID))[:32]
-}
-
-// nestedString is the string at fields of object, "" when there is none.
-func nestedString(object *unstructured.Unstructured, fields ...string) string {
-	value, _, _ := unstructured.NestedString(object.Object, fields...)
-	return value
 }
 
 // typed reads one of our own objects (or lists) into its API type. The API server has checked the object against

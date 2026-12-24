@@ -40,17 +40,19 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An admitted machine that has not enrolled has no RLark Node yet.
-	if holder == nil || holder.GetKind() != "NetworkEnrollment" {
+	if holder == nil || !holder.enrolled {
 		writeError(w, http.StatusNotFound, "no enrolled node for this key")
 		return
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}}})
-	_, err = d.Client.Resource(rlarkNodeGVR).Namespace(holder.GetNamespace()).Patch(r.Context(), holder.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	annotations := map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
+	nodes := d.Client.Resource(rlarkNodeGVR).Namespace(holder.namespace)
+	_, err = nodes.Patch(r.Context(), holder.name, types.MergePatchType, patch, metav1.PatchOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		writeError(w, http.StatusNotFound, "no RLark Node of this name")
 	case err != nil:
-		unavailable(w, "node link of "+holder.GetNamespace()+"/"+holder.GetName(), err, "RLark Node unavailable")
+		unavailable(w, "node link of "+holder.namespace+"/"+holder.name, err, "RLark Node unavailable")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

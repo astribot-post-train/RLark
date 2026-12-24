@@ -67,9 +67,9 @@ func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyInd
 		if member == nil {
 			continue
 		}
-		peer.Name = memberName(member)
+		peer.Name = member.member()
 		// The index is up to 30 s old; the peer's report is read now.
-		current, err := client.Resource(NetworkEnrollmentGVR).Namespace(member.GetNamespace()).Get(ctx, member.GetName(), metav1.GetOptions{})
+		current, err := client.Resource(NetworkEnrollmentGVR).Namespace(member.namespace).Get(ctx, member.name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			continue
 		}
@@ -225,7 +225,7 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "no document for this key")
 		return
 	}
-	peers, keepalive, err := Propagation(r.Context(), d.Client, d.Enrolled, memberName(holder), nestedString(holder, "status", "config"))
+	peers, keepalive, err := Propagation(r.Context(), d.Client, d.Enrolled, holder.member(), holder.config)
 	if err != nil {
 		unavailable(w, "network propagation", err, "the peers' observations are unavailable")
 		return

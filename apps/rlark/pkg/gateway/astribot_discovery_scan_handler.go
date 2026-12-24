@@ -74,7 +74,7 @@ func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UI
 		var document struct {
 			Discovery json.RawMessage `json:"discovery"`
 		}
-		if err == nil && stationidentity.DiscoveryScanHubSite(&hubs[i]) == site &&
+		if err == nil && stationidentity.DiscoveryScanHubSite(&record) == site &&
 			json.Unmarshal([]byte(record.Status.Config), &document) == nil &&
 			len(document.Discovery) > 0 && string(document.Discovery) != "null" {
 			uids = append(uids, record.UID)

@@ -7,7 +7,6 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
@@ -25,11 +24,11 @@ type keyCache[V any] struct {
 	listed time.Time
 }
 
-// KeyIndex is the objects of one kind by the key in their status; DeclaredKeys
+// KeyIndex is the holders of one kind by their key; DeclaredKeys
 // the nodes the SiteNetwork declares with their key (a new site's machines,
 // which have their tunnel before they redeem a code), as "<cluster>/<node>".
 type (
-	KeyIndex     = keyCache[*unstructured.Unstructured]
+	KeyIndex     = keyCache[*KeyHolder]
 	DeclaredKeys = keyCache[string]
 )
 
@@ -54,44 +53,74 @@ func (x *keyCache[V]) Lookup(ctx context.Context, keys ...string) (map[string]V,
 	return x.byKey, nil
 }
 
-// objectsByKey indexes the objects keep says speak for their key (an
-// enrollment that was rejected leaves its key behind).
-func objectsByKey(client dynamic.Interface, resource schema.GroupVersionResource, keep func(*unstructured.Unstructured) bool) *KeyIndex {
-	return &KeyIndex{list: func(ctx context.Context) (map[string]*unstructured.Unstructured, error) {
+// KeyHolder is the enrollment or the admission that speaks for a node's key, with the document its status holds.
+type KeyHolder struct {
+	// enrolled tells an enrollment from the admission of a machine that has not enrolled yet.
+	enrolled                      bool
+	namespace, name, clusterID    string
+	publicKey, config, configHash string
+	// hubSite is the site of an enrolled Hub, "" of any other node.
+	hubSite string
+}
+
+// member is how a node is named among its peers' observations: "<cluster>/<name>" of its enrollment or admission.
+func (h *KeyHolder) member() string { return h.clusterID + "/" + h.name }
+
+// enrolledHolder is the holder an enrollment is; nil when it is not Enrolled (one that was rejected leaves its key
+// behind).
+func enrolledHolder(enrollment *v1alpha1.NetworkEnrollment) *KeyHolder {
+	status := enrollment.Status
+	if status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
+		return nil
+	}
+	holder := &KeyHolder{
+		enrolled: true, namespace: enrollment.Namespace, name: enrollment.Name, clusterID: enrollment.Spec.ClusterID,
+		publicKey: status.PublicKey, config: status.Config, configHash: status.ConfigHash,
+	}
+	if status.Role == hubRole {
+		holder.hubSite = status.Site
+	}
+	return holder
+}
+
+// admittedHolder is the holder an admission is; nil when it has no document, which only the admission of a machine
+// that has redeemed its code and has not enrolled yet has.
+func admittedHolder(admission *v1alpha1.NodeAdmission) *KeyHolder {
+	status := admission.Status
+	if status.Config == "" {
+		return nil
+	}
+	return &KeyHolder{
+		namespace: admission.Namespace, name: admission.Name, clusterID: admission.Spec.ClusterID,
+		publicKey: status.PublicKey, config: status.Config, configHash: status.ConfigHash,
+	}
+}
+
+// holdersByKey indexes the objects of a resource that are holders, by their key.
+func holdersByKey[T any](client dynamic.Interface, resource schema.GroupVersionResource, holderOf func(*T) *KeyHolder) *KeyIndex {
+	return &KeyIndex{list: func(ctx context.Context) (map[string]*KeyHolder, error) {
 		list, err := client.Resource(resource).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return nil, err
 		}
-		objects := map[string]*unstructured.Unstructured{}
+		holders := map[string]*KeyHolder{}
 		for i := range list.Items {
-			if keep(&list.Items[i]) {
-				objects[nestedString(&list.Items[i], "status", "publicKey")] = &list.Items[i]
+			if holder := holderOf(typed[T](list.Items[i].Object)); holder != nil {
+				holders[holder.publicKey] = holder
 			}
 		}
-		return objects, nil
+		return holders, nil
 	}}
 }
 
 // EnrolledKeys indexes the NetworkEnrollments that are Enrolled.
 func EnrolledKeys(client dynamic.Interface) *KeyIndex {
-	return objectsByKey(client, NetworkEnrollmentGVR, isEnrolled)
+	return holdersByKey(client, NetworkEnrollmentGVR, enrolledHolder)
 }
 
-func isEnrolled(enrollment *unstructured.Unstructured) bool {
-	return nestedString(enrollment, "status", "phase") == "Enrolled"
-}
-
-// memberName is how a node is named among its peers' observations: "<cluster>/<name>" of its enrollment or admission.
-func memberName(object *unstructured.Unstructured) string {
-	return nestedString(object, "spec", "clusterID") + "/" + object.GetName()
-}
-
-// AdmittedKeys indexes the NodeAdmissions that hold a document: those of
-// machines that have redeemed their code and have not enrolled yet.
+// AdmittedKeys indexes the NodeAdmissions that hold a document.
 func AdmittedKeys(client dynamic.Interface) *KeyIndex {
-	return objectsByKey(client, NodeAdmissionGVR, func(admission *unstructured.Unstructured) bool {
-		return nestedString(admission, "status", "config") != ""
-	})
+	return holdersByKey(client, NodeAdmissionGVR, admittedHolder)
 }
 
 // DeclaredNodeKeys indexes the nodes the SiteNetwork declares with their key.

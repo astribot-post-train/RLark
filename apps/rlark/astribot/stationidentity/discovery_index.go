@@ -35,7 +35,7 @@ type discoveryIndex struct {
 
 // discoveryIndex reads what the site of the scan's hub knows.
 func (d *NetworkDocuments) discoveryIndex(ctx context.Context, scan *pendingScan) (*discoveryIndex, error) {
-	hub := typed[v1alpha1.NetworkEnrollment](scan.hub.Object).Status
+	hub := scan.hub.Status
 	index := &discoveryIndex{
 		site: hub.Site, via: net.JoinHostPort(hub.TunnelAddress, strconv.Itoa(stationnetwork.DiscoveryRelayPort)),
 		scanID: scan.ID, includeUnclassified: scan.discovery.IncludeUnclassified,

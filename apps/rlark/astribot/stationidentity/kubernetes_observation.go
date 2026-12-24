@@ -72,11 +72,11 @@ func (s *KubernetesObservationSink) peerMembers(ctx context.Context, wireguard *
 		keys[i] = peer.PublicKey
 	}
 	// Each index is asked only for the keys the ones before it do not have: one it lacks makes it list again.
-	keys, err := nameKeys(ctx, s.Enrolled, keys, members, memberName)
+	keys, err := nameKeys(ctx, s.Enrolled, keys, members, (*KeyHolder).member)
 	if err != nil {
 		return nil, fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	if keys, err = nameKeys(ctx, s.Admitted, keys, members, memberName); err != nil {
+	if keys, err = nameKeys(ctx, s.Admitted, keys, members, (*KeyHolder).member); err != nil {
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	if _, err = nameKeys(ctx, s.Declared, keys, members, func(name string) string { return name }); err != nil {

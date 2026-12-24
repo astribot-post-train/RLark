@@ -331,7 +331,7 @@ func TestDiscoveryKeepsNoMoreUnclassifiedMachinesThanTheLimit(t *testing.T) {
 	if full, err := index.keep(t.Context(), machines, host("192.168.31.70", "a"), time.Now()); err != nil || full {
 		t.Fatalf("a known host at the limit: full %v, %v", full, err)
 	}
-	if kept, err := machines.Get(t.Context(), hostKeyMachineName("lab", host("", "a").HostKey), metav1.GetOptions{}); err != nil || nestedString(kept, "status", "entry", "address") != "192.168.31.70" {
+	if kept, err := machines.Get(t.Context(), hostKeyMachineName("lab", host("", "a").HostKey), metav1.GetOptions{}); err != nil || typed[stationv1alpha1.Machine](kept.Object).Status.Entry.Address != "192.168.31.70" {
 		t.Fatalf("the known host: %v, %v", kept, err)
 	}
 }

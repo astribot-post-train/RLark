@@ -49,16 +49,16 @@ func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan Di
 }
 
 // DiscoveryScanHubSite returns the site of an enrolled Hub with a tunnel.
-func DiscoveryScanHubSite(hub *unstructured.Unstructured) string {
-	status := typed[v1alpha1.NetworkEnrollment](hub.Object).Status
-	if status.Role != "Hub" || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" {
+func DiscoveryScanHubSite(hub *v1alpha1.NetworkEnrollment) string {
+	status := hub.Status
+	if status.Role != hubRole || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" {
 		return ""
 	}
 	return status.Site
 }
 
 // DiscoveryScanHubResult is the result recorded by Station API for the given run.
-func DiscoveryScanHubResult(hub *unstructured.Unstructured, id string) (done, failed bool) {
+func DiscoveryScanHubResult(hub metav1.Object, id string) (done, failed bool) {
 	value := hub.GetAnnotations()[discoveryScanResultAnnotation]
 	return value == id+":ok" || value == id+":failed", value == id+":failed"
 }
@@ -66,7 +66,7 @@ func DiscoveryScanHubResult(hub *unstructured.Unstructured, id string) (done, fa
 // pendingScan is a scan a Hub has still to report on, for the discovery its site declares.
 type pendingScan struct {
 	DiscoveryScan
-	hub       *unstructured.Unstructured
+	hub       *v1alpha1.NetworkEnrollment
 	discovery v1alpha1.SiteNetworkDiscovery
 }
 
@@ -79,7 +79,7 @@ func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string)
 		return nil, err
 	}
 	site := DiscoveryScanHubSite(hub)
-	if site == "" || nestedString(hub, "status", "publicKey") != key {
+	if site == "" || hub.Status.PublicKey != key {
 		return nil, nil
 	}
 	network, err := ReadSiteNetwork(ctx, d.Client)
@@ -91,7 +91,7 @@ func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string)
 		return nil, nil
 	}
 	scan, err := DiscoveryScanFor(network, site)
-	if err != nil || scan.ID == "" || !slices.Contains(scan.Hubs, hub.GetUID()) {
+	if err != nil || scan.ID == "" || !slices.Contains(scan.Hubs, hub.UID) {
 		return nil, err
 	}
 	pending := &pendingScan{scan, hub, discovery}
@@ -128,14 +128,15 @@ var errDiscoveryHubChanged = errors.New("the discovery Hub enrollment changed")
 // finishDiscoveryScan records on the enrollment of the scan's Hub, if it is still the one of the key, how the scan ended.
 func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendingScan, key string, failed bool) error {
 	hub := scan.hub
-	enrollments := d.Client.Resource(NetworkEnrollmentGVR).Namespace(hub.GetNamespace())
+	enrollments := d.Client.Resource(NetworkEnrollmentGVR).Namespace(hub.Namespace)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := enrollments.Get(ctx, hub.GetName(), metav1.GetOptions{})
+		object, err := enrollments.Get(ctx, hub.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
-		sameHub := current.GetUID() == hub.GetUID() && DiscoveryScanHubSite(current) == DiscoveryScanHubSite(hub)
-		if !sameHub || nestedString(current, "status", "publicKey") != key {
+		current := typed[v1alpha1.NetworkEnrollment](object.Object)
+		sameHub := current.UID == hub.UID && DiscoveryScanHubSite(current) == DiscoveryScanHubSite(hub)
+		if !sameHub || current.Status.PublicKey != key {
 			return errDiscoveryHubChanged
 		}
 		if done, _ := DiscoveryScanHubResult(current, scan.ID); done {
@@ -145,8 +146,8 @@ func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendin
 		if failed {
 			result = ":failed"
 		}
-		setAnnotation(current, discoveryScanResultAnnotation, scan.ID+result)
-		_, err = enrollments.Update(ctx, current, metav1.UpdateOptions{})
+		setAnnotation(object, discoveryScanResultAnnotation, scan.ID+result)
+		_, err = enrollments.Update(ctx, object, metav1.UpdateOptions{})
 		return err
 	})
 }

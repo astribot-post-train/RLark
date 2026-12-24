@@ -81,7 +81,9 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)
-	answer, err := a.Enrollments.Enroll(r.Context(), e, NetworkEnrollmentRequest{PublicKey: req.PublicKey, Addresses: req.Addresses, ObservedSource: source})
+	answer, err := a.Enrollments.Enroll(r.Context(), e, NetworkEnrollmentRequest{
+		PublicKey: req.PublicKey, Addresses: req.Addresses, ObservedSource: source,
+	})
 	if errors.Is(err, ErrNodeNotRecorded) {
 		// The node's report makes or passes its record; the agent retries.
 		writeError(w, http.StatusConflict, "pending: the node record is not of this Node yet")
@@ -112,14 +114,14 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 		return NetworkEnrollmentAnswer{}, fmt.Errorf("resolve enrollment namespace: %w", err)
 	}
 	resource := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace)
-	current, err := resource.Get(ctx, evidence.NodeName, metav1.GetOptions{})
+	object, err := resource.Get(ctx, evidence.NodeName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
 	}
 	if err != nil {
 		return NetworkEnrollmentAnswer{}, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
-	enrollment := typed[v1alpha1.NetworkEnrollment](current.Object)
+	enrollment := typed[v1alpha1.NetworkEnrollment](object.Object)
 	spec, status := &enrollment.Spec, enrollment.Status
 	if spec.Retired || spec.NodeUID != evidence.NodeUID {
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
@@ -138,12 +140,18 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 	if status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
 		return pending, nil
 	}
+	return s.answer(ctx, enrollment)
+}
+
+// answer is what station-controller's status says of the request the enrollment holds.
+func (s *KubernetesNetworkEnroller) answer(ctx context.Context, enrollment *v1alpha1.NetworkEnrollment) (NetworkEnrollmentAnswer, error) {
+	status := enrollment.Status
 	answer := NetworkEnrollmentAnswer{Reason: status.Reason, Address: status.Address, TunnelAddress: status.TunnelAddress}
 	switch status.Phase {
 	case v1alpha1.NetworkEnrollmentEnrolled:
 		answer.State = "enrolled"
 		if status.Config != "" {
-			config, hash, err := withGatewayRelayToken(ctx, s.Client, current, status.Config, status.ConfigHash)
+			config, hash, err := documentWithRelayToken(ctx, s.Client, enrolledHolder(enrollment))
 			if err != nil {
 				return NetworkEnrollmentAnswer{}, err
 			}
