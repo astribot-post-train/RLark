@@ -264,7 +264,7 @@ install_runtime() {
 # --- the bundle's kubelet, and what it leaves to the system
 install_kubelet() {
   kubelet_unit
-  preflight=$(cgroup_v1 "$VERSION")
+  preflight=$(cgroup_v1)
   cat > "$B/20-rlark-control-plane.conf" <<CONF
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration

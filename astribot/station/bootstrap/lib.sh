@@ -424,14 +424,13 @@ UNIT
   systemctl start "$unit" || fail "mount the volume ${1%%=*} at $path: journalctl -u $unit"
 }
 
-# cgroup_v1 VERSION: from 1.35 a kubelet does not start on cgroup v1 unless told,
-# and kubeadm's system verification fails there. On a machine still on v1 a
+# cgroup_v1: from 1.35 a kubelet does not start on cgroup v1 unless told, and
+# kubeadm's system verification fails there. On a machine still on v1 a
 # drop-in tells the kubelet, and the check kubeadm is to skip is printed (for
 # ignorePreflightErrors).
 CGROUP_V1_CONF=/etc/kubernetes/kubelet.conf.d/90-rlark-cgroup-v1.conf
 cgroup_v1() {
-  minor=$(echo "$1" | sed -E 's/^v1\.([0-9]+)\..*/\1/')
-  [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] && [ "$minor" -ge 35 ] || return 0
+  [ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ] || return 0
   install -d "${CGROUP_V1_CONF%/*}"
   cat > "$CGROUP_V1_CONF" <<CONF
 apiVersion: kubelet.config.k8s.io/v1beta1

@@ -67,7 +67,7 @@ phase_control() {
     stamp "kept from this node's kubelet configuration: $(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
-  preflight=$(cgroup_v1 "$KUBE_VERSION")
+  preflight=$(cgroup_v1)
   if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
     upgrade_node_configuration
   elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
@@ -173,7 +173,7 @@ phase_kubelet() {
     [ ! -e "$BIN/kubectl" ] || cp -a "$BIN/kubectl" "$keep/bin/"
   fi
   replace_binary "$B/bin/kubelet" "$BIN/kubelet"
-  preflight=$(cgroup_v1 "$KUBE_VERSION")
+  preflight=$(cgroup_v1)
   [ -z "$preflight" ] || stamp "this node runs cgroup v1: the kubelet of $KUBE_VERSION is told to start on it ($CGROUP_V1_CONF)"
   [ ! -e "$keep/bin/kubectl" ] || replace_binary "$B/bin/kubectl" "$BIN/kubectl"
   arm_watchdog

@@ -213,7 +213,7 @@ install_tunnel
 hold_for_vendor
 install_runtime
 kubelet_unit
-preflight=$(cgroup_v1 "$("$B"/bin/kubelet --version | awk '{print $2}')")
+preflight=$(cgroup_v1)
 api_resolves ||
   fail "this machine cannot resolve $API_HOST, the name of its cluster's control plane: it is not among the names its site network gave it (SiteNetwork, names)"
 join
