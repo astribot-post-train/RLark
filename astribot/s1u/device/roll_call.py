@@ -73,8 +73,8 @@ class Interrupted(Exception):
 
 class RollCall:
     """One roll call at a time, each request's outcome kept in the database ``path``: a request seen again is answered
-    from there, never run again, and one this service was stopped under is stopped at its next start. ``node``,
-    ``changed`` and ``station_refusal()``: Power's Node as last watched, its event and its roll_call_refusal."""
+    from there, never run again, and one this service was stopped under is stopped at its next start. ``node``
+    and ``changed``: the Robot's; ``station_refusal()``: why its Station admits none now, or ""."""
 
     def __init__(self, pose, node, changed, station_refusal, path, adapter):
         self.pose, self.adapter = pose, adapter
@@ -324,9 +324,6 @@ class RollCall:
 class NoRollCall:
     """The roll call of a robot whose database does not open: it refuses every request, and everything else goes on."""
 
-    def __init__(self, pose):
-        pass
-
     def active(self):
         return False
 
@@ -343,11 +340,10 @@ class NoRollCall:
         threading.Event().wait()
 
 
-def open_roll_call(pose, path):
+def open_roll_call(pose, station_refusal, path):
     """The roll call of ``pose``'s robot with its database ``path``."""
     try:
-        power = pose.power
-        return RollCall(pose, power.node, power.changed, power.roll_call_refusal, path, Adapter())
+        return RollCall(pose, pose.robot.node, pose.robot.changed, station_refusal, path, Adapter())
     except sqlite3.Error as error:
         print("roll call unavailable: %s" % error, flush=True)
-        return NoRollCall(pose)
+        return NoRollCall()

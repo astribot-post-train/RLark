@@ -46,13 +46,15 @@ class StepUp:
 
 
 class Convergence:
-    """Where the convergence of ``power`` (power.Power) is; its lock is held during a step. ``driver_refusal()``: why
-    the repair pipeline keeps the driver off, or ""."""
+    """Where the convergence of ``robot`` (robot.Robot) is; its lock is held during a step. ``hardware_serves()``:
+    whether the hardware's own service is there (the vendor's power_on before it, at a boot, is lost without a word);
+    ``own_work()``: what of RLark's has the robot, so that it is left alone, or ""; ``driver_refusal()``: why the repair
+    pipeline keeps the driver off, or ""."""
 
-    def __init__(self, power, driver_refusal):
-        self.power, self.driver_refusal = power, driver_refusal
+    def __init__(self, robot, hardware_serves, own_work, driver_refusal):
+        self.robot, self.hardware_serves = robot, hardware_serves
+        self.own_work, self.driver_refusal = own_work, driver_refusal
         self.waiting, self.recovered = "", []  # why nothing converges now; the recoveries
-        self.leased = False  # a maintenance's lease lowers the robot: it is taken from its Run meanwhile
         self.converged, self.steady_at = False, None  # as desired; since when it is up
         self.up = StepUp()
         self.down, self.down_again_at = None, 0.0  # the last step down, and when it may be sent again
@@ -62,38 +64,38 @@ class Convergence:
         """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a
         held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is."""
-        self.waiting = self.power.own_work()
+        self.waiting = self.own_work()
         if self.waiting:
             return
         desired = self.read_label(label)
-        state = self.power.monitor.state()
+        state = self.robot.monitor.state()
         if not state["monitor"]:
             self.waiting = unusable(state)
             return
         held = bool(lease and lease.get("held"))
         lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
-        if lowered != self.leased:
-            self.leased = lowered
-            self.power.mirror()
+        if lowered != self.robot.leased:
+            self.robot.leased = lowered
+            self.robot.mirror()
         target = lease["power"] if lowered else desired
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
         # vendor's page since: left alone, it would keep the maintenance waiting for good.
-        if down and (target != self.power.desired.applied or held):
+        if down and (target != self.robot.desired.applied or held):
             self.waiting = self.step_down(down, state, target, now, lease)
             return
-        if target != self.power.desired.applied:
+        if target != self.robot.desired.applied:
             # What it comes back up from was asked for: bringing it up again is no recovery.
-            self.power.desired.keep(desired, target)
+            self.robot.desired.keep(desired, target)
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
 
     def read_label(self, label):
         """The desired state by the Node's ``label``; one set anew starts its steps over."""
-        if self.power.desired.read(label, self.power.claim()):
-            self.power.mirror()
+        if self.robot.desired.read(label, self.robot.claim()):
+            self.robot.mirror()
             self.up, self.down, self.down_again_at = StepUp(), None, 0.0
-        return self.power.desired.state
+        return self.robot.desired.state
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""
@@ -111,14 +113,14 @@ class Convergence:
             self.up = StepUp(action)
         if now < self.up.retry_at:
             # A driver that falls at once falls on the hardware's codes (a motor's undervoltage), only for a moment.
-            last_errors = self.power.monitor.last_errors
+            last_errors = self.robot.monitor.last_errors
             fell_on = "; last error codes %s" % ",".join(last_errors) if last_errors else ""
             return "%s asked for; again %d s after it if it does not take%s" % (action, self.up.pause / 2, fell_on)
-        was = self.power.monitor.summary()
+        was = self.robot.monitor.summary()
         kube.say("%s: the desired state is %s and the robot is %s" % (action, target, was))
         if self.converged:  # it was as desired and fell from it: a recovery, for people to read
             self.recovered = (self.recovered + [dict(at=time.time(), action=action, was=was)])[-5:]
-        self.power.send(action)
+        self.robot.send(action)
         self.up.sent(now)
         return ""
 
@@ -127,7 +129,7 @@ class Convergence:
         self.converged, self.clock_wait_at = True, None
         self.steady_at = now if self.steady_at is None else self.steady_at
         if now - self.steady_at >= STEADY_SECONDS:
-            self.up, self.power.monitor.past_limit = StepUp(), []
+            self.up, self.robot.monitor.past_limit = StepUp(), []
 
     def step_down(self, action, state, target, now, lease):
         """Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
@@ -135,13 +137,13 @@ class Convergence:
         if host.DEVICE_MARK in host.marks():
             return "%s waits for the device layer to release the Run's session" % action
         if action == "power_off" and state["driver_stop_wait_s"] > 0:
-            sinking = self.power.monitor.driver_stop_seconds
+            sinking = self.robot.monitor.driver_stop_seconds
             return "power_off waits: the arms sink for %.0f s after the driver's stop" % sinking
         if action == self.down and now < self.down_again_at:
             return "%s: asked for" % action
-        why = "maintenance: %s" % lease["why"] if self.leased else "the desired state is %s" % target
+        why = "maintenance: %s" % lease["why"] if self.robot.leased else "the desired state is %s" % target
         kube.say("%s: %s" % (action, why))
-        self.power.send(action)
+        self.robot.send(action)
         self.up, self.down, self.down_again_at = StepUp(), action, now + DOWN_RETRY_SECONDS
         return ""
 
@@ -158,11 +160,11 @@ class Convergence:
             return "the motors are not ready for %s yet" % action
         if action == "driver_on":
             return self.driver_on_refusal(now)
-        return "" if self.power.hardware_serves() else "power_on: the vendor's hardware service is not there yet"
+        return "" if self.hardware_serves() else "power_on: the vendor's hardware service is not there yet"
 
     def driver_on_refusal(self, now):
         """Why the driver is not started on motors that are ready, or ""; one that hangs is stopped first."""
-        monitor, repair_refusal = self.power.monitor, self.driver_refusal()
+        monitor, repair_refusal = self.robot.monitor, self.driver_refusal()
         if repair_refusal:
             return repair_refusal
         if monitor.process is not None:
@@ -184,4 +186,4 @@ class Convergence:
             return
         kube.say("driver_off: the driver's process %d hangs" % process)
         self.down, self.down_again_at = "driver_off", now + DOWN_RETRY_SECONDS
-        self.power.send("driver_off")
+        self.robot.send("driver_off")

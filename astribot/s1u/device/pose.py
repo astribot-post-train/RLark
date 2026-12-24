@@ -44,20 +44,22 @@ class Hold:
 
 class Movement:
     """One home movement from its start to its end: for an operator's ``hold`` or none, for the ``press`` (the desired
-    pose's value then), ``taking`` the robot from its Run for as long (Power.mirror), or started by the service itself
-    for the desired pose (``auto``)."""
+    pose's value then), or started by the service itself for the desired pose (``auto``)."""
 
-    def __init__(self, hold=None, press=None, taking=False, auto=False):
-        self.hold, self.press, self.taking, self.auto = hold or Hold(), press, taking, auto
+    def __init__(self, hold=None, press=None, auto=False):
+        self.hold, self.press, self.auto = hold or Hold(), press, auto
         self.commanded = False  # pose_running was sent
 
 
 class Pose:
     """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)``
-    makes the robot's roll call, which moves it home first (roll_call.py)."""
+    makes the robot's roll call, which moves it home first (roll_call.py). ``restarting()``: whether a restart a Run
+    asked for is under way. A movement that takes the ``robot`` (robot.Robot) from its Run does for as long as it lasts
+    (Robot.homing)."""
 
-    def __init__(self, power, address, roll_call):
-        self.power, self.address = power, address
+    def __init__(self, robot, restarting, address, roll_call):
+        self.robot, self.restarting, self.address = robot, restarting, address
+        robot.before_lowering = self.give_way
         self.home = DesiredHome(self)
         self.roll_call = roll_call(self)
         self.lock = threading.Lock()  # one start at a time
@@ -76,11 +78,11 @@ class Pose:
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
         the robot (``take``, a person's press)."""
-        state, lease = self.power.monitor.state(), host.maintenance()
-        take = take or self.movement.taking
+        state, lease = self.robot.monitor.state(), host.maintenance()
+        take = take or self.robot.homing
         if not state["monitor"]:
             return "vendor_monitor_down"
-        if self.power.desired.state != "ready":
+        if self.robot.desired.state != "ready":
             return "desired"
         if state["emergency_stop"]:
             return "estop"
@@ -90,15 +92,15 @@ class Pose:
             return "not_powered"
         if not state["driver"]:
             return "driver_not_running"
-        if any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes):  # the VR driver's
+        if any(code.startswith("15") and code[3] == "1" for code in self.robot.monitor.codes):  # the VR driver's
             return "teleoperation"
-        if self.power.restart.running():
+        if self.restarting():
             return "restarting"
-        if self.power.repairing not in ("", "limit"):  # the limit step moves the robot home itself
+        if self.robot.repairing not in ("", "limit"):  # the limit step moves the robot home itself
             return "repairing"
         # The Node's claim too: the claim file is withheld while RLark takes the robot (a maintenance's lease), and
         # a movement started as that lease ends would run under the Run's robot before the file is written back.
-        if not take and (host.CLAIM_FILE.exists() or self.power.claim()):
+        if not take and (host.CLAIM_FILE.exists() or self.robot.claim()):
             return "claimed"
         if not take and host.marks():
             return "in_use"
@@ -129,7 +131,7 @@ class Pose:
             refused = feed.refusal()
             feed.closed = True
         if refused:
-            return 409, dict(reason=refused, state=self.power.monitor.state())
+            return 409, dict(reason=refused, state=self.robot.monitor.state())
         return 200, dict(before=self.permit())
 
     def start(self, before, held=None, *, roll_call=False, take=False, auto=False):
@@ -138,14 +140,14 @@ class Pose:
         with self.lock:
             refused = self.busy(roll_call, take) or ("" if time.monotonic() < before else "expired")
             if refused:
-                return 409, dict(reason=refused, state=self.power.monitor.state())
+                return 409, dict(reason=refused, state=self.robot.monitor.state())
             if held and held.lapsed():
                 return 409, dict(reason="operator_hold_expired")
-            self.movement = Movement(held, self.home.label, take, auto)
+            self.movement, self.robot.homing = Movement(held, self.home.label, auto), take
             self.moving, self.lowering = True, False
             self.home.set_off(take)
             if take:
-                self.power.mirror()
+                self.robot.mirror()
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -180,6 +182,11 @@ class Pose:
             if not (self.decided.wait(2.5) and self.rest.wait(1.0)):
                 kube.say("the home movement is not known to have stopped before %s" % why)
 
+    def give_way(self, action):
+        """The robot is lowered by ``action``."""
+        self.halt(action)
+        self.lowering = True
+
     def terminate(self):
         """The process ends: a movement is stopped as by the button (settle), which is waited for."""
         self.stop("service_restarted")
@@ -199,7 +206,7 @@ class Pose:
         self.report = dict(phase=phase, reason=reason, at=time.time())
         if self.movement.hold.request:
             self.hold_report = dict(self.report, request_id=self.movement.hold.request)
-        self.power.changed.set()
+        self.robot.changed.set()
         kube.say("home: %s %s" % (phase, reason))
 
     def serve(self):
@@ -217,7 +224,7 @@ class Pose:
                 published = self.home.state, self.home.waiting
                 self.home.reconcile()
                 if (self.home.state, self.home.waiting) != published:  # on the Node at once, as tell() does
-                    self.power.changed.set()
+                    self.robot.changed.set()
 
     def run(self):
         feed = Feed(self.address)
@@ -239,15 +246,16 @@ class Pose:
         self.decided.set()
         self.rest.set()
         self.movement = Movement()
-        if movement.taking:  # the Run gets its robot back
-            self.power.mirror()
+        if self.robot.homing:  # the Run gets its robot back
+            self.robot.homing = False
+            self.robot.mirror()
         self.moving = False  # last: from here on another start may begin
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
         until = time.monotonic() + host.RELEASE_SECONDS  # then on all the same
-        while self.movement.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:
+        while self.robot.homing and host.DEVICE_MARK in host.marks() and time.monotonic() < until:
             refused = self.unwanted()
             if refused:
                 return refused
@@ -320,7 +328,7 @@ class Pose:
 
     def sinking(self):
         """Whether the robot was lowered and its driver or power is gone."""
-        state = self.power.monitor.state()
+        state = self.robot.monitor.state()
         return self.lowering and state["monitor"] and not (state["powered"] and state["driver"])
 
     def over(self, feed, taken):
@@ -329,4 +337,4 @@ class Pose:
         still = feed.still(1.0)
         if feed.source not in (None, "WEB") or (taken and still):
             return True
-        return not reports(self.power.monitor.codes, "13") and still is not False  # its driver's codes as last heard
+        return not reports(self.robot.monitor.codes, "13") and still is not False  # its driver's codes as last heard

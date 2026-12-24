@@ -33,9 +33,10 @@ def widen(path, joint, position):
     path.write_text(head + key + "\n".join(lines))
 
 
-def bring_back(power, sleep):
-    """The step on the robot of ``power`` (power.Power); an exception unless it ends with the driver up."""
-    past_limit = power.monitor.past_limit
+def bring_back(robot, pose, sleep):
+    """The step on the ``robot`` (robot.Robot) and its ``pose`` (pose.Pose); an exception unless it ends with the driver
+    up."""
+    past_limit = robot.monitor.past_limit
     paths = {motors.VENDOR_CONFIG / ("%s.yaml" % arm) for arm, _, _ in past_limit}
     for number, path in enumerate(paths):
         record = LIMIT_KEPT.with_name("%s%s.json" % (LIMIT_KEPT.stem, number or ""))
@@ -43,13 +44,13 @@ def bring_back(power, sleep):
     try:
         for arm, joint, position in past_limit:
             widen(motors.VENDOR_CONFIG / ("%s.yaml" % arm), joint, position)
-        power.lower(False, sleep)
-        power.bring_up(sleep)
-        move_home(power.pose, sleep)
+        robot.lower(False, sleep)
+        robot.bring_up(sleep)
+        move_home(pose, sleep)
     finally:
         put_back()
-    power.lower(False, sleep)  # started anew under the limit put back
-    power.bring_up(sleep)
+    robot.lower(False, sleep)  # started anew under the limit put back
+    robot.bring_up(sleep)
 
 
 def move_home(pose, sleep):
@@ -64,6 +65,5 @@ def move_home(pose, sleep):
     pose.start(answer["before"], take=True)
     while pose.moving and time.monotonic() < until:
         sleep(0.1)
-    report = pose.report or {}
-    if report.get("phase") != "arrived":
-        raise RuntimeError("home: %s %s" % (report.get("phase"), report.get("reason")))
+    if pose.report["phase"] != "arrived":
+        raise RuntimeError("home: %s %s" % (pose.report["phase"], pose.report["reason"]))

@@ -25,8 +25,9 @@ import kube  # noqa: E402
 from camera_driver import SERVICE as CAMERA_SERVICE, restart_camera_driver  # noqa: E402
 from convergence import LOOK_SECONDS  # noqa: E402
 from node_link import follow  # noqa: E402
-from power import CALL, SERVICES, Power  # noqa: E402
+from power import CALL, Power  # noqa: E402
 from repair import STATION_MARK  # noqa: E402
+from robot import SERVICES  # noqa: E402
 from roll_call import open_roll_call  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
@@ -44,10 +45,11 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 def power_report(power):
     """What GET /power answers."""
-    labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
+    robot = power.robot
+    labels, annotations = robot.node.get("labels", {}), robot.node.get("annotations", {})
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
-    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired.state,
+    return dict(robot.monitor.state(), restart=power.restart.now, desired=robot.desired.state,
                 waiting=power.convergence.waiting, station=labels.get(STATION),
                 station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
@@ -158,24 +160,25 @@ def driver_process(master, caller="/s1u_power"):
     return None
 
 
-def watch_driver(power, process):
-    """Tells ``power`` the end of the driver's process the moment it ends: ``process()`` is its process now or None."""
+def watch_driver(monitor, process):
+    """Tells the ``monitor`` the end of the driver's process the moment it ends: ``process()`` is its process now or
+    None."""
     system_call = ctypes.CDLL(None, use_errno=True).syscall
     while True:
         try:
-            found = process() if power.monitor.state()["driver"] else None
+            found = process() if monitor.state()["driver"] else None
         except Exception:  # the master is not there, or answers something else
             found = None
         descriptor = system_call(PIDFD_OPEN, found, 0) if found else -1
         if descriptor < 0:
             time.sleep(LOOK_SECONDS)
             continue
-        power.monitor.process = found
+        monitor.process = found
         ended = select.poll()
         ended.register(descriptor, select.POLLIN)
         ended.poll()
         os.close(descriptor)
-        power.monitor.ended()
+        monitor.ended()
         kube.say("the driver's process %d ended" % found)
 
 
@@ -213,9 +216,9 @@ def main():
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   hardware_serves=lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1,
                   control_address=(address, CONTROL_PORT),
-                  roll_call=lambda pose: open_roll_call(pose, record.with_name("roll-call.db")),
+                  roll_call=lambda pose, refusal: open_roll_call(pose, refusal, record.with_name("roll-call.db")),
                   restart_cameras=lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), event=tell)
-    pose = power.pose
+    pose, monitor = power.pose, power.robot.monitor
     signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
     vital(pose.serve)
     vital(pose.roll_call.serve)
@@ -223,12 +226,11 @@ def main():
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     serve(path, handler(power))
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master
-    rospy.Subscriber(TOPIC, String, lambda message: power.monitor.receive(message.data), queue_size=1)
-    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.monitor.hardware(message.data),
-                     queue_size=1)
+    rospy.Subscriber(TOPIC, String, lambda message: monitor.receive(message.data), queue_size=1)
+    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: monitor.hardware(message.data), queue_size=1)
     vital(follow, power)
     again(watch_master, os.environ["ROS_MASTER_URI"], "/s1u_power")
-    vital(watch_driver, power, lambda: driver_process(ServerProxy(os.environ["ROS_MASTER_URI"])))
+    vital(watch_driver, monitor, lambda: driver_process(ServerProxy(os.environ["ROS_MASTER_URI"])))
     print("power of this robot on %s" % path, flush=True)
     threading.Event().wait()
 

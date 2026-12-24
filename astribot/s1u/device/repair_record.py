@@ -1,11 +1,16 @@
 """The repair pipeline's record (repair.py): the pipeline under way, kept on the host so that this service goes on with
-it after a restart, what the robot showed at each step, and the log of the pipelines that ended."""
+it after a restart, what the robot showed at each step, the silent motors its call keeps the driver off for, and the
+log of the pipelines that ended."""
 import json
 import threading
+import time
 
 import kube
 from fault import Fault, fault_in, noted
 
+STEPS = ("limit", "driver", "power", "reboot", "call")  # the record names a step to come or tried by its index
+LIMIT, DRIVER, POWER, REBOOT, CALL = range(len(STEPS))
+CALLED = ("called", "acknowledged")
 HISTORY_LINES, HISTORY_BRIEF = 200, 5
 EVIDENCE_CHARACTERS = 1200
 PRIVATE = ("next", "kind", "silent", "silent_label")  # of the record, not on the Node
@@ -25,12 +30,12 @@ def evidence(monitor, annotations):
 
 class Record:
     """``now``, the pipeline under way, changed in place; ``path``: the host's file of it; ``log``: the host's file of
-    the pipelines that ended; ``first``: the step a pipeline begins with."""
+    the pipelines that ended; ``desired``: the robot's desired_state.DesiredState."""
 
-    def __init__(self, path, log, first, wall):
-        self.path, self.log, self.wall = path, log, wall
+    def __init__(self, path, log, desired, wall=time.time):
+        self.path, self.log, self.desired, self.wall = path, log, desired, wall
         self.now = dict(phase="idle", cause="", steps=[], waiting="", started_at=None, history=[], part="",
-                        next=first,  # the step to run, of repair.STEPS
+                        next=DRIVER,  # the step to run
                         kind="",  # of fault.KINDS: the fault its first step was for, "" while no step ran
                         silent=[],  # the motors found silent under the call
                         silent_label=None)  # the desired state's label then
@@ -65,6 +70,25 @@ class Record:
     def blame(self, fault):
         """``fault`` is what is repaired from now on."""
         self.fault, self.now["cause"] = fault, str(fault)
+
+    def driver_refusal(self):
+        """Why the driver stays off, or "": for a silent motor that someone is called to. Started again whenever the
+        motor answers for a moment, it moves an arm on a joint that can drop out. The desired state set again at RLark
+        says that it was repaired."""
+        called_for = self.now["silent"] if self.now["phase"] in CALLED else []
+        held = called_for and self.now["silent_label"] == self.desired.label
+        return "silent motor: set the desired state again after the repair" if held else ""
+
+    def held_silent(self):
+        """The motors found silent under the call, until their driver may start."""
+        return self.now["silent"] if self.driver_refusal() else []
+
+    def hold_silent(self, fault):
+        """The driver held off for the silent motors of ``fault`` as well."""
+        if fault.silent_motors:
+            held = self.held_silent()
+            self.now.update(silent=held + [code for code in fault.silent_motors if code not in held],
+                            silent_label=self.desired.label)
 
     def add_step(self, name, shown):
         """The step ``name`` begun, with the evidence ``shown`` at it."""

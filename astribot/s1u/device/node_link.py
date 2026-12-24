@@ -1,4 +1,4 @@
-"""The power service's side of its Node (power_service.py): the watch of this one Node into ``power.node`` and the
+"""The power service's side of its Node (power_service.py): the watch of this one Node into ``Robot.node`` and the
 claim file, the desired state followed (follow), the report written when it changes (tell), and a station operator's
 one-shot commands (power, hold, pose stop), each checked against the Node instance it was issued for."""
 import json
@@ -97,36 +97,37 @@ def operator_pose(pose, metadata):
     pose.stop()
 
 
-def watch(power):
-    """This robot's Node as the API server tells each change of it (kube.watch_node): its labels into ``power.node``,
+def watch(robot):
+    """This robot's Node as the API server tells each change of it (kube.watch_node): its labels into ``robot.node``,
     and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives the robot, within a moment
-    of the change (Power.mirror); ``power.changed`` is set at each. While the API server is away both stay as last
+    of the change (Robot.mirror); ``robot.changed`` is set at each. While the API server is away both stay as last
     read: a claim ends at RLark, not here."""
-    seen = power.node
+    seen = robot.node
     for kind, metadata in kube.watch_node("the Node is not watched, its claim and desired state stay as last read"):
         if kind not in ("ADDED", "MODIFIED", "DELETED"):
             continue
         if kind != "DELETED":
             seen.update(labels=metadata.get("labels", {}), annotations=metadata.get("annotations", {}))
-            power.mirror()
+            robot.mirror()
         if kind == "DELETED" or metadata.get("deletionTimestamp"):
             seen.pop("operator_node", None)
             seen.pop("uid", None)
         else:
             seen.update(operator_node=metadata, uid=metadata["uid"])
-        power.changed.set()
+        robot.changed.set()
 
 
 def report(power, label, operator):
     """(labels, annotations) the Node is told (tell): the robot's state, why it does not converge, its pose and repair,
     and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
-    summary, state, pose = power.monitor.summary(), power.monitor.state(), power.pose
+    robot, pose = power.robot, power.pose
+    summary, state = robot.monitor.summary(), robot.monitor.state()
     repaired = power.repair.record.report()
-    labels = {STATE: summary, IN_FORCE: power.desired.state, POSE_STATE: pose.home.state or None,
+    labels = {STATE: summary, IN_FORCE: robot.desired.state, POSE_STATE: pose.home.state or None,
               repair.STATE: repaired["phase"]}
     annotations = {
         ANNOTATION: json.dumps(dict(
-            desired=power.desired.state, used_by_a_run=power.desired.used is not None, state=summary,
+            desired=robot.desired.state, used_by_a_run=robot.desired.used is not None, state=summary,
             waiting=power.convergence.waiting, recovered=power.convergence.recovered,
             errors=state["errors"] if summary == "fault" else [],
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
@@ -164,13 +165,14 @@ def follow(power):
     """At every change, and every LOOK_SECONDS: a restart asked for at RLark started, the desired state from the Node
     as last watched (the last one seen while the API server is away), one step towards it, and what the robot is, why
     it is not converging and the restart's progress reported when they change (tell)."""
-    seen, told = power.node, Told()
+    robot, told = power.robot, Told()
+    seen = robot.node
     was_called, verified, said = False, None, None
-    vital(watch, power)
+    vital(watch, robot)
     vital(tell, told)
     while True:
         operator, read = seen.get("operator_node", {}), "labels" in seen
-        wanted = seen["labels"].get(WANTED, "") if read else power.desired.label
+        wanted = seen["labels"].get(WANTED, "") if read else robot.desired.label
         try:
             label = check_operator_power(operator, wanted, verified)
             if label is not None:
@@ -187,25 +189,26 @@ def follow(power):
         now = report(power, label, operator)
         state = now[0][STATE]
         if state != said:
-            say_state(power, state)
+            say_state(robot.monitor, state)
             said = state
         if now != told.report:
             told.report = now
             told.changed.set()
-        power.changed.wait(pause)
-        power.changed.clear()
+        robot.changed.wait(pause)
+        robot.changed.clear()
 
 
 def converge(power, label):
     """One step towards the desired state ``label`` (None: not known or not verified, no step); the pause until the
     next look."""
     if label is None:
-        power.convergence.waiting = ("the operator's power command is not verified" if "labels" in power.node else
+        read = "labels" in power.robot.node
+        power.convergence.waiting = ("the operator's power command is not verified" if read else
                                      "the Node has not been read: the desired state is not known")
         return LOOK_SECONDS
     try:
         # A session's bring_up holds the lock for minutes: what the step goes by is read after it.
-        with power.lock:
+        with power.robot.lock:
             power.convergence.step(label, time.monotonic(), maintenance())
         return LOOK_SECONDS
     except Exception as error:  # the vendor's service is gone or failed: said, and tried again
@@ -233,10 +236,10 @@ def follow_pose(pose, seen, operator):
         print("cannot verify operator pose: %s" % error, flush=True)
 
 
-def say_state(power, state):
+def say_state(monitor, state):
     """The robot's new ``state`` for the node tuner and in the log, with the vendor's codes that made it what it is."""
     kube.replace(str(STATE_FILE), state)
-    errors = power.monitor.state()["errors"]
+    errors = monitor.state()["errors"]
     codes = " (codes %s)" % ",".join(errors) if errors else ""
     kube.say("state %s%s" % (state, codes))
 

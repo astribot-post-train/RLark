@@ -17,8 +17,8 @@ import roll_call  # noqa: E402
 class FakePose:
     def __init__(self):
         labels = {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"}
-        self.power = SimpleNamespace(node={"uid": "node-a", "labels": labels}, changed=threading.Event(),
-                                     roll_call_refusal=lambda: "")
+        self.robot = SimpleNamespace(node={"uid": "node-a", "labels": labels}, changed=threading.Event())
+        self.station_refusal = lambda: ""
         self.moving, self.report, self.starts, self.stops = False, None, 0, 0
         self.blocked = ""
 
@@ -70,8 +70,7 @@ class FakeAdapter:
 
 
 def roll_call_of(pose, path, adapter):
-    power = pose.power
-    return roll_call.RollCall(pose, power.node, power.changed, lambda: power.roll_call_refusal(), path, adapter)
+    return roll_call.RollCall(pose, pose.robot.node, pose.robot.changed, lambda: pose.station_refusal(), path, adapter)
 
 
 def eventually(check):
@@ -155,7 +154,7 @@ def test_speech_waits_for_the_lamp_bridge_acknowledgment(robot):
 
 def test_accepts_registered_s1u_numbers_with_underscores(robot):
     pose, adapter, operation = robot
-    pose.power.node["labels"]["rlark.io/robot-id"] = "s1u_083"
+    pose.robot.node["labels"]["rlark.io/robot-id"] = "s1u_083"
     status, _ = operation.request(dict(action="roll_call_check", request_id=str(uuid.uuid4()),
                                        node_uid="node-a", robot_id="s1u_083"))
     assert status == 200
@@ -206,7 +205,7 @@ def test_a_malformed_request_is_refused(robot):
 
 def test_a_station_someone_works_at_takes_no_roll_call(robot):
     pose, adapter, operation = robot
-    pose.power.roll_call_refusal = lambda: "station_unavailable"
+    pose.station_refusal = lambda: "station_unavailable"
     refused = request(operation, "roll_call_check", str(uuid.uuid4()))
     assert refused == (409, {"reason": "station_unavailable"}) and not adapter.calls
 

@@ -37,11 +37,10 @@ def restart_refusal(holder, lease):
 class Restart:
     """The last restart a holder asked for (``now``, published on the Node; None: none yet) and the (id, holder) of
     the last RESTART_HISTORY started, kept in ``record``. One under way when this service stopped has failed.
-    ``lock``: Power's, one button at a time; ``refusal()``: why the robot may not be restarted now, or ""; ``lower`` and
-    ``bring_up``: Power's."""
+    ``refusal()``: why the ``robot`` (robot.Robot) may not be restarted now, or ""."""
 
-    def __init__(self, record, lock, refusal, lower, bring_up):
-        self.record, self.lock, self.refusal, self.lower, self.bring_up = record, lock, refusal, lower, bring_up
+    def __init__(self, record, robot, refusal):
+        self.record, self.robot, self.refusal = record, robot, refusal
         self.now, self.started = None, []
         self.saving = threading.Lock()  # a restart's thread writes the record too
         if record.exists():
@@ -63,7 +62,7 @@ class Restart:
         asked = request["id"], request["holder"]
         if self.running() or asked in self.started:
             return
-        with self.lock:
+        with self.robot.lock:
             self.now = dict(id=request["id"], level=request["level"], holder=request["holder"], phase="lowering",
                             error="", at=time.time())
             self.started = (self.started + [asked])[-RESTART_HISTORY:]
@@ -84,9 +83,9 @@ class Restart:
         if refused:
             return self.phase("failed", refused)
         try:
-            self.lower(self.now["level"] == "power", sleep)
+            self.robot.lower(self.now["level"] == "power", sleep)
             self.phase("raising")
-            self.bring_up(sleep)
+            self.robot.bring_up(sleep)
         except NotReached as failed:
             return self.phase("failed", str(failed))
         except Exception as error:  # the vendor's service is gone or failed

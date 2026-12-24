@@ -24,10 +24,8 @@ from camera_reasons import BEYOND_DRIVER, HANDS
 from fault import (CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HARDWARE, ROBOT_FAILED, Fault,
                    all_stuck_for, camera_parts, fault_of, hardware_fault, self_checked_at)
 from motors import joint_name, motor_of
-from repair_record import Record, evidence
+from repair_record import CALL, CALLED, DRIVER, LIMIT, POWER, STEPS, evidence
 
-STEPS = ("limit", "driver", "power", "reboot", "call")
-LIMIT, DRIVER, POWER, REBOOT, CALL = range(len(STEPS))
 FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this long: a blip is none
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
 VERIFY_SECONDS = 420.0  # covers the cameras' HEALTHY_SECONDS until they count as back, and the self-check after it
@@ -39,21 +37,20 @@ STATE, ANNOTATION = "rlark.io/repair-state", "rlark.io/repair"
 # A person marked the Station for repair or disabled it, and may be at the robot.
 STATION_MARK = "rlark.io/station-mark-set"
 PAST_LIMIT_PART = "%s停在限位以外，驱动起不来：用手移回限位内，或人离开后解除 Station 的标记，由修复流程移回"
-CALLED = ("called", "acknowledged")
 
 
 class Repair:
-    """``power``: power.Power; ``restart_cameras()`` restarts the vendor's camera driver; ``event(reason, message,
-    kind)`` tells the Node; ``record``: the host's file of the pipeline under way; ``log``: the host's file of the
-    pipelines that ended; ``refusal()``: why the robot may not be touched now, or ""."""
+    """The pipeline of one ``robot`` (robot.Robot), its ``pose`` (pose.Pose) and its ``convergence``.
+    ``record``: repair_record.Record, whose clock is this one's; ``restart_cameras()`` restarts the vendor's camera
+    driver; ``event(reason, message, kind)`` tells the Node; ``refusal()``: why the robot may not be touched now, or
+    ""."""
 
-    def __init__(self, power, restart_cameras, event, refusal, record, log, wall=time.time, sleep=time.sleep):
-        self.power, self.restart_cameras, self.event, self.refusal = power, restart_cameras, event, refusal
-        self.wall, self.sleep = wall, sleep
+    def __init__(self, robot, pose, convergence, record, restart_cameras, event, refusal, sleep=time.sleep):
+        self.robot, self.pose, self.convergence = robot, pose, convergence
+        self.record, self.now, self.wall = record, record.now, record.wall
+        self.restart_cameras, self.event, self.refusal, self.sleep = restart_cameras, event, refusal, sleep
         self.fault_since = self.clear_since = None
         self.refused_at = 0.0  # when the robot was last not to be touched, or not wanted ready
-        self.record = Record(record, log, DRIVER, wall)
-        self.now = self.record.now
         limit_step.put_back()  # a limit step this service was stopped under
 
     def settled(self, labels, annotations, step):
@@ -69,12 +66,12 @@ class Repair:
 
     def driver_missing(self):
         """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
-        return self.power.desired.state == "ready" and not self.power.monitor.state()["driver"]
+        return self.robot.desired.state == "ready" and not self.robot.monitor.state()["driver"]
 
     def cleared(self, fault, labels):
         """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
         the way back and, after hardware errors, the driver ran, under which alone some of them show."""
-        state, now = self.power.monitor.state(), self.wall()
+        state, now = self.robot.monitor.state(), self.wall()
         shows_under_driver = self.now["silent"] or HARDWARE in self.record.fault.kinds
         recovering = labels.get("rlark.io/camera-state") == "recovering"
         looked_at = (state["monitor"] and not self.driver_missing() and not recovering
@@ -83,19 +80,10 @@ class Repair:
         self.clear_since = (self.clear_since or now) if clean else None
         return clean and now - self.clear_since >= CLEAR_SECONDS
 
-    def driver_refusal(self):
-        """Why the driver stays off, or "": for a silent motor that someone is called to. Started again whenever the
-        motor answers for a moment, it moves an arm on a joint that can drop out. The desired state set again at RLark
-        says that it was repaired."""
-        called_for = self.now["silent"] if self.now["phase"] in CALLED else []
-        held = called_for and self.now["silent_label"] == self.power.desired.label
-        return "silent motor: set the desired state again after the repair" if held else ""
-
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
-        power = self.power
-        seen = fault_of(power.monitor, power.pose.home, power.convergence.up, labels, annotations)
+        seen = fault_of(self.robot.monitor, self.pose.home, self.convergence.up, labels, annotations)
         self.advance(self.persisting(seen, labels), self.cleared(seen, labels), labels, annotations)
         if json.dumps(self.now) != before:
             self.record.save()
@@ -120,7 +108,7 @@ class Repair:
         """``fault`` once it stayed FAULT_PERSIST_SECONDS, at once for a camera its ladder gave up and for a silent
         motor, which may answer again before that and drop out under the driver started on it; else no fault."""
         now = self.wall()
-        if self.refusal() or self.power.desired.state != "ready":
+        if self.refusal() or self.robot.desired.state != "ready":
             self.refused_at = now
         if not fault:
             self.fault_since = None
@@ -133,7 +121,7 @@ class Repair:
 
     def first_step(self, fault):
         """The index of the step a pipeline for ``fault`` begins with, were each to help."""
-        if self.power.monitor.past_limit:
+        if self.robot.monitor.past_limit:
             return LIMIT
         if fault.kind in self.record.tried:
             last, at = self.record.tried[fault.kind]
@@ -148,7 +136,7 @@ class Repair:
         if fault.only_cameras and all_stuck_for(annotations, HANDS):
             return CALL
         useless = set()
-        if not self.power.monitor.past_limit:  # the joint was moved back by hand
+        if not self.robot.monitor.past_limit:  # the joint was moved back by hand
             useless.add(LIMIT)
         if fault.kinds == {DRIVER_DOWN}:
             useless.add(DRIVER)
@@ -170,7 +158,7 @@ class Repair:
         # Cameras still on their own ladder when the time is up have not come back: no repair.
         if not fault and labels.get("rlark.io/camera-state") == "recovering":
             fault = CAMERAS_DARK
-        if not fault and not self.power.monitor.state()["driver"]:
+        if not fault and not self.robot.monitor.state()["driver"]:
             if self.wall() - self.refused_at < VERIFY_SECONDS:
                 return  # not started while not to be touched or not wanted ready: it has its time from then on
             fault = DRIVER_FELL
@@ -178,29 +166,29 @@ class Repair:
             return self.end()
         step["verdict"] = "fault remains: %s" % fault
         self.event("RepairStepFailed", "%s did not repair it: %s; %s" % (
-            step["step"], fault, evidence(self.power.monitor, annotations)), "Warning")
+            step["step"], fault, evidence(self.robot.monitor, annotations)), "Warning")
         self.go_on(fault, STEPS.index(step["step"]) + 1, annotations)
 
     def begin(self, fault, annotations):
         """A pipeline of its own for ``fault``."""
         self.record.begin()
-        self.event("RepairStarted", "%s: %s" % (fault, evidence(self.power.monitor, annotations)), "Warning")
+        self.event("RepairStarted", "%s: %s" % (fault, evidence(self.robot.monitor, annotations)), "Warning")
         self.go_on(fault, self.first_step(fault), annotations)
 
     def go_on(self, fault, first, annotations):
         """The step that can help against ``fault``, from the ``first`` on, started, or why it waits."""
         self.record.blame(fault)
         self.now["next"] = self.helping(first, fault, annotations)
-        if self.now["next"] != CALL and self.power.desired.state != "ready":
+        if self.now["next"] != CALL and self.robot.desired.state != "ready":
             skipped = self.record.add_step(STEPS[self.now["next"]], "")
-            skipped.update(ended_at=self.wall(), result="skipped: wanted %s" % self.power.desired.state)
+            skipped.update(ended_at=self.wall(), result="skipped: wanted %s" % self.robot.desired.state)
             self.now["next"] = CALL
         name = STEPS[self.now["next"]]
         refused = self.refused(name, annotations)
         if refused:
             self.now.update(phase="waiting", waiting=refused)
             return
-        step = self.record.add_step(name, evidence(self.power.monitor, annotations))
+        step = self.record.add_step(name, evidence(self.robot.monitor, annotations))
         self.now["waiting"] = ""
         if name == "call":
             self.call(step, annotations)
@@ -212,7 +200,7 @@ class Repair:
     def call(self, step, annotations):
         step.update(ended_at=self.wall(), result="called")
         self.now["phase"] = "called"
-        self.hold_silent(self.record.fault)
+        self.record.hold_silent(self.record.fault)
         self.name_parts(self.record.fault, annotations, self.broken_parts())
         self.event("RepairCalled",
                    "no step repairs it: someone is called to the robot: %s" % self.call_reason(), "Warning")
@@ -228,9 +216,9 @@ class Repair:
     def limit_step_due(self, annotations):
         """Whether a joint found past its limit under the call is moved back: once in a pipeline, on a robot wanted
         ready whose motors all answer. Not after a person took the call on (acknowledged): they may be at the robot."""
-        if not self.power.monitor.past_limit or any(step["step"] == "limit" for step in self.now["steps"]):
+        if not self.robot.monitor.past_limit or any(step["step"] == "limit" for step in self.now["steps"]):
             return False
-        if self.power.desired.state != "ready" or self.driver_refusal():
+        if self.robot.desired.state != "ready" or self.record.driver_refusal():
             return False
         return not self.refused("limit", annotations)
 
@@ -243,41 +231,41 @@ class Repair:
 
     def act(self, step):
         """One step of the driver and motors; the convergence and the socket's buttons wait meanwhile (repairing)."""
-        power = self.power
-        power.repairing = step["step"]
-        power.mirror()  # taken from the Run that holds the robot
-        with power.lock:  # a press or a convergence step under way ends first
+        robot = self.robot
+        robot.repairing = step["step"]
+        robot.mirror()  # taken from the Run that holds the robot
+        with robot.lock:  # a press or a convergence step under way ends first
             pass
         try:
-            power.release(self.sleep)
+            robot.release(self.sleep)
             result = self.perform(step)
         except Exception as error:  # the vendor's service, or a step that did not take: recorded, and judged as any
             result = "failed: %s" % error
         finally:
-            power.repairing = ""
-            power.mirror()
-            power.changed.set()
+            robot.repairing = ""
+            robot.mirror()
+            robot.changed.set()
         step.update(ended_at=self.wall(), result=result)
         self.now["phase"] = "verifying"
         self.record.save()
 
     def perform(self, step):
         """What ``step`` does to the driver and motors, and its result."""
-        power = self.power
+        robot = self.robot
         if step["step"] == "limit":
-            limit_step.bring_back(power, self.sleep)
+            limit_step.bring_back(robot, self.pose, self.sleep)
             return "done"
         if step["step"] == "reboot":
             # The x86 goes down with this service; the next one verifies, and the convergence brings it up.
-            power.lower(True, self.sleep)
-            power.send("restart")
+            robot.lower(True, self.sleep)
+            robot.send("restart")
             step["result"] = "reboot asked"
             self.record.save()
             # Kept down until then: motors powered up meanwhile would be cut under a robot coming up.
             self.sleep(REBOOT_SECONDS)
             return "reboot asked"
-        power.lower(step["step"] == "power", self.sleep)
-        power.bring_up(self.sleep)
+        robot.lower(step["step"] == "power", self.sleep)
+        robot.bring_up(self.sleep)
         self.restart_cameras()
         return "done"
 
@@ -293,39 +281,29 @@ class Repair:
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
         self.record.end()
 
-    def hold_silent(self, fault):
-        """The driver held off (driver_refusal) for the silent motors of ``fault`` as well."""
-        if fault.silent_motors:
-            held = self.held_silent()
-            self.now.update(silent=held + [code for code in fault.silent_motors if code not in held],
-                            silent_label=self.power.desired.label)
-
-    def held_silent(self):
-        """The motors found silent under the call, until their driver may start."""
-        return self.now["silent"] if self.driver_refusal() else []
-
     def add_to_call(self, fault, annotations):
         """What is found under the call named in it, and people told of a motor or joint new in it."""
-        self.hold_silent(fault)
+        self.record.hold_silent(fault)
         parts = self.broken_parts()
         new = [part for part in parts if part not in self.now["part"]]
         self.name_parts(fault, annotations, parts)
         if not new:
             return
-        if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
+        # Also after the call was ended: the driver is held off for a part nobody was told of.
+        if self.record.driver_refusal():
             self.now["phase"] = "called"
         self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
 
     def name_parts(self, fault, annotations, parts):
         """What the person called is to look at, with what is found since: the stuck cameras and the broken
         ``parts``."""
-        self.record.blame(fault or hardware_fault(self.held_silent()) or self.record.fault)
+        self.record.blame(fault or hardware_fault(self.record.held_silent()) or self.record.fault)
         self.now["part"] = "；".join(camera_parts(annotations) + parts) or self.now["part"]
 
     def broken_parts(self):
         """The silent motors, also while one answers again, and the joints past their limits, in words."""
-        return [motor_of(code) for code in self.held_silent()] + [
-            PAST_LIMIT_PART % joint_name(arm, joint) for arm, joint, _ in self.power.monitor.past_limit]
+        return [motor_of(code) for code in self.record.held_silent()] + [
+            PAST_LIMIT_PART % joint_name(arm, joint) for arm, joint, _ in self.robot.monitor.past_limit]
 
     def calling(self):
         return self.now["phase"] == "called"
