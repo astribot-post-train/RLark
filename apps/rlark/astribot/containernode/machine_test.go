@@ -162,6 +162,10 @@ func TestJoinRefusals(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.cfg.StateDirectory, "join.json")); err == nil {
 		t.Error("a refused join was kept")
 	}
+	server, hash = stationAPI(t, http.StatusOK, `{"state":"ready","cluster_id":"c1","node_name":"gpu-1","control_plane":{"name":"cp"}}`)
+	if _, err := joiningMachine(t, server, hash).join(context.Background()); err == nil || !strings.Contains(err.Error(), "control plane") {
+		t.Errorf("code for a control plane: %v", err)
+	}
 	m.cfg.AdmissionCode = ""
 	if _, err := m.join(context.Background()); err == nil {
 		t.Error("joined without a code")

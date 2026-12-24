@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
 // machine is what an admitted machine has outside Kubernetes: the paths the
@@ -138,18 +139,14 @@ func (m *machine) tunnelAddress(ctx context.Context) (string, error) {
 }
 
 // joinResult is what the node keeps of Station API's answer to its admission
-// code (stationidentity.BootstrapAnswer), in <state>/join.json.
+// code, in <state>/join.json.
 type joinResult struct {
-	ClusterID     string `json:"cluster_id"`
-	NodeName      string `json:"node_name"`
-	TunnelAddress string `json:"tunnel_address"`
-	Join          struct {
-		APIServer  string `json:"api_server"`
-		Token      string `json:"token"`
-		CACertHash string `json:"ca_cert_hash"`
-	} `json:"join"`
-	Labels string `json:"labels"`
-	Taints string `json:"taints"`
+	ClusterID     string                        `json:"cluster_id"`
+	NodeName      string                        `json:"node_name"`
+	TunnelAddress string                        `json:"tunnel_address"`
+	Join          stationidentity.BootstrapJoin `json:"join"`
+	Labels        string                        `json:"labels"`
+	Taints        string                        `json:"taints"`
 }
 
 // join redeems the admission code, as station-bootstrap does, and keeps the
@@ -164,7 +161,8 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 		if err != nil {
 			return joined, err
 		}
-		return joined, json.Unmarshal(data, &joined)
+		err = json.Unmarshal(data, &joined)
+		return joined, err
 	}
 	if m.cfg.AdmissionCode == "" {
 		return joined, fmt.Errorf("the node has no client certificate yet and its config has no admissionCode")
@@ -173,35 +171,32 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 	if err != nil {
 		return joined, err
 	}
-	joined, config, err := m.redeemAdmission(ctx, ca)
+	answer, err := m.redeemAdmission(ctx, ca)
 	if err != nil {
 		return joined, err
 	}
-	return joined, m.writeJoinState(ca, config, joined)
+	joined = joinResult{ClusterID: answer.ClusterID, NodeName: answer.NodeName, TunnelAddress: answer.TunnelAddress,
+		Join: *answer.Join, Labels: answer.Labels, Taints: answer.Taints}
+	return joined, m.writeJoinState(ca, answer.Config, joined)
 }
 
-func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, json.RawMessage, error) {
-	var joined joinResult
+// redeemAdmission asks Station API until the machine is admitted, and checks
+// that the code admits this node to its cluster.
+func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (answer stationidentity.BootstrapAnswer, err error) {
 	key, err := PublicKey(m.cfg)
 	if err != nil {
-		return joined, nil, err
+		return answer, err
 	}
 	request, _ := json.Marshal(map[string]string{"code": m.cfg.AdmissionCode, "public_key": key})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(ca)
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}}}
-	var answer struct {
-		joinResult
-		State  string          `json:"state"`
-		Reason string          `json:"reason"`
-		Config json.RawMessage `json:"config"`
-	}
 	// Station API answers 202 while the machine waits (station-controller, the
 	// site's registry cache) and says what for, and 503 or 429 while it cannot
 	// answer yet; anything else is a refusal.
-	for said := ""; answer.State != "ready"; sleep(ctx, 2*time.Second) {
+	for said := ""; ; sleep(ctx, 2*time.Second) {
 		if ctx.Err() != nil {
-			return joined, nil, ctx.Err()
+			return answer, ctx.Err()
 		}
 		response, err := client.Post(m.cfg.StationAPI+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
 		if err != nil {
@@ -215,19 +210,21 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, j
 			break
 		}
 		if !slices.Contains([]int{http.StatusAccepted, http.StatusServiceUnavailable, http.StatusTooManyRequests}, response.StatusCode) {
-			return joined, nil, fmt.Errorf("the admission code was refused (%d): %s", response.StatusCode, body)
+			return answer, fmt.Errorf("the admission code was refused (%d): %s", response.StatusCode, body)
 		}
 		if answer.Reason != said {
 			said = answer.Reason
 			slog.Info("waiting for admission", "reason", said)
 		}
 	}
-	joined = answer.joinResult
-	if joined.NodeName != m.cfg.NodeName || joined.ClusterID != m.cfg.ClusterID {
-		return joined, nil, fmt.Errorf("the code admits %s in %s, the config names %s in %s", joined.NodeName, joined.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
+	if answer.NodeName != m.cfg.NodeName || answer.ClusterID != m.cfg.ClusterID {
+		return answer, fmt.Errorf("the code admits %s in %s, the config names %s in %s", answer.NodeName, answer.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
 	}
-	slog.Info("admitted", "node", joined.NodeName, "cluster", joined.ClusterID, "tunnelAddress", joined.TunnelAddress)
-	return joined, answer.Config, nil
+	if answer.Join == nil {
+		return answer, fmt.Errorf("the code admits %s as a control plane, not as a node that joins one", answer.NodeName)
+	}
+	slog.Info("admitted", "node", answer.NodeName, "cluster", answer.ClusterID, "tunnelAddress", answer.TunnelAddress)
+	return answer, nil
 }
 
 // writeJoinState writes what station-bootstrap leaves on a machine: the
@@ -251,10 +248,7 @@ func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined joinR
 	kept := filepath.Join(m.cfg.StateDirectory, "join.json")
 	record, _ := json.Marshal(joined)
 	// Last and whole: a join.json that is there is a join that was completed.
-	if err := os.WriteFile(kept+".new", record, 0600); err != nil {
-		return err
-	}
-	return os.Rename(kept+".new", kept)
+	return replaceFile(kept, record, 0600)
 }
 
 // stationCA fetches Station API's CA unverified, until it answers, and takes it
