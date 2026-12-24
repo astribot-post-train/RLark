@@ -82,15 +82,15 @@ class PublicListenerTest(unittest.TestCase):
         self.assertEqual(refused.status, 403)
         self.assert_private(refused)
 
-    def test_sign_in_leads_to_the_shared_console_and_its_other_addresses_are_closed(self):
+    def test_sign_in_and_navigation_links_lead_to_the_shared_console_and_other_addresses_are_closed(self):
         self.calls.queue.clear()  # other tests ask DataTools too
-        response = self.request("GET", "/rlark/login?next=/a")
-        self.assertEqual((response.status, response.getheader("Location")), (302, f"{CONSOLE}/rlark/login"))
+        for path, target in (("/rlark/login?next=/a", "/rlark/login"), ("/rlark/", "/rlark/"), ("/fleet/", "/fleet/")):
+            response = self.request("GET", path)
+            self.assertEqual((response.status, response.getheader("Location")), (302, f"{CONSOLE}{target}"))
         for method, path in (
             ("GET", "/fleet/data?task=a"),
             ("POST", "/fleet/data"),
             ("GET", "/fleet/api/jobs"),
-            ("GET", "/rlark/"),
             ("GET", "/rlark/admin/jobs"),
             ("GET", "/rlark/admin//jobs"),
             ("POST", "/rlark/admin/stations"),
