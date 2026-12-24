@@ -11,11 +11,11 @@ import type { RobotVersions } from "../lib/robotVersions";
 import {
   admissionStateClass, admissionStateLabel, stationModel, type NodeAdmission, type SiteNode,
 } from "../lib/siteNodeDisplay";
-import { shortUID, stationNetworkState, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
+import { shortUID, stationNetworkState } from "../lib/stationDisplay";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import type { StationTileState } from "../lib/stationTile";
 import { StationExpander } from "./StationExpander";
-import { NetworkBadge } from "./StationFields";
+import { NetworkBadge, PhaseStatus } from "./StationFields";
 import type { TileCard } from "./stationTileCard";
 
 // What a page adds to the overlay beyond the robot itself.
@@ -69,9 +69,7 @@ export function StationTileOverlay({ card, tile, facts, versions, camera }: {
           {facts.holderSwitch}
         </div>
         <small ref={camera.measuredFps} className="station-tile-measured-fps" />
-        <span className={`station-tile-phase status ${stationStatusClass(tile.phase)}`}>
-          <i />{stationPhaseLabel(tile.phase, zh)}
-        </span>
+        <PhaseStatus phase={tile.phase} className="station-tile-phase" zh={zh} />
         <StationExpander
           station={station} expanded={expanded} className="station-tile-expand" iconSize={13}
           label={expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details")}

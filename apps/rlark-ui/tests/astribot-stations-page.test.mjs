@@ -399,7 +399,7 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
   assert.match(card, /if \(since\) frames\+\+;\s*else since = at;/);
   assert.match(card, /const rate = \(frames \* 1000\) \/ \(now - since\)/);
-  assert.match(card, /<small ref=\{camera\.measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
+  assert.match(card, /<small ref=\{camera\.measuredFps\} className="station-tile-measured-fps"[\s\S]*?className="station-tile-phase"/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);

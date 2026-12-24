@@ -2,9 +2,10 @@ import type { KeyboardEvent } from "react";
 import type { StationItem } from "../api";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { bilingual } from "../i18n";
-import { shortUID, stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
+import { shortUID, stationPhase } from "../lib/stationDisplay";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import { StationExpander } from "./StationExpander";
+import { PhaseStatus } from "./StationFields";
 
 // A cluster's control plane: a name, a phase and the details entry, without a robot's pictures and controls.
 export function StationControlRow({
@@ -30,7 +31,7 @@ export function StationControlRow({
         <h3 id={nameID}><NodeName node={node} /></h3>
         <small>{t("控制面", "Control plane")} · UID {shortUID(station.spec.nodeUID)}</small>
       </div>
-      <span className={`status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
+      <PhaseStatus phase={phase} zh={zh} />
       <StationExpander
         station={station} expanded={expanded} className="secondary-button station-expand" iconSize={14}
         onToggle={onToggle}

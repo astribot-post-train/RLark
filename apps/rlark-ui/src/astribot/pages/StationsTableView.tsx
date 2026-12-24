@@ -9,11 +9,7 @@ import {
   type StationFleetMeta,
 } from "../lib/stationFleet";
 import { computeVirtualWindow } from "../lib/virtualWindow";
-import {
-  stationPhaseLabel,
-  stationStatusClass,
-  stationUptime,
-} from "../lib/stationDisplay";
+import { stationUptime } from "../lib/stationDisplay";
 import {
   hasHolder,
   isRobotNode,
@@ -25,6 +21,7 @@ import { sampleClock } from "../lib/stationFormat";
 import { keyOf } from "../lib/stationKeys";
 import { actualPowerPill, stationTileState, type StationTileState } from "../lib/stationTile";
 import { RobotPowerButton } from "./RobotPowerButton";
+import { PhaseStatus } from "./StationFields";
 import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
@@ -208,10 +205,7 @@ function StationRow(row: RowProps) {
         <small>{meta.zone || "—"}</small>
       </span>
       <span role="cell">
-        <span className={`status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <PhaseStatus phase={phase} zh={zh} />
         {alertLabel && (
           <small className="stations-table-alert" title={alertLabel}>
             {alertLabel}
