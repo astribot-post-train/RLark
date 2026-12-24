@@ -136,7 +136,7 @@ function RobotActions({
   return (
     <div className="station-detail-action-row">
       {powerSequence.map((item) => {
-        const label = bilingual(zh)(item.zh, item.en);
+        const label = bilingual(zh)(...item.label);
         return (
           <button
             key={item.action}

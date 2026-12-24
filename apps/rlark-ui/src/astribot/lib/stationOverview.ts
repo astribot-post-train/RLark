@@ -123,11 +123,12 @@ function relayCandidates(
   for (const relayID of new Set([source.relay, target.relay])) {
     const relay = relayID && data.members.get(relayID);
     if (!relay || relay.id === source.id || relay.id === target.id) continue;
-    const segments = [segmentBetween(data, source, relay), segmentBetween(data, relay, target)];
+    const toRelay = segmentBetween(data, source, relay);
+    const segments = [toRelay, segmentBetween(data, relay, target)];
     const fresh = segments.filter(freshPeer).length;
     // A target's relay is a candidate only when the source reports that peer.
-    if (fresh && (relayID === source.relay || freshPeer(segments[0])))
-      candidates.push({ segments, fresh });
+    const reachable = relayID === source.relay || freshPeer(toRelay);
+    if (fresh && reachable) candidates.push({ segments, fresh });
   }
   return candidates;
 }
