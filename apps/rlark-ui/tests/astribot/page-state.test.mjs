@@ -70,6 +70,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
     "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
     "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
+    "../components/tabKeyboard": loadPage("../components/tabKeyboard.ts", {}),
   });
   const handed = [];
   const page = () => render(() => {
@@ -88,6 +89,19 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
   toolbar.onSelectCluster("b");
   page();
   assert.deepEqual(handed.filter(([cluster]) => cluster === "b"), [["b", undefined]]);
+});
+
+test("only the active tab of a list is reached by Tab, and an arrow chooses the next one", () => {
+  const { tabProps } = loadPage("../components/tabKeyboard.ts", {});
+  const chosen = [];
+  const tab = (id, active) => tabProps({ id, panelID: active ? "panel" : undefined, active, onSelect: () => chosen.push(id) });
+  const tabs = [tab("a", true), tab("b", false)];
+  assert.deepEqual(tabs.map((props) => [props.role, props["aria-selected"], props["aria-controls"], props.tabIndex]),
+    [["tab", true, "panel", 0], ["tab", false, undefined, -1]]);
+  const buttons = tabs.map((props) => ({ focus() {}, click: props.onClick }));
+  buttons[0].parentElement = { querySelectorAll: () => buttons };
+  tabs[0].onKeyDown({ key: "ArrowRight", currentTarget: buttons[0], preventDefault() {} });
+  assert.deepEqual(chosen, ["b"]);
 });
 
 test("the SSH ports are typed as text and the draft gets the numbers", () => {

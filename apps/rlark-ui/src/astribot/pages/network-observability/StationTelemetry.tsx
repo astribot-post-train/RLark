@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { onTabKeyDown } from "../../components/tabKeyboard";
+import { tabProps } from "../../components/tabKeyboard";
 import { useClusters } from "../../components/useClusters";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationClusterLabels } from "../../lib/stationOverview";
@@ -36,15 +36,13 @@ function TopologyTabs({
     >
       {(["global", "station"] as const).map((tab) => (
         <button
-          type="button"
-          role="tab"
-          id={`${id}-${tab}-tab`}
           key={tab}
-          aria-selected={view === tab}
-          aria-controls={`${id}-${tab}-panel`}
-          tabIndex={view === tab ? 0 : -1}
-          onClick={() => onView(tab)}
-          onKeyDown={onTabKeyDown}
+          {...tabProps({
+            id: `${id}-${tab}-tab`,
+            panelID: `${id}-${tab}-panel`,
+            active: view === tab,
+            onSelect: () => onView(tab),
+          })}
         >
           {t(...tabLabels[tab])}
         </button>

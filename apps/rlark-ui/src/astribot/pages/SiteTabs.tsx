@@ -1,6 +1,6 @@
 import { Layers3 } from "lucide-react";
 import type { SiteNetworkSite } from "../api";
-import { onTabKeyDown } from "../components/tabKeyboard";
+import { tabProps } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";
 import { siteDisplay } from "../lib/siteNetwork";
 
@@ -31,16 +31,14 @@ export function SiteTabs({ sites, selectedSite, clusterDisplayNames, hubCounts, 
         const active = site.name === selectedSite;
         return (
           <button
-            type="button"
-            role="tab"
-            id={`site-network-tab-${site.name}`}
-            aria-selected={active}
-            aria-controls={active ? "site-network-editor" : undefined}
-            tabIndex={active ? 0 : -1}
-            className={`astribot-select-card site-network-site-row${active ? " is-active" : ""}`}
             key={site.name}
-            onClick={() => onSelectSite(site.name)}
-            onKeyDown={onTabKeyDown}
+            {...tabProps({
+              id: `site-network-tab-${site.name}`,
+              panelID: active ? "site-network-editor" : undefined,
+              active,
+              onSelect: () => onSelectSite(site.name),
+            })}
+            className={`astribot-select-card site-network-site-row${active ? " is-active" : ""}`}
           >
             <span className="astribot-select-card-icon site-network-site-icon">
               <Layers3 size={17} aria-hidden="true" />

@@ -3,7 +3,7 @@ import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
 import type { ClusterSummary } from "../../types";
-import { onTabKeyDown } from "../components/tabKeyboard";
+import { tabProps } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
@@ -120,15 +120,13 @@ function JoinMethodTabs({ method, zh, onSelect }: { method: JoinMethod; zh: bool
       {joinMethods.map(({ id, icon, title, note }) => (
         <button
           key={id}
-          type="button"
-          role="tab"
-          id={`join-method-${id}`}
-          aria-controls={`join-panel-${id}`}
-          aria-selected={method === id}
-          tabIndex={method === id ? 0 : -1}
+          {...tabProps({
+            id: `join-method-${id}`,
+            panelID: `join-panel-${id}`,
+            active: method === id,
+            onSelect: () => onSelect(id),
+          })}
           className={`astribot-select-card${method === id ? " is-active" : ""}`}
-          onKeyDown={onTabKeyDown}
-          onClick={() => onSelect(id)}
         >
           <span className="astribot-select-card-icon join-method-icon">{icon}</span>
           <span className="astribot-select-card-copy join-method-copy">
