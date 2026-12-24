@@ -175,6 +175,29 @@ func TestJobSummaryAllowsJobWithoutPodTemplate(t *testing.T) {
 	}
 }
 
+func TestJobSummaryDerivesPhaseTypeAndRoles(t *testing.T) {
+	withRole := func(name, category, role string) rlarkiov1alpha1.JobTaskTemplate {
+		task := rlarkiov1alpha1.JobTaskTemplate{Name: name, TaskSpec: rlarkiov1alpha1.TaskSpec{Role: rlarkiov1alpha1.TaskRole(category)}}
+		task.Workload.Template = &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{
+			{Name: "sidecar", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: "sidecar"}}},
+			{Name: "main", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: role}}},
+		}}}
+		return task
+	}
+	job := summaryJob("derived", "team-a")
+	job.Spec.Suspended = true
+	job.Spec.Tasks = []rlarkiov1alpha1.JobTaskTemplate{
+		withRole("env-0", "Env", "simulator"), withRole("env-1", "Env", "simulator"), withRole("rollout-0", "Rollout", "policy"),
+	}
+	if got := summarizePublicJob(*job); got.Phase != "Stopping" || got.Type != "Evaluation" || got.RoleCount != 2 {
+		t.Fatalf("summary = %#v", got)
+	}
+	job.Labels["rlark.io/job-type"] = "Custom"
+	if got := summarizePublicJob(*job); got.Type != "Custom" {
+		t.Fatalf("the recorded type was not used: %#v", got)
+	}
+}
+
 func TestJobSummaryRouteRequiresAdministrator(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g := &Gateway{jwtSigningKey: []byte(strings.Repeat("k", 32)), accessors: registerAccessors(clientset.NewSimpleClientset())}
