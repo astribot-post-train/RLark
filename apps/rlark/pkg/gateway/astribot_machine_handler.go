@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
@@ -63,8 +64,7 @@ func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name
 	c.JSON(http.StatusOK, gin.H{"name": name})
 }
 
-// handleListMachines answers GET /api/v1/station/machines?site=&phase=: the
-// machines RLark knows of, newest sighting first, and their classes.
+// handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
 	list, err := g.machines().List(ctx, metav1.ListOptions{})
@@ -106,13 +106,10 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 
 // machineClass is what the list shows of a NodeClass, without its passwords.
 func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
-	kind, model := nc.Identity()
 	class := stations.MachineClass{
-		Kind: string(kind), Model: nc.Spec.Model, RobotModel: model,
-		Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil,
-	}
-	if nc.Spec.Discovery != nil {
-		class.HostKeyFingerprints = nc.Spec.Discovery.HostKeyFingerprints
+		Kind: string(nc.Spec.Kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints,
+		HasDiscovery:        nc.Spec.Discovery != nil,
+		HostKeyFingerprints: ptr.Deref(nc.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints,
 	}
 	if nc.Spec.Naming != nil {
 		class.Naming, _ = runtime.DefaultUnstructuredConverter.ToUnstructured(nc.Spec.Naming)
@@ -120,11 +117,9 @@ func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
 	return class
 }
 
-// handleAdmitMachines answers POST /api/v1/station/machines/admit: the
-// administrator's decision that the named machines are to be nodes of a
-// cluster. It is written on each Machine (spec.admit) with who and when;
-// station-controller names, admits and joins them. Each machine is answered
-// for by itself: one that cannot be admitted does not hold the others back.
+// handleAdmitMachines answers POST /api/v1/station/machines/admit: it writes on each Machine (spec.admit) that it is to
+// be a node of the cluster, and station-controller names, admits and joins it. Each machine is answered for by itself:
+// one that cannot be admitted does not hold the others back.
 func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	var request stations.MachineAdmissionRequest
 	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {

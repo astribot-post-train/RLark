@@ -144,13 +144,11 @@ func (s Service) rejoinIdentityMatches(ctx context.Context, asked rejoin) *refus
 	if err != nil {
 		return refuse.New(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 	}
-	_, classModel := class.Identity()
-	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot && classModel == "" {
+	classModel := class.Spec.Model
+	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot || classModel == "" {
 		return refuse.New(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
-	// A robot admitted while its class named no model has the one it was given only in its Machine's admission.
-	admittedModel := cmp.Or(admission.Spec.Machine.Model, admitOf(&asked.machine).Model)
-	if refused := rejoinModelRefusal(admittedModel, asked.RobotModel, classModel); refused != nil {
+	if refused := rejoinModelRefusal(admission.Spec.Machine.Model, asked.RobotModel, classModel); refused != nil {
 		return refused
 	}
 	if _, err := s.RobotModels.Get(ctx, classModel, metav1.GetOptions{}); apierrors.IsNotFound(err) {
@@ -200,21 +198,14 @@ func observedAsRobot(status stationv1alpha1.MachineStatus, model string) bool {
 }
 
 // rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does.
+// Without a requested model it rejoins as the one it was admitted with.
 func rejoinModelRefusal(admitted, requested, classModel string) *refuse.Refusal {
-	required := refuse.New(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
-	switch {
-	case classModel == "":
-		return required
-	// Naming the class's model also settles a conflict with the one the robot was admitted with.
-	case requested == classModel:
+	if cmp.Or(requested, admitted) == classModel {
 		return nil
-	case admitted != "" && admitted != classModel:
+	}
+	if admitted != classModel {
 		return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH",
 			"robot_model must resolve the existing model conflict by matching the NodeClass")
-	case requested == "":
-		return nil
-	case admitted == "":
-		return required
 	}
 	return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
 }
