@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ApiError, errorMessage } from "../../api";
+import { ApiError } from "../../api";
 import { clustersApi, storageClassesApi } from "../../backend";
 import type { ClusterSummary } from "../../types";
 import { useAbortableRead } from "../components/useAbortableRead";
@@ -14,7 +14,8 @@ import {
 
 type StorageStrings = ReturnType<typeof storageCopy>;
 export type ProviderOption = { name: string; value: string };
-type GatewayErrorBody = { code?: string; details?: { fields?: string[] } };
+// What the Gateway answers when fields are missing; another failure has another code or a plain text.
+type RequiredFieldsBody = { code: "STORAGE_CLASS_REQUIRED_FIELDS"; details: { fields: string[] } };
 
 function storageClassSubmissionError(
   error: unknown,
@@ -23,7 +24,7 @@ function storageClassSubmissionError(
 ) {
   if (!(error instanceof ApiError)) return fallback;
 
-  const body = error.body as GatewayErrorBody | undefined;
+  const body = error.body as RequiredFieldsBody | undefined;
   if (body?.code === "STORAGE_CLASS_REQUIRED_FIELDS") {
     const labelMap: Record<string, string> = {
       name: s.name,
@@ -34,13 +35,13 @@ function storageClassSubmissionError(
       username: s.username,
       password: s.password,
     };
-    const labels = (body.details?.fields ?? [])
+    const labels = body.details.fields
       .filter((field) => field in labelMap)
       .map((field) => labelMap[field]);
     if (labels.length > 0) return s.requiredFields(labels);
   }
 
-  return errorMessage(error.body) || error.message || fallback;
+  return error.message || fallback;
 }
 
 // What is typed for a new storage, or for the edited one, and its submission.

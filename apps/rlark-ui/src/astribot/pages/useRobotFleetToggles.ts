@@ -83,7 +83,7 @@ export function useRobotFleetToggles({
 
   // The Node's own labels first: the fleet's also merge reports in which a label just removed still shows.
   const labelsOf = (robot: ControlledRobot) =>
-    nodesByKey[robot.key]?.metadata?.labels ?? robot.labels;
+    nodesByKey[robot.key]?.metadata.labels ?? robot.labels;
 
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
   const mute = useRobotSwitch(

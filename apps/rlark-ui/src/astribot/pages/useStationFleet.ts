@@ -137,7 +137,7 @@ function useFleetLookups(
       Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && !isRetired(item),
     restartObservationOf: (item: StationItem) => {
       const node = nodesByKey[keyOf(item)];
-      return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);
+      return readNodeRestart(node?.metadata.labels, node?.metadata.annotations);
     },
     powerNoteOf: (key: string) => fleetByKey.get(key)?.annotations?.["rlark.io/power"],
   };
