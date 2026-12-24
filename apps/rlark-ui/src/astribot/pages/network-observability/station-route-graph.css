@@ -69,7 +69,7 @@
 }
 .station-graph-scroll > svg {
   display: block;
-  min-width: 960px;
+  min-width: 700px;
   width: 100%;
   margin-inline: auto;
 }

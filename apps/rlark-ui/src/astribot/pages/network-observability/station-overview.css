@@ -196,11 +196,22 @@
   grid-row: 1 / span 2;
   grid-column: 2;
 }
-.station-node-detail .station-graph-scroll > svg {
-  min-width: 700px;
-}
 .station-route-note {
   line-height: 1.6;
+}
+.station-overview [data-tone="good"] {
+  color: var(--green-ink);
+}
+.station-overview [data-tone="failed"] {
+  color: var(--red-ink);
+}
+.station-overview [data-tone="stale"] {
+  color: var(--amber-ink);
+}
+.station-empty-row {
+  color: var(--muted);
+  padding: 16px;
+  text-align: center;
 }
 @media (max-width: 1100px) {
   .station-node-workspace {
@@ -226,18 +237,4 @@
     grid-column: 1;
     grid-row: auto;
   }
-}
-.station-overview [data-tone="good"] {
-  color: var(--green-ink);
-}
-.station-overview [data-tone="failed"] {
-  color: var(--red-ink);
-}
-.station-overview [data-tone="stale"] {
-  color: var(--amber-ink);
-}
-.station-empty-row {
-  color: var(--muted);
-  padding: 16px !important;
-  text-align: center !important;
 }
