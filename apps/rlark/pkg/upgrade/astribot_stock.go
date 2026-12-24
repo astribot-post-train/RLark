@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -8,12 +9,29 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 )
 
+// LockedStock is a stock upgrade under the member's Lease: the configurations read under it, in place of the mounted
+// files, and the check of the Lease before every write.
+type LockedStock struct {
+	DeployConfig   string
+	RollbackConfig string
+	CheckWrite     func(context.Context) error
+}
+
+// installStock applies a configuration to the upstream data-plane components.
+func (u *Upgrader) installStock(ctx context.Context, deployConfig *types.DeployConfig, rollback bool) error {
+	var checkWrite func(context.Context) error
+	if u.config.Locked != nil {
+		checkWrite = u.config.Locked.CheckWrite
+	}
+	return rlarkadm.UpgradeStockDataPlane(ctx, deployConfig, rollback, checkWrite)
+}
+
 // loadDeployConfig reads what to install: the stored configuration read under the member Lease, or the mounted file.
 func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
 	var deployConfig *types.DeployConfig
 	var err error
-	if config.StockDeployConfig != nil {
-		deployConfig, err = types.ParseDeployConfig([]byte(*config.StockDeployConfig))
+	if config.Locked != nil {
+		deployConfig, err = types.ParseDeployConfig([]byte(config.Locked.DeployConfig))
 	} else {
 		deployConfig, err = rlarkadm.LoadDeployConfig(config.DeployConfigPath)
 	}
@@ -24,7 +42,7 @@ func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
 		return deployConfig, deployConfig.ValidateStockUpgrade("stock upgrade")
 	}
 	if err := deployConfig.ValidateForUpgrade(); err != nil {
-		return nil, fmt.Errorf("validate stock upgrade: %w", err)
+		return nil, fmt.Errorf("validate deploy config: %w", err)
 	}
 	return deployConfig, nil
 }
@@ -33,7 +51,7 @@ func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
 // source when there is one. An empty snapshot, or a mounted file that the stock installer cannot apply, leaves nothing to
 // return to (nil).
 func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*types.DeployConfig, error) {
-	if config.StockRollbackConfig == nil {
+	if config.Locked == nil {
 		rollbackConfig, err := rlarkadm.LoadDeployConfig(config.RollbackConfigPath)
 		if err != nil {
 			// Rollback config is optional for the upstream installer.
@@ -46,10 +64,10 @@ func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*type
 		}
 		return rollbackConfig, nil
 	}
-	if *config.StockRollbackConfig == "" {
+	if config.Locked.RollbackConfig == "" {
 		return nil, nil
 	}
-	rollbackConfig, err := types.ParseDeployConfig([]byte(*config.StockRollbackConfig))
+	rollbackConfig, err := types.ParseDeployConfig([]byte(config.Locked.RollbackConfig))
 	if err != nil {
 		return nil, fmt.Errorf("parse locked stock rollback config: %w", err)
 	}

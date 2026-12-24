@@ -144,7 +144,7 @@ func (u *Upgrader) precheck(ctx context.Context) error {
 // doUpgrade performs the actual upgrade (rlarkadm built-in)
 func (u *Upgrader) doUpgrade(ctx context.Context) error {
 	if u.config.StockDataPlane {
-		return rlarkadm.UpgradeStockDataPlane(ctx, u.deployConfig, false, u.config.CheckStockWrite)
+		return u.installStock(ctx, u.deployConfig, false)
 	}
 	return rlarkadm.Upgrade(u.deployConfig)
 }
@@ -211,7 +211,7 @@ func (u *Upgrader) doRollback(ctx context.Context) error {
 		return fmt.Errorf("no verified rollback configuration")
 	}
 	if u.config.StockDataPlane {
-		return rlarkadm.UpgradeStockDataPlane(ctx, u.rollbackConfig, true, u.config.CheckStockWrite)
+		return u.installStock(ctx, u.rollbackConfig, true)
 	}
 	return rlarkadm.Rollback(u.rollbackConfig)
 }

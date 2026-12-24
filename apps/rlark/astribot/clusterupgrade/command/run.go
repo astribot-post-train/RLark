@@ -101,9 +101,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		return ExitPrecheckFailed
 	}
 	err = stock.Run(string(requested), fromState, config.AutoRollback, func(effective, baseline string) (clusterupgrade.StockOperations, error) {
-		config.StockDeployConfig = &effective
-		config.StockRollbackConfig = &baseline
-		config.CheckStockWrite = stock.Check
+		config.Locked = &upgrade.LockedStock{DeployConfig: effective, RollbackConfig: baseline, CheckWrite: stock.Check}
 		return upgrade.NewUpgrader(config)
 	})
 	if stock.Finish(ctx, err) {
