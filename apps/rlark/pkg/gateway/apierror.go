@@ -9,24 +9,26 @@ import (
 	"github.com/google/uuid"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // Error codes are part of the public REST contract. They are stable machine
 // readable identifiers: clients may branch on them, so existing codes must not
 // be renamed or repurposed. Messages are human readable and may change.
 const (
-	CodeInvalidQueryParameter = "INVALID_QUERY_PARAMETER"
-	CodeInvalidRequestBody    = "INVALID_REQUEST_BODY"
-	CodeInvalidRequest        = "INVALID_REQUEST"
+	CodeInvalidQueryParameter = refuse.InvalidQuery
+	CodeInvalidRequestBody    = refuse.InvalidBody
+	CodeInvalidRequest        = refuse.InvalidRequest
 	CodeUnauthorized          = "UNAUTHORIZED"
 	CodeForbidden             = "FORBIDDEN"
 	CodeResourceNotFound      = "RESOURCE_NOT_FOUND"
-	CodeResourceAlreadyExists = "RESOURCE_ALREADY_EXISTS"
+	CodeResourceAlreadyExists = refuse.AlreadyExists
 	CodeResourceConflict      = "RESOURCE_CONFLICT"
 	CodeResourceInvalid       = "RESOURCE_INVALID"
 	CodeUpstreamUnavailable   = "UPSTREAM_UNAVAILABLE"
 	CodeInternalError         = "INTERNAL_ERROR"
-	CodeNotConfigured         = "NOT_CONFIGURED"
+	CodeNotConfigured         = refuse.NotConfigured
 )
 
 // Response languages the gateway renders human-readable messages in. A single
