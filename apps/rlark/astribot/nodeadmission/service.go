@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -178,7 +179,7 @@ func (svc Service) newJoinCode(ctx context.Context) (joinCode, *Error) {
 		log.FromContext(ctx).Error(err, "read Station API's bootstrap CA")
 		return joinCode{}, refuse(Unavailable, "Station API does not serve its bootstrap CA")
 	}
-	code := RandomText(JoinCodeLength)
+	code := strings.ToLower(rand.Text())[:JoinCodeLength]
 	return joinCode{
 		network: network, caDigest: caDigest, code: code, hash: digest.Hex([]byte(code)),
 	}, nil
@@ -222,7 +223,9 @@ func (svc Service) issued(ctx context.Context, action string, written v1alpha1.N
 	if refused != nil {
 		return Issued{}, refused
 	}
-	audit := []any{"action", action, "actor", view.IssuedBy, "cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt}
+	audit := []any{
+		"action", action, "actor", view.IssuedBy, "cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt,
+	}
 	if join.privateKey != "" {
 		audit = append(audit, "public", true)
 	}

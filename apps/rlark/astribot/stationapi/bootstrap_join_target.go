@@ -2,15 +2,16 @@ package stationapi
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -99,7 +100,8 @@ func clusterEndpoint(clusterID, text string) (server, caHash string, err error) 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour, with the hash of the cluster's CA kubeadm join
 // pins.
 func (c *joinTarget) newJoinToken(ctx context.Context, nodeName string, now time.Time) (nodeapi.ClusterJoin, error) {
-	id, secret := nodeadmission.RandomText(6), nodeadmission.RandomText(16)
+	text := strings.ToLower(rand.Text())
+	id, secret := text[:6], text[6:22]
 	_, err := c.member.CoreV1().Secrets("kube-system").Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "bootstrap-token-" + id, Namespace: "kube-system"},
 		Type:       corev1.SecretTypeBootstrapToken,

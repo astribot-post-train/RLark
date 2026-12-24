@@ -1,7 +1,6 @@
 package nodeadmission
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -214,21 +213,4 @@ func validTaint(taint string) bool {
 	key, value, _ := strings.Cut(rest, "=")
 	return slices.Contains([]string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, effect) &&
 		len(validation.IsQualifiedName(key)) == 0 && len(validation.IsValidLabelValue(value)) == 0
-}
-
-// RandomText is a secret of length lower-case letters and digits.
-func RandomText(length int) string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	// 252 is the largest multiple of 36 that fits a byte: rejecting above it keeps every character equally likely.
-	text := make([]byte, 0, length)
-	buffer := make([]byte, 2*length)
-	for len(text) < length {
-		_, _ = rand.Read(buffer) // crypto/rand does not fail
-		for _, b := range buffer {
-			if b < 252 && len(text) < length {
-				text = append(text, alphabet[int(b)%len(alphabet)])
-			}
-		}
-	}
-	return string(text)
 }
