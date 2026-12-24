@@ -3,6 +3,7 @@ import type { SiteNetworkMember, SiteNetworkNodeClass, SiteNetworkSite } from ".
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { bilingual } from "../i18n";
 import { nodeClassLabel } from "../lib/nodeClass";
+import { clusterNodeKey } from "../lib/stationKeys";
 
 function SiteDetails({
   site,
@@ -26,7 +27,7 @@ function SiteDetails({
       </div>
       <div className="site-network-detail-list">
         {hubs.map((hub) => (
-          <div className="site-network-detail-item" key={`${hub.clusterID}/${hub.nodeName}`}>
+          <div className="site-network-detail-item" key={clusterNodeKey(hub.clusterID, hub.nodeName)}>
             <strong>{hub.nodeName}</strong>
             <small>{clusterTitle(hub.clusterID)} · {hub.address}</small>
           </div>

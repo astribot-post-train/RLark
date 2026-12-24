@@ -3,6 +3,7 @@ import test from "node:test";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
+import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "./react-hooks.mjs";
 
 const removal = (name, phase, { ageHours = 1, nodeName = "worker-1" } = {}) => ({
@@ -28,6 +29,7 @@ async function mountProvider({ pages, removeNode }) {
     "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     "../lib/pollSerially": pollingOn(browser),
     "../lib/randomUUID": { randomUUID },
+    "../lib/stationKeys": stationKeys,
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },
   };

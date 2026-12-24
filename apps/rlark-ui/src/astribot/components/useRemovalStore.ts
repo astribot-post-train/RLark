@@ -3,11 +3,12 @@ import { stationsApi, type NodeOperation } from "../api";
 import { bilingual } from "../i18n";
 import {
   latestRemovalOperation, removalAppliesToNode, removalFailureMessage, removalIsActive, removalNextPollDelayMs,
-  removalOperationKey, removalOutcome,
+  removalOutcome,
 } from "../lib/nodeRemoval";
 import { listNodeOperations, operationCreatedAt } from "../lib/nodeOperation";
 import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
+import { clusterNodeKey } from "../lib/stationKeys";
 import { addDismissed, entryKey, entryOutcome, persistRemovals, readDismissed, readStoredRemovals } from "./removalEntries";
 import type { RemovalEntry, RemovalNotification } from "./removalProgressContext";
 
@@ -128,7 +129,7 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
   const mergeOperation = useCallback(
     (clusterID: string, operation: NodeOperation) => {
       const nodeName = operation.spec.nodeName;
-      const key = removalOperationKey(clusterID, nodeName);
+      const key = clusterNodeKey(clusterID, nodeName);
       const existing = entryAt(key);
       if (!removalAppliesToNode(operation, nodeCreations.current[clusterID]?.[nodeName])) {
         if (existing) save(withoutKey(entriesRef.current, key));
@@ -180,7 +181,7 @@ export function useRemovalStore(zh: boolean) {
   // and refuses a second removal while one runs. A press it refuses leaves the entry as it was.
   const submit = useCallback(
     async (clusterID: string, nodeName: string, nodeUID: string) => {
-      const key = removalOperationKey(clusterID, nodeName);
+      const key = clusterNodeKey(clusterID, nodeName);
       const existing = entryAt(key);
       dropNotification(key);
       save([...withoutKey(entriesRef.current, key), { clusterID, nodeName, nodeUID, startedAt: Date.now() }]);
@@ -197,7 +198,7 @@ export function useRemovalStore(zh: boolean) {
   );
 
   const retry = useCallback(async (clusterID: string, nodeName: string) => {
-    const key = removalOperationKey(clusterID, nodeName);
+    const key = clusterNodeKey(clusterID, nodeName);
     const entry = entryAt(key);
     if (!entry) return;
     try {
@@ -209,7 +210,7 @@ export function useRemovalStore(zh: boolean) {
   }, [entryAt, notify, submit, zh]);
 
   const dismiss = useCallback((clusterID: string, nodeName: string) => {
-    const key = removalOperationKey(clusterID, nodeName);
+    const key = clusterNodeKey(clusterID, nodeName);
     const operation = entryAt(key)!.operation!;
     addDismissed(operation.metadata.name);
     save(withoutKey(entriesRef.current, key));

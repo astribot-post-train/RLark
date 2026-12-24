@@ -6,12 +6,12 @@ import {
   removalFailureMessage,
   removalIsActive,
   removalNextPollDelayMs,
-  removalOperationKey,
   removalOutcome,
   removalStageProgress,
   removalStuckState,
   parseStoredRemovals,
 } from "../dist/test/astribot/lib/nodeRemoval.js";
+import { clusterNodeKey } from "../dist/test/astribot/lib/stationKeys.js";
 
 const makeOperation = (name, created, extra = {}) => ({
   metadata: { name, namespace: "cluster-ns", creationTimestamp: created },
@@ -26,7 +26,7 @@ test("the most recently created Remove operation wins", () => {
     makeOperation("new", "2026-11-21T10:00:00Z"),
   ];
   assert.equal(latestRemovalOperation(operations, "worker-1").metadata.name, "new");
-  assert.equal(removalOperationKey("cluster-1", "worker-1"), "cluster-1/worker-1");
+  assert.equal(clusterNodeKey("cluster-1", "worker-1"), "cluster-1/worker-1");
 });
 
 test("recreation and age determine whether an operation applies", () => {

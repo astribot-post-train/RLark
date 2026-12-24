@@ -839,7 +839,7 @@ test("a relay is switched on the site network as it is now, whatever was written
   let version = 1, nodes = [hub("a", true), hub("b", false)];
   const spec = () => ({ resourceVersion: String(version), nodes });
   const { PublicRelays } = loadPage("../components/PublicRelays.tsx", {
-    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/stationKeys": stationKeys,
     "./useAction": { useAction: useActionOf(react) },
     "../siteNetworkApi": { siteNetworkApi: {
       spec: async () => spec(),

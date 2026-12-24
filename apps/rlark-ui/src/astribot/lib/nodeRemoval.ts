@@ -91,13 +91,6 @@ export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
 }
 
-export function removalOperationKey(
-  clusterID: string,
-  nodeName: string,
-): string {
-  return `${clusterID}/${nodeName}`;
-}
-
 export function latestRemovalOperation(
   operations: NodeOperation[],
   nodeName: string,
