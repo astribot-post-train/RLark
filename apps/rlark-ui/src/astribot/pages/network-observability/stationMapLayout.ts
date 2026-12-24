@@ -57,13 +57,25 @@ function withLabels({ width, height, cards, wires }: Drawing, links: StationMapL
 }
 
 const middleOf = (card: Point) => card.y + stationCard.height / 2;
+const rightOf = (card: Point) => card.x + stationCard.width;
+
+// Up to six sites: the main one's card on the left, the others in a column. Every wire turns in a lane of its own, the
+// main site's between the two, the rest right of the column.
+const around = {
+  width: 1040,
+  minHeight: 520,
+  rowHeight: 144,
+  mainX: 58,
+  columnX: 615,
+  mainLanes: { x: 330, step: 30 },
+  sideLanes: { x: 835, step: 17, labelOffset: 25 },
+};
 
 /** The site with the most nodes on the left, every other one in a column on the right. */
 function layoutAroundMainSite(sites: StationMapSite[], links: StationMapLink[]): Drawing {
-  const width = 1040;
-  const height = Math.max(520, (sites.length - 1) * 144 + 48);
-  const wires = new Map<string, Wire>();
-  if (!sites.length) return { width, height, cards: [], wires };
+  const { width } = around;
+  const height = Math.max(around.minHeight, (sites.length - 1) * around.rowHeight + 48);
+  if (!sites.length) return { width, height, cards: [], wires: new Map() };
 
   const mainSite = sites.reduce((best, site) =>
     site.members.length > best.members.length ? site : best,
@@ -71,40 +83,55 @@ function layoutAroundMainSite(sites: StationMapSite[], links: StationMapLink[]):
   const others = sites.filter((site) => site !== mainSite);
   const main = {
     ...mainSite,
-    x: others.length ? 58 : (width - stationCard.width) / 2,
+    x: others.length ? around.mainX : (width - stationCard.width) / 2,
     y: (height - stationCard.height) / 2,
   };
   const column = others.map((site, index) => ({
     ...site,
-    x: 615,
+    x: around.columnX,
     y: ((index + 1) * height) / (others.length + 1) - stationCard.height / 2,
   }));
   const vertices = new Map([main, ...column].map((card) => [card.id, card]));
+  return {
+    width,
+    height,
+    cards: sites.map(({ id }) => vertices.get(id)!),
+    wires: wiresAroundMainSite(main, vertices, links),
+  };
+}
 
+function wiresAroundMainSite(
+  main: StationMapVertex,
+  vertices: Map<string, StationMapVertex>,
+  links: StationMapLink[],
+) {
+  const wires = new Map<string, Wire>();
   const touchesMain = ({ from, to }: StationMapLink) => from === main.id || to === main.id;
   const mainLinks = links.filter(touchesMain);
   mainLinks.forEach(({ id, from, to }, index) => {
     const peer = vertices.get(from === main.id ? to : from)!;
     const peerY = middleOf(peer);
     const mainY = main.y + ((index + 1) * stationCard.height) / (mainLinks.length + 1);
-    const lane = 330 + index * 30;
+    const lane = around.mainLanes.x + index * around.mainLanes.step;
     wires.set(id, {
-      d: `M ${main.x + stationCard.width} ${mainY} H ${lane} V ${peerY} H ${peer.x}`,
+      d: `M ${rightOf(main)} ${mainY} H ${lane} V ${peerY} H ${peer.x}`,
       anchor: { x: (lane + peer.x) / 2, y: peerY },
     });
   });
-  const otherLinks = links.filter((link) => !touchesMain(link));
-  otherLinks.forEach((link, index) => {
+  const sideLinks = links.filter((link) => !touchesMain(link));
+  sideLinks.forEach((link, index) => {
     const from = vertices.get(link.from)!;
     const to = vertices.get(link.to)!;
-    const lane = 835 + index * 17;
+    const lane = around.sideLanes.x + index * around.sideLanes.step;
     wires.set(link.id, {
-      d: `M ${from.x + stationCard.width} ${middleOf(from)} H ${lane} V ${middleOf(to)} H ${to.x + stationCard.width}`,
-      anchor: { x: lane + 25, y: (middleOf(from) + middleOf(to)) / 2 },
+      d: `M ${rightOf(from)} ${middleOf(from)} H ${lane} V ${middleOf(to)} H ${rightOf(to)}`,
+      anchor: { x: lane + around.sideLanes.labelOffset, y: (middleOf(from) + middleOf(to)) / 2 },
     });
   });
-  return { width, height, cards: sites.map(({ id }) => vertices.get(id)!), wires };
+  return wires;
 }
+
+const portMargin = 20;
 
 /** Hands out the places on a card's edge its wires leave from, spread evenly in the order they are asked for. */
 function cardPorts(links: StationMapLink[]) {
@@ -116,37 +143,57 @@ function cardPorts(links: StationMapLink[]) {
   return ({ id, x }: StationMapVertex) => {
     const port = (taken.get(id) ?? 0) + 1;
     taken.set(id, port);
-    return x + 20 + (port * (stationCard.width - 40)) / (total.get(id)! + 1);
+    return x + portMargin + (port * (stationCard.width - 2 * portMargin)) / (total.get(id)! + 1);
   };
 }
 
+// More sites: two rows of cards, with the channel their wires run through between them. Past the last lane the wires
+// share lanes from the first again.
+const rows = {
+  columnWidth: 232,
+  gap: 32,
+  topY: 34,
+  channelY: 152,
+  minChannelHeight: 76,
+  bottomMargin: 30,
+  lanes: { offset: 12, step: 13, count: 10 },
+};
+
 /** Two rows of cards with the wires in a channel between them. */
 function layoutInTwoRows(sites: StationMapSite[], links: StationMapLink[]): Drawing {
-  const columnWidth = 232;
+  const { columnWidth, gap, lanes } = rows;
   const topCount = Math.ceil(sites.length / 2);
-  const width = topCount * columnWidth + 32;
-  const channel = 152;
-  const top = 34;
-  const bottom = channel + Math.max(76, Math.min(links.length, 10) * 13 + 36);
+  const width = topCount * columnWidth + gap;
+  const lanesHeight = Math.min(links.length, lanes.count) * lanes.step + 36;
+  const bottomY = rows.channelY + Math.max(rows.minChannelHeight, lanesHeight);
 
   const rowOf = (row: StationMapSite[], y: number) =>
     row.map((site, column) => ({
       ...site,
-      x: (width - row.length * columnWidth + 32) / 2 + column * columnWidth,
+      x: (width - row.length * columnWidth + gap) / 2 + column * columnWidth,
       y,
     }));
-  const cards = [...rowOf(sites.slice(0, topCount), top), ...rowOf(sites.slice(topCount), bottom)];
-  const vertices = new Map(cards.map((card) => [card.id, card]));
+  const cards = [...rowOf(sites.slice(0, topCount), rows.topY), ...rowOf(sites.slice(topCount), bottomY)];
+  return {
+    width,
+    height: bottomY + stationCard.height + rows.bottomMargin,
+    cards,
+    wires: wiresThroughChannel(cards, links),
+  };
+}
 
+function wiresThroughChannel(cards: StationMapVertex[], links: StationMapLink[]) {
+  const { channelY, lanes } = rows;
+  const vertices = new Map(cards.map((card) => [card.id, card]));
   const nextPort = cardPorts(links);
-  const innerEdge = ({ y }: StationMapVertex) => (y === top ? y + stationCard.height : y);
-  const wires = new Map(
+  const innerEdge = ({ y }: StationMapVertex) => (y === rows.topY ? y + stationCard.height : y);
+  return new Map(
     links.map((link, index): [string, Wire] => {
       const from = vertices.get(link.from)!;
       const to = vertices.get(link.to)!;
       const fromX = nextPort(from);
       const toX = nextPort(to);
-      const lane = channel + 12 + (index % 10) * 13;
+      const lane = channelY + lanes.offset + (index % lanes.count) * lanes.step;
       return [
         link.id,
         {
@@ -156,5 +203,4 @@ function layoutInTwoRows(sites: StationMapSite[], links: StationMapLink[]): Draw
       ];
     }),
   );
-  return { width, height: bottom + stationCard.height + 30, cards, wires };
 }
