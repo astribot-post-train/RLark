@@ -23,7 +23,7 @@ export function formatByteCount(
 }
 
 export function formatImageSize(bytes: number | undefined): string {
-  if (bytes === undefined || bytes < 0) return "—";
+  if (bytes === undefined) return "—";
   const { scale, imageUnit, imageDigits } = byteUnitOf(bytes);
   return `${(bytes / scale).toFixed(imageDigits)} ${imageUnit}`;
 }

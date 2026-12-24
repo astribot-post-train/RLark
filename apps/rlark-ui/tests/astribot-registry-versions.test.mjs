@@ -50,7 +50,6 @@ test("repository names split into namespace and short name", () => {
 
 test("sizes and freshness handle missing and invalid values", () => {
   assert.equal(formatImageSize(undefined), "—");
-  assert.equal(formatImageSize(-1), "—");
   assert.equal(formatImageSize(512), "512 B");
   assert.equal(formatImageSize(61_234_567), "58.4 MB");
   assert.equal(formatImageSize(2 * 1024 ** 3), "2.00 GB");

@@ -30,7 +30,7 @@ export function stationLinkRates(path: StationTelemetryPath) {
   const seconds =
     path.wireguardPeer && !path.stale ? path.sampleSeconds : undefined;
   const rate = (delta?: number) =>
-    seconds && seconds > 0 && delta !== undefined ? delta / seconds : undefined;
+    seconds && delta !== undefined ? delta / seconds : undefined;
   return { upload: rate(path.sentDelta), download: rate(path.receivedDelta) };
 }
 

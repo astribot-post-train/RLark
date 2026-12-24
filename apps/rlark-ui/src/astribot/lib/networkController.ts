@@ -85,8 +85,7 @@ const statusErrors: Record<number, { kind: NetworkErrorKind; fallback: string }>
 
 // The Gateway's own message, or what the status means when it sent none.
 function toObservabilityError(error: unknown): NetworkObservabilityError {
-  if (!(error instanceof ApiError))
-    return { kind: "error", status: null, message: error instanceof Error ? error.message : String(error) };
+  if (!(error instanceof ApiError)) return { kind: "error", status: null, message: (error as Error).message };
   const { status } = error;
   const { kind, fallback } = statusErrors[status] ?? { kind: "error", fallback: `Request failed (${status})` };
   return { kind, status, message: error.message || fallback };
