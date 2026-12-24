@@ -199,7 +199,7 @@ round, replacing only the lines with that comment; a deleted key goes in the nex
 `rlark.io/ssh-keys` (x86) and `rlark.io/orin-ssh-keys` (Orin), which `GET /api/v1/robot-ssh` collects into JSON,
 `ssh_config`, and `known_hosts`.
 
-## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
+## Node tuner (`tuner/node_tuner.py`, `maintenance.py`, `restart_request.py`, `link_restart.py`, `node_report.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
 Copies `node_profile.sh` and what its `install` places (`node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`,
 the two `rlark-s1u-*.service` boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install`
@@ -211,11 +211,11 @@ once and `apply`/`status` every minute inside the host namespaces via `nsenter`,
   fingerprints, `rlark.io/node-facts`, `rlark.io/node-spec`, `rlark.io/body-serial`, `s1u.rlark.io/body-parameters`,
   `rlark.io/images`, `rlark.io/ssh-keys`, `rlark.io/boot-report`, `rlark.io/self-check-state`, and `rlark.io/self-check`.
 - Writes `/run/rlark/s1u/robot.json` (and `roll-call.json`) once the host CPUs follow the profile, starting the device layer.
-- Coordinates one maintenance at a time via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
-  kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`rlark.io/restart-request`,
+- Coordinates one maintenance at a time (`maintenance.py`) via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
+  kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`restart_request.py`; `rlark.io/restart-request`,
   `station.rlark.io/operator-command-restart`; a manual request that is refused or fails is recorded as `failed` in
   `rlark.io/restart-request-state` and never begun again by itself), Orin payload switch, clock jump/repair, and offline `relink` reboot
-  requests from `station-gateway`. `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
+  requests from `station-gateway` (`link_restart.py`). `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
   every robot at once).
 
 ## Node profile (`tuner/node_profile.env`)

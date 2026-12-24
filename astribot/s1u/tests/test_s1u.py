@@ -23,13 +23,18 @@ HERE = Path(__file__).resolve().parents[1]
 TUNER, ORIN, CLOCK = HERE / "tuner", HERE / "orin", HERE / "clock"
 CATALOG = HERE.parents[1] / "apps/rlark/pkg/addons/catalog/s1u-robot"
 for directory in (TUNER, ORIN, CLOCK):
-    sys.path.insert(0, str(directory))  # node_tuner.py imports node_spec.py from beside itself
+    sys.path.insert(0, str(directory))  # node_tuner.py imports its modules from beside itself
 specification = importlib.util.spec_from_file_location("node_tuner", TUNER / "node_tuner.py")
 node_tuner = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(node_tuner)
 import clock  # noqa: E402
+import link_restart  # noqa: E402
+import maintenance  # noqa: E402
+import node_host  # noqa: E402
+import node_report  # noqa: E402
 import node_spec  # noqa: E402
 import orin  # noqa: E402
+import restart_request  # noqa: E402
 
 PROFILE = dict(line.split("=", 1) for line in (TUNER / "node_profile.env").read_text().splitlines()
                if line[:1].isalpha() and "=" in line)
@@ -66,17 +71,19 @@ def test_the_node_label_says_what_an_operator_or_the_tuner_must_do():
 
 def test_a_restart_that_did_not_happen_is_tried_again_and_one_that_did_not_help_is_not():
     # s1u-02-x86, 11-13: the restart step failed before it called the vendor's service, and was never tried again.
-    record, why = node_tuner.restart("host", {}, "p1", "boot-a", 1000.0)
-    assert record == dict(kind="host", profile="p1", attempts=1, was="boot-a", at=1000.0) and why is None
-    assert node_tuner.restart("host", record, "p1", "boot-a", 1060.0) == (None, "its restart was asked for 60 s ago")
-    second, _ = node_tuner.restart("host", dict(record, said="ROS_MASTER_URI: unbound variable"), "p1", "boot-a", 1400.0)
+    restart, over = maintenance.restart, lambda why: maintenance.Attempt(over=why)
+    record, why = restart("host", {}, "p1", "boot-a", 1000.0)
+    assert record == dict(kind="host", profile="p1", attempts=1, was="boot-a", at=1000.0) and why == ""
+    assert restart("host", record, "p1", "boot-a", 1060.0) == maintenance.Attempt()  # asked for: it may still happen
+    second, _ = restart("host", dict(record, said="ROS_MASTER_URI: unbound variable"), "p1", "boot-a", 1400.0)
     assert second["attempts"] == 2 and second["at"] == 1400.0
-    third, _ = node_tuner.restart("host", second, "p1", "boot-a", 1800.0)
-    assert node_tuner.restart("host", third, "p1", "boot-a", 2200.0) == (
-        None, "3 attempts did not restart it; the last said: ROS_MASTER_URI: unbound variable")
-    assert node_tuner.restart("host", record, "p1", "boot-b", 1400.0)[1].startswith("it was restarted for this profile")
-    assert node_tuner.restart("host", third, "p2", "boot-a", 2200.0)[0]["attempts"] == 1
-    assert node_tuner.restart("kubelet", third, "p1", "4242", 2200.0)[0] == dict(
+    third, _ = restart("host", second, "p1", "boot-a", 1800.0)
+    assert restart("host", third, "p1", "boot-a", 2200.0) == over(
+        "3 attempts did not restart it; the last said: ROS_MASTER_URI: unbound variable")
+    assert restart("host", record, "p1", "boot-b", 1400.0) == over(
+        "it was restarted for this profile and the rules still do not hold")
+    assert restart("host", third, "p2", "boot-a", 2200.0).record["attempts"] == 1
+    assert restart("kubelet", third, "p1", "4242", 2200.0).record == dict(
         kind="kubelet", profile="p1", attempts=1, was="4242", at=2200.0)
 
 
@@ -86,7 +93,7 @@ class Tuned:
 
     def __init__(self, monkeypatch, tmp_path, mode="all", status="ok     everything\n"):
         self.calls, self.now, self.boot, self.directory = [], 10_000.0, "boot-a", tmp_path
-        self.labels, self.annotations = {"rlark.io/node-category": "robot", node_tuner.POWER_STATE: "ready"}, {}
+        self.labels, self.annotations = {"rlark.io/node-category": "robot", maintenance.POWER_STATE: "ready"}, {}
         self.said = {("status",): status, ("facts",): "record body serial=XCSU21\nrecord body parameters=0f0f\n"
                                                     "record installed from=install-v1.36.6-1f76a58.ed2b6c05a7df\n",
                      ("reboot",): "restarting the robot for its node profile\n"}
@@ -95,16 +102,16 @@ class Tuned:
                             ("S1U_IMAGE", "registry/rlark/s1u-robot@sha256:1"),
                             ("S1U_DEVICE_IMAGE", "registry/fleet/robot@sha256:2")):
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+        monkeypatch.setattr(node_host, "HOST", str(tmp_path))
         tmp_path.mkdir(parents=True, exist_ok=True)
         (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
         monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
-        monkeypatch.setattr(node_tuner, "LOWER_PASS_SECONDS", 0)
-        monkeypatch.setattr(node_tuner, "host", self.host)
+        monkeypatch.setattr(maintenance, "LOWER_PASS_SECONDS", 0)
+        monkeypatch.setattr(node_host, "host", self.host)
         monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(
             uid="node-uid", labels=dict(self.labels), annotations=dict(self.annotations)))
-        monkeypatch.setattr(node_tuner, "publish", self.publish)
-        monkeypatch.setattr(node_tuner, "running", lambda kind: self.boot)
+        monkeypatch.setattr(node_report, "publish", self.publish)
+        monkeypatch.setattr(maintenance, "running", lambda kind: self.boot)
         monkeypatch.setattr(node_tuner.time, "time", lambda: self.now)
 
     def host(self, *arguments, quiet=False):
@@ -113,8 +120,8 @@ class Tuned:
         return 0, said.pop(0) if isinstance(said, list) else said
 
     def publish(self, value, report, labels={}, *, expected_node=None, **annotations):
-        self.labels.update(labels, **{node_tuner.STATE: value})
-        self.annotations.update(annotations, **{node_tuner.REPORT: report})
+        self.labels.update(labels, **{node_report.STATE: value})
+        self.annotations.update(annotations, **{node_report.REPORT: report})
 
     def follow(self, seconds=60.0):
         self.now += seconds
@@ -125,8 +132,8 @@ class Tuned:
         return json.loads((self.directory / "maintenance").read_text())
 
     def maintenance(self):
-        said = json.loads(self.annotations[node_tuner.MAINTENANCE])
-        assert self.labels[node_tuner.MAINTENANCE_STATE] == said.get("state", "none")
+        said = json.loads(self.annotations[maintenance.MAINTENANCE])
+        assert self.labels[node_report.MAINTENANCE_STATE] == said.get("state", "none")
         return said.get("state", "none"), said.get("why", "")
 
     def restarted(self, status="ok     everything\n"):
@@ -137,7 +144,7 @@ class Tuned:
 
 def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happen_is_tried_three_times(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path)
-    robot.labels[node_tuner.REQUEST] = "1"
+    robot.labels[restart_request.REQUEST] = "1"
     # Its lease: off for a restart of the robot. The motors are on, as every robot's are all the time: no reason to
     # wait, the power service lowers it, and the restart is asked for once it is down.
     robot.said[("up", "host")] = "its motors are powered\n"
@@ -146,19 +153,19 @@ def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happe
     lease = robot.lease()
     assert (lease["kind"], lease["power"], lease["held"], lease["why"]) == (
         "host", "off", True, "restarting the robot on request 1") and lease["until"] == robot.now + 600
-    assert ("reboot",) not in robot.calls and node_tuner.REQUESTED not in robot.annotations
-    assert robot.annotations[node_tuner.REPORT] == "restarting the robot on request 1: lowering (its motors are powered); "
+    assert ("reboot",) not in robot.calls and maintenance.REQUESTED not in robot.annotations
+    assert robot.annotations[node_report.REPORT] == "restarting the robot on request 1: lowering (its motors are powered); "
     robot.said[("up", "host")] = ""
     robot.follow()
     assert robot.calls[-1] == ("reboot",) and robot.maintenance() == ("acting", "restarting the robot on request 1")
-    record = json.loads(robot.annotations[node_tuner.REQUESTED])
+    record = json.loads(robot.annotations[maintenance.REQUESTED])
     assert (record["attempts"], record["was"], record["said"]) == (1, "boot-a", "restarting the robot for its node profile\n")
     assert robot.labels["rlark.io/rollout-state"] == "acting" and robot.lease()["since"] == lease["since"]
     # Not restarted yet: the lease stays, nothing is asked twice within five minutes; then it is, three times in all.
     robot.follow()
     assert ("reboot",) not in robot.calls and robot.lease()["held"] and robot.maintenance()[0] == "acting"
     robot.follow(300)
-    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[node_tuner.REQUESTED])["attempts"] == 2
+    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[maintenance.REQUESTED])["attempts"] == 2
     # Three attempts did not restart it: failed, the lease given up, the robot back at its desired state.
     robot.follow(300)
     robot.follow(300)
@@ -169,12 +176,12 @@ def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happe
     robot.restarted()
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == "" and robot.calls[-1] != ("reboot",)
-    assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED])
+    assert "done" in json.loads(robot.annotations[maintenance.REQUESTED])
 
 
 def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path)
-    robot.labels[node_tuner.REQUEST] = "2"
+    robot.labels[restart_request.REQUEST] = "2"
     # A Station serves a Run: no reason to wait, the lease is held at once and the power service takes the robot
     # from the Run.
     robot.said[("up", "host")] = "astribot_driver runs\n"
@@ -183,10 +190,10 @@ def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(t
     (tmp_path / "maintenance").write_text("{}")  # let go, for the conditions below
     # The emergency stop pressed, the hardware in error: nothing is begun, and a robot that is not up is not
     # brought up only to be lowered again for the restart.
-    robot.labels[node_tuner.POWER_STATE] = "estop"
+    robot.labels[maintenance.POWER_STATE] = "estop"
     robot.follow()
     assert robot.maintenance() == ("waiting", "the robot is in estop") and robot.lease()["held"] is False
-    robot.labels[node_tuner.POWER_STATE] = "ready"
+    robot.labels[maintenance.POWER_STATE] = "ready"
     robot.follow()
     robot.follow()
     assert robot.maintenance() == ("lowering", "astribot_driver runs") and robot.lease()["held"]
@@ -195,73 +202,73 @@ def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(t
     robot.follow(300)
     assert robot.maintenance() == ("failed", "the robot did not come down within 300 s: astribot_driver runs")
     assert robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    assert json.loads(robot.annotations[node_tuner.REQUESTED]) == dict(
+    assert json.loads(robot.annotations[maintenance.REQUESTED]) == dict(
         profile="2", failed="the robot did not come down within 300 s: astribot_driver runs")
     robot.said[("up", "host")] = ""
     robot.follow(3600)
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    robot.labels[node_tuner.REQUEST] = "3"
+    robot.labels[restart_request.REQUEST] = "3"
     robot.follow()
-    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[node_tuner.REQUESTED])["profile"] == "3"
+    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[maintenance.REQUESTED])["profile"] == "3"
 
 
 def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maintenance_too(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="KUBELET kubelet's CPU manager: static, started before its configuration\n")
     robot.follow()
     assert robot.lease()["power"] == "powered" and robot.calls[-1] == ("restart-kubelet",)
-    assert json.loads(robot.annotations[node_tuner.RESTART])["kind"] == "kubelet"
+    assert json.loads(robot.annotations[maintenance.RESTART])["kind"] == "kubelet"
     robot.boot, robot.said[("status",)] = "4242", "ok     everything\n"
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A restart on request (label): refused while the profile does not hold; else lowered and restarted like any
     # other, once, and after the boot it says done.
-    robot.labels[node_tuner.REQUEST] = "7"
+    robot.labels[restart_request.REQUEST] = "7"
     robot.said[("status",)] = "DRIFT  governor of every CPU: performance (profile: powersave)\n"
     robot.follow()
-    assert robot.annotations[node_tuner.REPORT].startswith("restart request 7 refused, the node profile does not hold")
+    assert robot.annotations[node_report.REPORT].startswith("restart request 7 refused, the node profile does not hold")
     assert robot.lease()["kind"] == ""
     # The refused request keeps no payload from switching.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
     # The profile holds again: the refused request is over, only a new one restarts the robot.
     robot.said[("status",)] = "ok     everything\n"
     robot.follow()
     assert ("reboot",) not in robot.calls and robot.lease()["kind"] == ""
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert asked["profile"] == "7" and "governor of every CPU" in asked["failed"]
-    robot.labels[node_tuner.REQUEST] = "8"
+    robot.labels[restart_request.REQUEST] = "8"
     robot.follow()
     assert robot.calls[-1] == ("reboot",) and robot.lease()["why"] == "restarting the robot on request 8"
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert (asked["profile"], asked["attempts"], asked["was"]) == ("8", 1, "4242")
     robot.restarted()
     robot.follow()
     robot.follow()
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert asked["done"].endswith("Z") and asked["attempts"] == 1 and ("reboot",) not in robot.calls
     assert robot.maintenance() == ("none", "")
     # Where kubelet alone needs a restart and the robot restarts nothing by itself, a request restarts kubelet only.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
     robot.said[("status",)] = "KUBELET kubelet's CPU manager: static, started before its configuration\n"
-    robot.labels[node_tuner.REQUEST] = "9"
+    robot.labels[restart_request.REQUEST] = "9"
     robot.follow()
     assert robot.calls[-1] == ("restart-kubelet",) and robot.lease()["why"] == "restarting kubelet on request 9"
-    assert json.loads(robot.annotations[node_tuner.REQUESTED])["kind"] == "kubelet"
+    assert json.loads(robot.annotations[maintenance.REQUESTED])["kind"] == "kubelet"
     robot.boot, robot.said[("status",)] = "kubelet-b", "ok     everything\n"
     robot.follow()
-    assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED]) and robot.maintenance() == ("none", "")
+    assert "done" in json.loads(robot.annotations[maintenance.REQUESTED]) and robot.maintenance() == ("none", "")
     assert ("restart-kubelet",) not in robot.calls and ("reboot",) not in robot.calls
     # The done request's label stays on the Node and keeps no payload from switching.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca" and robot.maintenance()[0] == "acting"
 
 
 def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robot(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, mode="paused")
-    robot.labels[node_tuner.REQUEST] = "8"
+    robot.labels[restart_request.REQUEST] = "8"
     robot.follow()
     assert robot.calls[-1] == ("reboot",)
     # The Node's watch tells it: each new request once, and a Node without one is none.
@@ -269,7 +276,7 @@ def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robo
 
     def events(values):
         for value in values:
-            yield json.dumps(dict(type="MODIFIED", object=dict(metadata=dict(labels={node_tuner.REQUEST: value} if value else {})))).encode()
+            yield json.dumps(dict(type="MODIFIED", object=dict(metadata=dict(labels={restart_request.REQUEST: value} if value else {})))).encode()
             told.append(requested.is_set())
             requested.clear()
 
@@ -292,7 +299,7 @@ def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robo
 def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
     robot.labels[node_spec.ORIN] = "updating"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={
         "quest-bridge": dict(wanted="56ca", running="1f00"), "lights": dict(wanted="aa", running="aa")}))
     # A session on the robot is no reason to wait: the lease lowers nothing and keeps new sessions off while the
     # Orin's container switches.
@@ -302,20 +309,20 @@ def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypa
         "payload", "ready", True, "switching the Orin to quest-bridge 56ca")
     assert (tmp_path / "rollout").read_text() == "allowed\n" and robot.maintenance()[0] == "acting"
     assert ("up", "host") not in robot.calls and ("reboot",) not in robot.calls
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
     robot.labels[node_spec.ORIN] = "ok"
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     assert (tmp_path / "rollout").read_text().startswith("waiting: ") and robot.labels["rlark.io/rollout-state"] == "done"
     # A payload the Orin does not switch to within ten minutes: failed, the lease given up.
     # An Orin out of MAXN takes the same lease: the switch may reboot it.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0002", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(power_mode="0002", payloads={}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to the MAXN power mode" and robot.maintenance()[0] == "acting"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0000", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(power_mode="0000", payloads={}))
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="77", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="77", running="56ca")}))
     robot.follow()
     robot.follow(601)
     assert robot.maintenance() == ("failed", "the Orin did not switch within 600 s") and robot.lease()["kind"] == ""
@@ -373,12 +380,12 @@ def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nod
 
 def test_nothing_is_installed_on_a_node_that_is_not_a_robot(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
     monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
     monkeypatch.setenv("NODE_NAME", "alexfu")
     monkeypatch.setattr(node_tuner.shutil, "copy", lambda *paths: None)
-    monkeypatch.setattr(node_tuner, "host", lambda *arguments, quiet=False: calls.append(arguments) or (0, ""))
+    monkeypatch.setattr(node_host, "host", lambda *arguments, quiet=False: calls.append(arguments) or (0, ""))
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels={"rlark.io/cluster-id": "rlark-robot-s1u-01"}))
 
     class Stop(Exception):
@@ -1421,7 +1428,7 @@ def test_the_facts_need_no_time_source_variable(tmp_path):
 
 
 def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_self_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     monkeypatch.setenv("S1U_ROLL_CALL", '{"nod": {}}')
     labels = {"rlark.io/robot-id": "s1u_07", "rlark.io/robot-body": "s1u_observer"}
     # Not before the host's CPUs follow the profile, nor without the admission record's labels.
@@ -1439,19 +1446,19 @@ def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_
     node_tuner.identify(labels, "ok")
     assert not (tmp_path / "roll-call.json").exists()
     # The self-check as the device layer leaves it: none yet, then each failed item by name.
-    assert node_tuner.self_check() == ("pending", "{}")
+    assert node_report.self_check() == ("pending", "{}")
     (tmp_path / "self-check.json").write_text(json.dumps(dict(
         state="failed", round="unpowered", failed=["相机 wrist_left"], checked_at=1794700000.0, items=[
             dict(name="ROS master", ok=True, detail="192.168.0.10:11311"),
             dict(name="相机 wrist_left", ok=False, detail="没有帧")])))
-    value, annotation = node_tuner.self_check()
+    value, annotation = node_report.self_check()
     assert value == "failed" and json.loads(annotation) == dict(
         round="unpowered", checked_at=1794700000.0, failed=[dict(name="相机 wrist_left", detail="没有帧")])
     # Details too long for the annotation are cut inside: it stays JSON within 2000 characters, every item named.
     (tmp_path / "self-check.json").write_text(json.dumps(dict(
         state="failed", round="powered", checked_at=1794700000.0, items=[
             dict(name="关节 %d" % joint, ok=False, detail='驱动报错 "E%d"\n' % joint * 100) for joint in range(5)])))
-    value, annotation = node_tuner.self_check()
+    value, annotation = node_report.self_check()
     assert len(annotation) <= 2000 and [item["name"] for item in json.loads(annotation)["failed"]] == [
         "关节 %d" % joint for joint in range(5)]
 
@@ -1500,7 +1507,7 @@ def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_
     # Also where nothing restarts a robot by itself (S1U_NODE_REBOOT "never"): a ready robot's clock 618 s off
     # would otherwise slew for two weeks.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
-    robot.labels.update({node_tuner.POWER_STATE: "ready"})
+    robot.labels.update({maintenance.POWER_STATE: "ready"})
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
     robot.said[("up", "clock")] = "astribot_driver runs\n"
     follow(6082.6)
@@ -1528,7 +1535,7 @@ def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_
     # A jump that does not come is given up, the driver let up again.
     follow(-250.0)
     follow(-250.0)
-    follow(-250.0, seconds=node_tuner.CLOCK_SECONDS)
+    follow(-250.0, seconds=maintenance.CLOCK_SECONDS)
     assert robot.maintenance()[0] == "failed" and robot.lease()["kind"] == ""
 
 
@@ -1537,53 +1544,53 @@ def test_a_robot_cut_off_from_the_site_is_lowered_and_restarted_when_its_gateway
     robot = Tuned(monkeypatch, tmp_path / "run")
     (tmp_path / "run").mkdir(exist_ok=True)
     link = tmp_path / "link.json"
-    monkeypatch.setattr(node_tuner, "LINK_FILE", str(link))
+    monkeypatch.setattr(link_restart, "LINK_FILE", str(link))
     booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
     robot.now = booted + 3600.0
-    assert node_tuner.relink() is False  # no gateway file: nothing asked
+    assert link_restart.relink() is False  # no gateway file: nothing asked
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=2, at=booted - 60, why="w"))))
-    assert node_tuner.relink() is False  # asked before this boot: done
+    assert link_restart.relink() is False  # asked before this boot: done
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=3, at=robot.now - 5, why="w"))))
     # None begins under an emergency stop or a fault: somebody may be at the robot.
     (tmp_path / "run/power-state").write_text("estop")
-    assert node_tuner.relink() is False and not (tmp_path / "run/maintenance").exists()
+    assert link_restart.relink() is False and not (tmp_path / "run/maintenance").exists()
     (tmp_path / "run/power-state").write_text("ready")
     robot.said[("up", "host")] = "astribot_driver runs\n"
-    assert node_tuner.relink() is True and ("reboot",) not in robot.calls
+    assert link_restart.relink() is True and ("reboot",) not in robot.calls
     lease = robot.lease()
     assert (lease["kind"], lease["of"], lease["power"], lease["held"]) == ("host", "link restart 3", "off", True)
     robot.said[("up", "host")] = ""  # the power service stopped the driver, let the arms sink, powered off
     robot.now += 30
-    assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",) and robot.lease()["since"] == lease["since"]
+    assert link_restart.relink() is True and robot.calls[-1] == ("reboot",) and robot.lease()["since"] == lease["since"]
     # The vendor's restart is under way: kept down for it, and not asked for again.
     robot.calls.clear()
-    robot.now += node_tuner.LOWER_SECONDS
-    assert node_tuner.relink() is True and not robot.calls and robot.lease()["held"]
+    robot.now += maintenance.LOWER_SECONDS
+    assert link_restart.relink() is True and not robot.calls and robot.lease()["held"]
     # Not restarted after all: given up, the robot back to its desired state, until the gateway asks again.
     robot.now += 1
-    assert node_tuner.relink() is False and robot.lease()["kind"] == ""
-    assert node_tuner.relink() is False and robot.lease()["kind"] == "" and not robot.calls
+    assert link_restart.relink() is False and robot.lease()["kind"] == ""
+    assert link_restart.relink() is False and robot.lease()["kind"] == "" and not robot.calls
     link.write_text(json.dumps(dict(state="down", since=robot.now - 900, restart=dict(id=5, at=robot.now, why="w"))))
-    assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",)
+    assert link_restart.relink() is True and robot.calls[-1] == ("reboot",)
     # Another maintenance that holds the robot is left alone; a tunnel that answers again asks for nothing.
-    node_tuner.lease(kind="payload", of="payload x", power="ready", why="p", since=robot.now, held=True)
+    maintenance.lease(kind="payload", of="payload x", power="ready", why="p", since=robot.now, held=True)
     link.write_text(json.dumps(dict(state="down", since=robot.now, restart=dict(id=4, at=robot.now, why="w"))))
-    assert node_tuner.relink() is False and robot.lease()["of"] == "payload x"
+    assert link_restart.relink() is False and robot.lease()["of"] == "payload x"
     link.write_text(json.dumps(dict(state="up", since=robot.now, restart=dict(id=4, at=robot.now, why="w"))))
-    assert node_tuner.relink() is False
+    assert link_restart.relink() is False
 
 
 def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_back_on_removal(tmp_path, monkeypatch):
     # The gateway asks for a restart only of a machine whose restart something owns (restart-owner beside link.json).
     owner = tmp_path / "restart-owner"
     monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(owner))
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
     monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
     monkeypatch.setenv("NODE_NAME", "s1u-01-x86")
     monkeypatch.setattr(node_tuner.shutil, "copy", lambda *paths: None)
-    monkeypatch.setattr(node_tuner, "host", lambda *arguments, quiet=False: (0, ""))
-    monkeypatch.setattr(node_tuner, "publish", lambda *arguments, **annotations: None)
+    monkeypatch.setattr(node_host, "host", lambda *arguments, quiet=False: (0, ""))
+    monkeypatch.setattr(node_report, "publish", lambda *arguments, **annotations: None)
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels={node_tuner.CATEGORY: "robot"}))
 
     class Stop(Exception):
@@ -1621,7 +1628,7 @@ def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_ins
     monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(tmp_path / "restart-owner"))
     monkeypatch.setattr(node_tuner.kube, "node_metadata", node_metadata)
     monkeypatch.setattr(node_tuner, "keep_host", lambda: kept.append("host"))
-    monkeypatch.setattr(node_tuner, "relink", lambda: kept.append("relink") or True)
+    monkeypatch.setattr(link_restart, "relink", lambda: kept.append("relink") or True)
     monkeypatch.setattr(node_tuner.time, "sleep", slept.append)
 
     def wait(wanted):
@@ -1812,18 +1819,18 @@ def test_operator_restart_requires_current_uid_and_unexpired_intent():
     request = "operator-01234567890123456789"
     labels = {
         "rlark.io/robot-model": "s1u",
-        node_tuner.OPERATOR_REQUEST: request,
-        node_tuner.OPERATOR_REQUEST + "-uid": "original",
-        node_tuner.OPERATOR_REQUEST + "-expires": "200",
+        restart_request.OPERATOR_REQUEST: request,
+        restart_request.OPERATOR_REQUEST + "-uid": "original",
+        restart_request.OPERATOR_REQUEST + "-expires": "200",
     }
     metadata = {"uid": "original", "labels": labels}
-    assert node_tuner.operator_restart(metadata) == request
-    assert node_tuner.operator_restart(metadata, 100)
-    assert not node_tuner.operator_restart(metadata, 200)
-    assert not node_tuner.operator_restart(dict(metadata, uid="replacement"), 100)
-    assert not node_tuner.operator_restart(dict(metadata, deletionTimestamp="now"), 100)
+    assert restart_request.operator_restart(metadata) == request
+    assert restart_request.operator_restart(metadata, 100)
+    assert not restart_request.operator_restart(metadata, 200)
+    assert not restart_request.operator_restart(dict(metadata, uid="replacement"), 100)
+    assert not restart_request.operator_restart(dict(metadata, deletionTimestamp="now"), 100)
     labels["rlark.io/robot-holder"] = "vendor"
-    assert not node_tuner.operator_restart(metadata, 100)
+    assert not restart_request.operator_restart(metadata, 100)
 
 
 def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkeypatch):
@@ -1831,10 +1838,10 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
     command = "operator-01234567890123456789"
     robot.labels.update({
         "rlark.io/robot-model": "s1u",
-        node_tuner.POWER_STATE: "estop",
-        node_tuner.OPERATOR_REQUEST: command,
-        node_tuner.OPERATOR_REQUEST + "-uid": "current",
-        node_tuner.OPERATOR_REQUEST + "-expires": str(int(robot.now) + 120),
+        maintenance.POWER_STATE: "estop",
+        restart_request.OPERATOR_REQUEST: command,
+        restart_request.OPERATOR_REQUEST + "-uid": "current",
+        restart_request.OPERATOR_REQUEST + "-expires": str(int(robot.now) + 120),
     })
 
     def metadata():
@@ -1842,30 +1849,30 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
                 "annotations": dict(robot.annotations)}
 
     def publish(value, report, labels, *, expected_node=None, **annotations):
-        if node_tuner.OPERATOR_RESTART_STATE in annotations and node_tuner.OPERATOR_RESTART_STATE not in robot.annotations:
+        if maintenance.OPERATOR_RESTART_STATE in annotations and maintenance.OPERATOR_RESTART_STATE not in robot.annotations:
             assert expected_node["uid"] == "current" and expected_node["resourceVersion"] == "7"
         robot.publish(value, report, labels, **annotations)
 
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: metadata())
-    monkeypatch.setattr(node_tuner, "publish", publish)
+    monkeypatch.setattr(node_report, "publish", publish)
     robot.follow(seconds=1)
     assert ("reboot",) not in robot.calls
     # Arms fall when their motors lose power: with powerOff attended a powered robot waits for a person to power it off.
-    robot.labels[node_tuner.POWER_STATE] = "ready"
+    robot.labels[maintenance.POWER_STATE] = "ready"
     monkeypatch.setenv("S1U_NODE_POWER_OFF", "attended")
     robot.follow(seconds=1)
     assert robot.maintenance()[1].startswith("its motors are on and powering them off is a person's")
     assert ("reboot",) not in robot.calls and robot.lease()["kind"] == ""
-    robot.labels[node_tuner.POWER_STATE] = "off"
+    robot.labels[maintenance.POWER_STATE] = "off"
     robot.follow(seconds=1)
     assert robot.calls.count(("reboot",)) == 1
     robot.follow(seconds=10)
     assert ("reboot",) not in robot.calls
     robot.follow(seconds=120)
-    assert ("reboot",) not in robot.calls and node_tuner.OPERATOR_EXPIRED not in robot.labels
+    assert ("reboot",) not in robot.calls and restart_request.OPERATOR_EXPIRED not in robot.labels
     # The command's label stays on the Node: a payload's switch, which powers nothing off, does not wait for that person.
-    robot.labels[node_tuner.POWER_STATE] = "ready"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.labels[maintenance.POWER_STATE] = "ready"
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow(seconds=1)
     assert robot.maintenance() == ("acting", "switching the Orin to quest-bridge 56ca")
 
@@ -1874,12 +1881,12 @@ def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the
     """114, 291, 336 12-03: taken over by their kept components, they registered Nodes nothing declared the install on."""
     tuned = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
     tuned.follow()
-    assert tuned.annotations[node_tuner.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
-    assert tuned.annotations[node_tuner.INSTALL_STATE] == "ok"
+    assert tuned.annotations[node_report.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
+    assert tuned.annotations[node_report.INSTALL_STATE] == "ok"
     # Declared already (the installer's own, or a state it reported): left as it is.
-    tuned.annotations = {node_tuner.INSTALL_SPEC: "install-v2.x", node_tuner.INSTALL_STATE: "not Ready 3 min after its join"}
+    tuned.annotations = {node_report.INSTALL_SPEC: "install-v2.x", node_report.INSTALL_STATE: "not Ready 3 min after its join"}
     tuned.follow()
-    assert tuned.annotations[node_tuner.INSTALL_STATE] == "not Ready 3 min after its join"
+    assert tuned.annotations[node_report.INSTALL_STATE] == "not Ready 3 min after its join"
 
 
 def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
@@ -2029,14 +2036,14 @@ def test_the_vr_headsets_are_a_state_on_the_node_with_the_adb_keys_a_headset_is_
 
 def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="vendor", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="vendor", payloads={}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to the camera timestamps" and robot.maintenance()[0] == "acting"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="patched", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="patched", payloads={}))
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A library neither the vendor's nor ours is left alone: no lease for it.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="unknown library 00ff", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="unknown library 00ff", payloads={}))
     robot.follow()
     assert robot.lease()["kind"] == ""
 
