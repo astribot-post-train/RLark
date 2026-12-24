@@ -12,9 +12,6 @@ import threading
 import time
 import uuid
 
-from node_link import CALL
-from repair import STATION_MARK
-
 ADAPTER = Path("/host/roll-call.sock")
 SPEAK_INTERVAL = 5.0
 POLL = 0.25
@@ -76,10 +73,12 @@ class Interrupted(Exception):
 
 class RollCall:
     """One roll call at a time, each request's outcome kept in the database ``path``: a request seen again is answered
-    from there, never run again, and one this service was stopped under is stopped at its next start."""
+    from there, never run again, and one this service was stopped under is stopped at its next start. ``node``, ``changed``
+    and ``station_refusal()``: Power's Node as last watched, its event and its roll_call_refusal."""
 
-    def __init__(self, pose, path, adapter):
+    def __init__(self, pose, node, changed, station_refusal, path, adapter):
         self.pose, self.adapter = pose, adapter
+        self.node, self.changed, self.station_refusal = node, changed, station_refusal
         self.lock = threading.Lock()
         self.cancel, self.wake = threading.Event(), threading.Event()
         self.reason = ""
@@ -116,30 +115,26 @@ class RollCall:
         updated = dict(operation, phase=phase, reason=reason)
         with self.db:
             self.db.execute("""INSERT INTO operations (request_id, node_uid, phase, reason)
-                VALUES (:request_id, :node_uid, :phase, :reason)
-                ON CONFLICT(request_id, node_uid) DO UPDATE SET phase=excluded.phase, reason=excluded.reason""", updated)
+                VALUES (:request_id, :node_uid, :phase, :reason) ON CONFLICT(request_id, node_uid)
+                DO UPDATE SET phase=excluded.phase, reason=excluded.reason""", updated)
         self.current = updated
-        self.pose.power.changed.set()
+        self.changed.set()
 
     def find(self, operation):
         previous = self.db.execute("SELECT * FROM operations WHERE request_id=? AND node_uid=?",
                                    (operation["request_id"], operation["node_uid"])).fetchone()
         return dict(previous) if previous is not None else None
 
-    def refusal(self, operation, robot_id=None):
-        seen = self.pose.power.node
-        labels, annotations = seen.get("labels", {}), seen.get("annotations", {})
-        if seen.get("uid") != operation["node_uid"]:
+    def refusal(self, operation, robot_id):
+        labels = self.node.get("labels", {})
+        if self.node.get("uid") != operation["node_uid"]:
             return "robot_identity_changed"
         if labels.get("rlark.io/robot-holder") != "rlark":
             return "held_by_vendor"
-        if robot_id is not None and labels.get("rlark.io/robot-id") != robot_id:
+        if labels.get("rlark.io/robot-id") != robot_id:
             return "robot_identity_changed"
-        if annotations.get(STATION_MARK) or self.pose.power.repairing:
-            return "station_unavailable"
-        if annotations.get(CALL) in ("true", "silent") or self.pose.power.repair.calling():
-            return "locate_call_active"
-        return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run
+        # A person's roll call takes the robot from its Run.
+        return self.station_refusal() or self.pose.refusal(take=True)
 
     def request(self, body):
         """A person's request, its request_id a UUID v4 (empty: a status of the last one)."""
@@ -149,7 +144,7 @@ class RollCall:
         if not (operation["node_uid"] and isinstance(operation["node_uid"], str)
                 and (of_the_last or is_uuid4(operation["request_id"]))):
             return 400, dict(reason="invalid_roll_call_request")
-        if self.pose.power.node.get("uid") != operation["node_uid"]:
+        if self.node.get("uid") != operation["node_uid"]:
             return 409, dict(reason="robot_identity_changed")
         if action == "roll_call_status":
             return self.status(operation)
@@ -351,7 +346,8 @@ class NoRollCall:
 def open_roll_call(pose, path):
     """The roll call of ``pose``'s robot with its database ``path``."""
     try:
-        return RollCall(pose, path, Adapter())
+        power = pose.power
+        return RollCall(pose, power.node, power.changed, power.roll_call_refusal, path, Adapter())
     except sqlite3.Error as error:
         print("roll call unavailable: %s" % error, flush=True)
         return NoRollCall(pose)

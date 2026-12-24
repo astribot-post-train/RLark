@@ -190,6 +190,22 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     server.shutdown()
 
 
+def test_a_roll_call_waits_for_who_works_at_the_station_and_for_a_call(tmp_path):
+    service = power_of(lambda name, value: (True, ""), tmp_path)
+    assert service.roll_call_refusal() == ""
+    service.node.update(annotations={"rlark.io/station-mark-set": "{}"})
+    assert service.roll_call_refusal() == "station_unavailable"
+    for call in ("true", "silent"):
+        service.node.update(annotations={"rlark.io/robot-call": call})
+        assert service.roll_call_refusal() == "locate_call_active"
+    service.node.update(annotations={})
+    service.repairing = "driver"
+    assert service.roll_call_refusal() == "station_unavailable"
+    service.repairing = ""
+    service.repair.now["phase"] = "called"
+    assert service.roll_call_refusal() == "locate_call_active"
+
+
 AWAY = [[0.0] * 3, [0.1] * 4, [0.5] * 7, [0.0], [-0.5] * 7, [0.0], [0.2] * 2]
 AT_HOME = [[0.0] * 3, [0.29, -0.58, 0.0, 0.0], vendor_control.HOME[:7], [0.0], vendor_control.HOME[7:14], [0.0], [0.0] * 2]
 

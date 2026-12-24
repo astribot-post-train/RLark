@@ -16,9 +16,9 @@ import roll_call  # noqa: E402
 
 class FakePose:
     def __init__(self):
-        self.power = SimpleNamespace(changed=threading.Event(), repair=SimpleNamespace(calling=lambda: False), repairing="", node={
-            "uid": "node-a", "labels": {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"},
-        })
+        labels = {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"}
+        self.power = SimpleNamespace(node={"uid": "node-a", "labels": labels}, changed=threading.Event(),
+                                     roll_call_refusal=lambda: "")
         self.moving, self.report, self.starts, self.stops = False, None, 0, 0
         self.blocked = ""
 
@@ -69,6 +69,11 @@ class FakeAdapter:
         return [entry[0] for entry in self.calls if entry[0] != "status"]
 
 
+def roll_call_of(pose, path, adapter):
+    power = pose.power
+    return roll_call.RollCall(pose, power.node, power.changed, lambda: power.roll_call_refusal(), path, adapter)
+
+
 def eventually(check):
     until = time.monotonic() + 3
     while time.monotonic() < until:
@@ -84,7 +89,7 @@ def robot(tmp_path, monkeypatch):
     monkeypatch.setattr(roll_call, "POLL", .005)
     monkeypatch.setattr(roll_call, "SPEAK_INTERVAL", .045)
     pose, adapter = FakePose(), FakeAdapter()
-    operation = roll_call.RollCall(pose, tmp_path / "roll-call.db", adapter)
+    operation = roll_call_of(pose, tmp_path / "roll-call.db", adapter)
     threading.Thread(target=operation.serve, daemon=True).start()
     return pose, adapter, operation
 
@@ -199,6 +204,13 @@ def test_a_malformed_request_is_refused(robot):
     assert not adapter.calls and pose.starts == 0
 
 
+def test_a_station_someone_works_at_takes_no_roll_call(robot):
+    pose, adapter, operation = robot
+    pose.power.roll_call_refusal = lambda: "station_unavailable"
+    refused = request(operation, "roll_call_check", str(uuid.uuid4()))
+    assert refused == (409, {"reason": "station_unavailable"}) and not adapter.calls
+
+
 def test_a_nod_that_ends_by_itself_ends_the_roll_call(robot):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())
@@ -238,12 +250,12 @@ def test_failed_stop_keeps_the_operation_active_until_the_adapter_confirms(robot
 def test_restart_stops_the_original_operation_and_never_replays_motion(tmp_path):
     path = tmp_path / "roll-call.db"
     pose, adapter = FakePose(), FakeAdapter()
-    first = roll_call.RollCall(pose, path, adapter)
+    first = roll_call_of(pose, path, adapter)
     id, late = str(uuid.uuid4()), str(uuid.uuid4())
     assert start(first, id)[0] == 202
     request(first, "roll_call_stop", late)  # a newer tombstone must not hide the active operation on recovery
     first.db.close()
-    second = roll_call.RollCall(FakePose(), path, adapter)
+    second = roll_call_of(FakePose(), path, adapter)
     threading.Thread(target=second.serve, daemon=True).start()
     eventually(lambda: second.current["phase"] == "failed")
     assert second.current["reason"] == "service_restarted"

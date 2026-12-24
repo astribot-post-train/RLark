@@ -21,7 +21,7 @@ from convergence import Convergence
 from desired_state import DESIRED, DesiredState
 from monitor import POWER_OFF_SECONDS, Monitor, NotReached, refusal, unusable
 from pose import Pose
-from repair import Repair
+from repair import STATION_MARK, Repair
 from restart import Restart
 
 SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", False),
@@ -31,7 +31,7 @@ RAISES = ("power_on", "driver_on", "bring_up")
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
 BRING_UP_SECONDS = 60.0
 SHUT_DOWN_SECONDS = 30.0
-CLAIM = "rlark.io/robot-claim"
+CLAIM, CALL = "rlark.io/robot-claim", "rlark.io/robot-call"
 
 
 class Power:
@@ -49,12 +49,14 @@ class Power:
         self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
         self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (watch)
         self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
-        self.convergence = Convergence(self, driver_refusal=lambda: self.repair.driver_refusal())
-        self.restart = Restart(record.with_name("restarts.json"), self.lock, self.restart_refusal, self.lower, self.bring_up)
+        self.restart = Restart(record.with_name("restarts.json"), self.lock, self.restart_refusal,
+                               self.lower, self.bring_up)
         self.repairing = ""  # the repair pipeline's step under way: nothing else acts then
         self.repair = Repair(self, restart_cameras, event, self.repair_refusal, record.with_name("repair.json"),
                              record.with_name("repairs.jsonl"))
-        self.pose = Pose(self, control_address, roll_call)  # stopped before the robot is lowered or brought up for a Run
+        self.convergence = Convergence(self, self.repair.driver_refusal)
+        # Stopped before the robot is lowered or brought up for a Run.
+        self.pose = Pose(self, control_address, roll_call)
 
     def claim(self):
         """The Run that holds the robot by its Node as last watched, or None."""
@@ -144,6 +146,14 @@ class Power:
         if refused:
             return refused
         return "repair %s under way" % self.repairing if self.repairing else self.repair.driver_refusal()
+
+    def roll_call_refusal(self):
+        """Why the robot may not answer a roll call beside what is done at its Station now, or ""."""
+        annotations = self.node.get("annotations", {})
+        if annotations.get(STATION_MARK) or self.repairing:
+            return "station_unavailable"
+        called = annotations.get(CALL) in ("true", "silent") or self.repair.calling()
+        return "locate_call_active" if called else ""
 
     def press(self, action, sleep):
         """act's button, under the lock."""

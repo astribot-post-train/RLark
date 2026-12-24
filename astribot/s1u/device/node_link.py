@@ -14,6 +14,7 @@ from convergence import LOOK_SECONDS
 from desired_state import DESIRED
 from host import maintenance
 from pose import HOLD_SECONDS
+from power import CALL
 from threads import vital
 
 OPERATOR_READY = "station.rlark.io/operator-power-pose"
@@ -23,8 +24,8 @@ OPERATOR_HOLD_REPORT = "station.rlark.io/operator-hold-report"
 OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
 OPERATOR_POWER_APPLIED = "station.rlark.io/operator-power-applied"
 OPERATOR_STOP_APPLIED = "station.rlark.io/operator-stop-applied"
-ANNOTATION, STATE, WANTED, IN_FORCE = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power", "rlark.io/power-desired"
-CALL = "rlark.io/robot-call"
+ANNOTATION, STATE = "rlark.io/power", "rlark.io/power-state"
+WANTED, IN_FORCE = "rlark.io/robot-power", "rlark.io/power-desired"
 STATE_FILE = Path("/host/power-state")  # STATE for the node tuner's restart of a robot cut off from the API server
 WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 WRITE_RETRY_SECONDS = 0.5  # the first wait after a write of the Node failed
@@ -120,7 +121,7 @@ def report(power, label, operator):
     """(labels, annotations) the Node is told (tell): the robot's state, why it does not converge, its pose and repair,
     and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
     summary, state, pose = power.monitor.summary(), power.monitor.state(), power.pose
-    repaired = power.repair.report()
+    repaired = power.repair.record.report()
     labels = {STATE: summary, IN_FORCE: power.desired.state, POSE_STATE: pose.home.state or None,
               repair.STATE: repaired["phase"]}
     annotations = {

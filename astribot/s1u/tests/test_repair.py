@@ -59,7 +59,7 @@ def robot(tmp_path, refused=""):
     pipeline = repair.Repair(service, lambda: calls.append(("cameras", True)), lambda *event: events.append(event),
                              lambda: refused, tmp_path / "repair.json", tmp_path / "repairs.jsonl", wall=clock,
                              sleep=lambda seconds: None)
-    service.repair = pipeline
+    service.repair, service.convergence.driver_refusal = pipeline, pipeline.driver_refusal
     return service, pipeline, clock, calls, events
 
 
@@ -379,7 +379,7 @@ def test_a_driver_that_serves_no_joints_is_restarted_whatever_the_cameras_do(tmp
 
 def test_a_camera_called_for_today_does_not_keep_the_driver_from_its_restart(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    pipeline.tried = {"camera": (repair.STEPS.index("call"), clock.now)}
+    pipeline.record.tried = {"camera": (repair.STEPS.index("call"), clock.now)}
     labels = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
     pipeline.tick(labels, dict(CAMERAS, **self_check(clock, "驱动新订阅")))
     finish(pipeline)
@@ -497,7 +497,7 @@ def test_a_camera_still_on_its_own_ladder_is_no_fault_and_a_press_waits_for_a_st
 def test_a_step_under_way_when_the_service_restarted_is_judged(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     pipeline.now.update(phase="acting", steps=[dict(step="reboot", at=clock.now, ended_at=None, result="", evidence="")])
-    pipeline.save()
+    pipeline.record.save()
     again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json",
                           tmp_path / "repairs.jsonl", wall=clock)
     assert again.now["phase"] == "verifying" and again.now["steps"][0]["ended_at"] == clock.now
@@ -513,7 +513,7 @@ def test_cameras_still_recovering_when_the_time_is_up_are_no_repair(tmp_path):
     finish(pipeline)
     assert [step["step"] for step in pipeline.now["steps"]] == ["driver", "reboot"]
     assert pipeline.now["steps"][0]["verdict"] == "fault remains: cameras still without frames"
-    assert not pipeline.tried  # nothing repaired it: a later fault starts from the first step
+    assert not pipeline.record.tried  # nothing repaired it: a later fault starts from the first step
 
 
 def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
@@ -677,7 +677,7 @@ def test_a_silent_motor_is_called_for_at_once_and_its_driver_stays_off_until_set
     service.monitor.receive("12000000")  # the code gone, and the service started anew
     again = repair.Repair(service, lambda: None, lambda *event: None, lambda: "", tmp_path / "repair.json",
                           tmp_path / "repairs.jsonl", wall=clock)
-    service.repair = again
+    service.repair, service.convergence.driver_refusal = again, again.driver_refusal
     again.tick(GOOD, {})
     assert again.calling()
     service.convergence.step("ready.1", 100.0, dict(kind=""))

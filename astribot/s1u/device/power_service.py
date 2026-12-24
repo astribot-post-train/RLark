@@ -24,8 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kube  # noqa: E402
 from camera_driver import SERVICE as CAMERA_SERVICE, restart_camera_driver  # noqa: E402
 from convergence import LOOK_SECONDS  # noqa: E402
-from node_link import CALL, follow  # noqa: E402
-from power import SERVICES, Power  # noqa: E402
+from node_link import follow  # noqa: E402
+from power import CALL, SERVICES, Power  # noqa: E402
 from repair import STATION_MARK  # noqa: E402
 from roll_call import open_roll_call  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
@@ -48,7 +48,8 @@ def power_report(power):
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
     return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired.state,
-                waiting=power.convergence.waiting, station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
+                waiting=power.convergence.waiting, station=labels.get(STATION),
+                station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
                 call_reason=power.repair.call_reason() if repair_calls else "")
@@ -190,7 +191,8 @@ def serve(path, requests):
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     kube.leave_the_robots_cpus(profile)
-    os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
+    address = profile["S1U_ROS_IP_ADDRESS"]
+    os.environ.update(ROS_MASTER_URI="http://%s:11311" % address, ROS_IP=address)
     import rospy
     from std_msgs.msg import Int32MultiArray, String
     from std_srvs.srv import SetBool
@@ -210,7 +212,7 @@ def main():
     master = ServerProxy(os.environ["ROS_MASTER_URI"])
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   hardware_serves=lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1,
-                  control_address=(profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT),
+                  control_address=(address, CONTROL_PORT),
                   roll_call=lambda pose: open_roll_call(pose, record.with_name("roll-call.db")),
                   restart_cameras=lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), event=tell)
     pose = power.pose
@@ -222,7 +224,8 @@ def main():
     serve(path, handler(power))
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master
     rospy.Subscriber(TOPIC, String, lambda message: power.monitor.receive(message.data), queue_size=1)
-    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.monitor.hardware(message.data), queue_size=1)
+    rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.monitor.hardware(message.data),
+                     queue_size=1)
     vital(follow, power)
     again(watch_master, os.environ["ROS_MASTER_URI"], "/s1u_power")
     vital(watch_driver, power, lambda: driver_process(ServerProxy(os.environ["ROS_MASTER_URI"])))
