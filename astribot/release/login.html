@@ -279,11 +279,11 @@
     document.documentElement.lang = "en";
     document.title = "Astribot Post-Training RL Platform";
     document.getElementById("rlark-logo").src = "rlark-logo-en-light.png";
-    document.getElementById("t").textContent = t.title;
-    document.getElementById("lu").textContent = t.user;
-    document.getElementById("lp").textContent = t.pass;
-    document.getElementById("lg").textContent = t.login;
   }
+  document.getElementById("t").textContent = t.title;
+  document.getElementById("lu").textContent = t.user;
+  document.getElementById("lp").textContent = t.pass;
+  document.getElementById("lg").textContent = t.login;
   // The page is served at / and, behind the public prefix, under /rlark/: every path it reads or sends stays under the
   // prefix it was served at.
   var root = isUnder(window.location.pathname, "/rlark") ? "/rlark" : "";
