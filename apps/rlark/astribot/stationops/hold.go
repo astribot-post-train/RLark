@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -130,24 +129,17 @@ func (h Hold) deliverable(now time.Time) bool {
 }
 
 func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigMapInterface) error {
-	var group errgroup.Group
-	group.SetLimit(deliveryConcurrency)
-	defer func() { _ = group.Wait() }()
-	return eachRecord(ctx, records, holdSelector, func(record *corev1.ConfigMap) error {
+	return deliverEach(ctx, records, holdSelector, 800*time.Millisecond, func(record *corev1.ConfigMap) func(context.Context) {
 		hold, err := readHold(record)
 		if err != nil || !hold.deliverable(time.Now()) {
 			return nil
 		}
-		group.Go(func() error {
-			step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-			defer cancel()
-			err := d.deliverHold(step, hold)
+		return func(ctx context.Context) {
+			err := d.deliverHold(ctx, hold)
 			if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
 				slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
 			}
-			return nil
-		})
-		return nil
+		}
 	})
 }
 

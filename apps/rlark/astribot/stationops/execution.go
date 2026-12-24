@@ -17,21 +17,9 @@ const (
 // ErrNotSent is an action that certainly did not reach the robot.
 var ErrNotSent = errors.New("nothing was sent to the robot")
 
-// ExecutionJournal must durably record the start before the robot's Node is written.
-// An unknown outcome remains executing until it is reconciled with the device.
-type ExecutionJournal interface {
-	Lookup(context.Context, Request) (ExecutionState, error)
-	// Claim records the start of a command, or says that another delivery already did.
-	Claim(context.Context, Request) (claimed bool, err error)
-	// Finish records the end of a claimed command: ExecutionSucceeded or ExecutionRefused.
-	Finish(context.Context, Request, ExecutionState) error
-	// Forget deletes the record of a command, by the command's record name.
-	Forget(context.Context, string) error
-}
-
 // execute writes the command's intent on the robot's Node at most once: the
 // claim comes first, and a command claimed before is never written again.
-func execute(ctx context.Context, journal ExecutionJournal, robot MemberRobot, command Command) error {
+func execute(ctx context.Context, journal KubernetesExecutionJournal, robot MemberRobot, command Command) error {
 	intent, err := commandIntent(command, robot.IssuedAt)
 	if err != nil {
 		return err

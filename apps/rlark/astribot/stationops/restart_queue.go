@@ -20,6 +20,9 @@ type RestartQueue struct {
 	Members      MemberClients
 }
 
+// republishWindow is how long a retry may still publish the command of its reservation.
+const republishWindow = 5 * time.Second
+
 type restartReservation struct {
 	Command Command   `json:"command"`
 	At      time.Time `json:"at"`
@@ -65,7 +68,7 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 	if previous.Command == command {
 		// A retry can finish publishing the command after a partial failure.
 		// An old retry cannot publish fresh motion intent.
-		if time.Since(previous.At) >= 5*time.Second {
+		if time.Since(previous.At) >= republishWindow {
 			return errStale
 		}
 		next.At = previous.At
@@ -128,6 +131,6 @@ func (q RestartQueue) released(ctx context.Context, previous restartReservation)
 	}
 	// Allow recovery after a reservation that never reached the Node. The
 	// dispatch window and the conditional member write have both closed.
-	return time.Since(previous.At) > time.Minute &&
+	return time.Since(previous.At) > deliveryOver &&
 		labels[stationLabelPrefix+"restart"] != token, nil
 }

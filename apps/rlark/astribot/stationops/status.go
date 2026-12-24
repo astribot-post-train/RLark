@@ -18,7 +18,7 @@ import (
 type OperationStatus struct {
 	Reads    ReadRoutes
 	Commands coreclient.ConfigMapInterface
-	Results  ExecutionJournal
+	Results  KubernetesExecutionJournal
 }
 
 func (h OperationStatus) Register(mux *http.ServeMux) {
@@ -75,17 +75,20 @@ func (h OperationStatus) state(ctx context.Context, node *corev1.Node, command C
 	return deliveredOperation(command, issued, delivery), nil
 }
 
+// restartObserved is how long a robot has to boot again and report; the other commands are reported by deliveryOver.
+const restartObserved = 5 * time.Minute
+
 // deliveredOperation is the state of a command the device has not reported on yet.
 func deliveredOperation(command Command, issued time.Time, delivery ExecutionState) string {
-	window := time.Minute
+	window := deliveryOver
 	if command.Kind == kindRestart {
-		window = 5 * time.Minute
+		window = restartObserved
 	}
 	switch {
 	case delivery == ExecutionRefused:
 		return "refused"
 	// The dispatcher no longer sends it. A hold is not the dispatcher's to claim: it never has a result.
-	case delivery == ExecutionPending && command.Kind != kindHold && time.Since(issued) > time.Minute:
+	case delivery == ExecutionPending && command.Kind != kindHold && time.Since(issued) > deliveryOver:
 		return "expired"
 	case time.Since(issued) > window:
 		return "observation-timeout"

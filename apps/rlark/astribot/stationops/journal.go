@@ -25,8 +25,14 @@ const commandLabel = "station.rlark.io/robot-operation"
 const commandDataKey = "command.json"
 const issuedDataKey = "issued-at"
 
-// deliveryWindow is how long after it was issued a command may still be sent to its robot.
-const deliveryWindow = 45 * time.Second
+const (
+	// deliveryWindow is how long after it was issued a command may still be sent to its robot.
+	deliveryWindow = 45 * time.Second
+	// deliveryOver is when a command sent at the end of its window has been written, or never will be.
+	deliveryOver = time.Minute
+	// clockTolerance is how far the clocks of the gateway, the dispatcher and the API server may differ.
+	clockTolerance = 5 * time.Second
+)
 
 func commandName(request Request) string {
 	sum := sha256.Sum256([]byte(request.ClusterID + "\x00" + request.NodeUID + "\x00" + request.ID))

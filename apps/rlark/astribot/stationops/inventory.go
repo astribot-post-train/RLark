@@ -100,23 +100,15 @@ func (h ReadRoutes) memberNodes(ctx context.Context, clusterID string) map[strin
 
 func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes map[string]*corev1.Node) ([]stationView, error) {
 	resource := h.Targets.Management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(cluster.Namespace)
-	options := metav1.ListOptions{Limit: 250}
+	records, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, resource, "NetworkEnrollments")
 	var views []stationView
-	for {
-		records, err := resource.List(ctx, options)
-		if err != nil {
-			return nil, err
-		}
-		for i := range records.Items {
-			record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&records.Items[i])
-			if err == nil && !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
-				views = append(views, stationViewOf(cluster, &record, nodes[record.Name]))
-			}
-		}
-		if options.Continue = records.GetContinue(); options.Continue == "" {
-			return views, nil
+	for i := range records {
+		record := &records[i]
+		if !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
+			views = append(views, stationViewOf(cluster, record, nodes[record.Name]))
 		}
 	}
+	return views, err
 }
 
 func stationViewOf(cluster member, record *stationv1alpha1.NetworkEnrollment, node *corev1.Node) stationView {

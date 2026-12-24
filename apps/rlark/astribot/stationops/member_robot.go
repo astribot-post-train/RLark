@@ -66,7 +66,7 @@ type patchOperation struct {
 // write puts one intent on the Node. Another writer of the Node (kubelet, the device's labels) between the read and
 // the patch fails the patch's resourceVersion test: the Node is read and the order checked again.
 func (r MemberRobot) write(ctx context.Context, uid string, next intent) error {
-	if time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > deliveryWindow {
+	if age := time.Since(r.IssuedAt); age < -clockTolerance || age > deliveryWindow {
 		return fmt.Errorf("operator intent expired or does not have a valid issuance time: %w", ErrNotSent)
 	}
 	err := retry.OnError(retry.DefaultRetry, patchRefused, func() error {

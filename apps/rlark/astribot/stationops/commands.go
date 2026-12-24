@@ -110,8 +110,8 @@ func (h CommandRoutes) Register(mux *http.ServeMux) {
 
 func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Desired string     `json:"desired"`
-		Robots  []*Request `json:"robots"`
+		Desired string    `json:"desired"`
+		Robots  []Request `json:"robots"`
 	}
 	if !decode(w, r, &input) || !slices.Contains(desiredPowers, input.Desired) {
 		http.Error(w, "invalid power request", http.StatusBadRequest)
@@ -122,8 +122,8 @@ func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 
 func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Action string     `json:"action"`
-		Robots []*Request `json:"robots"`
+		Action string    `json:"action"`
+		Robots []Request `json:"robots"`
 	}
 	if !decode(w, r, &input) {
 		http.Error(w, "invalid pose request", http.StatusBadRequest)
@@ -139,12 +139,12 @@ func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdAction, robots []*Request) {
-	if len(robots) != 1 || robots[0] == nil || !robots[0].valid() || len(robots[0].ID) > 32 {
+func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdAction, robots []Request) {
+	if len(robots) != 1 || !robots[0].valid() || len(robots[0].ID) > 32 {
 		http.Error(w, "one valid robot and hold ID required", http.StatusBadRequest)
 		return
 	}
-	result := receipt{Request: *robots[0], Status: http.StatusServiceUnavailable}
+	result := receipt{Request: robots[0], Status: http.StatusServiceUnavailable}
 	result.settle(action == holdBegin, h.updateHold(r.Context(), result.Request, action))
 	httpjson.Write(w, result.Status, result)
 }
@@ -167,13 +167,13 @@ func (h CommandRoutes) updateHold(ctx context.Context, request Request, action h
 	return h.Holds.Update(ctx, request, actor, action, now)
 }
 
-func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind commandKind, value string, requests []*Request) {
+func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind commandKind, value string, requests []Request) {
 	if len(requests) == 0 || len(requests) > 100 {
 		http.Error(w, "expected between one and 100 robot targets", http.StatusBadRequest)
 		return
 	}
 	for _, request := range requests {
-		if request == nil || !request.valid() {
+		if !request.valid() {
 			http.Error(w, "invalid robot target or request ID", http.StatusBadRequest)
 			return
 		}
@@ -185,7 +185,7 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind comman
 	group.SetLimit(batchConcurrency)
 	for i, request := range requests {
 		group.Go(func() error {
-			command := Command{Request: *request, Kind: kind, Value: value, Actor: actorOf(ctx)}
+			command := Command{Request: request, Kind: kind, Value: value, Actor: actorOf(ctx)}
 			results[i] = h.submit(ctx, h.Journal, command, "")
 			return nil
 		})
