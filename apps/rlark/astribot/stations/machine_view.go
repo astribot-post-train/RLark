@@ -208,7 +208,7 @@ func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1a
 // may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
 // Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
 func (m Machine) admission() (joining, admissible bool) {
-	joinEnded := m.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, m.Join.Phase)
+	joinEnded := m.Join != nil && stationv1alpha1.NodeOperationEnded(m.Join.Phase)
 	joining = m.AdmitClusterID != "" && !joinEnded
 	switch stationv1alpha1.MachinePhase(m.Phase) {
 	case stationv1alpha1.MachineDiscovered:

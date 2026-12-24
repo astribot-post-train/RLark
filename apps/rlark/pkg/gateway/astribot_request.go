@@ -1,73 +1,93 @@
 package gateway
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// refusal is why a request is not carried out, as the handler answers it. The rules return it, so they are read without
-// the HTTP around them.
-type refusal struct {
-	status                int
-	code, message, reason string
-	details               map[string]any
+// Messages more than one handler answers with.
+const (
+	stationRequestFailed   = "Station API request failed"
+	nodeClassRequestFailed = "NodeClass request failed"
+	clusterRequestFailed   = "Cluster API request failed"
+	machineRequestFailed   = "Machine request failed"
+	admissionRequestFailed = "NodeAdmission request failed"
+	operationRequestFailed = "NodeOperation request failed"
+)
+
+// refusalCodes are the codes of the refusals whose status says it all.
+var refusalCodes = map[int]string{
+	http.StatusBadRequest:          CodeInvalidRequest,
+	http.StatusForbidden:           CodeForbidden,
+	http.StatusNotFound:            CodeResourceNotFound,
+	http.StatusConflict:            CodeResourceConflict,
+	http.StatusBadGateway:          CodeUpstreamUnavailable,
+	http.StatusServiceUnavailable:  CodeUpstreamUnavailable,
+	http.StatusInternalServerError: CodeInternalError,
 }
 
-func (r *refusal) Error() string { return r.message }
-
-func respondRefusal(c *gin.Context, refused *refusal) {
-	respondErrorFull(c, refused.status, refused.code, refused.reason, refused.message, refused.details)
+// validNodeKey says whether a Node can have the namespace and name.
+func validNodeKey(namespace, name string) bool {
+	return len(validation.IsDNS1123Subdomain(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
 }
 
-func refuse(status int, code, message string) *refusal {
-	return &refusal{status: status, code: code, message: message}
+func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
+
+func respondRefusal(c *gin.Context, refused *refuse.Refusal) {
+	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.AnswerReason, refused.Message, refused.Details)
 }
 
-func refuseInvalid(message string) *refusal {
-	return refuse(http.StatusBadRequest, CodeInvalidRequest, message)
-}
-
-func refuseConflict(message string) *refusal {
-	return refuse(http.StatusConflict, CodeResourceConflict, message)
-}
-
-// refuseConflictFor is a conflict whose reason the console tells apart from others.
-func refuseConflictFor(reason, message string) *refusal {
-	return &refusal{status: http.StatusConflict, code: CodeResourceConflict, reason: reason, message: message}
-}
-
-func refuseUnavailable(message string) *refusal {
-	return refuse(http.StatusBadGateway, CodeUpstreamUnavailable, message)
-}
-
-// refuseLookup is why an object that was asked for by name is not there: 404 when there is none, 502 when it could not
-// be read, nil without an error.
-func refuseLookup(err error, missing, failed string) *refusal {
-	switch {
-	case err == nil:
-		return nil
-	case apierrors.IsNotFound(err):
-		return refuse(http.StatusNotFound, CodeResourceNotFound, missing)
+// answerRefusal answers the request when it is refused, and says whether it was.
+func answerRefusal(c *gin.Context, refused *refuse.Refusal) bool {
+	if refused != nil {
+		respondRefusal(c, refused)
 	}
-	return refuseUnavailable(failed)
+	return refused != nil
 }
 
-// refuseDelete is why an object was not deleted; nil when it was, or was gone already.
-func refuseDelete(err error, code, message string) *refusal {
-	if err == nil || apierrors.IsNotFound(err) {
-		return nil
+// respondResult answers what the request asked for, or why it is refused.
+func respondResult(c *gin.Context, result any, refused *refuse.Refusal) {
+	if !answerRefusal(c, refused) {
+		c.JSON(http.StatusOK, result)
 	}
-	return refuse(http.StatusBadGateway, code, message)
+}
+
+// respondUnavailable answers a failure of what the request needs asked.
+func respondUnavailable(c *gin.Context, message string) {
+	respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, message)
+}
+
+// respondFailure answers a refusal as it says, and any other error as the management API's, with the message.
+func respondFailure(c *gin.Context, message string, err error) {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		respondRefusal(c, refused)
+		return
+	}
+	respondKubeError(c, message, err)
+}
+
+// respondDone answers what was done, or why it was not.
+func respondDone(c *gin.Context, status int, result any, err error) {
+	if err != nil {
+		respondFailure(c, err.Error(), err)
+		return
+	}
+	c.JSON(status, result)
 }
 
 // refuseKubeError is respondKubeError's answer.
-func refuseKubeError(message string, err error) *refusal {
+func refuseKubeError(message string, err error) *refuse.Refusal {
 	status, code := kubeErrorStatus(err)
-	return &refusal{status: status, code: code, message: message, reason: string(apierrors.ReasonForError(err))}
+	return &refuse.Refusal{Status: status, Code: code, Message: message, AnswerReason: string(apierrors.ReasonForError(err))}
 }
 
 // bindJSON reads a request body whose unknown fields are ignored. On failure it has answered.
@@ -77,6 +97,19 @@ func bindJSON(c *gin.Context, into any) bool {
 		return false
 	}
 	return true
+}
+
+// postJSON posts a JSON body with the client.
+func postJSON(ctx context.Context, client *http.Client, address string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	return client.Do(request)
 }
 
 // decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing, when

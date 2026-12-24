@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -40,10 +41,9 @@ func MergeNode(record *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.No
 	if len(node.Status.Conditions) == 0 {
 		return
 	}
-	if record.Status.Node == nil {
-		record.Status.Node = &stationv1alpha1.NetworkEnrollmentNode{}
-	}
-	record.Status.Node.Conditions = mergeConditions(record.Status.Node.Conditions, node.Status.Conditions)
+	report := nodeReport(record)
+	report.Conditions = mergeConditions(report.Conditions, node.Status.Conditions)
+	record.Status.Node = &report
 }
 
 // mergeConditions is conditions with those of over in place of the ones of the same type.
@@ -65,20 +65,18 @@ func EnrollmentPhase(record *stationv1alpha1.NetworkEnrollment) string {
 	if record.Spec.Retired {
 		return "Retired"
 	}
-	return cmp.Or(string(enrollmentState(record)), "Unknown")
+	return cmp.Or(string(nodeReport(record).State), "Unknown")
 }
 
-func enrollmentState(record *stationv1alpha1.NetworkEnrollment) stationv1alpha1.NodeState {
-	if record.Status.Node == nil {
-		return ""
-	}
-	return record.Status.Node.State
+// nodeReport is the node's last report, empty before its first.
+func nodeReport(record *stationv1alpha1.NetworkEnrollment) stationv1alpha1.NetworkEnrollmentNode {
+	return ptr.Deref(record.Status.Node, stationv1alpha1.NetworkEnrollmentNode{})
 }
 
 // AlertSeverity is 3 for a fault, an emergency stop or a failed self-check, 2 for a node that is offline or in
 // conflict, 1 for a camera fault or maintenance, else 0.
 func AlertSeverity(record *stationv1alpha1.NetworkEnrollment) int {
-	power, state := record.Labels[RobotPowerStateLabel], enrollmentState(record)
+	power, state := record.Labels[RobotPowerStateLabel], nodeReport(record).State
 	selfCheckFailed := record.Labels["rlark.io/self-check-state"] == "failed"
 	maintenance := cmp.Or(record.Labels["rlark.io/maintenance-state"], "none")
 	switch {
@@ -113,10 +111,8 @@ func cameraFault(annotations map[string]string) bool {
 }
 
 func enrollmentModel(record *stationv1alpha1.NetworkEnrollment) string {
-	observed := ""
-	if observation := record.Status.Observation; observation != nil && observation.Identity != nil {
-		observed = observation.Identity.Model
-	}
+	observation := ptr.Deref(record.Status.Observation, stationv1alpha1.NodeObservation{})
+	observed := ptr.Deref(observation.Identity, stationv1alpha1.NodeIdentityObservation{}).Model
 	return cmp.Or(record.Labels[stationv1alpha1.RobotModelLabel], record.Labels[rlarkv1alpha1.LabelNodeCategory], observed)
 }
 
@@ -204,8 +200,5 @@ func (filter EnrollmentFilter) Sort(records []stationv1alpha1.NetworkEnrollment,
 }
 
 func lastSeen(record *stationv1alpha1.NetworkEnrollment) string {
-	if record.Status.Node == nil {
-		return ""
-	}
-	return stationidentity.Timestamp(record.Status.Node.LastSeenTime)
+	return stationidentity.Timestamp(nodeReport(record).LastSeenTime)
 }

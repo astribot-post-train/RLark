@@ -13,8 +13,6 @@ export interface SiteNetworkMember {
 
 export interface SiteNetworkNodeClass {
   name: string;
-  hasAccess: boolean;
-  hasDiscovery: boolean;
   entryPort?: number;
   hostKeyFingerprints?: string[];
 }

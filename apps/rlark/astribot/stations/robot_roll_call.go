@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -38,8 +39,8 @@ func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAct
 	onlyReads := action == rollCallStatus
 	identified := isUUIDv4(id) || onlyReads && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody,
-			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
 		return
 	}
 	robot, ctx := robots[0], c.Request.Context()
@@ -65,10 +66,10 @@ func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAct
 func (r RobotRoutes) runRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
 	node, refused := r.robotNode(ctx, caller, robot)
 	if refused != nil {
-		return refused.answer()
+		return refusedAnswer(refused)
 	}
 	if err := r.ValidateRobot(ctx, node, robot.NodeUID); err != nil {
-		return kubeFailure(err).answer()
+		return refusedAnswer(kubeFailure(err))
 	}
 	if request.Action == rollCallStart {
 		return r.startRollCall(ctx, caller, robot, node, request)
@@ -81,11 +82,11 @@ func (r RobotRoutes) startRollCall(
 	ctx context.Context, caller robotCaller, robot robotRef, node *rlarkv1alpha1.Node, request rollCallRequest,
 ) poseAnswer {
 	if refused := undriven(node); refused != nil {
-		return refused.answer()
+		return refusedAnswer(refused)
 	}
 	// Use the registered robot number. A caller cannot choose text for the speaker.
 	if request.RobotID = node.Labels[RobotIDLabel]; request.RobotID == "" {
-		return refuse(http.StatusConflict, Conflict, "missing_robot_id").answer()
+		return refusedAnswer(refuse.Conflict("missing_robot_id"))
 	}
 	check := request
 	check.Action = rollCallCheck
@@ -102,14 +103,14 @@ func (r RobotRoutes) startRollCall(
 
 func (r RobotRoutes) askRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
 	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
-		return kubeFailure(err).answer()
+		return refusedAnswer(kubeFailure(err))
 	}
 	return r.askPose(ctx, caller, robot, request)
 }
 
-// answer is the refusal in the form of the robot's own.
-func (refused *refusal) answer() poseAnswer {
-	return poseAnswer{status: refused.status, Reason: refused.message}
+// refusedAnswer is the refusal in the form of the robot's own.
+func refusedAnswer(refused *refuse.Refusal) poseAnswer {
+	return poseAnswer{status: refused.Status, Reason: refused.Message}
 }
 
 func rollCallAnswer(answer poseAnswer, upstreamStatus int, upstreamReason string) poseAnswer {

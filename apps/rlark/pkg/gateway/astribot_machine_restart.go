@@ -6,11 +6,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -22,8 +22,7 @@ type machineRestartRequest struct {
 }
 
 func (r machineRestartRequest) valid(namespace, name string) bool {
-	validNode := len(validation.IsDNS1123Subdomain(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
-	return validNode && len(validation.IsDNS1123Label(r.ID)) == 0 && r.UID != "" && r.Version != ""
+	return validNodeKey(namespace, name) && len(validation.IsDNS1123Label(r.ID)) == 0 && r.UID != "" && r.Version != ""
 }
 
 // handleMachineRestart records a single tuner request against the physical Node
@@ -39,12 +38,10 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	ctx, nodes := c.Request.Context(), g.accessors["nodes"]
-	result, err := nodes.get(ctx, namespace, name, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	node, found := nodeOf(c, nodes, namespace, name)
+	if !found {
 		return
 	}
-	node := result.(*rlarkv1alpha1.Node)
 	if err := g.validateRollCallRobot(ctx, node, request.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
@@ -53,8 +50,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		c.Status(http.StatusAccepted)
 		return
 	}
-	if refused := restartRefusal(node, request.Version); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, restartRefusal(node, request.Version)) {
 		return
 	}
 	if err := g.validateRollCallMember(ctx, namespace, name, request.UID); err != nil {
@@ -72,14 +68,14 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 }
 
 // restartRefusal is why the node, confirmed at this version, takes no new restart; nil when it does.
-func restartRefusal(node *rlarkv1alpha1.Node, version string) *refusal {
+func restartRefusal(node *rlarkv1alpha1.Node, version string) *refuse.Refusal {
 	isS1U := strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u")
 	heldByVendor := node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor
 	if node.ResourceVersion != version || !isS1U || heldByVendor {
-		return refuseConflict("node changed, is not an S1U, or is held by its vendor")
+		return refuse.Conflict("node changed, is not an S1U, or is held by its vendor")
 	}
 	if outstanding, _, _ := stations.OutstandingRestart(node); outstanding != "" {
-		return refuseConflict("a machine restart is still outstanding")
+		return refuse.Conflict("a machine restart is still outstanding")
 	}
 	return nil
 }

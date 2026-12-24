@@ -22,16 +22,16 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
 		log.FromContext(c.Request.Context()).WithName("audit").Info("image registry password access",
-			"actor", c.GetString(authSubjectKey), "registryID", c.Param("id"), "status", c.Writer.Status())
+			"actor", actorOf(c), "registryID", c.Param("id"), "status", c.Writer.Status())
 	}
 }
 
 func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
-	credential, ok := g.registryCredential(c)
+	account, ok := g.registryAccount(c)
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"password": credential.Password})
+	c.JSON(http.StatusOK, gin.H{"password": account.Password})
 }
 
 // imagePullSecretsOf is every image registry credential whose cluster selection takes the cluster in, as the

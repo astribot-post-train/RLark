@@ -3,7 +3,6 @@ package stations
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +11,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -26,14 +26,12 @@ type NodeStore struct {
 // ControlRoutes binds what is asked of one robot's Node to the Gateway's node store and authorization.
 type ControlRoutes struct {
 	NodeStore
-	Admissions              func(string) dynamic.ResourceInterface
-	AuthorizeNode           func(*gin.Context, string, string) bool
-	Actor                   func(*gin.Context) string
-	IsOperator              func(*gin.Context) bool
-	RespondError            ErrorResponder
-	RespondErrorWithDetails func(*gin.Context, int, ErrorKind, string, map[string]any)
-	RespondKubeError        func(*gin.Context, string, error)
-	RespondWriteError       func(*gin.Context, error)
+	Admissions        func(string) dynamic.ResourceInterface
+	AuthorizeNode     func(*gin.Context, string, string) bool
+	Actor             func(*gin.Context) string
+	IsOperator        func(*gin.Context) bool
+	RespondFailure    func(*gin.Context, string, error)
+	RespondWriteError func(*gin.Context, error)
 }
 
 // Register mounts the station operations with the caller’s shared operator middleware.
@@ -62,9 +60,9 @@ func HeldByVendor(node *rlarkv1alpha1.Node) bool {
 }
 
 // notRobot refuses what only a robot's Node takes.
-func notRobot(node *rlarkv1alpha1.Node) *refusal {
+func notRobot(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	if node.Labels[RobotIDLabel] == "" {
-		return refuse(http.StatusBadRequest, InvalidRequest, "the node is not a robot")
+		return refuse.Invalid("the node is not a robot")
 	}
 	return nil
 }
@@ -73,7 +71,7 @@ func notRobot(node *rlarkv1alpha1.Node) *refusal {
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
 	if err == nil && node.Labels[RobotHolderLabel] == RobotHeldVendor {
-		r.RespondError(c, http.StatusConflict, InvalidRequest, "the robot is held by its vendor: RLark does not drive it")
+		r.fail(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
 		c.Abort()
 	}
 }
@@ -95,17 +93,13 @@ func patchAt(resourceVersion string, metadata map[string]any) []byte {
 
 // fail answers a request that was not done: a refusal as it says, another error as the management API's.
 func (r ControlRoutes) fail(c *gin.Context, err error) {
-	if refused, ok := errors.AsType[*refusal](err); ok {
-		r.RespondErrorWithDetails(c, refused.status, refused.kind, refused.message, refused.details)
-		return
-	}
-	r.RespondKubeError(c, err.Error(), err)
+	r.RespondFailure(c, err.Error(), err)
 }
 
 // writeNode judges the Node with decide and writes its metadata at the version decide saw, so of two writers
 // of one version the API server refuses the second; on that conflict it reads and decides once more. Every
 // write is audited as what.
-func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) (nodeWrite, *refusal)) {
+func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal)) {
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
 	for attempt := 0; ; attempt++ {
 		existing, err := r.GetNode(ctx, namespace, name)

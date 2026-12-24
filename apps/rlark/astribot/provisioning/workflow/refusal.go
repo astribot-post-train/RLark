@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -65,12 +65,12 @@ func readNamed[T any](
 // admissions.
 func (g *Service) respondProvisionError(c *gin.Context, err error) {
 	var refused *refusal
-	var codeRefused *nodeadmission.Error
+	var codeRefused *refuse.Refusal
 	switch {
 	case errors.As(err, &refused):
 		g.http.RespondError(c, refused.status, refused.kind, refused.message)
 	case errors.As(err, &codeRefused):
-		c.JSON(codeRefused.HTTPStatus(), gin.H{"error": codeRefused.Error()})
+		c.JSON(codeRefused.Status, gin.H{"error": codeRefused.Error()})
 	default:
 		g.http.RespondKubeError(c, err.Error(), err)
 	}

@@ -71,12 +71,10 @@ func (g *Gateway) storageNameFree(c *gin.Context, name string) bool {
 	return true
 }
 
-// prepareStorageUpdate reads the declaration an update replaces, once, in
-// place of the official name check and access-key lookup: the type cannot
-// change; a different name in the body renames the storage (it keeps its id,
-// so its StorageClasses keep their names, volumes name it by the new name, and
-// Pods that already run keep their mounts); what the body omits keeps its
-// stored value. It returns the declaration as it was.
+// prepareStorageUpdate reads the declaration an update replaces, once, in place of the official name check and
+// access-key lookup, and answers it as it was. The type cannot change, and what the body omits keeps its stored value. A
+// different name renames the storage: it keeps its id, so its StorageClasses keep their names and Pods that already run
+// keep their mounts.
 func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *storageconfig.ClassRequest) (storageconfig.Class, bool) {
 	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err != nil {
@@ -93,9 +91,8 @@ func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *storage
 	return class, true
 }
 
-// storageDeclarationWritten follows a created, updated or deleted primary
-// declaration: the object clients cached under names are dropped and the
-// storage's endpoint declarations are made the rendered ones.
+// storageDeclarationWritten follows a created, updated or deleted primary declaration: the object clients cached under
+// names are dropped and the storage's endpoint declarations are made the rendered ones.
 func (g *Gateway) storageDeclarationWritten(c *gin.Context, class storageconfig.Class, names ...string) bool {
 	g.invalidateStorageClients(names...)
 	if err := storageconfig.SyncEndpointSecrets(c.Request.Context(), g.rawClient, class); err != nil {

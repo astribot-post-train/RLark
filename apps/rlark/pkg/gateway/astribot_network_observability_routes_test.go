@@ -3,6 +3,7 @@ package gateway
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestNetworkObservabilityRoutesArePreviewAndAdminProtected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response := request(enabled, adminToken); response.Code != http.StatusNotFound {
+	if response := request(enabled, adminToken); response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), CodeNotConfigured) {
 		t.Fatalf("admin handler without configured database status = %d, want 404", response.Code)
 	}
 }

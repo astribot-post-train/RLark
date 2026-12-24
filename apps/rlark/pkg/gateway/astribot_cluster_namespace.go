@@ -5,11 +5,10 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 )
@@ -22,22 +21,13 @@ func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
 }
 
-// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
-func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
-}
-
 func (g *Gateway) clusters() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.RLarkClusterGVR)
 }
 
 // registeredClusters is every Cluster.
 func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Cluster, error) {
-	list, err := listAllPages(ctx, g.clusters())
-	if err != nil {
-		return nil, err
-	}
-	return typedobject.DecodeAll[rlarkv1alpha1.Cluster](list)
+	return typedobject.ListAll[rlarkv1alpha1.Cluster](ctx, g.clusters(), "Clusters")
 }
 
 // machines holds every Machine, in the namespace of the SiteNetwork.
@@ -67,16 +57,15 @@ func (g *Gateway) nodeClasses() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.NodeClassGVR)
 }
 
-func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refusal) {
+func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refuse.Refusal) {
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), clusterID)
-	return cluster.Spec.AgentNamespace, refuseLookup(err, "Cluster not found", "Cluster API request failed")
+	return cluster.Spec.AgentNamespace, refuse.Lookup(err, "Cluster not found", clusterRequestFailed)
 }
 
 // stationNamespace is agentNamespace for a handler: on failure it has answered.
 func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
 	namespace, refused := g.agentNamespace(c.Request.Context(), clusterID)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return "", refused
 	}
 	return namespace, nil

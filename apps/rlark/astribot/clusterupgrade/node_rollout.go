@@ -6,6 +6,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,10 +56,7 @@ func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface
 // this DaemonSet actually targets it. An online node must run the intended
 // image and be Ready; a missing Pod cannot be counted as offline.
 func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes []corev1.Node) bool {
-	nodesByName := make(map[string]*corev1.Node, len(nodes))
-	for i := range nodes {
-		nodesByName[nodes[i].Name] = &nodes[i]
-	}
+	nodesByName := typedobject.ByName(nodes)
 	available := 0
 	covered := make(map[string]bool)
 	for _, pod := range pods {

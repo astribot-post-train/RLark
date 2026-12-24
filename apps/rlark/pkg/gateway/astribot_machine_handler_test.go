@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -75,7 +76,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	}, stationHandlerCluster("cluster-a", "agent-a"), class, earlier, blockedJoin, spentJoin,
 		handlerMachine("lab-01", "Discovered", "", "1794925030610"), handlerMachine("lab-02", "Discovered", "CredentialRejected", "1794925029733"),
 		blocked, handlerMachine("lab-04", "Joined", "", "1794925031000"), unread)
-	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), rawClient: fake.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 
 	status, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Discovered", "", "")
 	var listed struct {
@@ -170,7 +171,7 @@ func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
 		admitted("running", "Admitted", "", "join-s1u-7-10", 10), join("running", "join-s1u-7-10", "10", "Running"), join("running", "join-s1u-7-9", "9", "Succeeded"),
 		admitted("node-removed", "Discovered", "", "", 2), join("node-removed", "join-s1u-8-2", "2", "Succeeded"),
 		admitted("admitted-again", "Discovered", "", "", 3), join("admitted-again", "join-s1u-9-2", "2", "Succeeded"))
-	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), rawClient: fake.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	_, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines", "", "")
 	var listed struct {
 		Items []stations.Machine `json:"items"`
@@ -286,7 +287,7 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	class := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeClass", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{
 		"kind": "Robot", "model": "s1u", "access": map[string]any{"entry": map[string]any{"port": int64(22), "user": "orin"}, "node": map[string]any{"address": "192.168.0.10", "port": int64(22), "user": "robot"}},
 	}}}
-	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "legacy-s1u"}}, "status": map[string]any{"phase": "Joined"}}}
+	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, "status": map[string]any{"phase": "Joined"}}}
 	model := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "RobotModel", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{"displayName": "S1U"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
@@ -371,26 +372,6 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 		status, again = nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-004","robot_model":"s1u"}`)
 		if status != http.StatusAccepted {
 			t.Fatalf("rejoin after a withdrawn one (operation %q) status=%d response=%s", operation, status, again)
-		}
-	}
-}
-
-func TestARobotRejoinsOnlyAsItsClassesModel(t *testing.T) {
-	for _, test := range []struct{ admitted, requested, class, code string }{
-		{"s1u", "", "s1u", ""},
-		{"", "", "s1u", ""},
-		{"legacy-s1u", "s1u", "s1u", ""},
-		{"legacy-s1u", "", "s1u", "ROBOT_MODEL_MISMATCH"},
-		{"s1u", "other", "s1u", "ROBOT_MODEL_MISMATCH"},
-		{"", "other", "s1u", "ROBOT_MODEL_REQUIRED"},
-		{"s1u", "s1u", "", "ROBOT_MODEL_REQUIRED"},
-	} {
-		code := ""
-		if refused := rejoinModelRefusal(test.admitted, test.requested, test.class); refused != nil {
-			code = refused.code
-		}
-		if code != test.code {
-			t.Errorf("%+v: %q", test, code)
 		}
 	}
 }

@@ -31,36 +31,34 @@ func (s workloadSubmitter) record(annotations map[string]any) {
 // dropPatchedIdentity takes the tenant, creator and submitter out of a merge patch. Metadata or annotations that are
 // not an object (null) are refused: they would delete those keys.
 func dropPatchedIdentity(patch map[string]any) error {
-	value, present := patch["metadata"]
-	if !present {
-		return nil
+	metadata, err := patchedObject(patch, "metadata")
+	if err != nil {
+		return err
 	}
-	metadata, ok := value.(map[string]any)
-	if !ok {
-		return errors.New("metadata patch must be an object")
-	}
-	if labels, ok := metadata["labels"].(map[string]any); ok {
-		delete(labels, tenant.IDLabel)
-	}
-	value, present = metadata["annotations"]
-	if !present {
-		return nil
-	}
-	annotations, ok := value.(map[string]any)
-	if !ok {
-		return errors.New("annotations patch must be an object")
-	}
+	labels, _ := metadata["labels"].(map[string]any)
+	delete(labels, tenant.IDLabel)
+	annotations, err := patchedObject(metadata, "annotations")
 	delete(annotations, tenant.CreatedByAnnotation)
 	delete(annotations, tenant.SubmittedByAnnotation)
 	delete(annotations, tenant.SubmitterIDAnnotation)
-	return nil
+	return err
+}
+
+// patchedObject is the object a patch has at the key, nil when it does not name the key.
+func patchedObject(patch map[string]any, key string) (map[string]any, error) {
+	value, present := patch[key]
+	object, ok := value.(map[string]any)
+	if present && !ok {
+		return nil, errors.New(key + " patch must be an object")
+	}
+	return object, nil
 }
 
 func (g *Gateway) verifiedSubmitter(c *gin.Context, resource string) (workloadSubmitter, error) {
 	if resource != "jobs" && resource != "workflows" {
 		return workloadSubmitter{}, nil
 	}
-	subject := c.GetString(authSubjectKey)
+	subject := actorOf(c)
 	account, machine := strings.CutPrefix(subject, serviceAccountSubject)
 	raw := c.GetHeader(submission.Header)
 	if raw == "" {

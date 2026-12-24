@@ -27,3 +27,14 @@ func TestAnObjectThatDoesNotFitItsTypeIsAnError(t *testing.T) {
 		t.Error("listed a Machine whose site is a number")
 	}
 }
+
+func TestIndexByUsesTheLastOfAKey(t *testing.T) {
+	joins := []v1alpha1.NodeOperation{
+		{Spec: v1alpha1.NodeOperationSpec{NodeName: "node-a"}}, {Spec: v1alpha1.NodeOperationSpec{NodeName: "node-b"}},
+		{Spec: v1alpha1.NodeOperationSpec{NodeName: "node-a"}, Status: v1alpha1.NodeOperationStatus{Stage: "Install"}},
+	}
+	got := IndexBy(joins, func(join *v1alpha1.NodeOperation) string { return join.Spec.NodeName })
+	if len(got) != 2 || got["node-a"].Status.Stage != "Install" {
+		t.Fatalf("index = %#v", got)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -49,7 +50,8 @@ func (r RobotRoutes) pose(c *gin.Context) {
 		RequestID string     `json:"request_id"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "a supported pose action and a list of robots are required")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"a supported pose action and a list of robots are required"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -87,11 +89,11 @@ func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRe
 		refused = undriven(node)
 	}
 	if refused != nil {
-		if refused.status == http.StatusNotFound || refused.status == http.StatusConflict {
-			return refused.outcome()
+		if refused.Status == http.StatusNotFound || refused.Status == http.StatusConflict {
+			return refusedOutcome(refused)
 		}
 		// Not the management API's own status: its 504 would say that the robot may move.
-		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.message}
+		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.Message}
 	}
 	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {
@@ -115,7 +117,7 @@ func (r RobotRoutes) stop(ctx context.Context, caller robotCaller, robot robotRe
 	defer cancel()
 	if caller.allows != nil {
 		if _, refused := r.robotNode(ctx, caller, robot); refused != nil {
-			return refused.outcome()
+			return refusedOutcome(refused)
 		}
 	}
 	var stopped poseAnswer

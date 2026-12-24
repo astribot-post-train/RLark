@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -311,14 +310,6 @@ func TestIssueServerNodeAdmissionWithoutNodeClass(t *testing.T) {
 	}
 }
 
-func TestIndexNodeJoinsUsesLastMatch(t *testing.T) {
-	joins := []rlarkv1alpha1.NodeJoin{{Spec: rlarkv1alpha1.NodeJoinSpec{NodeName: "node-a"}}, {Spec: rlarkv1alpha1.NodeJoinSpec{NodeName: "node-b"}}, {Spec: rlarkv1alpha1.NodeJoinSpec{NodeName: "node-a"}}}
-	got := indexNodeJoins(joins)
-	if len(got) != 2 || got["node-a"].Status.Stage != joins[2].Status.Stage {
-		t.Fatalf("join index = %#v", got)
-	}
-}
-
 func TestListNodeAdmissionsPaginatesAndUsesIndexedJoin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	makeAdmission := func(name, issued string) *unstructured.Unstructured {
@@ -356,24 +347,6 @@ func TestListNodeAdmissionsPaginatesAndUsesIndexedJoin(t *testing.T) {
 	status, body = call("/api/v1/station/node-admissions?cluster_id=cluster-a")
 	if status != 200 || !strings.Contains(string(body), "node-old") || !strings.Contains(string(body), `"continue":""`) || !strings.Contains(string(body), `"totalMatched":2`) {
 		t.Fatalf("without a limit: %d %s", status, body)
-	}
-}
-
-func BenchmarkListNodeAdmissionsJoin(b *testing.B) {
-	joins := make([]rlarkv1alpha1.NodeJoin, 500)
-	for i := range joins {
-		joins[i].Spec.NodeName = fmt.Sprintf("node-%d", i)
-	}
-	admissions := make([]string, 500)
-	for i := range admissions {
-		admissions[i] = fmt.Sprintf("node-%d", i)
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		byNode := indexNodeJoins(joins)
-		for _, node := range admissions {
-			_ = byNode[node]
-		}
 	}
 }
 

@@ -41,10 +41,10 @@ func displayNameConflict(err error) map[string]any {
 // shownNames are what an object is shown by, and id is what it is called in a refusal.
 type shownNames struct{ id, name, displayName string }
 
-// displayNameFree refuses a display name that one of the others has as its display name or its name.
-func displayNameFree(displayName string, others []shownNames) error {
-	for _, other := range others {
-		if other.name == displayName || other.displayName == displayName {
+// displayNameFree refuses a display name that another than the object of the id has as its display name or its name.
+func displayNameFree(displayName, id string, all []shownNames) error {
+	for _, other := range all {
+		if other.id != id && (other.name == displayName || other.displayName == displayName) {
 			return displayNameUsedError(other.id)
 		}
 	}
@@ -79,5 +79,3 @@ func displayNameIn(body []byte) (value string, named bool) {
 	_ = json.Unmarshal(raw, &value)
 	return value, named
 }
-
-const nodeDisplayNameRefused = "a Node's spec.displayName is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name"

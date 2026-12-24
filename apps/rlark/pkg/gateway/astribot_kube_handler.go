@@ -11,27 +11,30 @@ import (
 	rlarkiov1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
-// A Node's robot power, its robot claim and its display name are set through their own endpoints
-// (the Astribot station routes and node-display-name handler), which
-// check and audit them. The generic Node update and patch may not change them; each answers the request when it
-// refuses.
+// A Node's robot power, its robot claim and its display name are set through their own endpoints, which check and
+// audit them. The generic Node update and patch may not change them; each answers the request when it refuses.
+
+// nodeOf is the Node of the name. On failure it has answered.
+func nodeOf(c *gin.Context, nodes *resourceAccessor, namespace, name string) (*rlarkiov1alpha1.Node, bool) {
+	node, err := resultAs[*rlarkiov1alpha1.Node](nodes.get(c.Request.Context(), namespace, name, metav1.GetOptions{}))
+	if err != nil {
+		respondKubeError(c, err.Error(), err)
+	}
+	return node, err == nil
+}
 
 // nodeUpdateAllowed: a Node's new object keeps the stored power, claim and display name.
 func nodeUpdateAllowed(c *gin.Context, a *resourceAccessor, namespace, name string, body []byte) bool {
-	existing, err := a.get(c.Request.Context(), namespace, name, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	existing, found := nodeOf(c, a, namespace, name)
+	if !found {
 		return false
 	}
-	if reason := stations.ControlUpdateConflict(existing.(metav1.Object), body); reason != "" {
+	if reason := stations.ControlUpdateConflict(existing, body); reason != "" {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, reason)
 		return false
 	}
-	if value, _ := displayNameIn(body); value != existing.(*rlarkiov1alpha1.Node).Spec.DisplayName {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, nodeDisplayNameRefused)
-		return false
-	}
-	return true
+	value, _ := displayNameIn(body)
+	return displayNameKept(c, existing, value)
 }
 
 // nodePatchAllowed: a Node's patch names neither power nor claim, and names the display name only as it is.
@@ -44,13 +47,17 @@ func nodePatchAllowed(c *gin.Context, a *resourceAccessor, namespace, name strin
 	if !named {
 		return true
 	}
-	existing, err := a.get(c.Request.Context(), namespace, name, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	existing, found := nodeOf(c, a, namespace, name)
+	if !found {
 		return false
 	}
-	if value != existing.(*rlarkiov1alpha1.Node).Spec.DisplayName {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, nodeDisplayNameRefused)
+	return displayNameKept(c, existing, value)
+}
+
+func displayNameKept(c *gin.Context, node *rlarkiov1alpha1.Node, value string) bool {
+	if value != node.Spec.DisplayName {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest,
+			"a Node's spec.displayName is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name")
 		return false
 	}
 	return true

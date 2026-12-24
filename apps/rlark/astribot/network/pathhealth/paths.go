@@ -3,6 +3,7 @@
 package pathhealth
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,11 @@ import (
 	"sort"
 	"time"
 
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 )
@@ -19,6 +25,34 @@ type Inventory struct {
 	Clusters []ClusterRef `json:"clusters"`
 	Nodes    []Node       `json:"nodes"`
 	Paths    []Path       `json:"paths,omitempty"`
+}
+
+// InventoryOf is the clusters in use and their nodes, without paths.
+func InventoryOf(clusters []rlarkv1alpha1.Cluster, nodes []rlarkv1alpha1.Node) Inventory {
+	inventory := Inventory{Clusters: []ClusterRef{}, Nodes: []Node{}}
+	owners := make(map[string]string, len(clusters))
+	for _, cluster := range clusters {
+		if !cluster.DeletionTimestamp.IsZero() || cluster.Spec.Delisted {
+			continue
+		}
+		owners[cluster.Spec.AgentNamespace] = cluster.Name
+		inventory.Clusters = append(inventory.Clusters, ClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)})
+	}
+	for _, node := range nodes {
+		cluster, exists := owners[node.Namespace]
+		if !exists || !node.DeletionTimestamp.IsZero() || node.UID == "" {
+			continue
+		}
+		entry := Node{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
+		connected := apimeta.FindStatusCondition(node.Status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
+		if connected != nil && connected.Status != metav1.ConditionUnknown {
+			entry.Online = ptr.To(connected.Status == metav1.ConditionTrue)
+		}
+		inventory.Nodes = append(inventory.Nodes, entry)
+	}
+	sort.Slice(inventory.Clusters, func(i, j int) bool { return inventory.Clusters[i].ID < inventory.Clusters[j].ID })
+	sort.Slice(inventory.Nodes, func(i, j int) bool { return inventory.Nodes[i].UID < inventory.Nodes[j].UID })
+	return inventory
 }
 
 type ClusterRef struct {
@@ -78,10 +112,6 @@ type Path struct {
 // ProbeStates are the states of a path's probe, the worst first.
 var ProbeStates = []string{"unreachable", "timeout", "degraded", "unknown", "unsupported", "queued", "insufficient_samples", "unconfigured", "healthy"}
 
-func pathKey(row db.NetworkWindow) db.NetworkPathKey {
-	return db.NetworkPathKey{SourceUID: row.SourceUID, DestinationUID: row.DestinationUID, Transport: row.Transport, RouteID: row.RouteID}
-}
-
 func pathID(key db.NetworkPathKey) string {
 	encoded, _ := json.Marshal(key)
 	return base64.RawURLEncoding.EncodeToString(encoded)
@@ -94,9 +124,12 @@ func DecodePathID(id string) (db.NetworkPathKey, error) {
 		return key, fmt.Errorf("invalid path ID")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(id)
-	if err != nil || json.Unmarshal(raw, &key) != nil || key.SourceUID == "" || key.DestinationUID == "" ||
-		key.RouteID == "" || (key.Transport != observability.DirectTCP && key.Transport != observability.SSHRelay) ||
-		pathID(key) != id {
+	if err == nil {
+		err = json.Unmarshal(raw, &key)
+	}
+	named := key.SourceUID != "" && key.DestinationUID != "" && key.RouteID != ""
+	known := key.Transport == observability.DirectTCP || key.Transport == observability.SSHRelay
+	if err != nil || !named || !known || pathID(key) != id {
 		return db.NetworkPathKey{}, fmt.Errorf("invalid path ID")
 	}
 	return key, nil
@@ -116,7 +149,7 @@ func Paths(rows []db.NetworkWindow, inventory Inventory, now time.Time) []Path {
 		if !sourceCurrent || !destinationCurrent || source.NodeRef != row.Source || destination.NodeRef != row.Window.Destination {
 			continue
 		}
-		key := pathKey(row)
+		key := db.NetworkPathKey{SourceUID: row.SourceUID, DestinationUID: row.DestinationUID, Transport: row.Transport, RouteID: row.RouteID}
 		groups[key] = append(groups[key], row)
 	}
 	paths := make([]Path, 0, len(groups))

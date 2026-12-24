@@ -12,9 +12,10 @@ import (
 	"github.com/spf13/pflag"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/lru"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
@@ -27,19 +28,14 @@ type astribotState struct {
 	networkSummary   nodeNetworkSummaryClient
 	stationBootstrap workflow.Bootstrap
 
-	// registryHTTPClient browses registries: no proxy, no redirects.
-	registryHTTPClient *http.Client
+	registries *registry.Browser
 
 	// vendorCameraClient passes a vendor page's camera offer on to a robot's Orin.
 	vendorCameraClient *http.Client
 
-	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
-	// digest is a content address, so an entry never goes stale; tags are resolved every time.
-	registryImages *lru.Cache
-
 	provisioningWorkflow *workflow.Service
-	cameraStreams        cameraStreamLimiter
-	cameraMedia          *cameraWHEP
+	cameraStreams        camerarelay.Limiter
+	cameraRelay          *camerarelay.Relay
 
 	// submissionKey verifies who a workload was submitted by; without it no assertion is accepted.
 	submissionKey ed25519.PublicKey
@@ -62,10 +58,8 @@ type AstribotConfig struct {
 	StationAPIAddress            string
 	StationAPICAFile             string
 	StationGatewayCredentialFile string
-	// StationAPIBootstrapURL is the HTTPS origin of Station API as a machine
-	// that joins reaches it (the api-url station-agent has), for join codes.
-	// StationAPIAddress is where the Gateway itself reaches Station API, which
-	// may be another address.
+	// StationAPIBootstrapURL is where a machine that joins reaches Station API (station-agent's api-url), for join
+	// codes; StationAPIAddress is where the Gateway does.
 	StationAPIBootstrapURL string
 }
 
@@ -96,13 +90,8 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 
 // setupAstribot is NewGateway's part for our state.
 func (g *Gateway) setupAstribot() {
-	g.registryImages = lru.New(registryImageCacheEntries)
 	g.vendorCameraClient = &http.Client{Timeout: 15 * time.Second}
-	g.registryHTTPClient = &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		Timeout:       15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	g.registries = registry.NewBrowser(g.config.RegistryBrowseAllowedHosts)
 }
 
 // initAstribot is init's part for our clients, right after the Kubernetes clients.
@@ -112,10 +101,6 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 		if g.submissionKey, err = submission.LoadPublicKey(path); err != nil {
 			return fmt.Errorf("load workload submission verification key: %w", err)
 		}
-	}
-	g.cameraMedia, err = newCameraWHEP()
-	if err != nil {
-		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
 	}
 	g.stationClient, err = dynamic.NewForConfig(restConfig)
 	if err != nil {
@@ -151,13 +136,15 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		ProxyKubeRequest:              g.proxyKubeRequest,
 		PublishAddonPackage:           g.publishAddonPackage,
 		FetchPodLogs:                  g.fetchPodLogs,
-		DistributeJobSecret:           g.distributeJobSecret,
+		DistributeJobSecret: func(ctx context.Context, name, cluster string) error {
+			return g.jobSecrets().Distribute(ctx, name, cluster)
+		},
 	}, workflow.HTTP{
 		RespondError:     respondProvisioningError,
 		RespondKubeError: respondKubeError,
 		BindJSON:         bindJSON,
 		DecodeOneJSON:    decodeOneJSON,
-		Actor:            func(c *gin.Context) string { return c.GetString(authSubjectKey) },
+		Actor:            actorOf,
 		StationNamespace: g.stationNamespace,
 	})
 }
@@ -182,8 +169,12 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 	}
 	go g.provisioningWorkflow.SweepNodeJoins(ctx)
 	go g.robotControlRoutes().SweepClaims(ctx)
-	if g.cameraMedia != nil {
-		go g.cameraMedia.reconcileStartup(ctx)
+	relay, err := camerarelay.New(g.serverTransport, g.proxyKubeRequestUsing)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
+	} else if relay != nil {
+		g.cameraRelay = relay
+		go relay.Reconcile(ctx)
 	}
 	return nil
 }
@@ -195,7 +186,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	rlinfv1alpha1 := api.Group("/rlinf.io/v1alpha1")
 	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
 	if g.config.NetworkObservability {
-		network := adminAPI.Group("/network", boundNetworkQueries)
+		network := adminAPI.Group("/network", g.boundNetworkQueries)
 		network.GET("/overview", g.getNetworkOverview)
 		network.GET("/paths", g.getNetworkPaths)
 		network.GET("/paths/:id/samples", g.getNetworkSamples)
@@ -236,10 +227,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 
 	g.registerRobotRoutes(rlinfv1alpha1.Group("/nodes"))
 	g.robotsRoutes().Register(rlinfv1alpha1.Group("/robots"), requireOperator())
-	adminNodes := adminRlinfv1alpha1.Group("/nodes")
-	{
-		adminNodes.PUT("/:name/display-name", g.handleSetNodeDisplayName)
-	}
+	adminRlinfv1alpha1.PUT("/nodes/:name/display-name", g.handleSetNodeDisplayName)
 
 	imageRegistries := adminAPI.Group("/image-registries")
 	{

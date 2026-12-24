@@ -14,9 +14,11 @@ import (
 
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	api "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotssh"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
-	"github.com/rlinf/rlark/astribot/station/jobsecret"
+	stationjobsecret "github.com/rlinf/rlark/astribot/station/jobsecret"
 )
 
 func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHosts(t *testing.T) {
@@ -32,12 +34,12 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 	g := &Gateway{config: Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}}, rawClient: fake.NewSimpleClientset(people),
 		kubeClient: clientset.NewSimpleClientset(
 			node("s1u-083", robot, map[string]string{
-				x86SSHKeysAnnotation:  `{"account": "astribot", "host": ["ssh-ed25519 X86HOST"], "clients": ["ssh-ed25519 X86CLIENT"]}`,
-				orinSSHKeysAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`,
-				vrAnnotation:          `{"state": "unauthorized", "headsets": [{"serial": "3487C10J6Q08WG", "name": "Quest 3S", "usb": "unauthorized"}], "keys": []}`}),
+				robotssh.X86Annotation:  `{"account": "astribot", "host": ["ssh-ed25519 X86HOST"], "clients": ["ssh-ed25519 X86CLIENT"]}`,
+				robotssh.OrinAnnotation: `{"account": "astribot", "address": "192.168.0.11", "host": ["ssh-ed25519 ORINHOST"], "clients": []}`,
+				robotssh.VRAnnotation:   `{"state": "unauthorized", "headsets": [{"serial": "3487C10J6Q08WG", "name": "Quest 3S", "usb": "unauthorized"}], "keys": []}`}),
 			node("s1u-340", robot, nil), // has published nothing yet
-			node("gpu-01", nil, map[string]string{x86SSHKeysAnnotation: `{"account": "root", "host": ["ssh-ed25519 GPUHOST"], "clients": []}`}),
-			node("gpu-03", nil, map[string]string{x86SSHKeysAnnotation: `{"account": "", "host": ["ssh-ed25519 GPU3HOST"], "clients": []}`}), // nobody can log in to it
+			node("gpu-01", nil, map[string]string{robotssh.X86Annotation: `{"account": "root", "host": ["ssh-ed25519 GPUHOST"], "clients": []}`}),
+			node("gpu-03", nil, map[string]string{robotssh.X86Annotation: `{"account": "", "host": ["ssh-ed25519 GPU3HOST"], "clients": []}`}), // nobody can log in to it
 			node("gpu-02", nil, nil), // not a robot and has published nothing: not listed
 		),
 		astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("robots", "robots"), stationHandlerCluster("gpus", "gpus"))}}
@@ -52,7 +54,7 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 		return recorder.Body.String()
 	}
 
-	var listed struct{ Items []robotSSH }
+	var listed struct{ Items []robotssh.Node }
 	if err := json.Unmarshal([]byte(get("json")), &listed); err != nil || len(listed.Items) != 4 || listed.Items[0].X86.Account != "root" || listed.Items[0].Orin != nil ||
 		listed.Items[2].Orin.Host[0] != "ssh-ed25519 ORINHOST" || listed.Items[3].X86 != nil ||
 		!strings.Contains(string(listed.Items[2].VR), `"Quest 3S"`) || string(listed.Items[3].VR) != "null" {
@@ -68,18 +70,18 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 	}
 
 	// Reading the nodes delivered people's keys to every cluster, each line named by its owner.
-	delivered := func() jobSecretRequest {
-		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName(robotSSHKeysSecret), metav1.GetOptions{})
+	delivered := func() jobsecret.Secret {
+		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, stationjobsecret.DeclarationName(robotssh.SecretName), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		stored, err := readJobSecret(declaration)
+		stored, err := jobsecret.Read(declaration)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return stored
 	}
-	if stored := delivered(); strings.Join(stored.Clusters, ",") != "gpus,robots" || stored.Data[robotSSHKeysKey] !=
+	if stored := delivered(); strings.Join(stored.Clusters, ",") != "gpus,robots" || stored.Data[robotssh.SecretKey] !=
 		"ssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090" {
 		t.Fatalf("delivered: %+v", stored)
 	}
@@ -89,7 +91,7 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 		t.Fatal(err)
 	}
 	g.deliverSSHKeysToRobots(ctx)
-	if stored := delivered(); stored.Data[robotSSHKeysKey] != "ssh-ed25519 AAAA rlark-operator:alexfu" {
+	if stored := delivered(); stored.Data[robotssh.SecretKey] != "ssh-ed25519 AAAA rlark-operator:alexfu" {
 		t.Fatalf("after a removal: %+v", stored)
 	}
 }

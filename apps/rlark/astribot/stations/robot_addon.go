@@ -3,6 +3,7 @@ package stations
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // A robot's cameras are served by its model Addon (s1u-robot's video container, astribot/s1u/device/cameras.py) on
@@ -36,24 +39,24 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 	}
 	pod, refused := r.robotAddonPod(c.Request.Context(), agent, c.Param("name"))
 	if refused != nil {
-		r.RespondError.refusal(c, refused)
+		r.RespondRefusal(c, refused)
 	}
 	return agent, pod, refused == nil
 }
 
 // robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
 // delay every picture.
-func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refusal) {
+func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
 	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
 	if status == 0 {
-		return "", badGateway("the cluster's Pods: %v", err)
+		return "", refuse.Unavailable(fmt.Sprintf("the cluster's Pods: %v", err))
 	}
 	if err != nil {
-		return "", badGateway("the cluster's Pods: HTTP %d", status)
+		return "", refuse.Unavailable(fmt.Sprintf("the cluster's Pods: HTTP %d", status))
 	}
 	running := runningPods(pods)
 	if len(running) == 0 {
-		return "", refuse(http.StatusNotFound, NotFound, "no s1u-robot Pod runs on "+node)
+		return "", refuse.New(http.StatusNotFound, "", "no s1u-robot Pod runs on "+node)
 	}
 	return running[0].Name, nil
 }

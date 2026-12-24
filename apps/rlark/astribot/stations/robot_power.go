@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -27,7 +28,7 @@ const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + 
 
 // unpowerable says why a robot's desired power may not be set. It is a label its power service applies once it runs,
 // so a robot just taken over, whose service has not reported on its new Node yet, takes one as well.
-func unpowerable(node *rlarkv1alpha1.Node) *refusal {
+func unpowerable(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	if node.Labels[stationv1alpha1.RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
 		return nil
 	}
@@ -45,8 +46,8 @@ func (r RobotRoutes) setPower(c *gin.Context) {
 		Robots  []robotRef `json:"robots" binding:"required,dive"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody,
-			"desired must be off, powered or ready, and robots a list of {namespace, name}")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"desired must be off, powered or ready, and robots a list of {namespace, name}"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -75,7 +76,7 @@ func (r RobotRoutes) setRobotPower(
 			refused = unpowerable(node)
 		}
 		if refused != nil {
-			return refused.outcome(), was
+			return refusedOutcome(refused), was
 		}
 		was = node.Labels[RobotPowerLabel]
 		_, at, _ := strings.Cut(was, ".")
@@ -91,7 +92,7 @@ func (r RobotRoutes) setRobotPower(
 			return robotOutcome{Status: http.StatusOK}, was
 		}
 		if !apierrors.IsConflict(err) {
-			return kubeFailure(err).outcome(), was
+			return refusedOutcome(kubeFailure(err)), was
 		}
 	}
 }

@@ -37,8 +37,6 @@ const mockSiteNetwork = {
   nodeClasses: [
     {
       name: "s1u",
-      hasAccess: true,
-      hasDiscovery: true,
       entryPort: 22,
       hostKeyFingerprints: ["SHA256:mock-factory-key"],
     },

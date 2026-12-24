@@ -22,10 +22,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-const (
-	roleOperator       = "operator"
-	CodeRobotClaimBusy = "ROBOT_CLAIM_BUSY"
-)
+const roleOperator = "operator"
 
 func isOperator(c *gin.Context) bool {
 	role := c.GetString(authRoleKey)
@@ -60,30 +57,22 @@ func (g *Gateway) nodeStore() stations.NodeStore {
 	nodes := g.accessors["nodes"]
 	return stations.NodeStore{
 		GetNode: func(ctx context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
-			result, err := nodes.get(ctx, ns, name, metav1.GetOptions{})
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.Node), nil
+			return resultAs[*rlarkv1alpha1.Node](nodes.get(ctx, ns, name, metav1.GetOptions{}))
 		},
 		ListNodes: func(ctx context.Context, ns string, opts metav1.ListOptions) (*rlarkv1alpha1.NodeList, error) {
-			result, err := nodes.list(ctx, ns, opts)
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.NodeList), nil
+			return resultAs[*rlarkv1alpha1.NodeList](nodes.list(ctx, ns, opts))
 		},
 		PatchNode: func(ctx context.Context, ns, name string, patch []byte) (*rlarkv1alpha1.Node, error) {
-			result, err := nodes.patch(ctx, ns, name, patch)
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.Node), nil
+			return resultAs[*rlarkv1alpha1.Node](nodes.patch(ctx, ns, name, patch))
 		},
 	}
 }
 
-func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
+// resultAs is a resourceAccessor's result in the type of its resource.
+func resultAs[T any](result any, err error) (T, error) {
+	typed, _ := result.(T)
+	return typed, err
+}
 
 func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 	return stations.ControlRoutes{
@@ -92,12 +81,10 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},
-		Actor:                   actorOf,
-		IsOperator:              isOperator,
-		RespondError:            respondStationError,
-		RespondErrorWithDetails: respondStationErrorWithDetails,
-		RespondKubeError:        respondKubeError,
-		RespondWriteError:       respondCreateError,
+		Actor:             actorOf,
+		IsOperator:        isOperator,
+		RespondFailure:    respondFailure,
+		RespondWriteError: respondCreateError,
 	}
 }
 
@@ -112,7 +99,7 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 			return func(node metav1.Object) bool { return scope.allows(tenant.IDOf(node)) }, true
 		},
 		Actor:               actorOf,
-		RespondError:        respondStationError,
+		RespondRefusal:      respondRefusal,
 		ValidateRobot:       g.validateRollCallRobot,
 		ValidateMemberRobot: g.validateRollCallMember,
 		ForwardPose:         g.forwardRobotPose,
@@ -121,27 +108,26 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 
 func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1.Node, uid string) error {
 	resource := rlarkv1alpha1.GroupVersion.WithResource("nodes").GroupResource()
-	conflict := func() error {
-		return apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
-	}
-	if uid == "" || string(node.Status.KubernetesNodeUID) != uid || node.GetDeletionTimestamp() != nil ||
-		node.Labels[stationv1alpha1.RobotModelLabel] == "" {
-		return conflict()
+	changed := apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
+	isInstance := uid != "" && string(node.Status.KubernetesNodeUID) == uid && node.DeletionTimestamp == nil
+	if !isInstance || node.Labels[stationv1alpha1.RobotModelLabel] == "" {
+		return changed
 	}
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}
 	phase := stations.EnrollmentPhase(&record)
-	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil || phase == "Retired" || phase == "Conflict" {
-		return conflict()
+	recordsInstance := record.Spec.NodeUID == uid && record.DeletionTimestamp == nil
+	if !recordsInstance || phase == "Retired" || phase == "Conflict" {
+		return changed
 	}
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), record.Spec.ClusterID)
 	if err != nil {
 		return err
 	}
-	if cluster.GetDeletionTimestamp() != nil || cluster.Spec.AgentNamespace != node.Namespace {
-		return conflict()
+	if cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != node.Namespace {
+		return changed
 	}
 	return nil
 }
@@ -167,11 +153,6 @@ func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, u
 func (g *Gateway) forwardRobotPose(ctx context.Context, agent, node, actor string, body []byte) (*http.Response, error) {
 	address := fmt.Sprintf("%s/api/nodeproxy/%s/%s/api/astribot/services/s1u-power/pose",
 		strings.TrimSuffix(g.config.ServerAddress, "/"), url.PathEscape(agent), url.PathEscape(node))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Remote-User", actor)
-	return (&http.Client{Transport: g.serverTransport}).Do(req)
+	client := &http.Client{Transport: g.serverTransport}
+	return postJSON(ctx, client, address, bytes.NewReader(body), map[string]string{"X-Remote-User": actor})
 }

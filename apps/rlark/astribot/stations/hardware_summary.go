@@ -12,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // HardwareRoutes reads the host hardware of member Nodes from the Prometheus of their cluster's hardware Addon.
@@ -32,12 +34,12 @@ func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerF
 func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if !r.MayReadSummary(c) {
-		r.RespondError(c, http.StatusForbidden, Forbidden, "hardware reader required")
+		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "hardware reader required"))
 		return
 	}
 	names, problem := hardwareScope(c)
 	if problem != "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidQuery, problem)
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, problem))
 		return
 	}
 	agent, ok := r.robotCluster(c)
@@ -53,7 +55,7 @@ func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	defer cancel()
 	nodes, err := r.currentHardware(ctx, agent, names)
 	if err != nil {
-		r.RespondError(c, http.StatusServiceUnavailable, UpstreamUnavailable, "hardware samples unavailable")
+		r.RespondRefusal(c, refuse.New(http.StatusServiceUnavailable, "", "hardware samples unavailable"))
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})

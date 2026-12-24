@@ -1,26 +1,14 @@
 package gateway
 
 import (
-	"bytes"
 	"cmp"
-	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 type siteNetworkView struct {
@@ -43,8 +31,6 @@ type siteNetworkMember struct {
 // siteNetworkClass is a NodeClass discovery finds machines of and RLark can log in to: no other is listed.
 type siteNetworkClass struct {
 	Name                string   `json:"name"`
-	HasAccess           bool     `json:"hasAccess"`
-	HasDiscovery        bool     `json:"hasDiscovery"`
 	EntryPort           int32    `json:"entryPort,omitempty"`
 	HostKeyFingerprints []string `json:"hostKeyFingerprints"`
 }
@@ -75,6 +61,7 @@ func siteNetworkViewOf(network *stationv1alpha1.SiteNetwork, classes []stationv1
 	}
 }
 
+// siteNetworkMembersOf puts a cluster that two sites list in the last of them, as station-controller does.
 func siteNetworkMembersOf(spec *stationv1alpha1.SiteNetworkSpec) []siteNetworkMember {
 	clusterSites := map[string]string{}
 	for _, site := range spec.Sites {
@@ -97,7 +84,7 @@ func siteNetworkClassesOf(classes []stationv1alpha1.NodeClass) []siteNetworkClas
 		if access == nil || discovery == nil {
 			continue
 		}
-		views = append(views, siteNetworkClass{Name: class.Name, HasAccess: true, HasDiscovery: true, EntryPort: access.Entry.Port,
+		views = append(views, siteNetworkClass{Name: class.Name, EntryPort: access.Entry.Port,
 			HostKeyFingerprints: append([]string{}, discovery.HostKeyFingerprints...)})
 	}
 	return views
@@ -121,12 +108,12 @@ func siteNetworkStatusOf(status *stationv1alpha1.SiteNetworkStatus) siteNetworkS
 func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](c.Request.Context(), g.siteNetworks(), "default")
 	if err != nil {
-		respondKubeError(c, "SiteNetwork request failed", err)
+		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
-		respondKubeError(c, "NodeClass request failed", err)
+		respondKubeError(c, nodeClassRequestFailed, err)
 		return
 	}
 	c.JSON(http.StatusOK, siteNetworkViewOf(&network, classes))
@@ -134,192 +121,7 @@ func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 
 // Messages more than one rule or handler answers with.
 const (
-	discoveryRangesRule     = "ranges must be 1 to 8 different IPv4 prefixes of /22 or smaller (/22 to /32)"
-	discoveryFromRule       = "from must name a Hub of the network"
-	siteNetworkChanged      = "the SiteNetwork changed meanwhile; reload and try again"
-	siteNetworkUpdateFailed = "SiteNetwork update failed"
+	siteNetworkRequestFailed = "SiteNetwork request failed"
+	siteNetworkChanged       = "the SiteNetwork changed meanwhile; reload and try again"
+	siteNetworkUpdateFailed  = "SiteNetwork update failed"
 )
-
-type updateSiteDiscoveryRequest struct {
-	ResourceVersion string          `json:"resourceVersion"`
-	Discovery       json.RawMessage `json:"discovery"`
-}
-
-// checkSiteDiscovery refuses what the site cannot be searched with, and writes each range as its network.
-func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
-	if len(discovery.Ranges) < 1 || len(discovery.Ranges) > 8 {
-		return errors.New(discoveryRangesRule)
-	}
-	for i, raw := range discovery.Ranges {
-		network, ok := tunneldoc.ParseRange(raw)
-		if !ok || slices.Contains(discovery.Ranges[:i], network.String()) {
-			return errors.New(discoveryRangesRule)
-		}
-		discovery.Ranges[i] = network.String()
-	}
-	if discovery.IntervalSeconds < 10 || discovery.IntervalSeconds > 3600 {
-		return errors.New("intervalSeconds must be between 10 and 3600")
-	}
-	if len(discovery.SSHPorts) > 4 {
-		return errors.New("sshPorts must have at most 4 ports")
-	}
-	for i, port := range discovery.SSHPorts {
-		if port < 1 || port > 65535 || slices.Contains(discovery.SSHPorts[:i], port) {
-			return errors.New("sshPorts must contain unique ports between 1 and 65535")
-		}
-	}
-	return nil
-}
-
-// decodeSiteDiscovery reads a request's discovery: nil (null) takes the site's discovery away. enabled is
-// required, intervalSeconds is 30 unless given, and networkWithDiscovery judges from.
-func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDiscovery, *refusal) {
-	if strings.TrimSpace(string(raw)) == "null" {
-		return nil, nil
-	}
-	var value struct {
-		Enabled             *bool                                      `json:"enabled"`
-		Ranges              []string                                   `json:"ranges"`
-		IntervalSeconds     *int32                                     `json:"intervalSeconds"`
-		From                stationv1alpha1.SiteNetworkDiscoverySource `json:"from"`
-		IncludeUnclassified bool                                       `json:"includeUnclassified,omitempty"`
-		SSHPorts            []int32                                    `json:"sshPorts,omitempty"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&value); err != nil {
-		return nil, refuse(http.StatusBadRequest, CodeInvalidRequestBody, "the request must be one JSON object of the documented fields")
-	}
-	if value.Enabled == nil {
-		return nil, refuseInvalid("discovery.enabled is required")
-	}
-	discovery := &stationv1alpha1.SiteNetworkDiscovery{
-		Enabled: *value.Enabled, Ranges: value.Ranges, IntervalSeconds: *cmp.Or(value.IntervalSeconds, new(int32(30))),
-		From: value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts,
-	}
-	if err := checkSiteDiscovery(discovery); err != nil {
-		return nil, refuseInvalid(err.Error())
-	}
-	return discovery, nil
-}
-
-// handleUpdateSiteDiscovery answers PUT /api/v1/station/site-network/sites/:site/discovery: the site's discovery
-// settings, written on the version of the SiteNetwork the caller read. from must be a Hub of the network.
-func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
-	var request updateSiteDiscoveryRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
-		return
-	}
-	site := c.Param("site")
-	switch {
-	case request.ResourceVersion == "":
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "resourceVersion is required")
-		return
-	case len(request.Discovery) == 0:
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "discovery is required")
-		return
-	case len(validation.IsDNS1123Label(site)) != 0:
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "site must be a DNS label of at most 63 characters")
-		return
-	}
-	discovery, refused := decodeSiteDiscovery(request.Discovery)
-	if refused != nil {
-		respondRefusal(c, refused)
-		return
-	}
-	ctx := c.Request.Context()
-	network, previous, refused := g.networkWithDiscovery(ctx, request.ResourceVersion, site, discovery)
-	if refused != nil {
-		respondRefusal(c, refused)
-		return
-	}
-	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
-	if err != nil {
-		respondKubeError(c, "NodeClass request failed", err)
-		return
-	}
-	updated, refused := g.writeSiteNetwork(ctx, network)
-	if refused != nil {
-		respondRefusal(c, refused)
-		return
-	}
-	before, after := *cmp.Or(previous, &stationv1alpha1.SiteNetworkDiscovery{}), *cmp.Or(discovery, &stationv1alpha1.SiteNetworkDiscovery{})
-	log.FromContext(ctx).WithName("audit").Info("site network discovery", "action", "update", "actor", c.GetString(authSubjectKey),
-		"site", site, "beforeEnabled", before.Enabled, "beforeRanges", before.Ranges,
-		"beforeIntervalSeconds", before.IntervalSeconds, "beforeFrom", discoverySourceString(before.From),
-		"enabled", after.Enabled, "ranges", after.Ranges, "intervalSeconds", after.IntervalSeconds, "from", discoverySourceString(after.From),
-		"resourceVersion", request.ResourceVersion, "newResourceVersion", updated.ResourceVersion)
-	c.JSON(http.StatusOK, siteNetworkViewOf(updated, classes))
-}
-
-func discoverySourceString(from stationv1alpha1.SiteNetworkDiscoverySource) string {
-	if from == (stationv1alpha1.SiteNetworkDiscoverySource{}) {
-		return ""
-	}
-	return from.ClusterID + "/" + from.NodeName
-}
-
-// networkWithDiscovery is the SiteNetwork of the version the caller read with the site's discovery changed, not yet
-// written, and what the discovery was.
-func (g *Gateway) networkWithDiscovery(
-	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
-) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refusal) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
-	if err != nil {
-		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
-	}
-	if network.ResourceVersion != version {
-		return nil, nil, refuseConflict(siteNetworkChanged)
-	}
-	index := slices.IndexFunc(network.Spec.Sites, func(entry stationv1alpha1.SiteNetworkSite) bool { return entry.Name == site })
-	if index < 0 {
-		return nil, nil, refuse(http.StatusNotFound, CodeResourceNotFound, "site not found")
-	}
-	if discovery != nil {
-		if refused := g.discoverySourceRefusal(ctx, &network.Spec, discovery.From); refused != nil {
-			return nil, nil, refused
-		}
-	}
-	previous := network.Spec.Sites[index].Discovery
-	network.Spec.Sites[index].Discovery = discovery
-	return &network, previous, nil
-}
-
-// discoverySourceRefusal is why the site is not searched from this node; nil when it is a Hub of a cluster there is.
-func (g *Gateway) discoverySourceRefusal(
-	ctx context.Context, network *stationv1alpha1.SiteNetworkSpec, from stationv1alpha1.SiteNetworkDiscoverySource,
-) *refusal {
-	isSource := func(node stationv1alpha1.SiteNetworkNode) bool {
-		return node.ClusterID == from.ClusterID && node.NodeName == from.NodeName && node.Role == "Hub"
-	}
-	if !slices.ContainsFunc(network.Nodes, isSource) {
-		return refuseInvalid(discoveryFromRule)
-	}
-	_, err := g.clusters().Get(ctx, from.ClusterID, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return refuseInvalid(discoveryFromRule)
-	}
-	if err != nil {
-		return refuseKubeError("Cluster request failed", err)
-	}
-	return nil
-}
-
-func (g *Gateway) writeSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (*stationv1alpha1.SiteNetwork, *refusal) {
-	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(network)
-	if err != nil {
-		return nil, refuseKubeError(siteNetworkUpdateFailed, err)
-	}
-	written, err := g.siteNetworks().Update(ctx, &unstructured.Unstructured{Object: object}, metav1.UpdateOptions{})
-	if apierrors.IsConflict(err) {
-		return nil, refuseConflict(siteNetworkChanged)
-	}
-	if err != nil {
-		return nil, refuseKubeError(siteNetworkUpdateFailed, err)
-	}
-	updated, err := typedobject.Decode[stationv1alpha1.SiteNetwork](written)
-	if err != nil {
-		return nil, refuseKubeError(siteNetworkUpdateFailed, err)
-	}
-	return &updated, nil
-}

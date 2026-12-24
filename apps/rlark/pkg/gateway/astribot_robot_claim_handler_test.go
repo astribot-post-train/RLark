@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 
 	"github.com/gin-gonic/gin"
@@ -121,7 +122,7 @@ func TestARobotIsHeldByOneRunAtATimeUntilItIsReleasedOrItsLeaseIsOver(t *testing
 	}
 	// Anyone else is told who holds it: another holder, and the same holder's name from another caller.
 	for _, other := range [][2]string{{"bob", "run-b"}, {"bob", "run-a"}} {
-		if status, answer := claim(other[0], `{"holder":"`+other[1]+`"}`); status != http.StatusConflict || answer["code"] != CodeRobotClaimBusy || holderOf(answer) != "run-a" {
+		if status, answer := claim(other[0], `{"holder":"`+other[1]+`"}`); status != http.StatusConflict || answer["code"] != refuse.RobotClaimBusy || holderOf(answer) != "run-a" {
 			t.Fatalf("held by another, %v applies: %d %v", other, status, answer)
 		}
 	}

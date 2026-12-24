@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 func TestCallSwitchesAreWrittenAndTakenAway(t *testing.T) {
@@ -30,7 +31,9 @@ func TestCallSwitchesAreWrittenAndTakenAway(t *testing.T) {
 		},
 		AuthorizeNode: func(*gin.Context, string, string) bool { return true },
 		Actor:         func(*gin.Context) string { return "operator" },
-		RespondError:  func(c *gin.Context, status int, _ ErrorKind, reason string) { c.String(status, reason) },
+		RespondFailure: func(c *gin.Context, message string, err error) {
+			c.String(err.(*refuse.Refusal).Status, message)
+		},
 	}
 	router := gin.New()
 	routes.Register(router.Group("/nodes"), func(*gin.Context) {})

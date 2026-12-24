@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/dynamic"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -21,7 +22,7 @@ type ObservationRoutes struct {
 	StationClient    dynamic.Interface
 	ClusterNamespace func(*gin.Context) (string, string, bool)
 	ReadMember       MemberReader
-	RespondError     ErrorResponder
+	RespondRefusal   func(*gin.Context, *refuse.Refusal)
 	RespondKubeError func(*gin.Context, string, error)
 }
 
@@ -46,7 +47,7 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	c.Request = c.Request.WithContext(ctx)
 	upstreamError := func(err error) {
 		log.FromContext(ctx).Error(err, "Cannot read station running images", "cluster", c.Query("cluster_id"), "node", name)
-		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "Running container images are unavailable")
+		r.RespondRefusal(c, refuse.Unavailable("Running container images are unavailable"))
 	}
 	agentID, ok := r.ResolveStation(c, name, uid, upstreamError)
 	if !ok {

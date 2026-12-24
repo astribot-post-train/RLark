@@ -37,7 +37,8 @@ type Client struct {
 	auth string
 }
 
-var manifestTypes = strings.Join([]string{MediaTypeOCIIndex, MediaTypeDockerList, MediaTypeOCIManifest, MediaTypeDockerManifest}, ", ")
+// ManifestTypes is the Accept of a request for a manifest: an image, or the index of its platforms.
+var ManifestTypes = strings.Join([]string{MediaTypeOCIIndex, MediaTypeDockerList, MediaTypeOCIManifest, MediaTypeDockerManifest}, ", ")
 
 // NewClient reaches the registry name at access: its address, the CA it is trusted by, and its account, an
 // image registry credential of the management plane (the Gateway keeps it as the Secret default/<id>-replication,
@@ -109,7 +110,7 @@ func (c *Client) HasManifest(ctx context.Context, repository, reference string) 
 
 // has says whether the registry holds the manifest or blob at path (a HEAD answered 200, not 404).
 func (c *Client) has(ctx context.Context, path string) (bool, error) {
-	response, err := c.do(ctx, http.MethodHead, path, nil, 0, http.StatusOK, "Accept", manifestTypes)
+	response, err := c.do(ctx, http.MethodHead, path, nil, 0, http.StatusOK, "Accept", ManifestTypes)
 	switch {
 	case err == nil:
 		_ = response.Body.Close()
@@ -133,7 +134,7 @@ func (c *Client) ReadManifest(ctx context.Context, repository, reference string)
 		expected = reference
 	}
 	read := func(ctx context.Context, path string) (*http.Response, error) {
-		return c.do(ctx, http.MethodGet, path, nil, 0, http.StatusOK, "Accept", manifestTypes)
+		return c.do(ctx, http.MethodGet, path, nil, 0, http.StatusOK, "Accept", ManifestTypes)
 	}
 	content, err := FetchManifest(ctx, read, repository, reference, expected)
 	if err != nil {

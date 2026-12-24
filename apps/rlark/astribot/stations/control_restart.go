@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -50,18 +51,18 @@ func (request robotRestartRequest) valid() bool {
 func (r ControlRoutes) restart(c *gin.Context) {
 	var request robotRestartRequest
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody,
-			"level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters")
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters"))
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		return request.restart(node, actor, r.IsOperator(c))
 	})
 }
 
 // restart is the request on the robot's Node, or why the actor may not make it.
-func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, *refusal) {
+func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, *refuse.Refusal) {
 	if refused := marked(node); refused != nil {
 		return nodeWrite{}, refused
 	}

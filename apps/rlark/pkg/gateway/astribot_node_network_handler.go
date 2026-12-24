@@ -13,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type nodeNetworkSummaryClient interface {
@@ -36,9 +35,8 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	namespace := cluster.Spec.AgentNamespace
-	node, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Get(c.Request.Context(), nodeName, metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, err.Error(), err)
+	node, found := nodeOf(c, g.accessors["nodes"], namespace, nodeName)
+	if !found {
 		return
 	}
 	var summary stationidentity.NodeNetworkSummary

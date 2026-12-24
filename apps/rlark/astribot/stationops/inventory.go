@@ -87,19 +87,15 @@ func (h ReadRoutes) inventory(ctx context.Context, filter string) ([]stationView
 func (h ReadRoutes) memberNodes(ctx context.Context, clusterID string) map[string]*corev1.Node {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	nodes := map[string]*corev1.Node{}
 	client, err := h.Targets.Members.MemberClient(ctx, clusterID)
 	if err != nil {
-		return nodes
+		return nil
 	}
 	list, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nodes
+		return nil
 	}
-	for i := range list.Items {
-		nodes[list.Items[i].Name] = &list.Items[i]
-	}
-	return nodes
+	return typedobject.ByName(list.Items)
 }
 
 func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes map[string]*corev1.Node) ([]stationView, error) {

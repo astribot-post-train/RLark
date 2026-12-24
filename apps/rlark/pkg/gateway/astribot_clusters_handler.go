@@ -1,7 +1,7 @@
 package gateway
 
 import (
-	"context"
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -67,9 +67,8 @@ func (g *Gateway) setClusterNodeAgents(c *gin.Context) {
 	})
 }
 
-// setClusterDisplayName sets or, with an empty name, clears spec.displayName. The
-// name is unique among the Clusters' display names and IDs, so that a name on
-// screen stands for one cluster; the cluster's ID never changes.
+// setClusterDisplayName sets or, with an empty name, clears spec.displayName. The name is unique among the Clusters'
+// display names and IDs, so that a name on screen stands for one cluster.
 func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	displayName, ok := validateDisplayName(c)
 	if !ok {
@@ -80,31 +79,21 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	g.setClusterField(c, "cluster display name", displayName, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
 		was := cluster.Spec.DisplayName
 		if displayName != "" {
-			others, err := g.otherClusterNames(c.Request.Context(), cluster.Name)
+			clusters, err := g.registeredClusters(c.Request.Context())
 			if err != nil {
 				return was, err
 			}
-			if err := displayNameFree(displayName, others); err != nil {
+			var shown []shownNames
+			for _, other := range clusters {
+				shown = append(shown, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
+			}
+			if err := displayNameFree(displayName, cluster.Name, shown); err != nil {
 				return was, err
 			}
 		}
 		cluster.Spec.DisplayName = displayName
 		return was, nil
 	})
-}
-
-func (g *Gateway) otherClusterNames(ctx context.Context, clusterID string) ([]shownNames, error) {
-	clusters, err := g.registeredClusters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var others []shownNames
-	for _, other := range clusters {
-		if other.Name != clusterID {
-			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
-		}
-	}
-	return others, nil
 }
 
 // setClusterField updates the Cluster with set, which answers the field's value before, and audits the change.
@@ -114,7 +103,7 @@ func (g *Gateway) setClusterField(c *gin.Context, field, now string, set func(*r
 		was, err = set(cluster)
 		return err
 	})
-	log.FromContext(c.Request.Context()).WithName("audit").Info(field, "action", "set", "actor", c.GetString(authSubjectKey),
+	log.FromContext(c.Request.Context()).WithName("audit").Info(field, "action", "set", "actor", actorOf(c),
 		"cluster", c.Param("cluster_id"), "was", was, "now", now, "set", c.Writer.Status() == http.StatusOK)
 }
 
@@ -172,11 +161,7 @@ type AstribotClusterInfo struct {
 func setAstribotClusterInfo(info *ClusterInfo, cluster rlarkv1alpha1.Cluster) {
 	info.NodeAgents = cluster.Spec.NodeAgents
 	info.ClusterType = cluster.Labels[provisioning.ClusterTypeLabel]
-	if location := cluster.Annotations[clusterCityAnnotation]; location != "" {
-		info.Location = location
-	}
+	info.Location = cmp.Or(cluster.Annotations[clusterCityAnnotation], info.Location)
 	info.DisplayName = cluster.Spec.DisplayName
-	if info.DisplayName != "" {
-		info.Name = info.DisplayName
-	}
+	info.Name = cmp.Or(info.DisplayName, info.Name)
 }

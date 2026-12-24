@@ -15,9 +15,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// vendorCameraURL is where an S1U's Orin, at its address on the site's own network, takes a WebRTC offer.
-func vendorCameraURL(entry string) string { return "http://" + entry + ":5100/offer" }
-
 // handleVendorCameraOffer answers POST /api/v1/vendor-pages/{address}/offer: the WebRTC offer of the vendor page of
 // the robot at this tunnel address, passed on to the robot's Orin. The vendor's script posts it to 192.168.0.11, which
 // only the robot's own network has. The media then goes between the browser and the Orin directly, so the viewer is on
@@ -26,7 +23,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	ctx := c.Request.Context()
 	robot, err := g.robotAtAddress(ctx, c.Param("address"))
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Node request failed")
+		respondUnavailable(c, "Node request failed")
 		return
 	}
 	if robot == nil {
@@ -36,26 +33,19 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", robot.Namespace, robot.Name) {
 		return
 	}
-	machine, refused := g.joinedMachine(ctx, robot.Name, robot.Namespace)
-	if refused != nil {
-		respondRefusal(c, refused)
+	machine, refused := g.machineRequests().JoinedAs(ctx, robot.Name, robot.Namespace)
+	if answerRefusal(c, refused) {
 		return
 	}
 	if machine == nil || machine.Status.Entry.Address == "" {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "RLark does not know this robot's Orin")
 		return
 	}
-	entry := machine.Status.Entry.Address
+	entry := machine.Status.Entry.Address // on the site's own network
 	offer := http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, vendorCameraURL(entry), offer)
+	answer, err := postJSON(ctx, g.vendorCameraClient, "http://"+entry+":5100/offer", offer, nil)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, err.Error())
-		return
-	}
-	request.Header.Set("Content-Type", "application/json")
-	answer, err := g.vendorCameraClient.Do(request)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, fmt.Sprintf("the robot's Orin at %s: %v", entry, err))
+		respondUnavailable(c, fmt.Sprintf("the robot's Orin at %s: %v", entry, err))
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
@@ -71,11 +61,10 @@ func (g *Gateway) robotAtAddress(ctx context.Context, address string) (*rlarkv1a
 	if err != nil {
 		return nil, err
 	}
-	var robot *rlarkv1alpha1.Node
-	for i := range nodes.Items {
+	for i := range slices.Backward(nodes.Items) {
 		if slices.Contains(nodes.Items[i].Status.Addresses, corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: address}) {
-			robot = &nodes.Items[i]
+			return &nodes.Items[i], nil
 		}
 	}
-	return robot, nil
+	return nil, nil
 }

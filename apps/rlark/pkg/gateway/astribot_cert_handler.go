@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -67,20 +68,11 @@ func (g *Gateway) storeProvisionAgentCertSecret(
 	namespace := g.managementNamespace()
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      secretName,
-			Namespace: namespace,
-			Labels: map[string]string{
-				common.AgentCertLabelKey: common.AgentCertLabelValue,
-			},
-			Annotations: map[string]string{
-				"rlark.io/cluster-id": clusterID,
-			},
+			Name: secretName, Namespace: namespace,
+			Labels:      map[string]string{common.AgentCertLabelKey: common.AgentCertLabelValue},
+			Annotations: map[string]string{"rlark.io/cluster-id": clusterID},
 		},
-		Data: map[string][]byte{
-			"ca.crt":  caCert,
-			"tls.crt": agentCert,
-			"tls.key": agentKey,
-		},
+		Data: map[string][]byte{"ca.crt": caCert, "tls.crt": agentCert, "tls.key": agentKey},
 	}
 	secrets := g.rawClient.CoreV1().Secrets(namespace)
 	if provisionUID != "" {
@@ -122,40 +114,35 @@ func (g *Gateway) handleRevokeCertificateViaServer(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "certificate identity is required")
 		return
 	}
+	respondResult(c, gin.H{"persisted": true}, g.revokeOnServer(c.Request.Context(), req))
+}
+
+// revokeOnServer passes the certificate's identity on; nil once the Server has stored its revocation.
+func (g *Gateway) revokeOnServer(ctx context.Context, identity any) *refuse.Refusal {
 	if g.config.ServerAddress == "" {
-		respondError(c, http.StatusServiceUnavailable, CodeNotConfigured, "server is not configured")
-		return
+		return refuse.New(http.StatusServiceUnavailable, CodeNotConfigured, "server is not configured")
 	}
-	body, _ := json.Marshal(req)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	body, _ := json.Marshal(identity)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	address := strings.TrimSuffix(g.config.ServerAddress, "/") + "/api/revoke"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
+	resp, err := postJSON(ctx, &http.Client{Transport: g.serverTransport}, address, bytes.NewReader(body), nil)
 	if err != nil {
-		respondError(c, http.StatusServiceUnavailable, CodeNotConfigured, "invalid server address")
-		return
-	}
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Transport: g.serverTransport}).Do(request)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "server revocation request failed; outcome may be unknown")
-		return
+		return refuse.Unavailable("server revocation request failed; outcome may be unknown")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusBadRequest {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "invalid certificate identity")
-		return
-	}
-	if resp.StatusCode != http.StatusOK {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "server could not confirm revocation")
-		return
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest:
+		return refuse.New(http.StatusBadRequest, CodeInvalidRequestBody, "invalid certificate identity")
+	default:
+		return refuse.Unavailable("server could not confirm revocation")
 	}
 	var receipt struct {
 		Persisted bool `json:"persisted"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&receipt); err != nil || !receipt.Persisted {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "server did not confirm durable revocation; outcome may be unknown")
-		return
+		return refuse.Unavailable("server did not confirm durable revocation; outcome may be unknown")
 	}
-	c.JSON(http.StatusOK, gin.H{"persisted": true})
+	return nil
 }

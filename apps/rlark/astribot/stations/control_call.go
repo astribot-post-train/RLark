@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -64,7 +65,7 @@ func (r ControlRoutes) setSwitch(setting robotSetting, field string) gin.Handler
 		err := c.ShouldBindJSON(&request)
 		on, given := request[field].(bool)
 		if err != nil || !given {
-			r.RespondError(c, http.StatusBadRequest, InvalidBody, field+" must be true or false")
+			r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, field+" must be true or false"))
 			return
 		}
 		want := ""
@@ -81,7 +82,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	}
 	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
 	if !valid {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "desired must be \"home\" or \"\"")
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "desired must be \"home\" or \"\""))
 		return
 	}
 	if *request.Desired == "" {
@@ -94,12 +95,12 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 
 // setRobotNode sets a robot's setting to want. It judges and writes the same version of the Node, once more on a
 // conflict; judge, when set, may refuse the write. The request goes in the audit log with its actor.
-func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want string, judge func(*rlarkv1alpha1.Node) *refusal) {
+func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want string, judge func(*rlarkv1alpha1.Node) *refuse.Refusal) {
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		if refused := notRobot(existing); refused != nil {
 			return nodeWrite{}, refused
 		}

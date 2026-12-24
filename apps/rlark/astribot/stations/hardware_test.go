@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/gin-gonic/gin"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHardwareScopeAndRecovery(t *testing.T) {
@@ -37,7 +39,7 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 		}
 		return true
 	},
-		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
+		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			require.Equal(t, "robot-s1u-01", agent)
 			calls++
@@ -104,7 +106,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 	admin, member := false, "m"
 	reads, recreated := 0, ""
 	routes := HardwareRoutes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
-		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
+		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			reads++
 			body := `{"metadata":{"name":"r","uid":"m"}}`
@@ -161,7 +163,7 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 	sample("b", "b-uid", "sample", now)
 	unreadable := "b"
 	routes := HardwareRoutes{MayReadSummary: func(*gin.Context) bool { return true }, MemberNodes: MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
-		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
+		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
 		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
 			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
 			if name, ok := strings.CutPrefix(path, "/api/v1/nodes/"); ok {

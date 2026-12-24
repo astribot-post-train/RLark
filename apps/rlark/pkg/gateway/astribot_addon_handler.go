@@ -19,14 +19,14 @@ import (
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
 	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
 	if err != nil {
-		status, code := http.StatusInternalServerError, CodeInternalError
+		status := http.StatusInternalServerError
 		switch {
 		case errors.Is(err, addons.ErrNotInCatalog):
-			status, code = http.StatusNotFound, CodeResourceNotFound
+			status = http.StatusNotFound
 		case errors.Is(err, addons.ErrPublishedOtherwise):
-			status, code = http.StatusConflict, CodeResourceConflict
+			status = http.StatusConflict
 		}
-		respondError(c, status, code, err.Error())
+		respondError(c, status, refusalCodes[status], err.Error())
 		return false
 	}
 	*version = meta.Version

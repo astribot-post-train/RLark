@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
-	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -24,10 +24,7 @@ func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, class
 	if err != nil {
 		return fmt.Errorf("list storage endpoint declarations: %w", err)
 	}
-	current := make(map[string]*v1.Secret, len(existing.Items))
-	for i := range existing.Items {
-		current[existing.Items[i].Name] = &existing.Items[i]
-	}
+	current := typedobject.ByName(existing.Items)
 	desired, err := RenderEndpoints(namespace, class.ID, class.Stored)
 	if err != nil {
 		return err

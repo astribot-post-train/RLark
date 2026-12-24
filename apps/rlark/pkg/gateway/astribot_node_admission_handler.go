@@ -9,6 +9,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,7 +26,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
+		respondUnavailable(c, admissionRequestFailed)
 		return
 	}
 	joins, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
@@ -33,7 +34,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		respondKubeError(c, "list node joins: "+err.Error(), err)
 		return
 	}
-	joinByNode := indexNodeJoins(joins)
+	joinByNode := typedobject.IndexBy(joins, func(join *rlarkv1alpha1.NodeJoin) string { return join.Spec.NodeName })
 	now := time.Now()
 	items := make([]nodeadmission.View, 0, len(admissions))
 	for i := range admissions {
@@ -57,17 +58,8 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	respondOffsetPage(c, page, items)
 }
 
-func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.NodeJoin {
-	byNode := make(map[string]rlarkv1alpha1.NodeJoin, len(joins))
-	for _, join := range joins {
-		byNode[join.Spec.NodeName] = join
-	}
-	return byNode
-}
-
-// handleIssueNodeAdmission answers POST /api/v1/station/node-admissions: it admits a
-// machine as the named node and answers the code once. A node that has an
-// admission keeps it, as what declares its tunnel address; a new code for it
+// handleIssueNodeAdmission answers POST /api/v1/station/node-admissions: it admits a machine as the named node and
+// answers the code once. A node that has an admission keeps it, as what declares its tunnel address; a new code for it
 // replaces what the admission declares and opens it again.
 func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.IssueRequest
@@ -78,9 +70,8 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	issued, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
-	if refused != nil {
-		respondAdmissionError(c, refused)
+	issued, refused := g.admissionService().Issue(c.Request.Context(), actorOf(c), namespace, &request, nil)
+	if answerRefusal(c, refused) {
 		return
 	}
 	status := http.StatusOK
@@ -93,15 +84,6 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 
 func (g *Gateway) admissionService() nodeadmission.Service {
 	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
-}
-
-func respondAdmissionError(c *gin.Context, refused *nodeadmission.Error) {
-	code := map[nodeadmission.Refusal]string{
-		nodeadmission.Invalid:     CodeInvalidRequest,
-		nodeadmission.Conflict:    CodeResourceConflict,
-		nodeadmission.Unavailable: CodeUpstreamUnavailable,
-	}[refused.Refusal]
-	respondError(c, refused.HTTPStatus(), code, refused.Error())
 }
 
 // handleReissueNodeAdmission answers POST /api/v1/station/node-admissions/:name/reissue:
@@ -120,30 +102,23 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	if !ok {
 		return
 	}
-	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, ttl)
-	if refused != nil {
-		respondAdmissionError(c, refused)
+	issued, refused := g.admissionService().Reissue(c.Request.Context(), actorOf(c), admission, ttl)
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, issued)
 }
 
-// handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke:
-// the code stops working now: its expiry is set to now, which Station API and
-// station-controller already treat as the end of the code. A code a machine
-// has redeemed is that machine's; it is not withdrawn here.
+// handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke: the code expires now. One a
+// machine has redeemed is that machine's and is not withdrawn here.
 func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
 		return
 	}
-	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission)
-	if refused != nil {
-		respondAdmissionError(c, refused)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"admission": view})
+	view, refused := g.admissionService().Revoke(c.Request.Context(), actorOf(c), admission)
+	respondResult(c, gin.H{"admission": view}, refused)
 }
 
 func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAdmission, bool) {
@@ -152,8 +127,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 		return nil, false
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
-	if refused := refuseLookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refuse.Lookup(err, "node admission not found", admissionRequestFailed)) {
 		return nil, false
 	}
 	return &admission, true

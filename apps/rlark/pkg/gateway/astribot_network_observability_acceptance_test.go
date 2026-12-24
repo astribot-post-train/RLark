@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -142,11 +141,9 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 	var nextOverview networkOverviewResponse
 	require.NoError(t, json.Unmarshal(nextOverviewResponse.Body.Bytes(), &nextOverview))
 	require.NotEqual(t, overview.SnapshotID, nextOverview.SnapshotID)
-	query := networkPathQuery{Sort: "upBps", Order: "desc", Limit: 1}
+	query := pathhealth.Query{Sort: "upBps", Order: "desc", Limit: 1}
 	for offset, items := range map[int]int{1: 1, 200: 0} {
-		encoded, err := json.Marshal(networkCursor{Scope: networkCursorScope(query), Offset: offset})
-		require.NoError(t, err)
-		response := call("/api/v1/network/paths?snapshotId=" + nextOverview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1&cursor=" + base64.RawURLEncoding.EncodeToString(encoded))
+		response := call("/api/v1/network/paths?snapshotId=" + nextOverview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1&cursor=" + query.Cursor(offset))
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		var page struct {
 			Items []pathhealth.Path `json:"items"`

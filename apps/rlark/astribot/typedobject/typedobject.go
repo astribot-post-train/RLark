@@ -32,6 +32,23 @@ func DecodeAll[T any](items []unstructured.Unstructured) ([]T, error) {
 	return typed, nil
 }
 
+// IndexBy is the items by their key, the last of a key.
+func IndexBy[T any](items []T, key func(*T) string) map[string]*T {
+	index := make(map[string]*T, len(items))
+	for i := range items {
+		index[key(&items[i])] = &items[i]
+	}
+	return index
+}
+
+// ByName is the objects by their name.
+func ByName[T any, P interface {
+	*T
+	GetName() string
+}](items []T) map[string]*T {
+	return IndexBy(items, func(item *T) string { return P(item).GetName() })
+}
+
 // Encode is a typed object, given by pointer, as the dynamic client writes it.
 func Encode(typed any) (*unstructured.Unstructured, error) {
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(typed)
@@ -56,13 +73,20 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 	return DecodeAll[T](list.Items)
 }
 
-// ListAll reads every object of the resource; its error says that listing what failed.
+// ListAll reads every object of the resource, a page at a time; its error says that listing what failed.
 func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface, what string) ([]T, error) {
-	all, err := List[T](ctx, resource, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", what, err)
+	var items []unstructured.Unstructured
+	options := metav1.ListOptions{Limit: 500}
+	for {
+		page, err := resource.List(ctx, options)
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", what, err)
+		}
+		items = append(items, page.Items...)
+		if options.Continue = page.GetContinue(); options.Continue == "" {
+			return DecodeAll[T](items)
+		}
 	}
-	return all, nil
 }
 
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.

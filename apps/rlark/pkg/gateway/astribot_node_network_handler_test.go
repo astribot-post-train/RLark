@@ -57,7 +57,7 @@ func TestNodeNetworkAuthorizationAndFailures(t *testing.T) {
 			if tc.failure {
 				stub.err = errors.New("down")
 			}
-			g := &Gateway{kubeClient: client, astribotState: astribotState{stationClient: objects, networkSummary: stub}}
+			g := &Gateway{kubeClient: client, accessors: registerAccessors(client), astribotState: astribotState{stationClient: objects, networkSummary: stub}}
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
@@ -87,7 +87,7 @@ func TestNodeNetworkTellsAnUnreadableNodeFromAMissingOne(t *testing.T) {
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
 		c.Params = gin.Params{{Key: "name", Value: "node"}}
-		(&Gateway{kubeClient: client, astribotState: astribotState{stationClient: objects}}).handleNodeNetwork(c)
+		(&Gateway{kubeClient: client, accessors: registerAccessors(client), astribotState: astribotState{stationClient: objects}}).handleNodeNetwork(c)
 		if recorder.Code != 503 {
 			t.Fatalf("%s unreadable: %d %s", resource, recorder.Code, recorder.Body.String())
 		}
@@ -101,7 +101,7 @@ func TestTheNetworkOfAHeldRobotIsItsRecords(t *testing.T) {
 		"spec": map[string]interface{}{"nodeUID": "held"}, "status": map[string]interface{}{"observation": map[string]interface{}{"nodeUID": "held", "reportedAt": time.Now().UTC().Format(time.RFC3339),
 			"wireguard": map[string]interface{}{"interface": "st-wg0", "addresses": []interface{}{"10.254.240.12/32"}}}}}}
 	stub := &networkClientStub{}
-	g := &Gateway{kubeClient: client, astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), record), networkSummary: stub}}
+	g := &Gateway{kubeClient: client, accessors: registerAccessors(client), astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), record), networkSummary: stub}}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
