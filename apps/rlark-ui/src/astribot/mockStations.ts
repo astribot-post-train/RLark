@@ -124,7 +124,7 @@ const station = (
   node: Partial<NonNullable<StationItem["status"]>["node"]>,
   observedUID = uid(index),
 ): StationItem => ({
-  metadata: { name, namespace },
+  metadata: { name, namespace, uid: `mock-record-${index}` },
   spec: { nodeUID: uid(index) },
   status: {
     observation: { nodeUID: observedUID, systemUUID: system(index) },

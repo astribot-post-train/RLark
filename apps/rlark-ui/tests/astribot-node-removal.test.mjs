@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { podsToStop, removalStagesDone, verifiedNodeUID } from "../dist/test/astribot/lib/nodeRemoval.js";
-import { stationDeletable, stationsOfPhase } from "../dist/test/astribot/lib/stationRecord.js";
+import { stationDeletable, stationHasNodeUIDConflict, stationsOfPhase } from "../dist/test/astribot/lib/stationRecord.js";
 
 const station = (namespace, name, nodeUID, retired, state) => ({ metadata: { name, namespace }, spec: { nodeUID, retired }, status: { node: { state } } });
 
@@ -34,4 +34,13 @@ test("removed nodes are left out of the list unless asked for, and a record no n
   assert.deepEqual(stationsOfPhase(items, "Retired").map((item) => item.metadata.name), ["removed"]);
   assert.deepEqual(items.map((item) => stationDeletable(item, true)), [false, false, true, true]);
   assert.deepEqual(items.map((item) => stationDeletable(item, false)), [false, true, true, true]);
+});
+
+test("the mock console clears the stale enrollment of its conflicting robot", async () => {
+  const { astribotMockRoute } = await import("../dist/test/astribot/mockBackend.js");
+  const send = (method, path) => astribotMockRoute(method, path, new Request(`http://mock${path}`, { method }), {});
+  const { items } = await (await send("GET", "/api/v1/station/stations")).json();
+  const conflicting = items.filter(stationHasNodeUIDConflict);
+  assert.deepEqual(conflicting.map((item) => [item.metadata.name, stationDeletable(item, true)]), [["s1u-03-x86", true]]);
+  assert.equal((await send("DELETE", "/api/v1/station/stations/s1u-03-x86/conflict")).status, 200);
 });

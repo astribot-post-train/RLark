@@ -187,7 +187,7 @@ const stationRoute: Route = async (method, path, request) => {
   const cameraFrame = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/([^/]+)\.jpg$/);
   if (method === "GET" && cameraFrame)
     return new Response(mockStationCameraFrame(cameraFrame[1]), { headers: { "Content-Type": "image/svg+xml" } });
-  if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+$/.test(path)) return json({});
+  if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+(\/conflict)?$/.test(path)) return json({});
   if (path.endsWith("/robots/power") || path.endsWith("/robots/pose")) {
     const { robots, action } = await request.json();
     return json(robots.map((robot: RobotRef) => ({ ...robot, status: action === "home" ? 202 : 200, reason: "" })));
