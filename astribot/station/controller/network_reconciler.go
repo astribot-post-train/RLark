@@ -237,6 +237,7 @@ func (p *networkPass) compute(topology network.Topology, previous stationv1alpha
 	p.networkAnswers = networkAnswers{admitted: map[string]stationv1alpha1.NodeAdmissionStatus{}, joinConfigs: map[string]string{}}
 	if err != nil {
 		ready = metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()}
+		connected.Status, connected.Reason, connected.Message = metav1.ConditionUnknown, "InvalidTopology", "no paths are computed for an invalid SiteNetwork"
 		p.keepLastAnswers(err)
 	} else {
 		p.answerMembers(result, &status, now)

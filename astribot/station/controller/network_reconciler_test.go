@@ -327,6 +327,23 @@ func TestAnInvalidDeclarationKeepsTheDocumentsOfEnrolledNodes(t *testing.T) {
 	}
 }
 
+// Whether every member reaches every other is unknown while no paths are computed.
+func TestAnInvalidDeclarationDoesNotClaimToBeConnected(t *testing.T) {
+	declared := testSiteNetwork()
+	declared.Spec.Sites[1].Reaches = []string{"offce"}
+	r, c := newNetworkTest(t, declared)
+	reconcileNetwork(t, r)
+	var stored stationv1alpha1.SiteNetwork
+	if err := c.Get(context.Background(), testNetworkKey, &stored); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]metav1.ConditionStatus{"Ready": metav1.ConditionFalse, "FullyConnected": metav1.ConditionUnknown} {
+		if got := apimeta.FindStatusCondition(stored.Status.Conditions, kind); got == nil || got.Status != want || got.Reason != "InvalidTopology" {
+			t.Errorf("%s under an invalid declaration: %+v", kind, got)
+		}
+	}
+}
+
 // A pool with no address left is said on the admission that waits for one, and stops nobody else's answer.
 func TestAnAdmissionSaysThatThePoolIsExhausted(t *testing.T) {
 	siteNetwork := testSiteNetwork()
