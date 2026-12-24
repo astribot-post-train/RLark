@@ -30,6 +30,12 @@ import (
 // station-controller look at the class's machines anew.
 const PasswordsSetAnnotation = "station.rlark.io/node-passwords-set"
 
+// passwordEntry is what PasswordsSetAnnotation holds.
+type passwordEntry struct {
+	By string `json:"by"`
+	At string `json:"at"`
+}
+
 // Service has the NodeClasses and the job secrets they name.
 type Service struct {
 	NodeClasses dynamic.ResourceInterface
@@ -66,21 +72,17 @@ func (s Service) Of(ctx context.Context, class *stationv1alpha1.NodeClass) (*sta
 	if err != nil {
 		return nil, err
 	}
-	password := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
-		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: stored[ref.Secret][ref.Key] != ""}
-	}
-	var entered struct{ By, At string }
-	_ = json.Unmarshal([]byte(class.Annotations[PasswordsSetAnnotation]), &entered)
-	enteredHere := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
-		read := password(ref)
-		if read.Configured {
-			read.SetBy, read.SetAt = entered.By, entered.At
+	var enteredHere passwordEntry
+	_ = json.Unmarshal([]byte(class.Annotations[PasswordsSetAnnotation]), &enteredHere)
+	password := func(ref stationv1alpha1.SecretValue, entered passwordEntry) stations.MachineClassPassword {
+		if stored[ref.Secret][ref.Key] == "" {
+			return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key}
 		}
-		return read
+		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: true, SetBy: entered.By, SetAt: entered.At}
 	}
-	access := &stations.MachineClassAccess{Entry: password(entry), Node: enteredHere(node)}
+	access := &stations.MachineClassAccess{Entry: password(entry, passwordEntry{}), Node: password(node, enteredHere)}
 	if sudo.Secret != "" {
-		access.Sudo = ptr.To(enteredHere(sudo))
+		access.Sudo = ptr.To(password(sudo, enteredHere))
 	}
 	return access, nil
 }
@@ -104,7 +106,7 @@ func (s Service) valuesOf(ctx context.Context, secrets ...string) (map[string]ma
 // classWithAccess is the NodeClass of the name, which has to declare access.
 func (s Service) classWithAccess(ctx context.Context, name string) (*stationv1alpha1.NodeClass, *refuse.Refusal) {
 	class, err := typedobject.Get[stationv1alpha1.NodeClass](ctx, s.NodeClasses, name)
-	if refused := refuse.Lookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
+	if refused := refuse.Lookup(err, "no such NodeClass", refuse.NodeClassRequestFailed); refused != nil {
 		return nil, refused
 	}
 	if class.Spec.Access == nil {
@@ -141,12 +143,12 @@ func (s Service) Enter(ctx context.Context, name string, request Request, actor 
 	if refused := s.store(ctx, name, actor, writes); refused != nil {
 		return nil, refused
 	}
-	entered, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
+	entered, _ := json.Marshal(passwordEntry{By: actor, At: time.Now().UTC().Format(time.RFC3339)})
 	patch["metadata"] = map[string]any{"annotations": map[string]any{PasswordsSetAnnotation: string(entered)}}
 	body, _ := json.Marshal(patch)
 	if _, err := s.NodeClasses.Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).Error(err, "record who entered the passwords of a NodeClass", "class", name)
-		return nil, refuse.Unavailable("NodeClass request failed")
+		return nil, refuse.Unavailable(refuse.NodeClassRequestFailed)
 	}
 	return s.Read(ctx, name)
 }

@@ -37,7 +37,7 @@ func (r HolderRequest) Validate() *refuse.Refusal {
 func (s Service) JoinedAs(ctx context.Context, nodeName, namespace string) (*stationv1alpha1.Machine, *refuse.Refusal) {
 	machines, err := s.Machines.List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, refuse.Unavailable("Machine request failed")
+		return nil, refuse.Unavailable(refuse.MachineRequestFailed)
 	}
 	for i := range machines.Items {
 		machine, err := typedobject.Decode[stationv1alpha1.Machine](&machines.Items[i])
@@ -69,21 +69,13 @@ func (s Service) SetHolder(
 		}
 	}
 	var was string
-	_, refused, err := changeSpec(ctx, s.Machines, *joined, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
-		holder, stopped, refused := s.holder(ctx, machine, namespace)
-		asked = refused == nil && (holder != request.Holder || stopped)
-		if !asked {
-			return nil, refused
-		}
-		was = holder
-		return map[string]any{"admit": map[string]any{
-			// Without an admission, the cluster the robot is to change hands in is the one it joined.
-			"clusterID": cmp.Or(admitOf(machine).ClusterID, machine.Status.ClusterID),
-			"holder":    request.Holder, "offline": request.Offline,
-			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
-		}}, nil
-	})
-	if !asked {
+	rule := func(machine *stationv1alpha1.Machine) (change map[string]any, refused *refuse.Refusal) {
+		change, was, refused = s.holderChange(ctx, machine, namespace, request, actor)
+		asked = change != nil
+		return change, refused
+	}
+	_, refused, err := changeSpec(ctx, s.Machines, *joined, rule)
+	if refused != nil || !asked {
 		return false, refused
 	}
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
@@ -92,9 +84,27 @@ func (s Service) SetHolder(
 		return false, refuse.ConflictFor("ChangedMeanwhile", "the robot changed meanwhile; try again")
 	}
 	if err != nil {
-		return false, refuse.Unavailable("Machine request failed")
+		return false, refuse.Unavailable(refuse.MachineRequestFailed)
 	}
 	return true, nil
+}
+
+// holderChange is what the request changes of the Machine's spec, nil when the robot is held as asked already, and who
+// holds it now.
+func (s Service) holderChange(
+	ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request HolderRequest, actor string,
+) (change map[string]any, was string, refused *refuse.Refusal) {
+	was, stopped, refused := s.holder(ctx, machine, namespace)
+	if refused != nil || was == request.Holder && !stopped {
+		return nil, was, refused
+	}
+	admit := map[string]any{
+		// Without an admission, the cluster the robot is to change hands in is the one it joined.
+		"clusterID": cmp.Or(admitOf(machine).ClusterID, machine.Status.ClusterID),
+		"holder":    request.Holder, "offline": request.Offline,
+		"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
+	}
+	return map[string]any{"admit": admit}, was, nil
 }
 
 // holder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or when
@@ -109,7 +119,7 @@ func (s Service) holder(
 	if holder == "" && !discovered {
 		admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, s.Admissions(namespace), machine.Status.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
-			return "", false, refuse.Unavailable("NodeAdmission request failed")
+			return "", false, refuse.Unavailable(refuse.AdmissionRequestFailed)
 		}
 		holder = admission.Spec.Labels[stationv1alpha1.RobotHolderLabel]
 	}
