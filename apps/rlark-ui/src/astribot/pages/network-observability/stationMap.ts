@@ -1,8 +1,8 @@
 import type { KeyboardEvent } from "react";
 import type { ZhEn } from "../../i18n.js";
 import type { StationMember } from "../../lib/stationOverview.js";
+import { formatByteCount } from "../../lib/format.js";
 import {
-  formatByteCount,
   stationLinkRates,
   type StationTelemetryPath,
 } from "../../lib/stationTelemetry.js";

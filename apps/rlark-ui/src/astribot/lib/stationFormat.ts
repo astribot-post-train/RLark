@@ -1,4 +1,4 @@
-import { formatByteCount } from "./stationTelemetry.js";
+import { formatByteCount } from "./format.js";
 
 // How the Station pages write a time, a round trip and a traffic count in the console's language.
 export function stationFormatters(zh: boolean) {

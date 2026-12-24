@@ -5,7 +5,7 @@ import type {
   NetworkSourceState,
 } from "../network-observability/api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { formatAgo } from "./stationDisplay.js";
+import { formatAgo } from "./format.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
 export type NetworkTone = "good" | "warn" | "bad" | "muted";

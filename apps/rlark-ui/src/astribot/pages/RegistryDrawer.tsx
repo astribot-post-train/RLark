@@ -8,12 +8,11 @@ import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryPreview } from "../lib/registryRows";
 import {
-  formatBytes,
   groupRegistryVersions,
   splitRepository,
   type RegistryVersion,
 } from "../lib/registryVersions";
-import { formatRelativeTime } from "../lib/stationDisplay";
+import { formatImageSize, formatRelativeTime } from "../lib/format";
 import { RegistryPager, TagChips } from "./RegistryParts";
 import { useRepositoryTags } from "./useRepositoryTags";
 
@@ -59,7 +58,7 @@ function RegistryVersionCard({
           </span>
           <span>{formatRelativeTime(version.created, now, zh)}</span>
           <span>
-            {t("大小", "Size")} <strong>{formatBytes(version.size)}</strong>
+            {t("大小", "Size")} <strong>{formatImageSize(version.size)}</strong>
           </span>
           <span>{version.platforms.join(" · ") || "—"}</span>
         </div>
@@ -172,7 +171,7 @@ function RepositoryFacts({
       </div>
       <div>
         <span>{t("最新大小", "Latest size")}</span>
-        <strong>{formatBytes(latest?.size)}</strong>
+        <strong>{formatImageSize(latest?.size)}</strong>
         <small className="muted">{t("config + 压缩层", "config + compressed layers")}</small>
       </div>
     </div>

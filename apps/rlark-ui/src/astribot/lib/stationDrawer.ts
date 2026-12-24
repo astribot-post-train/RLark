@@ -1,8 +1,9 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
 import { bilingual, type ZhEn } from "../i18n.js";
+import { formatRelativeTime } from "./format.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
-import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
+import { stationUptime } from "./stationDisplay.js";
 import { stationDeletable, stationHasNodeUIDConflict } from "./stationRecord.js";
 
 const conditionNames: Record<string, ZhEn> = {

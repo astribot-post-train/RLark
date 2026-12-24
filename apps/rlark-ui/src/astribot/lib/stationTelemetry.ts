@@ -163,22 +163,3 @@ export function stationTelemetrySample(
     };
   });
 }
-
-const BYTE_UNITS = [
-  ["GiB", 1024 ** 3],
-  ["MiB", 1024 ** 2],
-  ["KiB", 1024],
-  ["B", 1],
-] as const;
-
-export function formatByteCount(
-  value: number | undefined,
-  zh: boolean,
-  unit = "",
-  maximumFractionDigits = 2,
-): string {
-  if (value === undefined) return "—";
-  const [label, scale] =
-    BYTE_UNITS.find(([, factor]) => value >= factor) ?? BYTE_UNITS[3];
-  return `${(value / scale).toLocaleString(zh ? "zh-CN" : "en", { maximumFractionDigits })} ${label}${unit}`;
-}

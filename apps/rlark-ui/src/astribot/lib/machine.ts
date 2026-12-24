@@ -1,5 +1,5 @@
 import { bilingual, type ZhEn } from "../i18n.js";
-import { formatDuration } from "./stationDisplay.js";
+import { formatDuration } from "./format.js";
 
 // A machine RLark knows of (Gateway, /api/v1/station/machines): seen on its
 // site's network by a hub, a node or not.

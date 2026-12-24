@@ -62,14 +62,6 @@ export function splitRepository(name: string): {
     : { namespace: name.slice(0, index), short: name.slice(index + 1) };
 }
 
-export function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
 export function isRecent(value: string | undefined, now: number): boolean {
   const time = value ? Date.parse(value) : NaN;
   return !Number.isNaN(time) && now - time >= 0 && now - time < 86400000;

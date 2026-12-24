@@ -3,7 +3,7 @@
 // of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
 import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
-import { formatRelativeTime } from "./stationDisplay.js";
+import { formatRelativeTime } from "./format.js";
 
 export const RESTART_REQUEST_LABEL = "rlark.io/restart-request";
 export const RESTART_STATE_ANNOTATION = "rlark.io/restart-request-state";
