@@ -10,6 +10,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
@@ -101,25 +102,19 @@ func provisionNetworkReceipt(p *rlarkv1alpha1.ClusterProvision, network *station
 // A declaration can be partially removed. Remaining entries must still agree
 // with the provision, and sibling node and site records stay independent.
 func provisionNetworkDeclared(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (present, matches bool) {
-	f := p.Status.Facts
+	facts := p.Status.Facts
 	matches = true
-	for _, name := range network.Spec.Names {
-		if name.Name == controlPlaneName(p.Name) {
-			present = true
-			matches = matches && f.TunnelAddress != "" && name.Address == f.TunnelAddress
-		}
+	if address := provisioning.NameAddress(network.Spec.Names, controlPlaneName(p.Name)); address != "" {
+		present, matches = true, address == facts.TunnelAddress
 	}
-	for _, node := range network.Spec.Nodes {
-		if f.NodeName != "" && node.ClusterID == p.Name && node.NodeName == f.NodeName {
-			present = true
-			matches = matches && f.TunnelAddress != "" && node.Address == f.TunnelAddress &&
-				f.PublicKey != "" && node.PublicKey == f.PublicKey
-		}
+	if node, declared := provisioning.DeclaredNode(network, p.Name, facts.NodeName); declared {
+		// A making by a code has no key and declares no node: one declared for it is an administrator's.
+		own := facts.PublicKey != "" && node.PublicKey == facts.PublicKey && node.Address == facts.TunnelAddress
+		present, matches = true, matches && own
 	}
 	for _, site := range network.Spec.Sites {
 		if slices.Contains(site.Clusters, p.Name) {
-			present = true
-			matches = matches && p.Spec.Site != "" && site.Name == p.Spec.Site
+			present, matches = true, matches && site.Name == p.Spec.Site
 		}
 	}
 	return present, matches
