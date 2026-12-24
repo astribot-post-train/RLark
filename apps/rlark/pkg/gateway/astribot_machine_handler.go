@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
@@ -31,33 +32,46 @@ func respondMachineLookupError(c *gin.Context, err error) {
 	respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
 }
 
-// changeMachineSpec writes the change of the Machine's spec that judge asks for, as long as nothing of the Machine
-// changed since it was judged; a nil change writes nothing. Discovery and the Machine's reconciler write its status all
-// the time, so a write that met only that is judged once more; a changed spec is another asker's. It answers the
-// Machine as last read, and why it was not written.
-func (g *Gateway) changeMachineSpec(
-	ctx context.Context, machine *stationv1alpha1.Machine, judge func(*stationv1alpha1.Machine) (map[string]any, *refusal),
-) (*stationv1alpha1.Machine, *refusal, error) {
-	machines := g.machines()
+// machineDecision is what a rule makes of a Machine as it was last read: the change of its spec to write, nil for none,
+// or why there is none, and what else the rule found for its caller.
+type machineDecision[T any] struct {
+	machine *stationv1alpha1.Machine
+	change  map[string]any
+	refused *refusal
+	found   T
+}
+
+// changeMachineSpec writes the change the rule decides on, as long as nothing of the Machine changed since it was
+// judged. Discovery and the Machine's reconciler write its status all the time, so a write that met only that is judged
+// once more; a changed spec is another asker's. The error is why a change was not written; the decision then has the
+// Machine as it is now.
+func changeMachineSpec[T any](
+	ctx context.Context, machines dynamic.ResourceInterface, machine *stationv1alpha1.Machine,
+	judge func(*stationv1alpha1.Machine) machineDecision[T],
+) (machineDecision[T], error) {
 	for retried := false; ; retried = true {
-		change, refused := judge(machine)
-		if refused != nil || change == nil {
-			return machine, refused, nil
+		decision := judge(machine)
+		decision.machine = machine
+		if decision.refused != nil || decision.change == nil {
+			return decision, nil
 		}
-		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": change})
+		patch, _ := json.Marshal(map[string]any{
+			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": decision.change,
+		})
 		_, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 		if patchErr == nil {
-			return machine, nil, nil
+			return decision, nil
 		}
 		latest, readErr := typed.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 		if readErr != nil {
-			return machine, nil, patchErr
+			return decision, patchErr
 		}
 		onlyStatusMoved := apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
-		machine = &latest
+		decision.machine = &latest
 		if retried || !onlyStatusMoved {
-			return machine, nil, patchErr
+			return decision, patchErr
 		}
+		machine = &latest
 	}
 }
 
@@ -170,20 +184,20 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 		respondMachineLookupError(c, err)
 		return
 	}
-	var operation *stationv1alpha1.NodeOperation
-	machine, refused, err := g.changeMachineSpec(ctx, &found, func(machine *stationv1alpha1.Machine) (change map[string]any, refused *refusal) {
-		operation, refused = g.stoppedMachineJoin(ctx, machine)
-		return map[string]any{"admit": nil}, refused
-	})
-	if refused != nil {
-		respondRefusal(c, refused)
+	withdrawal, err := changeMachineSpec(ctx, g.machines(), &found,
+		func(machine *stationv1alpha1.Machine) machineDecision[*stationv1alpha1.NodeOperation] {
+			operation, refused := g.stoppedMachineJoin(ctx, machine)
+			return machineDecision[*stationv1alpha1.NodeOperation]{change: map[string]any{"admit": nil}, refused: refused, found: operation}
+		})
+	if withdrawal.refused != nil {
+		respondRefusal(c, withdrawal.refused)
 		return
 	}
 	if err != nil {
 		respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
 		return
 	}
-	g.finishWithdrawal(c, machine, operation)
+	g.finishWithdrawal(c, withdrawal.machine, withdrawal.found)
 }
 
 // stoppedMachineJoin is the stopped NodeOperation the Machine's status names, nil once that is gone. A join that did

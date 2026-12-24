@@ -81,35 +81,44 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 func (g *Gateway) requestRejoin(
 	ctx context.Context, request machineRejoinRequest, namespace string, machine *stationv1alpha1.Machine, actor string,
 ) (machineRejoin, *refusal) {
-	var rejoin machineRejoin
-	latest, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
-		rejoin = newMachineRejoin(request, namespace, *machine)
-		if machine.Status.ClusterID != rejoin.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
-			return nil, errMachineNotJoined
-		}
-		if machine.Spec.RejoinRequestID == rejoin.RequestID {
-			return nil, nil
-		}
-		if refused := g.rejoinRetryable(ctx, rejoin); refused != nil {
-			return nil, refused
-		}
-		rejoin.machine.Spec.RejoinRequestedBy = actor
-		return map[string]any{"rejoinRequestID": rejoin.RequestID, "rejoinRequestedBy": actor}, g.rejoinIdentityMatches(ctx, rejoin)
+	decision, err := changeMachineSpec(ctx, g.machines(), machine, func(machine *stationv1alpha1.Machine) machineDecision[machineRejoin] {
+		return g.judgeRejoin(ctx, newMachineRejoin(request, namespace, *machine), actor)
 	})
-	if refused != nil || err == nil {
-		return rejoin, refused
+	rejoin := decision.found
+	if decision.refused != nil || err == nil {
+		return rejoin, decision.refused
 	}
 	// A retry of the same request that raced this one has set it already.
-	if latest.Spec.RejoinRequestID == rejoin.RequestID {
-		rejoin.machine = *latest
+	if decision.machine.Spec.RejoinRequestID == rejoin.RequestID {
+		rejoin.machine = *decision.machine
 		return rejoin, nil
 	}
 	return rejoin, refuse(http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
 }
 
+// judgeRejoin decides whether the request is written on the Machine it was made of, and by whom it is then asked.
+func (g *Gateway) judgeRejoin(ctx context.Context, rejoin machineRejoin, actor string) machineDecision[machineRejoin] {
+	if rejoin.machine.Status.ClusterID != rejoin.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
+		return machineDecision[machineRejoin]{refused: errMachineNotJoined}
+	}
+	if rejoin.machine.Spec.RejoinRequestID == rejoin.RequestID {
+		return machineDecision[machineRejoin]{found: rejoin}
+	}
+	refused := g.rejoinRetryable(ctx, rejoin)
+	if refused == nil {
+		refused = g.rejoinIdentityMatches(ctx, rejoin)
+	}
+	rejoin.machine.Spec.RejoinRequestedBy = actor
+	return machineDecision[machineRejoin]{
+		change:  map[string]any{"rejoinRequestID": rejoin.RequestID, "rejoinRequestedBy": actor},
+		refused: refused, found: rejoin,
+	}
+}
+
 var (
 	errMachineNotJoined    = refuse(http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not joined to the requested cluster")
 	errNodeOperationLookup = refuse(http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
+	errRobotModelRequired  = refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
 )
 
 // rejoinRetryable refuses while another rejoin is under way, and a machine neither joined nor admitted after a join
@@ -180,7 +189,7 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot && classModel == "" {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
-	// A NodeAdmission made from a NodeClass without spec.model has no machine model: the Machine's admission names it.
+	// An older NodeAdmission may name no model; the Machine's own admission does.
 	admittedModel := cmp.Or(admission.Spec.Machine.Model, ptr.Deref(rejoin.machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Model)
 	if refused := rejoinModelRefusal(admittedModel, rejoin.RobotModel, classModel); refused != nil {
 		return refused
@@ -233,22 +242,21 @@ func observedAsRobot(status stationv1alpha1.MachineStatus, model string) bool {
 
 // rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does.
 func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
-	if classModel != "" {
-		switch {
-		// Naming the class's model also settles a conflict with the one the robot was admitted with.
-		case requested == classModel:
-			return nil
-		case admitted != "" && admitted != classModel:
-			return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH",
-				"robot_model must resolve the existing model conflict by matching the NodeClass")
-		case requested == "":
-			return nil
-		}
+	switch {
+	case classModel == "":
+		return errRobotModelRequired
+	// Naming the class's model also settles a conflict with the one the robot was admitted with.
+	case requested == classModel:
+		return nil
+	case admitted != "" && admitted != classModel:
+		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH",
+			"robot_model must resolve the existing model conflict by matching the NodeClass")
+	case requested == "":
+		return nil
+	case admitted == "":
+		return errRobotModelRequired
 	}
-	if requested != "" && admitted != "" && requested != admitted {
-		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
-	}
-	return refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
+	return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
 }
 
 // respondRejoinPending answers 202 with the rejoin's NodeOperation, or what it will be while station-controller has

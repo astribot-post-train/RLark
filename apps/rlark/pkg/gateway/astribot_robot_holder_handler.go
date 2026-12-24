@@ -119,25 +119,23 @@ func (g *Gateway) robotHolder(
 func (g *Gateway) askRobotHolder(
 	ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request robotHolderRequest, actor string,
 ) (asked bool, refused *refusal) {
-	var holder string
-	machine, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
-		held, stopped, refused := g.robotHolder(ctx, machine, namespace)
-		holder, asked = held, held != request.Holder || stopped
-		if refused != nil || !asked {
-			return nil, refused
+	decision, err := changeMachineSpec(ctx, g.machines(), machine, func(machine *stationv1alpha1.Machine) machineDecision[string] {
+		holder, stopped, refused := g.robotHolder(ctx, machine, namespace)
+		if refused != nil || holder == request.Holder && !stopped {
+			return machineDecision[string]{refused: refused}
 		}
-		return map[string]any{"admit": map[string]any{
+		return machineDecision[string]{found: holder, change: map[string]any{"admit": map[string]any{
 			// Without an admission, the cluster the robot is to change hands in is the one it joined.
 			"clusterID": cmp.Or(ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).ClusterID, machine.Status.ClusterID),
 			"holder":    request.Holder, "offline": request.Offline,
 			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
-		}}, nil
+		}}}
 	})
-	if refused != nil || !asked {
-		return false, refused
+	if decision.refused != nil || decision.change == nil {
+		return false, decision.refused
 	}
-	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor,
-		"namespace", namespace, "node", machine.Status.NodeName, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
+		"node", decision.machine.Status.NodeName, "was", decision.found, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 	if apierrors.IsConflict(err) {
 		return false, refuseConflict("the robot changed meanwhile; try again")
 	}
