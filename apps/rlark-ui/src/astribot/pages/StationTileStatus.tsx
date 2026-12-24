@@ -4,19 +4,20 @@ import type { useRobotCommands } from "../components/useRobotCommands";
 import { RobotPoseStatus } from "../components/RobotControls";
 import { bilingual } from "../i18n";
 import { outstandingRestartText, restartProgressText, type StationRestart } from "../lib/nodeRestart";
-import type { DesiredPoseView } from "../lib/robotPose";
-import {
-  robotPowerActionTiming, robotPowerActionWait, type ControlledRobot,
-} from "../lib/robotPower.js";
+import { robotPowerActionTiming, robotPowerActionWait } from "../lib/robotPower.js";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
 import { headsetState, parseRobotVR } from "../lib/robotVR";
 import { actualPowerPill, type StationTileState } from "../lib/stationTile";
+import type { TileCard, TileCommands } from "./stationTileCard";
 
 const desiredPowerLabels: Record<StationTileState["desired"], readonly [string, string]> = {
   ready: ["运行", "Run"],
   powered: ["已上电", "Powered"],
   off: ["下电", "Off"],
 };
+
+// The parts of a note that there are.
+const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
 
 const mutedPowerTones = new Set(["offline", "none", "off", "unknown"]);
 
@@ -30,22 +31,22 @@ function powerRequestText(request: RobotPowerRequest, zh: boolean): { text: stri
       return { text: t("请求中…", "Sending…"), title: t("命令正在发送", "The command is on its way") };
     case "accepted":
       return {
-        text: [t("已受理", "Accepted"), request.waiting || robotPowerActionTiming(request.action, zh)].filter(Boolean).join(" · "),
-        title: [
+        text: joined(t("已受理", "Accepted"), request.waiting || robotPowerActionTiming(request.action, zh)),
+        title: joined(
           t("Gateway 已受理，机器人还没上报到目标状态", "Accepted by the Gateway; the robot has not reported the target state yet"),
           robotPowerActionWait(request.action, zh),
           waiting,
-        ].filter(Boolean).join(" · "),
+        ),
       };
     case "observed":
       return { text: t("已生效", "Applied"), title: t("机器人已上报目标状态", "The robot reports the target state") };
     case "unconfirmed":
       return {
         text: t("已受理，未观测到", "Accepted, not observed"),
-        title: [
+        title: joined(
           t("限时内没有观测到目标状态", "The target state was not observed in time"),
           waiting || t("原因见节点注解 rlark.io/power 的 waiting", "See the Node annotation rlark.io/power (waiting)"),
-        ].join(" · "),
+        ),
       };
     case "failed":
       return { text: t("失败", "Failed"), title: request.error || t("命令失败", "The command failed") };
@@ -134,27 +135,24 @@ export function TileStatusGroup({ zh, children }: { zh: boolean; children: React
 }
 
 // What the robot is in, what it was asked to be in, and how far each request sent from here has come.
-export function StationTileStatus({
-  tile, poseRobot, annotations, desiredPose, commands, rejoin, restart, powerRequest, now, zh,
-}: {
+export function StationTileStatus({ card, tile, robot, restart, rejoin, now }: {
+  card: TileCard;
   tile: StationTileState;
-  poseRobot: ControlledRobot;
-  annotations?: Record<string, string>;
-  desiredPose?: DesiredPoseView;
-  commands: ReturnType<typeof useRobotCommands>;
-  rejoin?: RobotRejoinObservation;
+  robot: TileCommands;
   restart?: StationRestart;
-  powerRequest?: RobotPowerRequest;
+  rejoin?: RobotRejoinObservation;
   now: number;
-  zh: boolean;
 }) {
+  const { node, power, zh } = card;
+  const { commands, poseRobot, desiredPose } = robot;
+  const powerRequest = power.request;
   // A request whose window closed goes once the robot reaches the state after all.
   const reachedLate = powerRequest?.phase === "unconfirmed" && tile.power === powerRequest.desired;
   const requestView = powerRequest && !reachedLate ? powerRequestText(powerRequest, zh) : undefined;
   return (
     <TileStatusGroup zh={zh}>
       <PowerPills tile={tile} zh={zh} />
-      <HeadsetPill report={annotations?.["rlark.io/vr"]} zh={zh} />
+      <HeadsetPill report={node.metadata.annotations?.["rlark.io/vr"]} zh={zh} />
       {!tile.held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
       {desiredPose && !desiredPose.home && (
         <DockNote className="station-tile-desired-pose" title={desiredPose.text}>{desiredPose.text}</DockNote>

@@ -1,4 +1,4 @@
-import { ChevronDown, Server } from "lucide-react";
+import { Server } from "lucide-react";
 import type { StationItem } from "../api";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
@@ -13,9 +13,9 @@ import {
   stationStatusClass,
 } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { keyOf, selectionKey } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
+import { StationExpander } from "./StationExpander";
 import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
 
 interface StationPartProps {
@@ -43,7 +43,6 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
   const phase = stationPhase(item);
   const admission = page.admissionOf(item);
   const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
-  const toggleLabel = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
   return (
     <div
       className={`station-inv${expanded ? " is-expanded" : ""}${phase === "Retired" ? " is-retired" : ""}`}
@@ -89,19 +88,11 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
             </div>
           ))}
         </dl>
-        <button
-          id={stationExpanderID(item)}
-          type="button"
-          className="station-inv-expand"
-          aria-expanded={expanded}
-          aria-haspopup="dialog"
-          aria-controls={stationDetailsID(item)}
-          aria-label={toggleLabel}
-          title={toggleLabel}
-          onClick={() => overlayState.toggleOpen(item)}
-        >
-          <ChevronDown size={16} className={expanded ? "is-open" : ""} aria-hidden="true" />
-        </button>
+        <StationExpander
+          station={item} expanded={expanded} className="station-inv-expand" iconSize={16}
+          label={expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details")}
+          onToggle={() => overlayState.toggleOpen(item)}
+        />
       </div>
     </div>
   );

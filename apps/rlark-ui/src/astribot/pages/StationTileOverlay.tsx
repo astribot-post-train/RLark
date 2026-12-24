@@ -1,7 +1,6 @@
 import type { ReactNode, RefObject } from "react";
-import { ChevronDown, ExternalLink } from "lucide-react";
-import type { StationItem } from "../api";
-import { NodeName, type NodeRef } from "../components/NodeName";
+import { ExternalLink } from "lucide-react";
+import { NodeName } from "../components/NodeName";
 import { bilingual } from "../i18n";
 import {
   robotMaintenanceLabel, robotMaintenanceState,
@@ -13,16 +12,11 @@ import {
   admissionStateClass, admissionStateLabel, machineModel, type NodeAdmission, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { shortUID, stationNetworkState, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { stationCardNameID, stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
+import { stationCardNameID } from "../lib/stationElementIDs";
 import type { StationTileState } from "../lib/stationTile";
+import { StationExpander } from "./StationExpander";
 import { NetworkBadge } from "./StationFields";
-
-interface OverlayRobot {
-  station: StationItem;
-  siteNode?: SiteNode;
-  labels?: Record<string, string>;
-  zh: boolean;
-}
+import type { TileCard } from "./stationTileCard";
 
 // What a page adds to the overlay beyond the robot itself.
 export interface TileOverlayFacts {
@@ -33,24 +27,22 @@ export interface TileOverlayFacts {
   chooseDisabled?: boolean;
 }
 
-// The identity line and the tags over the top of a robot's main picture.
-export function StationTileOverlay({
-  node, tile, admission, vendorPage, holderSwitch, versions, cameraMetrics, cameraVersion, measuredFps,
-  chosen, chooseDisabled, expanded, onChoose, onToggle, ...robot
-}: OverlayRobot & TileOverlayFacts & {
-  node: NodeRef;
-  tile: StationTileState;
-  versions: RobotVersions;
-  // Both are written to directly as frames arrive, without a render.
-  cameraMetrics: RefObject<HTMLSpanElement | null>;
+// What the wall says of its main camera. Both elements are written to directly as frames arrive, without a render.
+interface MainCamera {
+  metrics: RefObject<HTMLSpanElement | null>;
   measuredFps: RefObject<HTMLSpanElement | null>;
-  cameraVersion?: string;
-  chosen: boolean;
-  expanded: boolean;
-  onChoose: (checked: boolean) => void;
-  onToggle: () => void;
+  version?: string;
+}
+
+// The identity line and the tags over the top of a robot's main picture.
+export function StationTileOverlay({ card, tile, facts, versions, camera }: {
+  card: TileCard;
+  tile: StationTileState;
+  facts: TileOverlayFacts;
+  versions: RobotVersions;
+  camera: MainCamera;
 }) {
-  const { station, zh } = robot;
+  const { station, node, zh, chosen, expanded, onChoose } = card;
   const t = bilingual(zh);
   const { name } = station.metadata;
   return (
@@ -58,61 +50,43 @@ export function StationTileOverlay({
       <div className="station-tile-top">
         <input
           type="checkbox" className="station-card-check" aria-label={t(`选中 ${name}`, `Select ${name}`)}
-          checked={chosen} disabled={chooseDisabled}
+          checked={chosen} disabled={facts.chooseDisabled}
           onChange={(event) => onChoose(event.target.checked)}
         />
         <div className="station-tile-name">
           <div className="station-tile-title">
             <h3 id={stationCardNameID(station)}><NodeName node={node} /></h3>
             <small
-              ref={cameraMetrics} className="station-tile-camera-metrics"
+              ref={camera.metrics} className="station-tile-camera-metrics"
               title={t(
                 "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。",
                 "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser.",
               )}
             />
-            {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
+            {camera.version && <small className="station-tile-camera-metrics">{camera.version}</small>}
           </div>
-          <TileModelLine {...robot} />
-          {holderSwitch}
+          <TileModelLine card={card} siteNode={facts.siteNode} />
+          {facts.holderSwitch}
         </div>
-        <small ref={measuredFps} className="station-tile-measured-fps" />
+        <small ref={camera.measuredFps} className="station-tile-measured-fps" />
         <span className={`station-tile-phase status ${stationStatusClass(tile.phase)}`}>
           <i />{stationPhaseLabel(tile.phase, zh)}
         </span>
-        <DetailsButton station={station} expanded={expanded} zh={zh} onToggle={onToggle} />
+        <StationExpander
+          station={station} expanded={expanded} className="station-tile-expand" iconSize={13}
+          label={expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details")}
+          onToggle={card.onToggle}
+        >
+          <span className="station-tile-expand-label">{expanded ? t("收起", "Hide") : t("详情", "Details")}</span>
+        </StationExpander>
       </div>
-      <TileTags
-        {...robot} annotations={node.metadata.annotations} vendorPage={vendorPage}
-        offline={tile.offline} admission={admission} versions={versions}
-      />
+      <TileTags card={card} tile={tile} facts={facts} versions={versions} />
     </div>
   );
 }
 
-function DetailsButton({ station, expanded, zh, onToggle }: {
-  station: StationItem;
-  expanded: boolean;
-  zh: boolean;
-  onToggle: () => void;
-}) {
-  const t = bilingual(zh);
-  const detailsID = stationDetailsID(station);
-  const expanderID = stationExpanderID(station);
-  const title = expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details");
-  return (
-    <button
-      id={expanderID} type="button" className="station-tile-expand"
-      aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID}
-      aria-label={title} title={title} onClick={onToggle}
-    >
-      <span className="station-tile-expand-label">{expanded ? t("收起", "Hide") : t("详情", "Details")}</span>
-      <ChevronDown size={13} className={expanded ? "is-open" : ""} aria-hidden="true" />
-    </button>
-  );
-}
-
-function TileModelLine({ station, siteNode, labels, zh }: OverlayRobot) {
+function TileModelLine({ card, siteNode }: { card: TileCard; siteNode?: SiteNode }) {
+  const { station, labels, zh } = card;
   const t = bilingual(zh);
   return (
     <small>
@@ -179,15 +153,15 @@ function VersionTags({ versions, tone, zh }: { versions: RobotVersions; tone?: s
   );
 }
 
-function TileTags({
-  station, siteNode, labels, annotations, vendorPage, zh, offline, admission, versions,
-}: OverlayRobot & {
-  annotations?: Record<string, string>;
-  vendorPage?: string;
-  offline: boolean;
-  admission?: NodeAdmission;
+function TileTags({ card, tile, facts, versions }: {
+  card: TileCard;
+  tile: StationTileState;
+  facts: TileOverlayFacts;
   versions: RobotVersions;
 }) {
+  const { station, labels, zh } = card;
+  const { annotations } = card.node.metadata;
+  const { siteNode, admission, vendorPage } = facts;
   const t = bilingual(zh);
   const selfCheck = robotSelfCheckState(labels);
   const failures = selfCheck === "failed"
@@ -195,7 +169,7 @@ function TileTags({
     : "";
   const maintenance = robotMaintenanceState(labels);
   const repairTag = robotRepairTag(robotRepair(annotations?.["rlark.io/repair"]), zh);
-  const lastReport = offline ? "muted" : undefined;
+  const lastReport = tile.offline ? "muted" : undefined;
   return (
     <div className="station-tile-tags">
       {admission && (

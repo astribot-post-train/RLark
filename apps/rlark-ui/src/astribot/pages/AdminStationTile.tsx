@@ -1,39 +1,22 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { StationItem } from "../api";
-import type { ClusterSummary, CRDNode } from "../../types";
+import type { CRDNode } from "../../types";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotCommands } from "../components/useRobotCommands";
 import { cameraCells, publishedCameras } from "../lib/cameras";
-import type { Machine } from "../lib/machine.js";
 import { vendorPageURL } from "../lib/nodeNetwork";
-import type { StationRestart } from "../lib/nodeRestart";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
 import { desiredPoseView } from "../lib/robotPose";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
-import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { stationRecoveryHint } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
 import { offlineCell } from "../lib/stationFleet";
 import { stationTileState, tilePlaceholder, type StationTileState } from "../lib/stationTile";
 import { AdminTileActions } from "./AdminTileActions";
-import { StationTile, type TileCard } from "./StationTile";
-import { StationTileRecovery, type StationRecheck, type StationRejoinControl } from "./StationTileRecovery";
+import { StationTile } from "./StationTile";
+import type { StationAdmin, TileCard, TileCommands } from "./stationTileCard";
+import { StationTileRecovery, type StationRejoinControl } from "./StationTileRecovery";
 import { StationTileStatus } from "./StationTileStatus";
-
-// What only the administrator's page knows of a robot, and does to it.
-export interface StationAdmin {
-  now: number;
-  siteDataState: "loading" | "ready" | "unavailable";
-  cluster?: ClusterSummary;
-  siteNode?: SiteNode;
-  cameraReport?: string;
-  admission?: NodeAdmission;
-  holderMachine?: Machine;
-  powerNote?: string;
-  restart?: StationRestart;
-  recheck: StationRecheck;
-  rejoin: StationRejoinControl;
-}
 
 // What a rejoin under way last published for the card; until then, what the page read.
 function useRejoinObservation({ liveKey, task }: StationRejoinControl) {
@@ -77,23 +60,20 @@ function AdminDock({ card, admin, tile, observedRejoin }: {
   tile: StationTileState;
   observedRejoin?: RobotRejoinObservation;
 }) {
-  const { station, node, labels, power, zh } = card;
+  const { station, node, labels, zh } = card;
+  const { restart, powerNote, now } = admin;
   const { name, namespace } = station.metadata;
   const { annotations } = node.metadata;
-  const placeholder = tilePlaceholder(tile, zh);
-  const shared = {
-    tile, annotations, zh, restart: admin.restart,
+  const reached = !tilePlaceholder(tile, zh);
+  const robot: TileCommands = {
     commands: useRobotCommands(station, labels, annotations, zh),
-    poseRobot: {
-      key: `${namespace}/${name}`, node: name, namespace,
-      labels: placeholder ? {} : labels, powerNote: admin.powerNote,
-    },
+    poseRobot: { key: `${namespace}/${name}`, node: name, namespace, labels: reached ? labels : {}, powerNote },
     desiredPose: desiredPoseView(labels, annotations?.["rlark.io/power"], zh),
   };
   return (
     <>
-      <StationTileStatus {...shared} rejoin={observedRejoin} powerRequest={power.request} now={admin.now} />
-      <AdminTileActions {...shared} placeholder={placeholder} uid={station.spec.nodeUID} labels={labels} power={power} />
+      <StationTileStatus card={card} tile={tile} robot={robot} restart={restart} rejoin={observedRejoin} now={now} />
+      <AdminTileActions card={card} tile={tile} robot={robot} restart={restart} />
     </>
   );
 }

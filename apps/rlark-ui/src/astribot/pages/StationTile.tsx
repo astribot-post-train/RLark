@@ -1,31 +1,12 @@
-import { useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
-import type { StationItem } from "../api";
-import type { NodeRef } from "../components/NodeName";
-import type { CameraCell, CameraFps, CamerasReport, CameraView } from "../lib/cameras";
+import { useRef, type ComponentProps, type ReactNode } from "react";
+import type { CameraCell, CamerasReport } from "../lib/cameras";
 import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
 import { robotVersions } from "../lib/robotVersions";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import { tilePlaceholder, type StationTileState } from "../lib/stationTile";
 import { CameraWall } from "./CameraWall";
-import type { StationPower } from "./StationTileActions";
+import type { TileCard } from "./stationTileCard";
 import { StationTileOverlay, type TileOverlayFacts } from "./StationTileOverlay";
-
-// What the administrator's and the robot operator's page both give a robot's card.
-export interface TileCard {
-  station: StationItem;
-  node: NodeRef;
-  labels?: Record<string, string>;
-  zh: boolean;
-  expanded: boolean;
-  chosen: boolean;
-  power: StationPower;
-  liveEnabled: boolean;
-  fps: CameraFps;
-  onToggle: () => void;
-  onChoose: (checked: boolean) => void;
-  onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
-}
 
 function needsAttention({ power, offline }: StationTileState, labels?: Record<string, string>): boolean {
   const faulted = power === "fault" || power === "estop" || robotSelfCheckState(labels) === "failed";
@@ -43,7 +24,7 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
   dock: ReactNode;
   footer?: ReactNode;
 }) {
-  const { station, node, labels, zh, expanded, chosen, liveEnabled, fps, onToggle, onChoose, onZoom, onKeyDown } = card;
+  const { station, node, labels, zh, expanded, chosen, liveEnabled, fps, onZoom, onKeyDown } = card;
   const { name, namespace } = station.metadata;
   const placeholder = tilePlaceholder(tile, zh);
   const measuredFps = useRef<HTMLSpanElement>(null);
@@ -64,11 +45,9 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
         cells={cells} node={name} namespace={namespace} zh={zh} online={showsPictures}
         expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps}
         onZoom={onZoom} versions={versions.cameras} {...media} placeholder={placeholder}
-        overlayTop={(cameraMetrics, cameraVersion) => (
+        overlayTop={(metrics, version) => (
           <StationTileOverlay
-            {...overlay} station={station} node={node} labels={labels} zh={zh} tile={tile} versions={versions}
-            cameraMetrics={cameraMetrics} cameraVersion={cameraVersion} measuredFps={measuredFps}
-            chosen={chosen} expanded={expanded} onChoose={onChoose} onToggle={onToggle}
+            card={card} tile={tile} facts={overlay} versions={versions} camera={{ metrics, version, measuredFps }}
           />
         )}
       />

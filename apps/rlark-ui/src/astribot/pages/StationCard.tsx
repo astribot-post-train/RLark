@@ -1,8 +1,8 @@
 import { memo, type KeyboardEvent } from "react";
-import { AdminStationTile, type StationAdmin } from "./AdminStationTile";
+import { AdminStationTile } from "./AdminStationTile";
 import { GuestStationTile, type StationGuest } from "./GuestStationTile";
 import { StationControlRow } from "./StationControlRow";
-import type { TileCard } from "./StationTile";
+import type { StationAdmin, TileCard } from "./stationTileCard";
 
 export type StationCardVariant = "robot" | "control";
 

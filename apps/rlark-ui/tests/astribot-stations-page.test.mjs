@@ -24,6 +24,7 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationExpander.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
@@ -351,7 +352,7 @@ test("the card shows the robot's round trip, flagged past 10 ms", () => {
 
 test("the card top line carries the main camera name, frame age and fetch time", () => {
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
-  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{cameraMetrics\}\s+className="station-tile-camera-metrics"/);
+  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{camera\.metrics\}\s+className="station-tile-camera-metrics"/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
   assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatCameraMilliseconds\(age\)\}`/);
   assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
@@ -398,7 +399,7 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
   assert.match(card, /if \(since\) frames\+\+;\s*else since = at;/);
   assert.match(card, /const rate = \(frames \* 1000\) \/ \(now - since\)/);
-  assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
+  assert.match(card, /<small ref=\{camera\.measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);

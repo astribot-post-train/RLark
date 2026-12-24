@@ -4,9 +4,9 @@ import type { useRobotCommands } from "../components/useRobotCommands";
 import { bilingual } from "../i18n";
 import { restartBlockedReason, restartUnfinished, type StationRestart } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
-import type { ControlledRobot } from "../lib/robotPower.js";
-import type { StationTileState } from "../lib/stationTile";
-import { StationTileActions, type StationPower } from "./StationTileActions";
+import { tilePlaceholder, type StationTileState } from "../lib/stationTile";
+import { StationTileActions } from "./StationTileActions";
+import type { TileCard, TileCommands } from "./stationTileCard";
 
 function DesiredHomeButton({ commands, desiredPose, disabled, zh }: {
   commands: ReturnType<typeof useRobotCommands>;
@@ -58,39 +58,30 @@ function RestartAction({ restart, blocked, powerPending, zh }: {
   );
 }
 
-// The administrator's buttons. placeholder says why none of them can reach the robot (its vendor holds it, or it is
-// offline).
-export function AdminTileActions({
-  tile, placeholder, poseRobot, uid, labels, annotations, desiredPose, commands, power, restart, zh,
-}: {
+// The administrator's buttons. The roll call says why it cannot reach the robot (its vendor holds it, it is offline, a
+// restart is under way or its driver is not up).
+export function AdminTileActions({ card, tile, robot, restart }: {
+  card: TileCard;
   tile: StationTileState;
-  placeholder?: string;
-  poseRobot: ControlledRobot;
-  uid: string;
-  labels?: Record<string, string>;
-  annotations?: Record<string, string>;
-  desiredPose?: DesiredPoseView;
-  commands: ReturnType<typeof useRobotCommands>;
-  power: StationPower;
+  robot: TileCommands;
   restart?: StationRestart;
-  zh: boolean;
 }) {
+  const { station, labels, power, zh } = card;
+  const { commands, poseRobot, desiredPose } = robot;
   const t = bilingual(zh);
   const restartBlocked = restart ? restartBlockedReason(restart, zh) : "";
   const restarting = restart !== undefined && (restart.pending || restartUnfinished(restart));
+  const driverBlocked = tile.power !== "ready" ? t("驱动未就绪", "Driver not ready") : "";
   return (
-    <StationTileActions
-      tile={tile} power={power} powerDisabled={restarting}
-      labels={labels} annotations={annotations} zh={zh}
-    >
+    <StationTileActions card={card} tile={tile} powerDisabled={restarting}>
       <div className="station-tile-action-group is-pose" role="group" aria-label={t("回位", "Home")}>
         <DesiredHomeButton commands={commands} desiredPose={desiredPose} disabled={!tile.online} zh={zh} />
         <RobotPoseButton robots={[poseRobot]} zh={zh} />
         <RobotStopButton robots={[poseRobot]} zh={zh} disabled={tile.held} />
         <RobotRollCall
-          key={uid} node={poseRobot.node} namespace={poseRobot.namespace}
-          uid={uid} number={labels?.["rlark.io/robot-id"]} powerNote={poseRobot.powerNote} zh={zh}
-          blocked={placeholder || restartBlocked || (tile.power !== "ready" ? t("驱动未就绪", "Driver not ready") : "")}
+          key={station.spec.nodeUID} node={poseRobot.node} namespace={poseRobot.namespace}
+          uid={station.spec.nodeUID} number={labels?.["rlark.io/robot-id"]} powerNote={poseRobot.powerNote} zh={zh}
+          blocked={tilePlaceholder(tile, zh) || restartBlocked || driverBlocked}
         />
       </div>
       {restart?.available && (

@@ -321,9 +321,12 @@ test("the failed self-check items are listed in the console's language", () => {
   });
   const selfCheck = JSON.stringify({ failed: [{ name: "camera head", detail: "no frame" }, { name: "driver", detail: "down" }] });
   const text = (zh) => JSON.stringify(withParts(StationTileOverlay({
-    zh, station: { metadata: { name: "robot", namespace: "ns" }, spec: {} }, tile: {}, versions: {},
-    labels: { "rlark.io/self-check-state": "failed" },
-    node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
+    card: {
+      zh, station: { metadata: { name: "robot", namespace: "ns" }, spec: {} },
+      labels: { "rlark.io/self-check-state": "failed" },
+      node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
+    },
+    tile: {}, facts: {}, versions: {}, camera: {},
   })));
   assert.ok(text(false).includes("camera head no frame, driver down"));
   assert.ok(text(true).includes("camera head no frame、driver down"));
