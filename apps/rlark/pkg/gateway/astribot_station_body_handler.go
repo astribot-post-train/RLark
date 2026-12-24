@@ -72,7 +72,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		observation.Refuse(c, err, func(error) { respondUnavailable(c, "Member node is unavailable") })
 		return
 	}
-	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels["rlark.io/robot-body"]
+	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels[stationv1alpha1.RobotBodyLabel]
 	capabilities := stationModelCapabilities(model)
 	c.Header("Cache-Control", "no-store")
 	if capabilities == nil || !s1uBodyVariants[body] {
