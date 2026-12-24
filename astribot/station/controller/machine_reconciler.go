@@ -97,7 +97,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		status.Problem, status.Message = "", ""
 		return reconcile.Result{RequeueAfter: machineCandidateTTL}, nil
 	}
-	class, refusal, err := r.readClass(ctx, machine, className)
+	class, refusal, err := r.readClass(ctx, className)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -210,9 +210,7 @@ func noNode(status *stationv1alpha1.MachineStatus) {
 type machineRefusal struct{ problem, message string }
 
 // readClass reads a Machine's class, or why the Machine cannot be admitted with it.
-func (r *MachineReconciler) readClass(
-	ctx context.Context, machine *stationv1alpha1.Machine, name string,
-) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
+func (r *MachineReconciler) readClass(ctx context.Context, name string) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
 	class, err := orNone(readNodeClass(ctx, r.Reader, name))
 	if err != nil {
 		return nil, nil, err
@@ -220,29 +218,18 @@ func (r *MachineReconciler) readClass(
 	if class == nil {
 		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + name + " does not exist"}, nil
 	}
+	if class.Spec.Kind == stationv1alpha1.MachineCategoryServer {
+		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}, nil
+	}
 	if registered, err := robotModelRegistered(ctx, r.Reader, class.Spec.Model); err != nil {
 		return nil, nil, fmt.Errorf("validate RobotModel for NodeClass %s: %w", name, err)
 	} else if !registered {
 		return nil, &machineRefusal{stationv1alpha1.MachineUnknownModel, name + " refers to an unregistered RobotModel"}, nil
 	}
-	if refusal := classRefusal(machine.Spec.Admit, class); refusal != nil {
-		return nil, refusal, nil
+	if class.Spec.Access == nil || class.Spec.Discovery == nil {
+		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + name + " declares no access or no discovery"}, nil
 	}
 	return class, nil, nil
-}
-
-// classRefusal is why a class admits no Machine, or not the one admitted so; nil when it does.
-func classRefusal(admit *stationv1alpha1.MachineAdmit, class *stationv1alpha1.NodeClass) *machineRefusal {
-	if class.Spec.Kind == stationv1alpha1.MachineCategoryServer {
-		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}
-	}
-	if admit != nil && admit.Model != "" && admit.Model != class.Spec.Model {
-		return &machineRefusal{stationv1alpha1.MachineUnknownModel, "the selected model does not match the NodeClass model"}
-	}
-	if class.Spec.Access == nil || class.Spec.Discovery == nil {
-		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + class.Name + " declares no access or no discovery"}
-	}
-	return nil
 }
 
 // machineNode is the node a machine is: its cluster's namespace, its NodeAdmission (nil when there is none), and the

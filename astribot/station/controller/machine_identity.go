@@ -10,11 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// robotModelRegistered says whether the RobotModel exists; a class or machine that names none passes.
 func robotModelRegistered(ctx context.Context, reader client.Reader, model string) (bool, error) {
-	if model == "" {
-		return true, nil
-	}
 	registered, err := orNone(readRecord(ctx, reader, "RobotModel", "", model, &stationv1alpha1.RobotModel{}))
 	return registered != nil, err
 }
@@ -37,7 +33,7 @@ func machineIdentityCondition(
 		return verified(metav1.ConditionUnknown, "DesiredUnknown", "the node has no admission that declares its machine identity")
 	}
 	want := admission.Spec.Machine
-	if want.Category == stationv1alpha1.MachineCategoryRobot {
+	if want.Category == stationv1alpha1.MachineCategoryRobot && want.Model != "" {
 		registered, err := robotModelRegistered(ctx, reader, want.Model)
 		if err != nil {
 			return metav1.Condition{}, err
@@ -57,7 +53,7 @@ func machineIdentityCondition(
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.
 func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine *stationv1alpha1.Machine) error {
 	status := &machine.Status
-	if status.ClusterID == "" || status.NodeName == "" {
+	if status.NodeName == "" {
 		return nil
 	}
 	namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
@@ -74,7 +70,7 @@ func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine 
 		return nil
 	}
 	observation := enrollment.Status.Observation
-	if observation != nil && observation.NodeUID == enrollment.Spec.NodeUID && observation.Identity != nil {
+	if observation != nil && observation.NodeUID == enrollment.Spec.NodeUID {
 		status.ObservedIdentity = observation.Identity
 	}
 	if node := enrollment.Status.Node; node != nil {
