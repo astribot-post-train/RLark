@@ -52,16 +52,14 @@ class Servo:
     def __init__(self, period=PERIOD_SECONDS, total=0.0):
         self.proportional, self.integral, self.sum = 0.05 / period, 0.05 ** 2 / 4 / period, total
 
-    def held(self):
-        """The rate learned so far, without the offset's term: what the clock keeps while it cannot be measured."""
-        return max(-LIMIT_PPM, min(LIMIT_PPM, -self.integral * self.sum * 1e6))
+    def rate(self, offset=0.0):
+        """The rate learned so far: without an ``offset``, what the clock keeps while it cannot be measured."""
+        return max(-LIMIT_PPM, min(LIMIT_PPM, -(self.proportional * offset + self.integral * self.sum) * 1e6))
 
     def frequency(self, offset):
-        ppm = -(self.proportional * offset + self.integral * self.sum) * 1e6
-        if abs(ppm) < LIMIT_PPM:  # no wind-up while the rate is at its limit
+        if abs(self.rate(offset)) < LIMIT_PPM:  # no wind-up while the rate is at its limit
             self.sum += offset
-            ppm = -(self.proportional * offset + self.integral * self.sum) * 1e6
-        return max(-LIMIT_PPM, min(LIMIT_PPM, ppm))
+        return self.rate(offset)
 
 
 def idle(driver):
@@ -127,7 +125,7 @@ class Keeper:
         try:
             offset, round_trip = ntp.measure(self.source)
         except OSError:
-            adjust(device, ppm=self.servo.held())  # holdover: a restarted container's clock keeps the learned rate
+            adjust(device, ppm=self.servo.rate())  # holdover: a restarted container's clock keeps the learned rate
             return "unreachable", RETRY_SECONDS, None
         state, ppm = self.steer(device, offset, round_trip)
         adjust(device, ppm=ppm)
@@ -159,7 +157,7 @@ class Keeper:
                 adjust(device, step=-offset)
                 self.stepped = time.monotonic()
                 print("Stepped %s by %+.4f s (its driver stopped)" % (device, -offset), flush=True)
-            return "slewing", self.servo.held()
+            return "slewing", self.servo.rate()
         ppm = self.servo.frequency(offset)
         kube.replace(SERVO, json.dumps(dict(sum=self.servo.sum, at=time.time())))
         return "locked" if abs(offset) + round_trip / 2 <= LOCKED_SECONDS else "slewing", ppm

@@ -127,15 +127,12 @@ def diagnose_cameras(orin, names):
     said = {}
     for name in names:
         camera = facts["cameras"].get(name)
-        lines = [on_usb(camera) if camera else off_usb(name, facts), process]
+        lines = ["在 USB %s（%dM，经 %d 级 hub）" % (camera["path"], camera["speed"], len(camera["hubs"])) if camera
+                 else off_usb(name, facts), process]
         if camera and camera["vendor"] == ORBBEC and camera["driver"] == "usbfs":  # held by the SDK, not by UVC
             lines.append("Orbbec SDK：" + sdk_streams(facts["sdk"]))
         said[name] = "；".join(lines)
     return dict(cameras=said)
-
-
-def on_usb(camera):
-    return "在 USB %s（%dM，经 %d 级 hub）" % (camera["path"], camera["speed"], len(camera["hubs"]))
 
 
 def off_usb(name, facts):

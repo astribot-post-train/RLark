@@ -92,27 +92,27 @@ class Orin:
 
     def converge(self, key, result):
         """The trusted Orin made what the Addon declares: ``result`` with what was found and the label."""
-        refused = orin_keys.log_in(self, key)
+        refused = orin_keys.log_in(self.login, key)
         if refused:
             return dict(result, label="login_failed", error=refused)
         result["serial"] = self.login.ssh(key, "tr -d '\\0' < /proc/device-tree/serial-number").stdout.decode().strip()
         self.trust.record_serial(result["serial"])
         self.end_stopped_process(key)
-        steps = orin_host.keep_host(self, key, result)
-        steps += orin_keys.place_adb_key(self, key)
-        steps += orin_keys.place_operator_keys(self, key, result)
-        placed, waiting = orin_payloads.place(self, key, result)
-        steps += placed
-        failed = next((step for step in steps if step.returncode), None)
+        host_steps, facts = orin_host.keep_host(self, key)
+        adb_steps = orin_keys.place_adb_key(self.login, key)
+        key_steps, ssh_keys = orin_keys.place_operator_keys(self.login, key)
+        placed, waiting, payloads = orin_payloads.place(self, key, facts["power_mode"], facts["camera_timestamps"])
+        result.update(facts, ssh_keys=ssh_keys, payloads=payloads)
+        failed = next((step for step in host_steps + adb_steps + key_steps + placed if step.returncode), None)
         if failed:
             return dict(result, label="failed", error=said(failed))
-        down = orin_payloads.down(result["payloads"])
+        down = orin_payloads.down(payloads)
         if down:
             return dict(result, label="payload_down", error="; ".join(down), waiting=waiting)
-        if result.get("time_chain_down"):
+        if facts["time_chain_down"]:
             error = ("%s does not run on the Orin: its clock does not follow the x86 (the vendor's monitor reports "
                      "12260000); its start script's log: %s" % (
-                         result["time_chain_down"], result["time_chain_log"] or "none"))
+                         facts["time_chain_down"], facts["time_chain_log"] or "none"))
             return dict(result, label="time_chain_down", error=error, waiting=waiting)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting)
 
@@ -128,7 +128,7 @@ class Orin:
         if key is None or self.login.ssh(key, "true").returncode:
             return dict(label="removed", error=None, waiting=None)
         listed = self.login.read(key, dict(declared=orin_payloads.DECLARED))["declared"]
-        steps = [step for name in listed.split() for step in orin_payloads.drop(self, key, name)]
+        steps = [step for name in listed.split() for step in orin_payloads.drop(self.login, key, name)]
         restored = self.login.run(key, "camera_timestamps.py", "restore")
         steps.append(restored)
         if not restored.returncode:

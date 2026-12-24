@@ -71,10 +71,6 @@ def uplink_addresses():
                      for line in said("ip", "-4", "-o", "addr", "show", "dev", device).splitlines())
 
 
-def time_chain_missing():
-    return "\n".join(name for name in ("ptp4l", "phc2sys") if not said("pgrep", "-x", name))
-
-
 def time_chain_running():
     running = [said("pgrep", "-a", name).splitlines()[:1] for name in ("ptp4l", "phc2sys")]
     return "\n".join(line.split(" ", 1)[1] for lines in running for line in lines)
@@ -165,7 +161,7 @@ facts = dict(
     camera=read(CAMERA_RULE),
     ntp_hosts=listed(our_hosts()),
     host_keys=host_keys(),
-    time_chain=time_chain_missing(),
+    time_chain="\n".join(name for name in ("ptp4l", "phc2sys") if not said("pgrep", "-x", name)),
     time_chain_log=time_chain_log(),
     time_chain_ntp=time_chain_ntp(),
     time_chain_running=time_chain_running(),
