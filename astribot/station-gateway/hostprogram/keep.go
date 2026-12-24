@@ -42,10 +42,7 @@ type Keeper struct {
 	now         func() time.Time
 }
 
-// New returns the keeper of the program at target, which the machine's unit
-// names name. observation is the file its service rewrites, dropIn the
-// directory of its unit's drop-ins, and api what the service is told of
-// Station API.
+// New returns the keeper of the program at target; the arguments are the Keeper's fields.
 func New(target, name, observation, dropIn string, api stationapi.Source) (*Keeper, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -132,16 +129,20 @@ func (k *Keeper) endOutdated() (bool, error) {
 // replaceProgram puts the file in place of the machine's program and ends the
 // processes of the one before it, which the unit then starts anew.
 func (k *Keeper) replaceProgram(from string) error {
+	if err := copyProgram(from, k.target); err != nil {
+		return err
+	}
+	_, err := k.endOutdated()
+	return err
+}
+
+func copyProgram(from, to string) error {
 	program, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer program.Close()
-	if err = nodefile.Replace(k.target, program, 0755); err != nil {
-		return err
-	}
-	_, err = k.endOutdated()
-	return err
+	return nodefile.Replace(to, program, 0755)
 }
 
 // reconciling reports whether the service has written its observation lately.
@@ -239,7 +240,11 @@ func (k *Keeper) Run(stop <-chan os.Signal) {
 		// Not part of the pass: the program is replaced whether or not the
 		// machine can be told where Station API is, and the other way round.
 		if k.api.Directory != "" {
-			address.Say("", k.keepStationAPI())
+			kept := "keeping " + stationapi.FileName + " for " + k.api.URL
+			if err := k.api.Store(); err != nil {
+				kept = "keep " + stationapi.FileName + ": " + err.Error()
+			}
+			address.Say("", kept)
 		}
 		next, err := k.pass()
 		k.markFailure(err)
@@ -252,12 +257,4 @@ func (k *Keeper) Run(stop <-chan os.Signal) {
 		case <-ticker.C:
 		}
 	}
-}
-
-// keepStationAPI says what came of keeping the address of Station API.
-func (k *Keeper) keepStationAPI() string {
-	if err := k.api.Store(); err != nil {
-		return "keep " + stationapi.FileName + ": " + err.Error()
-	}
-	return "keeping " + stationapi.FileName + " for " + k.api.URL
 }

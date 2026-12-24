@@ -14,7 +14,7 @@ import (
 )
 
 // The marks beside the machine's program are what its keeper and the unit's
-// guard (trial-guard.conf, which spells them out too) know of a trial, each the
+// guard (trial-guard.sh, which spells them out too) know of a trial, each the
 // program's path with one of these after it:
 //
 //	begin     the program before is kept (.previous), this one is on .trial
@@ -62,13 +62,15 @@ func (k *Keeper) readMarks() trialMarks {
 // cuts short is tried again (interrupted), the second is the version's last
 // (rejected). This boot's trials are the keeper's.
 //
-//go:embed trial-guard.conf
+//go:embed trial-guard.sh
 var trialGuard string
 
-// guard writes the drop-in with its continued lines joined: a container node
-// reads it line by line.
+// guard writes the drop-in with the script on one line, as a container node
+// reads it; systemd's "$$" is a "$".
 func (k *Keeper) guard() error {
-	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
+	script := strings.NewReplacer("PROGRAM", k.name, "\n", "; ", "$", "$$").Replace(strings.TrimSpace(trialGuard))
+	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n" +
+		"[Service]\nExecStartPre=/bin/sh -c '" + script + "'\n"
 	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
@@ -116,13 +118,7 @@ func (k *Keeper) begin(own string) (bool, error) {
 		return false, err
 	}
 	judged := len(processes) > 0 && k.reconciling()
-	program, err := os.Open(k.target)
-	if err != nil {
-		return false, err
-	}
-	err = nodefile.Replace(k.target+previousProgram, program, 0755)
-	program.Close()
-	if err != nil {
+	if err := copyProgram(k.target, k.target+previousProgram); err != nil {
 		return false, err
 	}
 	if judged {
