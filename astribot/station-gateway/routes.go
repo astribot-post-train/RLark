@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"slices"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
@@ -26,9 +26,6 @@ func wayTo(address net.IP) (netlink.Route, netlink.Link, error) {
 	routes, err := netlink.RouteGet(address)
 	if err != nil {
 		return netlink.Route{}, nil, fmt.Errorf("no route to %s: %w", address, err)
-	}
-	if len(routes) == 0 {
-		return netlink.Route{}, nil, fmt.Errorf("no route to %s", address)
 	}
 	link, err := netlink.LinkByIndex(routes[0].LinkIndex)
 	if err != nil {
@@ -62,15 +59,18 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []net
 // replaceTunnelRoutes adds the wanted routes that are not among the existing,
 // then removes the stale ones.
 func replaceTunnelRoutes(link netlink.Link, wanted []*net.IPNet, existing, stale []netlink.Route) error {
+	installed := map[string]bool{}
+	for _, r := range existing {
+		if r.Priority == routePriority && r.Gw == nil && r.Table == routeTable && r.Type == unix.RTN_UNICAST {
+			installed[r.Dst.String()] = true
+		}
+	}
 	for _, dst := range wanted {
-		if slices.ContainsFunc(existing, func(r netlink.Route) bool {
-			return r.Dst.String() == dst.String() && r.Priority == routePriority &&
-				r.Gw == nil && r.Table == routeTable && r.Type == 1
-		}) {
+		if installed[dst.String()] {
 			continue
 		}
 		route := netlink.Route{LinkIndex: link.Attrs().Index, Dst: dst, Protocol: routeProtocol,
-			Priority: routePriority, Table: routeTable, Type: 1}
+			Priority: routePriority, Table: routeTable, Type: unix.RTN_UNICAST}
 		if err := netlink.RouteAdd(&route); err != nil {
 			return fmt.Errorf("add route %s: %w", dst, err)
 		}
@@ -143,8 +143,8 @@ func applyUplink(uplinks []uplinkRoute) error {
 		return fmt.Errorf("inspect uplink routes: %w", err)
 	}
 	for i, r := range mine {
-		uplink := r.Priority == routePriority && r.Gw != nil
-		if !uplink || wanted[r.Dst.String()] {
+		viaGateway := r.Priority == routePriority && r.Gw != nil
+		if !viaGateway || wanted[r.Dst.String()] {
 			continue
 		}
 		if err := netlink.RouteDel(&mine[i]); err != nil {

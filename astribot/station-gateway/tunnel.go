@@ -103,9 +103,6 @@ func ownInterface(d *desired) (netlink.Link, error) {
 		if err = netlink.LinkAdd(link); err != nil {
 			return nil, fmt.Errorf("create interface: %w", err)
 		}
-		if link, err = netlink.LinkByName(d.Interface); err != nil {
-			return nil, err
-		}
 		// Some kernels ignore IFLA_IFALIAS in RTM_NEWLINK, so the alias is
 		// set again, only after this program's own exclusive creation.
 		if err = netlink.LinkSetAlias(link, owner); err != nil {

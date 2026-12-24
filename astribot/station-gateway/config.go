@@ -14,6 +14,7 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -99,10 +100,13 @@ func parse(data []byte) (*desired, error) {
 // validate checks the fields of the document that parse does not turn into
 // kernel values.
 func (c *config) validate() error {
-	if c.Interface == "" || len(c.Interface) > 15 || strings.ContainsAny(c.Interface, "/ \t\n") {
+	const longestName = unix.IFNAMSIZ - 1
+	if c.Interface == "" || len(c.Interface) > longestName || strings.ContainsAny(c.Interface, "/ \t\n") {
 		return errors.New("invalid interface name")
 	}
-	if c.ListenPort < 0 || c.ListenPort > 65535 || c.MTU < 576 || c.MTU > 9000 {
+	validPort := c.ListenPort >= 0 && c.ListenPort <= 65535
+	validMTU := c.MTU >= 576 && c.MTU <= 9000
+	if !validPort || !validMTU {
 		return errors.New("invalid listen port or MTU")
 	}
 	// Station API puts the site's Secret into the document whatever it holds.
