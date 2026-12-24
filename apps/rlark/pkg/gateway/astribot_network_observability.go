@@ -83,8 +83,12 @@ func networkUnavailable(c *gin.Context, err error) {
 	respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network observability is temporarily unavailable")
 }
 
-// boundNetworkQueries bounds what a network request reads from the management API and the database.
-func boundNetworkQueries(c *gin.Context) {
+// boundNetworkQueries bounds what a network request reads from the management API and the database, which there has to be.
+func (g *Gateway) boundNetworkQueries(c *gin.Context) {
+	if g.dbClient == nil {
+		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
@@ -92,10 +96,6 @@ func boundNetworkQueries(c *gin.Context) {
 }
 
 func (g *Gateway) getNetworkOverview(c *gin.Context) {
-	if g.dbClient == nil {
-		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
-		return
-	}
 	cluster, node := c.Query("cluster"), c.Query("node")
 	if (cluster != "" && len(validation.IsDNS1123Subdomain(cluster)) != 0) || len(node) > 64 {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid network scope")
@@ -143,10 +143,6 @@ func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.Network
 
 func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, pathhealth.Inventory, bool) {
 	var inventory pathhealth.Inventory
-	if g.dbClient == nil {
-		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
-		return db.NetworkSnapshot{}, inventory, false
-	}
 	id := c.Query("snapshotId")
 	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid snapshot ID")

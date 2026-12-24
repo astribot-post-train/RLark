@@ -190,7 +190,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	rlinfv1alpha1 := api.Group("/rlinf.io/v1alpha1")
 	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
 	if g.config.NetworkObservability {
-		network := adminAPI.Group("/network", boundNetworkQueries)
+		network := adminAPI.Group("/network", g.boundNetworkQueries)
 		network.GET("/overview", g.getNetworkOverview)
 		network.GET("/paths", g.getNetworkPaths)
 		network.GET("/paths/:id/samples", g.getNetworkSamples)

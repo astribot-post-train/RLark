@@ -29,6 +29,8 @@ var refusalCodes = map[int]string{
 	http.StatusInternalServerError: CodeInternalError,
 }
 
+func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
+
 func respondRefusal(c *gin.Context, refused *refuse.Refusal) {
 	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.KubeReason, refused.Message, refused.Details)
 }

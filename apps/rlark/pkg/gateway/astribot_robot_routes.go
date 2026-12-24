@@ -67,8 +67,6 @@ func resultAs[T any](result any, err error) (T, error) {
 	return typed, err
 }
 
-func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
-
 func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 	return stations.ControlRoutes{
 		NodeStore:  g.nodeStore(),
