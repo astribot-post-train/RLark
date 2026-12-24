@@ -18,15 +18,13 @@ import (
 // program's path with one of these after it:
 //
 //	begin     the program before is kept (.previous), this one is on .trial
-//	judge     it stays: .trial, .interrupted and .trial-of-an-earlier-boot go
+//	judge     it stays: .trial and .interrupted go
 //	          it does not: .rejected, the one before comes back, .trial goes
 //	takeBack  .trial is of another version: the one before comes back, .trial goes
-//	guard     .trial is of an earlier boot: the one before comes back, .trial
-//	          becomes .trial-of-an-earlier-boot; .interrupted the first time,
-//	          .rejected the second
+//	guard     .trial is of an earlier boot: the one before comes back, then
+//	          .interrupted the first time, .rejected the second, .trial goes
 const (
 	trialMark       = ".trial" // the digest on trial and the boot it began in
-	trialOverMark   = ".trial-of-an-earlier-boot"
 	previousProgram = ".previous"
 	interruptedMark = ".interrupted" // the digest of the trial a restart cut short
 	rejectedMark    = ".rejected"    // the digest that is not tried again
@@ -94,7 +92,6 @@ func (k *Keeper) judge(own string) (string, error) {
 		return "rejected", errors.New(reason + ": the program before it is back")
 	}
 	os.Remove(k.target + interruptedMark)
-	os.Remove(k.target + trialOverMark)
 	return "replaced", os.Remove(k.target + trialMark)
 }
 

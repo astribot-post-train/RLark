@@ -12,4 +12,4 @@ if [ "$(cat "$program.interrupted" 2>/dev/null)" = "$digest" ]; then
 else
   echo "$digest" > "$program.interrupted"
 fi
-mv "$program.trial" "$program.trial-of-an-earlier-boot"
+rm -f "$program.trial"
