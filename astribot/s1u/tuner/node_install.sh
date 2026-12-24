@@ -61,8 +61,7 @@ kubelet_configuration() {
   # out this CPU's single-thread cores first). Pods without exclusive CPUs run on all but the exclusive ones, the
   # reserved CPUs too unless strict-cpu-reservation takes them out.
   # The Pods' memory together: S1U_KUBERNETES_MEMORY_MIB.
-  # A changed byte here is a restart of every robot's kubelet, its comment lines included: the first keeps this
-  # script's former path until something else here changes.
+  # A changed byte below, comments included, restarts every robot's kubelet, so the script's former path stays.
   local total; total=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
   cat <<CONFIG
 # scripts/deploy/robot/node_profile.sh, of the host's $total MiB and $(nproc --all) CPUs.

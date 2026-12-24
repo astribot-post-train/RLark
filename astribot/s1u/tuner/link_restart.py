@@ -24,11 +24,6 @@ def record():
     return f"{node_host.HOST}/link-restart.json"
 
 
-def power_state():
-    path = f"{node_host.HOST}/power-state"
-    return open(path).read() if os.path.exists(path) else ""
-
-
 def relink():
     """Whether a restart the gateway asks for holds the robot: lowers it, restarts it once it is down. Each request is
     tried once."""
@@ -44,7 +39,8 @@ def relink():
         return False
     if held.get("held") and not mine:  # another maintenance holds the robot: its restart is the one
         return False
-    power = power_state()
+    told = f"{node_host.HOST}/power-state"
+    power = open(told).read() if os.path.exists(told) else ""
     if not mine and power in ("estop", "fault"):
         print("%s waits: the robot is in %s" % (of, power), flush=True)
         return False

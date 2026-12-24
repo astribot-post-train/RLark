@@ -47,29 +47,34 @@ def restart_request(labels, metadata, records):
 
 
 def answer(seen):
-    """The Answer to the restart a person asks for: work only where the node profile holds, or wants just kubelet
-    restarted."""
+    """The Answer to the restart a person asks for."""
     request, asked = seen.request, seen.records[seen.request_record]
+    tried, by_operator = asked.get("profile") == request, seen.request_record == OPERATOR_RESTART_STATE
     if not request:
         return Answer(asked)
-    tried, by_operator = asked.get("profile") == request, seen.request_record == OPERATOR_RESTART_STATE
     if tried and "was" in asked and asked["was"] != maintenance.running(asked["kind"]):
         done = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen.now))
         return Answer(asked if "done" in asked else dict(asked, done=done))
     if tried and "failed" in asked:
         return Answer(asked)  # over: people were told so, and a restart later on would surprise them
-    if by_operator and not operator_restart(seen.metadata, seen.now):
-        return Answer(asked, note=f"operator restart {request} expired; ", expired="" if tried else request)
-    if by_operator and tried:
-        return Answer(asked, note=f"operator restart {request} is awaiting a boot observation; ")
-    if seen.value not in ("ok", "kubelet-restart-required"):
-        refused = dict(profile=request, failed="refused, the node profile does not hold: " + seen.report[:300])
-        return Answer(asked if by_operator or tried else refused,
-                      note=f"restart request {request} refused, the node profile does not hold; ")
-    # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
+    if by_operator:  # one-shot, and only until it expires
+        if not operator_restart(seen.metadata, seen.now):
+            return Answer(asked, note=f"operator restart {request} expired; ", expired="" if tried else request)
+        if tried:
+            return Answer(asked, note=f"operator restart {request} is awaiting a boot observation; ")
+    if seen.value in ("ok", "kubelet-restart-required"):
+        return Answer(asked, requested_work(seen))
+    if not (by_operator or tried):
+        asked = dict(profile=request, failed="refused, the node profile does not hold: " + seen.report[:300])
+    return Answer(asked, note=f"restart request {request} refused, the node profile does not hold; ")
+
+
+def requested_work(seen):
+    """The restart that was asked for. A profile that wants only kubelet restarted gets only that: a whole restart
+    would lower the robot for nothing."""
     kind, what = ("host", "the robot") if seen.value == "ok" else ("kubelet", "kubelet")
-    return Answer(asked, Work(kind, "request %s" % request, "restarting %s on request %s" % (what, request),
-                              seen.request_record, request))
+    return Work(kind, "request %s" % seen.request, "restarting %s on request %s" % (what, seen.request),
+                seen.request_record, seen.request)
 
 
 def failed(asked, request, why):

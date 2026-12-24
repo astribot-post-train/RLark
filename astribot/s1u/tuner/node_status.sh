@@ -93,14 +93,15 @@ status_keys() {
 }
 
 status_services() {
-  local unit
+  local unit updates held
   if [[ -f $NOMACHINE_CONFIG ]]; then
-    rule "NoMachine's update checks and downloads" "$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs)$(
-      pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null && echo ', downloading')" "UpdateFrequency 0"
+    updates=$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs) || true
+    ! pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null || updates+=", downloading"
+    rule "NoMachine's update checks and downloads" "$updates" "UpdateFrequency 0"
   fi
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
-  rule "CPU shares (login sessions, system services, the vendor's units)" \
-    "$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs)" "$(shares | cut -d' ' -f2 | xargs)"
+  held=$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs) || true
+  rule "CPU shares (login sessions, system services, the vendor's units)" "$held" "$(shares | cut -d' ' -f2 | xargs)"
 }
 
 status_kubelet() {
