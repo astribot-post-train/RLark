@@ -1,16 +1,18 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -22,45 +24,27 @@ var vendorCameraURL = func(entry string) string { return "http://" + entry + ":5
 // only the robot's own network has. The media then goes between the browser and the Orin directly, so the viewer is on
 // the Orin's network.
 func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
-	ctx, address := c.Request.Context(), c.Param("address")
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/robot-model=s1u"})
+	ctx := c.Request.Context()
+	robot, err := g.robotAtAddress(ctx, c.Param("address"))
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Node request failed")
 		return
 	}
-	namespace, name := "", ""
-	for _, node := range nodes.Items {
-		for _, a := range node.Status.Addresses {
-			if a.Type == corev1.NodeInternalIP && a.Address == address {
-				namespace, name = node.Namespace, node.Name
-			}
-		}
-	}
-	if name == "" {
+	if robot == nil {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no robot has this address")
 		return
 	}
-	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
+	if !g.authorizeTenantObjectByName(c, "nodes", robot.Namespace, robot.Name) {
 		return
 	}
-	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
+	joined, ok := g.joinedMachine(c, robot.Name, robot.Namespace)
+	if !ok {
 		return
 	}
 	entry := ""
-	for i := range machines {
-		machine := &machines[i]
-		if machine.Status.NodeName != name {
-			continue
-		}
-		agent, err := g.stationNamespace(c, machine.Status.ClusterID)
-		if err != nil {
-			return
-		}
-		if agent == namespace {
-			entry = machine.Status.Entry.Address
-		}
+	if joined != nil {
+		machine, _ := fromUnstructured[stationv1alpha1.Machine](joined)
+		entry = machine.Status.Entry.Address
 	}
 	if entry == "" {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "RLark does not know this robot's Orin")
@@ -82,4 +66,19 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	c.Header("Content-Type", answer.Header.Get("Content-Type"))
 	c.Status(answer.StatusCode)
 	_, _ = io.Copy(c.Writer, answer.Body)
+}
+
+// robotAtAddress is the S1U's Node with this tunnel address, nil when there is none.
+func (g *Gateway) robotAtAddress(ctx context.Context, address string) (*rlarkv1alpha1.Node, error) {
+	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/robot-model=s1u"})
+	if err != nil {
+		return nil, err
+	}
+	var robot *rlarkv1alpha1.Node
+	for i := range nodes.Items {
+		if slices.Contains(nodes.Items[i].Status.Addresses, corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: address}) {
+			robot = &nodes.Items[i]
+		}
+	}
+	return robot, nil
 }
