@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
@@ -95,17 +94,12 @@ func (s machineStage) take(ctx context.Context, node *ssh.Client, sudo []byte) (
 		return "", err
 	}
 	log.FromContext(ctx).Info("the vendor's software let go", "robot", s.op.Spec.NodeName, "took", said["took"])
-	now := s.Now().UTC()
-	power = fmt.Sprintf("%s.%d", said["power"], now.UnixMilli())
-	record, _ := json.Marshal(map[string]string{"desired": said["power"], "by": "takeover (" + s.op.Spec.RequestedBy + ")", "at": now.Format(time.RFC3339)})
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{robotPowerLabel: power},
-		"annotations": map[string]string{robotPowerSetAnnotation: string(record)}}})
+	power, wanted := robotPowerRequest(said["power"], "takeover ("+s.op.Spec.RequestedBy+")", s.Now().UTC())
 	// No management Node yet (joined for RLark straight away): s1u-robot's power service wants it ready.
-	if err := s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), client.RawPatch(types.MergePatchType, patch)); err != nil && !apierrors.IsNotFound(err) {
+	if err := s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), wanted); err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}
-	return power, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldRLark, false)
+	return power, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldRLark)
 }
 
 // resume takes over a robot that kept its components. One that has them no
@@ -125,7 +119,7 @@ func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, er
 		return false, "", err
 	}
 	if said["gone"] != "" {
-		if err := setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldVendor, false); err != nil {
+		if err := setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldVendor); err != nil {
 			return false, "", err
 		}
 		return false, "", fmt.Errorf("%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])

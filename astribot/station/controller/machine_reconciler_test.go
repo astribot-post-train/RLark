@@ -422,7 +422,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	if operation.Name == before || operation.Spec.Holder != RobotHeldRLark {
 		t.Fatalf("asked again: %s", operation.Name)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark, false); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
 	finish("Succeeded")
@@ -437,7 +437,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 		slices.Contains(stages, "PowerOff") {
 		t.Fatalf("the return: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldVendor, true); err != nil {
+	if err := updateRobotAdmission(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), vendorKeepsComponents); err != nil {
 		t.Fatal(err)
 	}
 	finish("Succeeded")
@@ -1053,7 +1053,7 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
 	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != "" {
 		t.Fatalf("joined without a holder: %+v %+v", stored.Status, operation.Spec)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark, false); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
 	stored.Spec.Admit.Holder = RobotHeldVendor
@@ -1105,7 +1105,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	}
 	step(false)
 	step(true)
-	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldRLark, false); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
 	ask(func(admit *stationv1alpha1.MachineAdmit) { admit.Holder, admit.Offline = RobotHeldVendor, true })
@@ -1114,7 +1114,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 		t.Fatalf("the return without the robot: %+v %v", operation.Spec, stages)
 	}
 	// Its Hold: the vendor's, the handover owed.
-	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldVendor, true); err != nil {
+	if err := updateRobotAdmission(ctx, r.Reader, r.Client, admission, vendorKeepsComponents); err != nil {
 		t.Fatal(err)
 	}
 	if err := updateRobotAdmission(ctx, r.Reader, r.Client, admission, func(admission *stationv1alpha1.NodeAdmission) { oweHandover(admission, true, time.Now()) }); err != nil {
@@ -1190,7 +1190,7 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 				t.Fatal(err)
 			}
 			reconcile()
-			if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark, false); err != nil {
+			if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark); err != nil {
 				t.Fatal(err)
 			}
 			tc.setup(t, c, stored, joined)
@@ -1218,4 +1218,9 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 			}
 		})
 	}
+}
+
+// vendorKeepsComponents is what the end of a return (Hold) writes on a robot's admission.
+func vendorKeepsComponents(admission *stationv1alpha1.NodeAdmission) {
+	holdRobot(admission, RobotHeldVendor, true)
 }

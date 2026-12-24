@@ -133,7 +133,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 			annotations[robotOfflineOperation] = "true"
 		}
 	default:
-		if err := setRobotHolder(ctx, r.Reader, r.Client, name, request.holder, false); err != nil {
+		if err := setRobotHolder(ctx, r.Reader, r.Client, name, request.holder); err != nil {
 			return err
 		}
 	}

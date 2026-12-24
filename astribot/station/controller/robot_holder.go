@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
-	"strings"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -14,9 +12,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// setRobotHolder writes who holds a robot on its NodeAdmission, and whether it has its node's components kept.
-func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string, kept bool) error {
-	return updateRobotAdmission(ctx, reader, writer, name, func(admission *stationv1alpha1.NodeAdmission) { holdRobot(admission, holder, kept) })
+// setRobotHolder writes who holds a robot on its NodeAdmission. One that is its vendor's by this has kept no components
+// of its node: only the end of a return (Hold) leaves it with them.
+func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, holder string) error {
+	return updateRobotAdmission(ctx, reader, writer, name, func(admission *stationv1alpha1.NodeAdmission) {
+		holdRobot(admission, holder, false)
+	})
 }
 
 // updateRobotAdmission changes a robot's NodeAdmission, which is written only when that made it another.
@@ -43,21 +44,12 @@ func holdRobot(admission *stationv1alpha1.NodeAdmission, holder string, kept boo
 	if admission.Spec.Labels[RobotHolderLabel] == holder && keptAsAsked {
 		return
 	}
-	if admission.Spec.Labels == nil {
-		admission.Spec.Labels = map[string]string{}
-	}
-	admission.Spec.Labels[RobotHolderLabel] = holder
+	setOwnLabel(admission, RobotHolderLabel, holder)
 	if kept {
 		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, RobotKeptAnnotation, "true")
 	} else if holder == RobotHeldVendor {
 		delete(admission.Annotations, RobotKeptAnnotation)
 	}
-	own := ownLabels(admission)
-	if !slices.Contains(own, RobotHolderLabel) {
-		own = append(own, RobotHolderLabel)
-	}
-	slices.Sort(own)
-	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(own, ","))
 }
 
 // oweHandover records since when a robot's handover to its vendor is owed, or that it is no longer.
