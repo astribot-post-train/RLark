@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { Eye, EyeOff, Server } from "lucide-react";
-import { clusterTypes, type ClusterType } from "../api";
+import { clusterTypes, type ClusterType } from "../clustersApi";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
 import type { NewClusterField } from "../lib/newClusterForm";

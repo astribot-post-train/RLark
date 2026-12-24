@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { putClusterField } from "../api";
+import { putClusterField } from "../clustersApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { ClusterSummary } from "../lib/clusterDisplay";

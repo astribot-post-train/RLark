@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
-import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../api";
+import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../siteNetworkApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { validateDiscovery } from "../lib/siteNetwork";

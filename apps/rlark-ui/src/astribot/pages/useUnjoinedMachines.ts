@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAutoRefresh } from "../../hooks";
-import { machinesApi, nodeJoinsApi } from "../api";
+import { machinesApi, nodeJoinsApi } from "../joiningApi";
 import { useDiscoveryScan } from "../components/DiscoveryScan";
 import { scanJoinMachines, type MachineList } from "../lib/machine.js";
 import { machineJoinProgress } from "../lib/machineJoin";

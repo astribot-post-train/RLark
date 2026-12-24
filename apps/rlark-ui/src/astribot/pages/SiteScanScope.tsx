@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus, Radar, Trash2 } from "lucide-react";
-import type { SiteNetworkDiscovery } from "../api";
+import type { SiteNetworkDiscovery } from "../siteNetworkApi";
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { bilingual } from "../i18n";
 import { parseSSHPorts } from "../lib/siteNetwork";

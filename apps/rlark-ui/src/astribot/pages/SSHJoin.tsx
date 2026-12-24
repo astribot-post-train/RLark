@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, ShieldCheck, Terminal } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
-import { nodeJoinsApi } from "../api";
+import { nodeJoinsApi } from "../joiningApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";

@@ -16,8 +16,10 @@ async function mountProvider({ pages, removeNode }) {
   const browser = fakeWindow();
   const requestIDs = [];
   const api = {
-    stationsApi: { listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0] },
-    selfHealApi: { removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()) },
+    stationsApi: {
+      listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0],
+      removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()),
+    },
   };
   const mounted = mountHook("components/RemovalProgress.tsx", {
     "../api": api,

@@ -4,7 +4,7 @@ import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
 import { MetricCard } from "../../components/shared";
-import { clusterTypes, putClusterField, type ClusterType } from "../api";
+import { clusterTypes, putClusterField, type ClusterType } from "../clustersApi";
 import { ClusterStatus } from "../components/ClusterStatus";
 import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { RobotControls } from "../components/RobotControls";

@@ -1,5 +1,5 @@
 import { Server } from "lucide-react";
-import { nodeJoinsApi } from "../api";
+import { nodeJoinsApi } from "../joiningApi";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { bilingual } from "../i18n";

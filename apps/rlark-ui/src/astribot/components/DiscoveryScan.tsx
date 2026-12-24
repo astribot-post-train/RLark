@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Radar } from "lucide-react";
 import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
-import { siteNetworkApi, type SiteDiscoveryScan } from "../api";
+import { siteNetworkApi, type SiteDiscoveryScan } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
 import { randomUUID } from "../lib/randomUUID";
 import "./DiscoveryScan.css";

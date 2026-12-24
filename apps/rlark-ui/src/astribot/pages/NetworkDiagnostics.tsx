@@ -1,5 +1,5 @@
 import { Activity, ChevronDown } from "lucide-react";
-import type { SiteNetworkMember, SiteNetworkSite, SiteNetworkView } from "../api";
+import type { SiteNetworkMember, SiteNetworkSite, SiteNetworkView } from "../siteNetworkApi";
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { PublicRelays } from "../components/PublicRelays";
 import { bilingual } from "../i18n";

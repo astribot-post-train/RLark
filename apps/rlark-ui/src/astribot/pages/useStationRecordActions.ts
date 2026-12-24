@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { nodeAdmissionsApi, selfHealApi, type StationItem } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
+import { stationsApi, type StationItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { bilingual } from "../i18n";
 import { stationDeletable, stationHasNodeUIDConflict } from "../lib/nodeRemoval";
@@ -65,13 +66,13 @@ export function useStationRecordActions({
     try {
       if (uidConflict) {
         // stationDeletable holds a conflicting record without a UID back.
-        await selfHealApi.forgetConflictingStation(
+        await stationsApi.forgetConflictingStation(
           item.metadata.name,
           itemCluster.id,
           item.metadata.uid!,
         );
       } else {
-        await selfHealApi.deleteStation(item.metadata.name, itemCluster.id);
+        await stationsApi.deleteStation(item.metadata.name, itemCluster.id);
       }
       await load();
     } catch (reason) {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { requestJson, withQuery } from "../../api";
 import { clustersApi } from "../../backend";
-import { siteNodesApi } from "../api";
+import { siteNodesApi } from "../siteNetworkApi";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
 import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";

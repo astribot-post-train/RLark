@@ -1,4 +1,4 @@
-import type { RobotModelItem } from "../api";
+import type { RobotModelItem } from "../joiningApi";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { nodeClassModel, robotClasses, type NodeClasses } from "../lib/nodeClass";

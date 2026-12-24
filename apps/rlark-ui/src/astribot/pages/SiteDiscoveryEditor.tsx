@@ -1,4 +1,4 @@
-import type { SiteNetworkDiscovery, SiteNetworkMember, SiteNetworkSite } from "../api";
+import type { SiteNetworkDiscovery, SiteNetworkMember, SiteNetworkSite } from "../siteNetworkApi";
 import { DiscoveryScanControl, useDiscoveryScan } from "../components/DiscoveryScan";
 import { bilingual } from "../i18n";
 import { SiteManagementRelay } from "./SiteManagementRelay";

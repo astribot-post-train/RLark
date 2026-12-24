@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ApiError } from "../dist/test/api.js";
-import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { stationsApi } from "../dist/test/astribot/api.js";
+import { siteNetworkApi } from "../dist/test/astribot/siteNetworkApi.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 import { readStationCard } from "./read-station-card.mjs";
 

@@ -1,8 +1,4 @@
-import type {
-  SiteNetworkDiscovery,
-  SiteNetworkSite,
-  SiteNetworkView,
-} from "../api.js";
+import type { SiteNetworkDiscovery, SiteNetworkSite, SiteNetworkView } from "../siteNetworkApi.js";
 import { bilingual } from "../i18n.js";
 
 export function siteDisplay(

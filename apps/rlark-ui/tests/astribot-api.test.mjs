@@ -3,7 +3,10 @@ import test from "node:test";
 
 import { AUTH_TOKEN_KEY, ApiError, storeAuthSession } from "../dist/test/api.js";
 import { imageRegistriesApi, storageObjectsApi } from "../dist/test/backend.js";
-import { clusterProvisionsApi, machinesApi, nodeJoinsApi, robotModelsApi, siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { stationsApi } from "../dist/test/astribot/api.js";
+import { clusterProvisionsApi } from "../dist/test/astribot/clustersApi.js";
+import { machinesApi, nodeJoinsApi, robotModelsApi } from "../dist/test/astribot/joiningApi.js";
+import { siteNetworkApi } from "../dist/test/astribot/siteNetworkApi.js";
 import { registryBrowseApi } from "../dist/test/astribot/registryApi.js";
 
 test("Station APIs encode Cluster IDs, names, and pagination parameters", async () => {

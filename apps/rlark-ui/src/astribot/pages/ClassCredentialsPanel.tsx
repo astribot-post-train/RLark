@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
-import { machinesApi } from "../api";
+import { machinesApi } from "../joiningApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { classPasswordLabel, type NodeClassAccess, type NodeClassPassword } from "../lib/machine.js";

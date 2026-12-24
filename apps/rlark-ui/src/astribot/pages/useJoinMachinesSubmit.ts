@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { machinesApi, nodeJoinsApi } from "../api";
+import { machinesApi, nodeJoinsApi } from "../joiningApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { AdmittedMachine, Machine } from "../lib/machine";

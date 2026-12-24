@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import type { Lang } from "../../i18n";
-import { clusterTypes } from "../api";
+import { clusterTypes } from "../clustersApi";
 import { bilingual } from "../i18n";
 import type { NewClusterForm } from "../lib/clusterProvision";
 import type { newClusterSummary } from "../lib/newClusterForm";

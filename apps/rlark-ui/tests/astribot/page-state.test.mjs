@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
-import * as api from "../../dist/test/astribot/api.js";
+import * as clustersApi from "../../dist/test/astribot/clustersApi.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
@@ -41,7 +41,7 @@ test("a record opened from the lists stays collapsed through the polls", async (
   });
   const { SSHJoin } = loadPage("SSHJoin.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./SSHJoinRecords": { SSHJoinRecords },
-    "../api": { nodeJoinsApi: { list: async () => [...joins] } },
+    "../joiningApi": { nodeJoinsApi: { list: async () => [...joins] } },
     "../components/useAction": { useAction: useActionOf(react) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
   });
@@ -67,7 +67,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
   const { JoinNodePage } = loadPage("JoinNode.tsx", {
     react, "react/jsx-runtime": jsxRuntime,
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
-    "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
+    "../siteNetworkApi": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
     "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
   });
   const handed = [];
@@ -113,7 +113,7 @@ async function openMachines() {
   const items = ["a", "b", "c"].map((name) => ({ name, node_class: "s1u", machine_type: "Robot", phase: "Discovered", admissible: true, discovery_scan_id: "scan", last_seen: new Date().toISOString() }));
   const modules = {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../api": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
+    "../joiningApi": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
     "../components/DiscoveryScan": { DiscoveryScanControl: "DiscoveryScanControl", useDiscoveryScan: () => ({ scan: { id: "scan", phase: "Succeeded" } }) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
     "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
@@ -196,8 +196,10 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     react, "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => clusters }, nodesApi: { list: async () => [] } },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; return { refresh: fetcher }; } },
-    "../api": {
+    "../siteNetworkApi": {
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
+    },
+    "../api": {
       stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
     },
     "../components/useNodeEvents": { useNodeEvents: () => {} },
@@ -295,7 +297,7 @@ test("a repair that waits for its first step shows its cause and what it waits f
 
 test("the cluster name can be emptied: the default is a hint, not its value", () => {
   const { NewClusterFormPanel } = loadPage("NewClusterFormPanel.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../api": api, "../lib/clusterProvision": clusterProvision,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../clustersApi": clustersApi, "../lib/clusterProvision": clusterProvision,
   });
   const form = withParts(NewClusterFormPanel({
     form: { clusterType: "gpu", site: "baidu", cluster: "", joinBy: "ssh", address: "" }, problems: {}, cleared: [], zh: false,
@@ -325,7 +327,7 @@ test("a refused delete is told in the station's own dialog", async () => {
   const modules = {
     react,
     "../../backend": { nodesApi: {} },
-    "../api": { selfHealApi: { deleteStation: () => refused("still reports") } },
+    "../api": { stationsApi: { deleteStation: () => refused("still reports") } },
     "../components/ConfirmDialog": { confirmInPage: async () => true },
     "../components/useNodeRestart": { useNodeRestart: () => ({}) },
     "../components/useRobotPower": { useRobotPower: () => ({}) },
@@ -349,8 +351,10 @@ test("the site insights keep what was read and name what cannot be", async () =>
   const { useSiteInsights } = loadPage("useSiteInsights.ts", {
     react,
     "../../backend": { clustersApi: { list: async () => [] } },
-    "../api": {
+    "../joiningApi": {
       machinesApi: { list: () => down ? refused("403") : Promise.resolve({ items: [{ name: "m" }] }) },
+    },
+    "../siteNetworkApi": {
       siteNodesApi: { list: () => down ? refused("502") : Promise.resolve({ items: [{ cluster_id: "one", online: true, cameras: "not JSON" }] }) },
     },
     "../i18n": i18n,
@@ -421,7 +425,7 @@ test("a robot model catalog that cannot be read is not called empty", async () =
   const { react, render } = hookRuntime();
   const { RobotModelsPage } = loadPage("RobotModels.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../api": { robotModelsApi: { list: () => refused("502") } },
+    "../joiningApi": { robotModelsApi: { list: () => refused("502") } },
   }, { Error });
   const page = () => render(() => RobotModelsPage({ zh: false }));
   page();
@@ -438,8 +442,8 @@ test("a node removal has no target while its preflight runs or after it failed",
     "../../backend": { clustersApi: { list: () => clusters() }, podsApi: { list: async () => [] } },
     "../api": {
       stationsApi: { list: async () => ({ items: [{ metadata: { namespace: "ns", name: "n1" }, spec: { nodeUID: "uid-1" } }] }) },
-      machinesApi: { list: async () => ({ items: [] }) },
     },
+    "../joiningApi": { machinesApi: { list: async () => ({ items: [] }) } },
   });
   const preflight = () => render(() => useRemovalPreflight({ metadata: { name: "n1", namespace: "ns" } }, false));
   assert.deepEqual([preflight().loading, preflight().target], [true, null]);
@@ -502,7 +506,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
   let poll;
   const { ClusterManagementPage } = loadPage("ClusterManagement.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../api": { clusterTypes: [] },
+    "../clustersApi": { clusterTypes: [] },
     "../../components/shared": { useColumnFilter: () => ({}), PageToolbar: "PageToolbar", Pagination: "Pagination" },
     "../components/useRobotPower": { useRobotPower: () => ({}) },
     "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },
@@ -532,7 +536,7 @@ test("a relay is switched on the site network as it is now, whatever was written
   const { PublicRelays } = loadPage("../components/PublicRelays.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
     "./useAction": { useAction: useActionOf(react) },
-    "../api": { siteNetworkApi: {
+    "../siteNetworkApi": { siteNetworkApi: {
       spec: async () => spec(),
       updateSpec: async (sent) => {
         if (sent.resourceVersion !== String(version)) return refused("the SiteNetwork changed meanwhile");

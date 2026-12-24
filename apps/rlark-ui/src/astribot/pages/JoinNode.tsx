@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
-import { siteNetworkApi, type SiteNetworkView } from "../api";
+import { siteNetworkApi, type SiteNetworkView } from "../siteNetworkApi";
 import type { ClusterSummary } from "../../types";
 import { onTabKeyDown } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";

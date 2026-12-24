@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronLeft, RefreshCw } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
-import type { SiteNetworkView } from "../api";
+import type { SiteNetworkView } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
 import { siteDisplay, validateDiscovery } from "../lib/siteNetwork";
 import { NetworkDiagnostics } from "./NetworkDiagnostics";

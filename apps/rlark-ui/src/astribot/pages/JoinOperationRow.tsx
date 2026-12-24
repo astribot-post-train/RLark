@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { nodeAdmissionsApi } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
 import { bilingual, type ZhEn } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {

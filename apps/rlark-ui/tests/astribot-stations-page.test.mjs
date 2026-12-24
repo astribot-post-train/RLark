@@ -482,7 +482,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
   assert.match(page, /manual:\s*\(\) => actions\.manualRobotRejoin\(item\)/);
   // Explaining a robot still does not open SSH or delete a record. Submitting a joined robot uses the rejoin API.
   assert.match(rejoinHook, /const submitRobotRejoin[\s\S]*?await submitRejoin\(/);
-  assert.doesNotMatch(rejoinHook + rejoinRequest, /nodeJoinsApi|nodeAdmissionsApi|selfHealApi/);
+  assert.doesNotMatch(rejoinHook + rejoinRequest, /nodeJoinsApi|nodeAdmissionsApi|removeNode|clearNodeRecord|deleteStation/);
   assert.match(rejoinRequest, /machinesApi\.rejoin/);
 });
 

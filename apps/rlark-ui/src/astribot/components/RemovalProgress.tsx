@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { selfHealApi, type NodeOperation } from "../api";
+import { stationsApi, type NodeOperation } from "../api";
 import { bilingual } from "../i18n";
 import {
   latestRemovalOperation, parseStoredRemovals, removalAppliesToNode, removalFailureMessage, removalIsActive,
@@ -190,7 +190,7 @@ function useRemovalStore(zh: boolean) {
       setNotifications(dropNotification(key));
       save([...without(entriesRef.current, key), { clusterID, nodeName, nodeUID, startedAt: Date.now() }]);
       try {
-        mergeOperation(clusterID, await selfHealApi.removeNode(clusterID, nodeName, `remove-${randomUUID()}`, nodeUID || undefined));
+        mergeOperation(clusterID, await stationsApi.removeNode(clusterID, nodeName, `remove-${randomUUID()}`, nodeUID || undefined));
       } catch (reason) {
         save([...without(entriesRef.current, key), ...(existing ? [existing] : [])]);
         throw reason;

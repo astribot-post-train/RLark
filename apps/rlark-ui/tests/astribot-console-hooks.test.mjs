@@ -43,9 +43,10 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
   const mounted = mountHook("components/useRobotRejoin.ts", {
     "../../api": { ApiError },
     "../api": api,
+    "../joiningApi": api,
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
-      "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
+      "../../api.js": { ApiError }, "../api.js": api, "../joiningApi.js": api, "./robotRejoinTask.js": robotRejoinTask,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
     }),
     "../lib/stationKeys": stationKeys,

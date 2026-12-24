@@ -2,7 +2,7 @@ import { useCallback, useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
 import type { Lang } from "../../i18n";
-import { clusterProvisionsApi, type ClusterType } from "../api";
+import { clusterProvisionsApi, type ClusterType } from "../clustersApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { ClusterProvision, NewClusterForm } from "../lib/clusterProvision";

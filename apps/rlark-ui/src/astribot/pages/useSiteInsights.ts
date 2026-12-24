@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { clustersApi } from "../../backend";
 import type { ClusterSummary } from "../../types";
-import { machinesApi, siteNodesApi, type SiteNetworkView } from "../api";
+import { machinesApi } from "../joiningApi";
+import { siteNodesApi, type SiteNetworkView } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
 import { publishedCameras } from "../lib/cameras";
 import { siteDisplay } from "../lib/siteNetwork";

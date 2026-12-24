@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
-import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../api";
+import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../joiningApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine.js";
