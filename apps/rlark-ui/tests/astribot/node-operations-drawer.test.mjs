@@ -17,7 +17,8 @@ async function openDrawer(poll) {
       "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./dialogKeyboard": dialogKeyboard,
     }),
     "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
-    "../lib/nodeOperation": { ...nodeOperation, readNodeOperations: async () => [running], pollNodeOperation: poll },
+    "../lib/nodeOperation": nodeOperation,
+    "../lib/nodeOperationReads": { readNodeOperations: async () => [running], pollNodeOperation: poll },
   });
   const panel = () => render(() => NodeOperations({ clusterID: "c1", zh: false, nodeAt: () => ({ metadata: { name: "n1" } }) }));
   const drawer = () => findAll(panel(), ({ type }) => type.name === "NodeOperationDrawer")[0];

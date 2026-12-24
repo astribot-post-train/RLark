@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  listNodeOperations,
-  operationStatusClass,
-  pollNodeOperation,
-  readNodeOperations,
-} from "../../dist/test/astribot/lib/nodeOperation.js";
+import { operationStatusClass } from "../../dist/test/astribot/lib/nodeOperation.js";
+import { listNodeOperations, pollNodeOperation, readNodeOperations } from "../../dist/test/astribot/lib/nodeOperationReads.js";
 
 globalThis.sessionStorage = { getItem: () => null };
 
@@ -39,6 +35,18 @@ test("polling outlives a failed read and stops at Blocked", async (t) => {
   });
   assert.deepEqual(seen, ["Running", "error", "Blocked"]);
   assert.equal(last.status.phase, "Blocked");
+  assert.equal(urls.length, 3);
+});
+
+test("polling ends after the attempts it may make, or at once when its caller leaves", async (t) => {
+  const running = () => [1, 2, 3, 4].map(() => operation("op", "Running"));
+  const follow = (options) => pollNodeOperation("op", "c1", { intervalMs: 0, maxAttempts: Infinity, onUpdate() {}, onError: assert.fail, ...options });
+  const urls = serve(t, running());
+  assert.equal((await follow({ maxAttempts: 2 })).status.phase, "Running");
+  assert.equal(urls.length, 2);
+  const leaving = new AbortController();
+  const last = await follow({ intervalMs: 60_000, signal: leaving.signal, onUpdate: () => setImmediate(() => leaving.abort()) });
+  assert.equal(last.status.phase, "Running");
   assert.equal(urls.length, 3);
 });
 

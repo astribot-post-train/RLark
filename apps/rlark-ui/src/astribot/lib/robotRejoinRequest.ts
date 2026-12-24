@@ -4,7 +4,8 @@ import { machinesApi } from "../joiningApi.js";
 import { errorBody } from "./errorBody.js";
 import { DAY_MS } from "./format.js";
 import type { Machine } from "./machine.js";
-import { isOperationTerminal, listNodeOperations, newestOperation, operationCreatedAt } from "./nodeOperation.js";
+import { isOperationTerminal, newestOperation, operationCreatedAt } from "./nodeOperation.js";
+import { listNodeOperations } from "./nodeOperationReads.js";
 import { newRequestID } from "./randomUUID.js";
 import type { RejoinRobot, RobotRejoinCardState, RobotRejoinTrack } from "./robotRejoinTask.js";
 

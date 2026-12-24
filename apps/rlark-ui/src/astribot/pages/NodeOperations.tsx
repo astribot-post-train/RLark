@@ -7,7 +7,8 @@ import { NodeName, type NodeRef } from "../components/NodeName";
 import { StatusPill } from "../components/StatusPill";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
-import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
+import { operationStatusClass } from "../lib/nodeOperation";
+import { pollNodeOperation, readNodeOperations } from "../lib/nodeOperationReads";
 
 type NodeLookup = (namespace: string, name: string) => NodeRef;
 

@@ -9,6 +9,7 @@ import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as nodeRestartText from "../dist/test/astribot/lib/nodeRestartText.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
+import * as nodeOperation from "../dist/test/astribot/lib/nodeOperation.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import * as dnsLabel from "../dist/test/astribot/lib/dnsLabel.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
@@ -58,7 +59,8 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
       "./dnsLabel.js": dnsLabel, "./format.js": format,
       "./errorBody.js": loadModule("lib/errorBody.ts", { "../../api.js": { ApiError } }),
       "./randomUUID.js": randomUUID,
-      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
+      "./nodeOperation.js": nodeOperation,
+      "./nodeOperationReads.js": loadModule("lib/nodeOperationReads.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
     "../lib/pollSerially": pollingOn(browser),
     "../lib/stationKeys": stationKeys,

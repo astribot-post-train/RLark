@@ -4,7 +4,8 @@ import { stationsApi, type NodeOperation } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import { isOperationTerminal, pollNodeOperation } from "../lib/nodeOperation";
+import { isOperationTerminal, operationReason } from "../lib/nodeOperation";
+import { pollNodeOperation } from "../lib/nodeOperationReads";
 import type { IssuedNodeAdmission, NodeAdmission } from "../lib/siteNodeDisplay";
 
 // Why a clearing did not succeed, or has not been seen to; "" for one that did.
@@ -12,11 +13,10 @@ function clearingProblem(operation: NodeOperation, zh: boolean): string {
   const t = bilingual(zh);
   const phase = operation.status?.phase;
   if (phase === "Succeeded") return "";
-  const condition = operation.status?.conditions?.find((item) => item.type === "Progressing");
   const outcome = isOperationTerminal(phase)
     ? t("清理停下：", "Clearing stopped: ")
     : t("还没看到清理结束，进展见节点操作记录：", "Clearing not seen to finish yet; follow it in Node operations: ");
-  return `${outcome}${condition?.reason ?? ""} ${condition?.message ?? ""}`;
+  return outcome + operationReason(operation, " ");
 }
 
 // What an administrator does to an admission record, one at a time: pending names the node it runs on.

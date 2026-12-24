@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import { stationsApi, type NodeOperation } from "../api";
 import { bilingual } from "../i18n";
 import { removalFailureMessage, removalIsActive, removalNextPollDelayMs, removalOutcome } from "../lib/nodeRemoval";
-import { listNodeOperations, operationCreatedAt } from "../lib/nodeOperation";
+import { operationCreatedAt } from "../lib/nodeOperation";
+import { listNodeOperations } from "../lib/nodeOperationReads";
 import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
 import { clusterNodeKey } from "../lib/stationKeys";
