@@ -70,6 +70,7 @@ function useFleetItems({
         const site = siteNodes[`${cluster?.id}/${item.metadata.name}`];
         const admission = admissionsByKey.get(`${cluster?.id}/${item.metadata.name}`);
         const node = nodesByKey[keyOf(item)];
+        const annotations = publicInventory ? item.metadata.annotations : node?.metadata.annotations;
         return {
           ...item,
           clusterName: cluster?.name,
@@ -81,8 +82,9 @@ function useFleetItems({
             ...node?.status?.observedNodeLabels,
             ...node?.metadata.labels,
           },
-          annotations: publicInventory ? item.metadata.annotations : node?.metadata.annotations,
+          annotations,
           site,
+          cameraReport: annotations?.["rlark.io/cameras"] ?? site?.cameras,
         };
       }),
     [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory],

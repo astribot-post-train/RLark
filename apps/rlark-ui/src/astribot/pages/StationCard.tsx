@@ -104,7 +104,7 @@ function placeholderText({ held, offline }: StationTileState, zh: boolean): stri
 
 // The robot's published camera report and its wall's cells; the operator's page has no report and asks for snapshots.
 function tileCameras(admin: StationAdmin | undefined, { online, offline }: StationTileState, zh: boolean) {
-  const published = publishedCameras(admin?.cameraReport ?? admin?.siteNode?.cameras);
+  const published = publishedCameras(admin?.cameraReport);
   if (!admin) return { published, cells: guestSnapshotCells(published, zh, online) };
   const cells = cameraCells(published, zh, admin.siteDataState !== "unavailable");
   return { published, cells: offline ? cells.map((cell) => offlineCell(cell, zh)) : cells };

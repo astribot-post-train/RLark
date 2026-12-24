@@ -92,8 +92,7 @@ function CameraButton({
   const label = () => {
     if (offline) return t("离线", "Offline");
     if (cameraFault) return t("异常", "Fault");
-    const reported = item.annotations?.["rlark.io/cameras"] || item.site?.cameras;
-    return reported ? t("预览", "Preview") : t("未上报", "No report");
+    return item.cameraReport ? t("预览", "Preview") : t("未上报", "No report");
   };
   return (
     <button

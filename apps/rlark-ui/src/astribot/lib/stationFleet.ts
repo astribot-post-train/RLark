@@ -67,6 +67,8 @@ export interface FleetStation extends StationItem {
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   site?: SiteNode;
+  // Its Node's annotation rlark.io/cameras, or the site view's copy while the page has no such Node.
+  cameraReport?: string;
 }
 
 export function defaultViewModeForCount(
@@ -132,10 +134,9 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
   const labels = item.labels ?? {};
   const annotations = item.annotations ?? {};
   const power = robotPowerState(labels);
-  const cameraFault = cameraCells(
-    publishedCameras(annotations["rlark.io/cameras"] ?? item.site?.cameras),
-    false,
-  ).some((camera) => camera.tone === "failed");
+  const cameraFault = cameraCells(publishedCameras(item.cameraReport), false).some(
+    (camera) => camera.tone === "failed",
+  );
   const cause = alertCause(labels, stationPhase(item), cameraFault);
   const alert: FleetAlert | undefined = cause && fleetAlerts[cause];
 
@@ -287,9 +288,6 @@ export function offlineCell(cell: CameraCell, zh: boolean): CameraCell {
 }
 
 export function stationCameraCells(item: FleetStation, zh: boolean) {
-  const cells = cameraCells(
-    publishedCameras(item.annotations?.["rlark.io/cameras"] ?? item.site?.cameras),
-    zh,
-  );
+  const cells = cameraCells(publishedCameras(item.cameraReport), zh);
   return stationTileState(item, item.labels).offline ? cells.map((cell) => offlineCell(cell, zh)) : cells;
 }

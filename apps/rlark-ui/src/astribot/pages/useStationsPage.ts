@@ -66,11 +66,10 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
   });
 
   const cameraReportOf = (item: StationItem) =>
-    fleet.fleetByKey.get(keyOf(item))?.annotations?.["rlark.io/cameras"];
+    fleet.fleetByKey.get(keyOf(item))?.cameraReport;
   const openZoom = (item: StationItem, cameraView: CameraView, trigger: HTMLElement) =>
     overlayState.openZoom(item, cameraView, trigger, {
-      siteNode: data.siteNodeOf(item),
-      cameraAnnotation: cameraReportOf(item),
+      cameraReport: cameraReportOf(item),
       zh,
       camerasAvailable: publicInventory || data.siteDataStateOf(item) !== "unavailable",
     });

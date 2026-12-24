@@ -34,7 +34,7 @@ function tableRow(state) {
   const item = {
     metadata: { namespace: "ns", name: "s1u-001" },
     labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready" },
-    annotations: { "rlark.io/cameras": JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }) },
+    cameraReport: JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }),
     spec: {},
     status: { node: { state } },
   };
@@ -60,9 +60,9 @@ test("the table shows an offline robot's power and cameras as offline, not as la
 });
 
 test("a robot that is not seen keeps no live state or picture of its last camera report", () => {
-  const cameras = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
+  const cameraReport = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
   const head = (state) => {
-    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, annotations: { "rlark.io/cameras": cameras } }, false)
+    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, cameraReport }, false)
       .find(({ view }) => view === "head");
     return { badge, frames };
   };
