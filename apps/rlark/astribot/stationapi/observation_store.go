@@ -113,7 +113,7 @@ type observationPatch struct {
 	BootTime   *time.Time                   `json:"bootTime"`
 	Wireguard  *wireguardPatch              `json:"wireguard"`
 	Probes     []v1alpha1.StationProbe      `json:"probes"`
-	Gateway    *v1alpha1.GatewayProgram     `json:"gateway"`
+	Gateway    *nodeapi.GatewayProgram      `json:"gateway"`
 	Agent      v1alpha1.AgentProgram        `json:"agent"`
 	Pressures  []string                     `json:"pressures"`
 }

@@ -3,6 +3,7 @@ package v1alpha1
 import (
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -32,7 +33,7 @@ type NodeObservation struct {
 	// Gateway is the station-gateway of the node, as that program states it
 	// with every good pass. A node without it runs a gateway that is not
 	// reconciling.
-	Gateway *GatewayProgram `json:"gateway,omitempty"`
+	Gateway *nodeapi.GatewayProgram `json:"gateway,omitempty"`
 	// Agent is the station-agent that sent this report.
 	Agent AgentProgram `json:"agent"`
 	// Pressures are the DiskPressure, MemoryPressure and PIDPressure
@@ -68,16 +69,6 @@ type HardwareObservation struct {
 	SystemVendor string `json:"systemVendor,omitempty"`
 	// +kubebuilder:validation:MaxLength=256
 	ProductName string `json:"productName,omitempty"`
-}
-
-type GatewayProgram struct {
-	// DocumentLevel is the newest configuration document the program
-	// understands; it understands every one before it.
-	// +kubebuilder:validation:Minimum=1
-	DocumentLevel int32 `json:"documentLevel"`
-	// Digest is the sha256 of the program's file.
-	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
-	Digest string `json:"digest"`
 }
 
 type AgentProgram struct {

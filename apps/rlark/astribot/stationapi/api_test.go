@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/runtime"
 	ktesting "k8s.io/client-go/testing"
@@ -255,11 +256,11 @@ func TestProgramObservationValidation(t *testing.T) {
 		valid       bool
 	}{
 		"an agent without a gateway":     {stationidentity.Observation{Agent: v1alpha1.AgentProgram{Digest: digest}}, true},
-		"a gateway and an agent":         {stationidentity.Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1, Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, true},
+		"a gateway and an agent":         {stationidentity.Observation{Gateway: &nodeapi.GatewayProgram{DocumentLevel: 1, Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, true},
 		"no agent":                       {stationidentity.Observation{}, false},
-		"a gateway without a level":      {stationidentity.Observation{Gateway: &v1alpha1.GatewayProgram{Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
-		"a gateway without a digest":     {stationidentity.Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
-		"a gateway digest that is a tag": {stationidentity.Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1, Digest: "v0.4.0"}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a gateway without a level":      {stationidentity.Observation{Gateway: &nodeapi.GatewayProgram{Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a gateway without a digest":     {stationidentity.Observation{Gateway: &nodeapi.GatewayProgram{DocumentLevel: 1}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a gateway digest that is a tag": {stationidentity.Observation{Gateway: &nodeapi.GatewayProgram{DocumentLevel: 1, Digest: "v0.4.0"}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
 		"a digest in upper case":         {stationidentity.Observation{Agent: v1alpha1.AgentProgram{Digest: strings.ToUpper(digest)}}, false},
 		"a digest with a line after it":  {stationidentity.Observation{Agent: v1alpha1.AgentProgram{Digest: digest + "\n"}}, false},
 	} {

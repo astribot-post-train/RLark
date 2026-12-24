@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -147,7 +148,7 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 			slices.Sort(observation.Pressures)
 			snapshot.Observations[id] = Observation{
 				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= stationv1alpha1.ObservationFresh,
-				GatewayLevel: ptr.Deref(observation.Gateway, stationv1alpha1.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
+				GatewayLevel: ptr.Deref(observation.Gateway, nodeapi.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
 			}
 		}
 	}

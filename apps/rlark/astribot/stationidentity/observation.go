@@ -24,8 +24,8 @@ type Observation struct {
 	Probes    []v1alpha1.StationProbe `json:"probes,omitempty"`
 	// Gateway is what the node's station-gateway states of itself in its observation file (none while it is not
 	// reconciling), Agent the station-agent that sends the report.
-	Gateway *v1alpha1.GatewayProgram `json:"gateway,omitempty"`
-	Agent   v1alpha1.AgentProgram    `json:"agent"`
+	Gateway *nodeapi.GatewayProgram `json:"gateway,omitempty"`
+	Agent   v1alpha1.AgentProgram   `json:"agent"`
 }
 
 var programDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -94,8 +94,7 @@ func (o *WireguardObservation) Validate(now time.Time) error {
 		return errors.New("invalid WireGuard observation")
 	}
 	if o.PublicKey != "" {
-		key, valid := WireguardKey(o.PublicKey)
-		if !valid || base64.StdEncoding.EncodeToString(key) != o.PublicKey {
+		if _, valid := WireguardKey(o.PublicKey); !valid {
 			return errors.New("invalid WireGuard public key")
 		}
 	}

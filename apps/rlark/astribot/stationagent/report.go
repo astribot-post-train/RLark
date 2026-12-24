@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -59,7 +58,7 @@ func (a *Agent) Report(ctx context.Context) error {
 // readWireguardSnapshot reads what the gateway observed of the tunnel and states of itself. A missing, malformed or
 // stale snapshot is none of either: the heartbeat does not hang on the network container, and a gateway that is not
 // reconciling is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (*stationidentity.WireguardObservation, *v1alpha1.GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (*stationidentity.WireguardObservation, *nodeapi.GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -81,7 +80,7 @@ func readWireguardSnapshot(path string, now time.Time) (*stationidentity.Wiregua
 	if wireguard.Validate(now) != nil {
 		return nil, nil
 	}
-	return wireguard, (*v1alpha1.GatewayProgram)(snapshot.Gateway)
+	return wireguard, snapshot.Gateway
 }
 
 func collectSystemObservation() (stationidentity.Observation, error) {

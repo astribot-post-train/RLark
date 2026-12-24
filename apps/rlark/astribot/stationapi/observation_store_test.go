@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -65,7 +66,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		BootTime:  &receivedAt,
 		Wireguard: &stationidentity.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
 		Probes:    []v1alpha1.StationProbe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
-		Gateway:   &v1alpha1.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
 	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")

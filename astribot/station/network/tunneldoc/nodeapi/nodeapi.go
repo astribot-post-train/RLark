@@ -123,12 +123,16 @@ type GatewayObservation struct {
 	Peers      []WireguardPeer `json:"peers"`
 }
 
-// GatewayProgram is a station-gateway by the sha256 of its file, which is what
-// the keeper and an image digest tell builds apart by, and the newest
-// configuration document it understands.
+// GatewayProgram is what a station-gateway states of itself. It is part of the
+// NetworkEnrollment CRD (v1alpha1.NodeObservation), which the markers are for.
 type GatewayProgram struct {
-	DocumentLevel int32  `json:"documentLevel"`
-	Digest        string `json:"digest"`
+	// DocumentLevel is the newest configuration document the program
+	// understands; it understands every one before it.
+	// +kubebuilder:validation:Minimum=1
+	DocumentLevel int32 `json:"documentLevel"`
+	// Digest is the sha256 of the program's file.
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	Digest string `json:"digest"`
 }
 
 // WireguardPeer is what a node knows of one peer of its tunnel, in the
