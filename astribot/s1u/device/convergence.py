@@ -126,7 +126,8 @@ class Convergence:
         self.converged, self.clock_wait_at = True, None
         self.steady_at = now if self.steady_at is None else self.steady_at
         if now - self.steady_at >= STEADY_SECONDS:
-            self.up, self.robot.monitor.past_limit = StepUp(), []
+            self.up = StepUp()
+            self.robot.monitor.within_limits()
 
     def step_down(self, action, state, target, now, lease):
         """Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
@@ -146,7 +147,6 @@ class Convergence:
         return ""
 
     def up_refusal(self, action, state, now, lease):
-        """Why the step ``action`` up is not sent now, or ""."""
         if lease is None:
             return "the node tuner has not said yet whether this boot needs a maintenance"
         stopped = unusable(state)

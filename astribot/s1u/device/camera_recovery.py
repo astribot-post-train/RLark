@@ -70,8 +70,8 @@ def after_reset(views, result):
 
 
 class Recovery:
-    """The ladder that brings stale and absent cameras back, each camera on its own place of it. ``restart`` and
-    ``event``: DriverRestarts'; ``directory`` is shared with the orin container."""
+    """Each camera on its own place of the ladder. ``restart`` and ``event``: DriverRestarts'; ``directory`` is shared
+    with the orin container."""
 
     def __init__(self, cameras, restart, directory, event, wall=time.time):
         self.cameras, self.event, self.wall = cameras, event, wall
@@ -122,8 +122,8 @@ class Recovery:
         self.note(view, step=0, attempts=0, next_attempt_at=None, reason=None, diagnosis=None)
 
     def book(self, views, restarted, result, now):
-        """A driver restart for ``views``: an attempt each, and their pauses doubled. The vendor's service away is no
-        attempt (a USB reset would not bring it back), and no backoff: tried again in a minute."""
+        """A driver restart for ``views``. With the vendor's service away it is no attempt (a USB reset would not bring
+        it back) and not backed off."""
         for view in views:
             place = self.ladder[view]
             place.step = 1
@@ -144,7 +144,6 @@ class Recovery:
         self.diagnosing = self.orin.ask("diagnose", awaited + list(reasons), now)
 
     def tick(self, now):
-        """One look, once a second."""
         self.locate()
         if self.diagnosing:
             self.diagnosed(now)
@@ -158,8 +157,7 @@ class Recovery:
             self.step(states, now)
 
     def step(self, states, now):
-        """At most one step, for the first of these that has one: the reset under way, a wrist's wiring, the stuck
-        cameras, those down, the slow ones."""
+        """At most one step, for the first that has one."""
         live = [view for view in self.cameras.views if view not in self.stuck]
         down = [view for view in live if self.since[view].down]
         # Down for 30 s, each camera by its own stall: a driver restart's blank of another's is no step.
@@ -216,12 +214,11 @@ class Recovery:
         if gone:  # not on the bus: their ports' power anew
             self.request = self.orin.ask("reset", gone, now)
         elif self.driver.make(sorted(dark, key=VIEWS.index), "stuck")[0]:
-            self.driver.vain_since = None
+            self.driver.not_in_vain()
         return True
 
     def climb(self, active, restart, together, now):
-        """One ladder step for cameras down past SETTLE_SECONDS: suspect check, driver restart, USB reset, or give
-        up."""
+        """One ladder step for cameras down past SETTLE_SECONDS."""
         suspect = self.suspects(active)
         if suspect:
             return self.give_up(suspect, now)
@@ -254,7 +251,7 @@ class Recovery:
         for none of them, and after the same time they are stuck as well."""
         restarted, said = self.driver.make(views, "all silent together" if together else "no frames")
         if restarted and not together:
-            self.driver.vain_since = None
+            self.driver.not_in_vain()
             self.book(views, True, said, now)
         elif self.driver.vain_seconds(now) >= NO_SERVICE_SECONDS:
             self.give_up(dict.fromkeys(views, ALL_SILENT if restarted else NO_SERVICE.of(said)), now)
@@ -307,7 +304,7 @@ class Recovery:
     def slow(self, states, live, now):
         """No camera down: the driver restarted once an hour for slow cameras."""
         if live:  # some camera sends: the driver was restarted
-            self.driver.vain_since = None
+            self.driver.not_in_vain()
         slow = [view for view, state in states.items() if state == "slow" and view not in self.stuck]
         if slow and (self.slow_at is None or now - self.slow_at >= SLOW_RESTART_SECONDS):
             self.slow_at = now

@@ -60,10 +60,14 @@ class DesiredHome:
             self.released, self.state, self.waiting = refused, "released", refused
             kube.say("home: released, %s" % refused)
         elif refused:
-            self.state, self.waiting = "waiting", refused
+            self.wait(refused)
         elif at_home:
             self.state, self.waiting, self.taken_for = "home", "", self.label
         return not refused and not at_home
+
+    def wait(self, reason):
+        """The robot sought may not be moved home now, for ``reason``: looked at again."""
+        self.state, self.waiting = "waiting", reason
 
     def set_off(self, take):
         """A home movement starts, for whomever, ``take``: taking the robot from its Run."""

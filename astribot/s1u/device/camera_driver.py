@@ -43,6 +43,10 @@ class DriverRestarts:
         self.event("CameraDriverRestart", "the camera driver restarted for %s (%s)" % (", ".join(views), why), "Normal")
         return True, "restarted"
 
+    def not_in_vain(self):
+        """One was made for cameras of their own, or a camera sends."""
+        self.vain_since = None
+
     def vain_seconds(self, now):
         """How long the restarts have been in vain, the one just made among them."""
         if self.vain_since is None:

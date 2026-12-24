@@ -141,6 +141,10 @@ class Monitor:
         self.codes = [code for code in self.codes if not code.startswith("13")]
         self.changed.set()
 
+    def within_limits(self):
+        """The driver runs steadily: no joint is past its limit any more."""
+        self.past_limit = []
+
     def state(self):
         fresh = time.monotonic() - self.codes_at < CODES_SECONDS
         off = None if self.powered_off_at is None else time.monotonic() - self.powered_off_at
