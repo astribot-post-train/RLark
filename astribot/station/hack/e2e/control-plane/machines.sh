@@ -52,6 +52,7 @@ import_images() { on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh; SOCKET=$(kub
 # run_cp NODE [undo|check] [NAME=VALUE ...]: the mode, as the person's one command
 # runs it, except that the installer shares the machine's namespaces by
 # container name, the machine being a container without a docker of its own.
+# DOCKER_ARGS are further flags of that docker run.
 run_cp() {
   local node=$1 action= env=(); shift
   [[ ! ${1:-} =~ ^(undo|check|handover|resume)$ ]] || { action=$1; shift; }

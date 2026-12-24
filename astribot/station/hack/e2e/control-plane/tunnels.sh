@@ -5,6 +5,7 @@
 # The names the site network declares (SiteNetwork, names) are in every
 # machine's document, and its tunnel service keeps them in /etc/hosts; with
 # NO_NAMES, a site network that declares no names and no name servers yet.
+# SITE_DNS is the name server it declares.
 document() {
   local node=$1 peer robot_cp names=()
   robot_cp=$(cat "$D/robot-cp" 2>/dev/null || echo ws)

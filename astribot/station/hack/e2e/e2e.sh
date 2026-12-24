@@ -14,6 +14,14 @@
 # (e2e); two runs with different prefixes stand beside each other.
 # Images: IMAGES_TAG names station-v2/{rlark,station-controller,
 # station-agent,station-wireguard} in the local docker (build-local.sh).
+#
+# By hand, a function runs by its name (e2e.sh wg CLUSTER NODE), and the environment changes
+# what a run is made of:
+#   E2E_DIR, E2E_CLUSTERS, EXTRA_CLUSTERS     where it is kept; its clusters; further ones "down" removes
+#   NODE_IMAGE, KIND_NETWORKING, KIND_WAIT    kind's node image, a networking section of its configuration, its patience
+#   AGENT_IMAGE, WIREGUARD_IMAGE, AGENT_MANIFEST       the images and the manifest of the agents
+#   STATION_API_IP, STATION_API_ENDPOINT, STATION_API_ARGS    station-api's address, where agents call it, its flags
+#   STATION_CONTROLLER_RUN, STATION_CONTROLLER_ARGS    docker's and station-controller's flags
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
