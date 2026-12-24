@@ -234,74 +234,7 @@ spec:
             # followed at the next measurement without the Pod started again.
             - {name: hosts, mountPath: /etc/hosts, readOnly: true}
         {{- if .Values.deviceImage }}
-        # The robot's device layer (deviceImage's /device/start): it holds the robot's SDK connection for the sessions of the
-        # site's application, which attach to it in /run/fleet, and waits for the tuner's /run/rlark/s1u/robot.json. SYS_NICE:
-        # its command thread runs at SCHED_FIFO on the profile's SDK core.
-        - name: device
-          image: {{ .Values.deviceImage }}
-          imagePullPolicy: IfNotPresent
-          command: [/device/start]
-          # Ready once its control endpoint answers: from its start on, whether or not the robot is powered.
-          readinessProbe:
-            tcpSocket: {port: 33334}
-            periodSeconds: 5
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-              add: [SYS_NICE]
-          # The requests fit the node profile a robot already has: this Pod's own node tuner writes the profile, so a
-          # Pod that asked for more than the present one leaves would never start to raise it.
-          resources:
-            requests: {cpu: "2", memory: 2Gi}
-            limits: {cpu: "8", memory: 3Gi}
-          volumeMounts:
-            - {name: device-data, mountPath: /var/lib/fleet}
-            - {name: device-run, mountPath: /run/fleet}
-            - {name: device-token, mountPath: /site-token, readOnly: true}
-            - {name: device-shm, mountPath: /dev/shm}
-            - {name: profile, mountPath: /etc/rlark/s1u, readOnly: true}
-            - {name: host, mountPath: /run/rlark/s1u}
-            - {name: services, mountPath: /run/rlark/services}
-            - {name: in-use, mountPath: /run/rlark/in-use}
-        # The robot's standing Station, of the device layer's image: the two change together. While a Run holds the robot it
-        # runs that Run's Ray node and env worker. Its own memory limit, so that an env worker that runs away ends this
-        # container alone: this Pod's limits together stay within the node profile's S1U_KUBERNETES_MEMORY_MIB, else the kernel
-        # ends an arbitrary container first. Its own /dev/shm for Ray's object store (256 MiB, counted in its memory).
-        - name: station
-          image: {{ .Values.deviceImage }}
-          imagePullPolicy: IfNotPresent
-          command: [/device/start, --station]
-          env:
-            - {name: STATION_CONTROL_URL, value: {{ .Values.stationControlURL | printf "%q" }}}
-          securityContext: *unprivileged
-          resources:
-            requests: {memory: 2Gi}
-            limits: {memory: 4Gi}
-          volumeMounts:
-            - {name: device-data, mountPath: /var/lib/fleet}
-            - {name: device-run, mountPath: /run/fleet}
-            - {name: device-token, mountPath: /site-token, readOnly: true}
-            - {name: station-shm, mountPath: /dev/shm}
-            - {name: profile, mountPath: /etc/rlark/s1u, readOnly: true}
-            - {name: host, mountPath: /run/rlark/s1u, readOnly: true}
-            - {name: in-use, mountPath: /run/rlark/in-use}
-        # The robot's standing episode outbox, of the device layer's image: a container of its own, since it sends whether a
-        # Station or a Run is there or not. It encodes one camera at a time (~0.55 GiB peak); its memory limit is what the Pod's
-        # others leave of the node profile's memory for Pods less the cluster's own 256 MiB.
-        - name: episodes
-          image: {{ .Values.deviceImage }}
-          imagePullPolicy: IfNotPresent
-          command: [/device/start, --episodes]
-          securityContext: *unprivileged
-          resources:
-            requests: {memory: 768Mi}
-            limits: {memory: 832Mi}
-          volumeMounts:
-            - {name: device-data, mountPath: /var/lib/fleet}
-            - {name: device-token, mountPath: /site-token, readOnly: true}
-            - {name: profile, mountPath: /etc/rlark/s1u, readOnly: true}
-            - {name: host, mountPath: /run/rlark/s1u, readOnly: true}
+        @shared s1u-robot-device-containers.yaml
         {{- end }}
       volumes:
         # People's keys from RLark's SSH key page, which the gateway keeps as the job secret robot-ssh-keys: the
@@ -345,22 +278,5 @@ spec:
         - name: in-use
           hostPath: {path: /run/rlark/in-use, type: DirectoryOrCreate}
         {{- if .Values.deviceImage }}
-        # The node profile and the bodies as the tuner installs them on the host. Created empty on a robot that just
-        # joined: the device layer waits for the tuner.
-        - name: profile
-          hostPath: {path: /etc/rlark/s1u, type: DirectoryOrCreate}
-        # The device layer's data on the host (what its sessions record before it is uploaded) and its run directory,
-        # where the application's Station on the same robot finds its socket.
-        - name: device-data
-          hostPath: {path: {{ .Values.deviceData }}, type: DirectoryOrCreate}
-        - name: device-run
-          hostPath: {path: {{ .Values.deviceData }}/run, type: DirectoryOrCreate}
-        - name: device-token
-          secret:
-            secretName: {{ .Values.deviceTokenSecret }}
-            defaultMode: 0400
-        - name: device-shm
-          emptyDir: {medium: Memory, sizeLimit: 512Mi}
-        - name: station-shm
-          emptyDir: {medium: Memory, sizeLimit: 512Mi}
+        @shared s1u-robot-device-volumes.yaml
         {{- end }}
