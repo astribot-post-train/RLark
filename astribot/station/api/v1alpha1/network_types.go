@@ -2,13 +2,6 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// SiteNetworkMode says how the nodes of the network reach each other.
-// +kubebuilder:validation:Enum=Tunnel
-type SiteNetworkMode string
-
-// SiteNetworkModeTunnel gives every node a WireGuard address and peers.
-const SiteNetworkModeTunnel SiteNetworkMode = "Tunnel"
-
 // SiteNetwork declares one network of nodes across sites: the address pool,
 // the sites, and the nodes that are more than a leaf. An administrator owns
 // spec; station-controller owns status. Nodes enroll themselves with a
@@ -27,8 +20,10 @@ type SiteNetwork struct {
 }
 
 type SiteNetworkSpec struct {
+	// Mode says how the nodes of the network reach each other.
+	// +kubebuilder:validation:Enum=Tunnel
 	// +kubebuilder:default=Tunnel
-	Mode SiteNetworkMode `json:"mode,omitempty"`
+	Mode string `json:"mode,omitempty"`
 	// Pool is the IPv4 prefix tunnel addresses are allocated from.
 	// +kubebuilder:validation:MinLength=9
 	// +kubebuilder:validation:MaxLength=18

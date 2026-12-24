@@ -95,8 +95,7 @@ spec:
                 type: integer
               mode:
                 default: Tunnel
-                description: SiteNetworkMode says how the nodes of the network reach
-                  each other.
+                description: Mode says how the nodes of the network reach each other.
                 enum:
                 - Tunnel
                 type: string

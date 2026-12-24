@@ -31,7 +31,7 @@ func testSiteNetwork() *stationv1alpha1.SiteNetwork {
 	return &stationv1alpha1.SiteNetwork{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNetworkKey.Namespace, Name: testNetworkKey.Name, Generation: 1},
 		Spec: stationv1alpha1.SiteNetworkSpec{
-			Mode: stationv1alpha1.SiteNetworkModeTunnel, Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
+			Mode: "Tunnel", Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
 			Sites: []stationv1alpha1.SiteNetworkSite{
 				{Name: "office", Clusters: []string{"dev"}, Mesh: true},
 				{Name: "lab", Clusters: []string{"robot-01", "robot-02"}, Reaches: []string{"office"}},
