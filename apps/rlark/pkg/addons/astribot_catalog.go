@@ -2,7 +2,6 @@ package addons
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
 	"sync"
@@ -45,10 +44,6 @@ func readBuiltIn() (map[string]*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared, err := fs.Sub(sharedFS, "astribot_shared")
-	if err != nil {
-		return nil, err
-	}
 	items := map[string]*Item{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -63,7 +58,7 @@ func readBuiltIn() (map[string]*Item, error) {
 		if err != nil {
 			return nil, fmt.Errorf("unmarshal %s: %w", yamlPath, err)
 		}
-		templates, err := readTemplates(manifestsFS, path.Join("catalog", entry.Name(), "manifests"), shared)
+		templates, err := readTemplates(manifestsFS, path.Join("catalog", entry.Name(), "manifests"), builtInShared)
 		if err != nil {
 			return nil, err
 		}

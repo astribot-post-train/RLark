@@ -25,8 +25,7 @@ spec:
       serviceAccountName: csi-driver-rclone
       priorityClassName: system-cluster-critical
       {{- if .Values.nodeSelector }}
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      @shared node-selector.yaml
       {{- end }}
       tolerations:
         - operator: Exists

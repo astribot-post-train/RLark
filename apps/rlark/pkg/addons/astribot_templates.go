@@ -11,6 +11,7 @@ import (
 
 //go:embed astribot_shared
 var sharedFS embed.FS
+var builtInShared, _ = fs.Sub(sharedFS, "astribot_shared")
 
 // sharedLine is a manifest line that stands for a file: a script of one item (named after it), or a script or a part of
 // a manifest several items use. The build's own are in astribot_shared; an item of the catalog directory brings the ones
@@ -37,6 +38,15 @@ func withShared(manifest []byte, shared fs.FS) ([]byte, error) {
 	return whole, failed
 }
 
+// readManifest reads the manifest template name of files, with what it shares from shared in it.
+func readManifest(files fs.FS, name string, shared fs.FS) ([]byte, error) {
+	raw, err := fs.ReadFile(files, name)
+	if err != nil {
+		return nil, err
+	}
+	return withShared(raw, shared)
+}
+
 // readTemplates reads an item's manifest templates (the .yaml files of dir in files, other than addon.yaml), with what
 // they share from shared in them.
 func readTemplates(files fs.FS, dir string, shared fs.FS) (map[string][]byte, error) {
@@ -50,12 +60,9 @@ func readTemplates(files fs.FS, dir string, shared fs.FS) (map[string][]byte, er
 		if entry.IsDir() || name == packageMetaFile || strings.HasPrefix(name, "..") || path.Ext(name) != ".yaml" {
 			continue
 		}
-		raw, err := fs.ReadFile(files, path.Join(dir, name))
+		raw, err := readManifest(files, path.Join(dir, name), shared)
 		if err != nil {
 			return nil, fmt.Errorf("read manifest %s: %w", path.Join(dir, name), err)
-		}
-		if raw, err = withShared(raw, shared); err != nil {
-			return nil, fmt.Errorf("manifest %s: shared text: %w", path.Join(dir, name), err)
 		}
 		templates[name] = raw
 	}
