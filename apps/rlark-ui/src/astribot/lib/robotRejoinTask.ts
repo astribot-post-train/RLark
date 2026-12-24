@@ -154,6 +154,13 @@ export function pickRejoinOperation(
   return ended?.status?.phase === "Succeeded" && !track ? undefined : ended;
 }
 
+// Its join succeeded once, or its latest one stopped and may be asked for again.
+const rejoinable = ({ phase, join }: Machine) =>
+  phase === "Joined" || (phase === "Admitted" && (join?.phase === "Failed" || join?.phase === "Blocked"));
+
+const ofCluster = (machine: Machine, clusterID: string) =>
+  machine.cluster_id === clusterID || machine.admit_cluster_id === clusterID;
+
 // One joined robot Machine for this cluster and node. Zero or several means the card must not guess.
 export function machinesForRejoin(
   machines: Machine[],
@@ -162,13 +169,10 @@ export function machinesForRejoin(
 ): Machine[] {
   return machines.filter(
     (machine) =>
-      (machine.phase === "Joined" ||
-        (machine.phase === "Admitted" &&
-          ["Failed", "Blocked"].includes(machine.join?.phase ?? ""))) &&
       machine.node_name === nodeName &&
       machine.machine_type !== "Server" &&
-      (machine.cluster_id === clusterID ||
-        machine.admit_cluster_id === clusterID),
+      ofCluster(machine, clusterID) &&
+      rejoinable(machine),
   );
 }
 

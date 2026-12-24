@@ -1,6 +1,7 @@
 import { ApiError } from "../../api.js";
 import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
-import type { bilingual } from "../i18n.js";
+import type { bilingual, ZhEn } from "../i18n.js";
+import type { Machine } from "./machine.js";
 import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
 import { newRequestID } from "./requestID.js";
 import {
@@ -71,6 +72,40 @@ async function rejoinUnderWay(robot: RejoinRobot, signal: AbortSignal): Promise<
   return operation && !isOperationTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
 }
 
+// Asks the Gateway for the rejoin. A refusal that means one is under way takes that one up.
+async function postRejoin(
+  machine: Machine,
+  robot: RejoinRobot,
+  modelLabel: string | undefined,
+  signal: AbortSignal,
+): Promise<RobotRejoinCardState> {
+  const { clusterID, nodeName } = robot;
+  const model = robotModelForRejoin(modelLabel);
+  try {
+    const accepted = await machinesApi.rejoin(
+      machine.name,
+      { cluster_id: clusterID, request_id: newRequestID("card"), ...(model ? { robot_model: model } : {}) },
+      signal,
+    );
+    // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
+    return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
+  } catch (refusal) {
+    if (!underWayCodes.has(apiCode(refusal))) throw refusal;
+    const underWay = await rejoinUnderWay(robot, signal).catch(() => undefined);
+    if (!underWay) throw refusal;
+    return underWay;
+  }
+}
+
+const severalMachines: ZhEn = [
+  "有多台 Machine 匹配此集群和节点。",
+  "More than one Machine matches this cluster and node.",
+];
+const noMachine: ZhEn = [
+  "没有找到与此集群和节点匹配的已入网 Machine。",
+  "No joined Machine matches this cluster and node.",
+];
+
 // Submits one rejoin for the robot's Machine, or takes up the one that already runs.
 export async function submitRejoin(
   robot: RejoinRobot,
@@ -78,36 +113,19 @@ export async function submitRejoin(
   t: ReturnType<typeof bilingual>,
   signal: AbortSignal,
 ): Promise<RobotRejoinCardState> {
-  const { clusterID, nodeName } = robot;
   const notSubmitted = (message: string): RobotRejoinCardState => ({
     error: t(`重接没有提交：${message}`, `Rejoin was not submitted: ${message}`),
   });
   try {
-    const machines = machinesForRejoin((await machinesApi.list("", signal)).items, clusterID, nodeName);
+    const { items } = await machinesApi.list("", signal);
     signal.throwIfAborted();
-    if (machines.length > 1)
-      return notSubmitted(
-        t("有多台 Machine 匹配此集群和节点。", "More than one Machine matches this cluster and node."),
-      );
-    if (machines.length === 0)
-      return (
-        (await rejoinUnderWay(robot, signal)) ??
-        notSubmitted(
-          t("没有找到与此集群和节点匹配的已入网 Machine。", "No joined Machine matches this cluster and node."),
-        )
-      );
-    const model = robotModelForRejoin(modelLabel);
-    const accepted = await machinesApi.rejoin(
-      machines[0].name,
-      { cluster_id: clusterID, request_id: newRequestID("card"), ...(model ? { robot_model: model } : {}) },
-      signal,
-    );
-    // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
-    return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
+    const [machine, another] = machinesForRejoin(items, robot.clusterID, robot.nodeName);
+    if (another) return notSubmitted(t(...severalMachines));
+    if (machine) return await postRejoin(machine, robot, modelLabel, signal);
+    // While a join runs, its Machine does not count as joined.
+    const underWay = await rejoinUnderWay(robot, signal);
+    return underWay ?? notSubmitted(t(...noMachine));
   } catch (reason) {
-    const underWay = underWayCodes.has(apiCode(reason))
-      ? await rejoinUnderWay(robot, signal).catch(() => undefined)
-      : undefined;
-    return underWay ?? notSubmitted((reason as Error).message || t("重接请求失败", "The rejoin request failed"));
+    return notSubmitted((reason as Error).message || t("重接请求失败", "The rejoin request failed"));
   }
 }
