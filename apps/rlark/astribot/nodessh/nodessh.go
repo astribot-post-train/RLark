@@ -42,26 +42,29 @@ func (e *Error) Error() string { return e.Err.Error() }
 // DialPinned logs in with the password (also as the answer to every
 // keyboard-interactive question) and answers the SHA256 fingerprint of the
 // host key the machine showed. With hostKey empty the machine is not known
-// before and its key is accepted; with it, a machine that shows another key
-// is refused before anything is sent to authenticate. A non-empty
-// hostKeyAlgorithm, recorded during discovery, must match the negotiated one.
+// before and its key is accepted; with it, a machine without that key is
+// refused before anything is sent to authenticate. A non-empty
+// hostKeyAlgorithm is the type of key the machine must show.
 func DialPinned(ctx context.Context, address string, port int, user, hostKey, hostKeyAlgorithm string, password []byte) (*ssh.Client, string, *Error) {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
-	if err != nil {
-		return nil, "", &Error{Unreachable, fmt.Errorf("cannot reach %s: %v", target, err)}
-	}
-	return dialSSHConn(ctx, conn, target, user, hostKey, hostKeyAlgorithm, passwordAuth(password))
+	return login{directly(ctx, target), target, user, passwordAuth(password)}.dial(ctx, hostKey, hostKeyAlgorithm)
 }
 
 // DialKey logs in with the key, to a machine that must show the pinned host key.
 func DialKey(ctx context.Context, address string, port int, user, hostKey string, key ssh.Signer) (*ssh.Client, string, *Error) {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
-	if err != nil {
-		return nil, "", &Error{Unreachable, fmt.Errorf("cannot reach %s: %v", target, err)}
+	return login{directly(ctx, target), target, user, []ssh.AuthMethod{ssh.PublicKeys(key)}}.dial(ctx, hostKey, "")
+}
+
+// directly connects to target itself.
+func directly(ctx context.Context, target string) func() (net.Conn, *Error) {
+	return func() (net.Conn, *Error) {
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
+		if err != nil {
+			return nil, &Error{Unreachable, fmt.Errorf("cannot reach %s: %v", target, err)}
+		}
+		return conn, nil
 	}
-	return dialSSHConn(ctx, conn, target, user, hostKey, "", []ssh.AuthMethod{ssh.PublicKeys(key)})
 }
 
 // passwordAuth answers the password, also to every keyboard-interactive question.
@@ -95,16 +98,22 @@ func DialRelay(ctx context.Context, relayEndpoint, address string, port int, use
 		return nil, "", &Error{RelayRejected, errors.New("relay token is missing or malformed")}
 	}
 	target := net.JoinHostPort(address, strconv.Itoa(port))
+	throughRelay := func() (net.Conn, *Error) { return connectRelay(ctx, relayEndpoint, target, token) }
+	return login{throughRelay, target, user, passwordAuth(password)}.dial(ctx, hostKey, hostKeyAlgorithm)
+}
+
+// connectRelay is the byte stream to target the relay opens for the token.
+func connectRelay(ctx context.Context, relayEndpoint, target, token string) (net.Conn, *Error) {
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", relayEndpoint)
 	if err != nil {
-		return nil, "", &Error{Unreachable, fmt.Errorf("cannot reach site relay %s: %v", relayEndpoint, err)}
+		return nil, &Error{Unreachable, fmt.Errorf("cannot reach site relay %s: %v", relayEndpoint, err)}
 	}
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopCancel()
 	setHandshakeDeadline(ctx, conn)
 	if _, err := fmt.Fprintf(conn, "gateway %s %s\n", token, target); err != nil {
 		_ = conn.Close()
-		return nil, "", &Error{Unreachable, fmt.Errorf("write site relay request: %v", err)}
+		return nil, &Error{Unreachable, fmt.Errorf("write site relay request: %v", err)}
 	}
 	reader := bufio.NewReaderSize(conn, 1)
 	// The handshake deadline bounds the read; the length only rejects garbage.
@@ -115,62 +124,19 @@ func DialRelay(ctx context.Context, relayEndpoint, address string, port int, use
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, "", &Error{RelayRejected, errors.New("site relay closed without confirming the target connection")}
+			return nil, &Error{RelayRejected, errors.New("site relay closed without confirming the target connection")}
 		}
 		if isNetworkFailure(err) {
-			return nil, "", &Error{Unreachable, fmt.Errorf("read site relay response: %v", err)}
+			return nil, &Error{Unreachable, fmt.Errorf("read site relay response: %v", err)}
 		}
-		return nil, "", &Error{RelayRejected, errors.New("site relay did not confirm the target connection")}
+		return nil, &Error{RelayRejected, errors.New("site relay did not confirm the target connection")}
 	}
 	if line != "ok\n" {
 		_ = conn.Close()
-		return nil, "", &Error{RelayRejected, errors.New("site relay refused the target connection")}
+		return nil, &Error{RelayRejected, errors.New("site relay refused the target connection")}
 	}
-	return dialSSHConn(ctx, &bufferedConn{Conn: conn, reader: reader}, target, user, hostKey, hostKeyAlgorithm, passwordAuth(password))
+	return &bufferedConn{Conn: conn, reader: reader}, nil
 }
-
-func dialSSHConn(ctx context.Context, conn net.Conn, target, user, hostKey, hostKeyAlgorithm string, auth []ssh.AuthMethod) (*ssh.Client, string, *Error) {
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopCancel()
-	setHandshakeDeadline(ctx, conn)
-	shown := ""
-	config := &ssh.ClientConfig{
-		User: user,
-		Auth: auth,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			shown = ssh.FingerprintSHA256(key)
-			if hostKey != "" && shown != hostKey {
-				return errHostKeyChanged
-			}
-			if hostKeyAlgorithm != "" && key.Type() != hostKeyAlgorithm {
-				return errHostKeyAlgorithmChanged
-			}
-			return nil
-		},
-	}
-	connection, channels, requests, err := ssh.NewClientConn(conn, target, config)
-	if err != nil {
-		conn.Close()
-		if errors.Is(err, errHostKeyChanged) {
-			return nil, "", &Error{HostKeyChanged, fmt.Errorf("%s shows the host key %s, not %s", target, shown, hostKey)}
-		}
-		if errors.Is(err, errHostKeyAlgorithmChanged) {
-			return nil, "", &Error{HostKeyChanged, fmt.Errorf("%s shows a different host key algorithm than the scanned candidate", target)}
-		}
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, "", &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password or key", target, user)}
-		}
-		if isNetworkFailure(err) {
-			return nil, "", &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", target, err)}
-		}
-		return nil, "", &Error{SSHFailure, fmt.Errorf("SSH handshake with %s failed: %v", target, err)}
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(connection, channels, requests), shown, nil
-}
-
-var errHostKeyChanged = errors.New("the host key changed")
-var errHostKeyAlgorithmChanged = errors.New("the host key algorithm changed")
 
 func setHandshakeDeadline(ctx context.Context, conn net.Conn) {
 	deadline := time.Now().Add(20 * time.Second)

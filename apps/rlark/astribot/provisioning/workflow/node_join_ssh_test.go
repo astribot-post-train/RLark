@@ -43,41 +43,48 @@ func sshTestSigner(t *testing.T) ssh.Signer {
 	return signer
 }
 
+// serveSSHForJoin is a machine with the host key, until the listener is closed.
 func serveSSHForJoin(listener net.Listener, signer ssh.Signer) {
+	config := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}
+	config.AddHostKey(signer)
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		config := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}
-		config.AddHostKey(signer)
-		server, channels, requests, err := ssh.NewServerConn(conn, config)
-		if err != nil {
-			_ = conn.Close()
-			return
-		}
-		defer func() { _ = server.Close() }()
-		go ssh.DiscardRequests(requests)
-		for incoming := range channels {
-			channel, channelRequests, err := incoming.Accept()
+		for {
+			conn, err := listener.Accept()
 			if err != nil {
-				continue
+				return
 			}
-			go func() {
-				defer func() { _ = channel.Close() }()
-				for request := range channelRequests {
-					if request.Type == "exec" {
-						_ = request.Reply(true, nil)
-						_, _ = channel.Write([]byte("joined over relay\n"))
-						_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
-						_ = channel.CloseWrite()
-						return
-					}
-					_ = request.Reply(true, nil)
-				}
-			}()
+			go serveSSHConnForJoin(conn, config)
 		}
 	}()
+}
+
+func serveSSHConnForJoin(conn net.Conn, config *ssh.ServerConfig) {
+	server, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	defer func() { _ = server.Close() }()
+	go ssh.DiscardRequests(requests)
+	for incoming := range channels {
+		channel, channelRequests, err := incoming.Accept()
+		if err != nil {
+			continue
+		}
+		go func() {
+			defer func() { _ = channel.Close() }()
+			for request := range channelRequests {
+				if request.Type == "exec" {
+					_ = request.Reply(true, nil)
+					_, _ = channel.Write([]byte("joined over relay\n"))
+					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
+					_ = channel.CloseWrite()
+					return
+				}
+				_ = request.Reply(true, nil)
+			}
+		}()
+	}
 }
 
 func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *testing.T) {
@@ -88,6 +95,7 @@ func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = direct.Close() }()
 	serveSSHForJoin(direct, signer)
 	relay, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -405,6 +413,7 @@ func TestAHandEnteredMachineMustShowTheHostKeyGiven(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer func() { _ = target.Close() }()
 			serveSSHForJoin(target, signer)
 			s := newJoinScene(t, joinNetwork(nil, nil))
 			s.g.provisionDial = provisioning.DialMachine
