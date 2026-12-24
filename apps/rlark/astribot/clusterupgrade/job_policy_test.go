@@ -49,8 +49,8 @@ func TestUnconfiguredMembersResolveNoPolicyOnlyWithoutAstribotLease(t *testing.T
 	}
 }
 
-func TestBrokerTrustRequiresABareHTTPSOrigin(t *testing.T) {
-	server := httptest.NewTLSServer(http.NotFoundHandler())
+func TestBrokerTrustIsABareHTTPSOriginAndAClientOfItsCA(t *testing.T) {
+	server := httptest.NewTLSServer(http.RedirectHandler("/elsewhere", http.StatusFound))
 	defer server.Close()
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
 	for origin, valid := range map[string]bool{
@@ -63,5 +63,18 @@ func TestBrokerTrustRequiresABareHTTPSOrigin(t *testing.T) {
 		if _, err := parseBrokerTrust(origin, ca); (err == nil) != valid {
 			t.Errorf("origin %q: %v", origin, err)
 		}
+	}
+
+	trust, err := parseBrokerTrust(server.URL, ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := trust.HTTP.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("the client followed a redirect: %s", response.Status)
 	}
 }

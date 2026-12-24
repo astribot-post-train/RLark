@@ -22,8 +22,8 @@ func TestANodesIdentityIsComparedWithWhatItsAdmissionDeclares(t *testing.T) {
 		"its own":               {declares(robot, "s1u"), "Robot", "s1u", "Matched"},
 		"another category":      {declares(robot, "s1u"), "Server", "s1u", "Mismatch"},
 		"another model":         {declares(robot, "s1u"), "Robot", "other", "Mismatch"},
-		"a server's model":      {declares(server, "gpu"), "Server", "gpu", "Matched"},
-		"a server of any model": {declares(server, ""), "Server", "gpu", "Matched"},
+		"a server with a model": {declares(server, "gpu"), "Server", "", "Matched"},
+		"a server":              {declares(server, ""), "Server", "", "Matched"},
 		"no machine declared":   {undeclared, "Robot", "s1u", "DesiredUnknown"},
 		"no admission":          {nil, "Robot", "s1u", "DesiredUnknown"},
 	} {

@@ -10,6 +10,7 @@ import (
 )
 
 // machineIdentityCondition compares what a node reported of its type with what its admission declares (spec.machine).
+// The model counts for a robot only: a server's node does not report one.
 func machineIdentityCondition(
 	admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
 ) metav1.Condition {
@@ -26,7 +27,7 @@ func machineIdentityCondition(
 		return verified(metav1.ConditionUnknown, "DesiredUnknown", "the node has no admission that declares its machine identity")
 	}
 	want := admission.Spec.Machine
-	otherModel := want.Model != "" && got.Model != want.Model
+	otherModel := want.Category == stationv1alpha1.MachineCategoryRobot && want.Model != "" && got.Model != want.Model
 	if got.Category != string(want.Category) || otherModel {
 		return verified(metav1.ConditionFalse, "Mismatch", fmt.Sprintf(
 			"selected identity is %s/%s; authenticated Node reports %s/%s", want.Category, want.Model, got.Category, got.Model))

@@ -18,7 +18,8 @@
 # cluster's), ADDRESS (pin the tunnel address), UPLINK (the gateway of a
 # machine whose default route does not lead out, where its site declares no
 # leafUplink), NODE_CLASS (the machine's NodeClass), MACHINE ("Server",
-# "Server/<model>" or "Robot/<model>": what its node is verified to be),
+# "Server/<model>" or "Robot/<model>": what its node is verified to be; a
+# server's model is only recorded, since its node reports none),
 # TTL (default "2 hours").
 set -euo pipefail
 : "${RLARK_URL:?the Gateway origin, e.g. http://127.0.0.1:9000}" "${RLARK_TOKEN_FILE:?a file with an administrator token}"
