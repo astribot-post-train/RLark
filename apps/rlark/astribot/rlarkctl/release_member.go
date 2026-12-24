@@ -77,7 +77,7 @@ func writeCredential(ctx context.Context, m memberInstall) (server, serverName s
 	if err != nil {
 		return "", "", err
 	}
-	member, memberDynamic, err := clients(opened.administrator)
+	member, memberDynamic, err := release.Clients(opened.administrator)
 	if err != nil {
 		return "", "", err
 	}

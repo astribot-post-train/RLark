@@ -80,7 +80,7 @@ func (a *registryAccess) client(ctx context.Context) (*registry.Client, error) {
 	var core kubernetes.Interface
 	if a.Credential != "" {
 		var err error
-		if core, _, err = kubeconfigClients(a.management); err != nil {
+		if core, _, err = release.KubeconfigClients(a.management); err != nil {
 			return nil, err
 		}
 	}

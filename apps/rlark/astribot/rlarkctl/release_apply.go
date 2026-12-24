@@ -4,57 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
-	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/stationoperator"
-	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/spf13/cobra"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 )
-
-// site reaches the environment as its file says, from the management machine.
-func site(ctx context.Context, environment release.Environment) (*release.Site, error) {
-	core, management, err := kubeconfigClients(environment.Management.Kubeconfig)
-	if err != nil {
-		return nil, err
-	}
-	// The Packages of Addons are published from the catalog the Gateway is given.
-	addons.Catalog.SetDirectory(environment.AddonCatalog)
-	plane, images, station := environment.ControlPlane, environment.Registry, environment.Station
-	site := &release.Site{
-		Environment: environment, Management: management, Core: core,
-		Members: map[string]kubernetes.Interface{}, MemberDefinitions: map[string]dynamic.Interface{},
-		Plane:                 controlplane.Compose{Project: plane.Project, File: plane.Compose, Env: plane.Env},
-		VerifyStationOperator: func(ctx context.Context) error { return stationoperator.VerifyMembers(ctx, management, core) },
-	}
-	// The clusters are the management plane's, each by the release's credential for it.
-	configs, delisted, err := release.MemberConfigs(ctx, management, core)
-	if err != nil {
-		return nil, err
-	}
-	site.Delisted = delisted
-	for name, config := range configs {
-		if site.Members[name], site.MemberDefinitions[name], err = clients(config); err != nil {
-			return nil, err
-		}
-	}
-	// The registry the release is kept in, by the account the management plane holds for it, and the site's own.
-	if site.Registry, err = registry.NewClient(ctx, images.Name, images.Source, core); err != nil {
-		return nil, err
-	}
-	if site.SiteRegistry, err = registry.NewClient(ctx, images.Name, images.Site, core); err != nil {
-		return nil, err
-	}
-	site.Station = &controlplane.StationServices{Dir: station.BootstrapDir, URL: station.BootstrapURL, Registry: site.Registry}
-	return site, nil
-}
 
 func applyCommand() *cobra.Command {
 	var environmentPath, releasePath, treePath, toPath string
@@ -84,10 +39,18 @@ the command that takes the site back. --dry-run prints what each stage would cha
 					return fmt.Sprintf("rlarkctl release apply -e %s --to %s --back", environmentPath, before)
 				},
 			}
-			if run.Site, err = site(cmd.Context(), environment); err != nil {
+			if run.Site, err = environment.Open(cmd.Context()); err != nil {
 				return err
 			}
-			if err := setDesired(cmd.Context(), run, environment, rel, toPath, treePath); err != nil {
+			run.Site.VerifyStationOperator = func(ctx context.Context) error {
+				return stationoperator.VerifyMembers(ctx, run.Site.Management, run.Site.Core)
+			}
+			if toPath != "" {
+				err = run.DesireRecorded(toPath)
+			} else {
+				err = run.DesireRelease(cmd.Context(), rel, treePath)
+			}
+			if err != nil {
 				return err
 			}
 			return run.Apply(cmd.Context())
@@ -105,45 +68,6 @@ the command that takes the site back. --dry-run prints what each stage would cha
 	return cmd
 }
 
-// setDesired is where the run takes the site: a state recorded before (toPath), or the release over what is installed
-// with, going forward, the definitions of the release's RLark tree.
-func setDesired(
-	ctx context.Context, run *release.Run, environment release.Environment, rel release.Release, toPath, treePath string,
-) error {
-	if toPath != "" {
-		data, err := os.ReadFile(toPath)
-		if err != nil {
-			return err
-		}
-		run.Name = "to-" + strings.TrimSuffix(filepath.Base(toPath), ".json")
-		if err := json.Unmarshal(data, &run.Desired); err != nil {
-			return fmt.Errorf("%s: %w", toPath, err)
-		}
-		return nil
-	}
-	installed, err := run.Site.Installed(ctx)
-	if err != nil {
-		return err
-	}
-	run.Desired = environment.Desired(rel, installed)
-	run.Images = environment.SiteImages(rel)
-	run.Name = rel.Name
-	if run.Back {
-		return nil
-	}
-	tree, err := release.ReadTree(treePath)
-	if err != nil {
-		return err
-	}
-	if tree.Commit != rel.Source.RLark {
-		return fmt.Errorf("%s is the tree of %s; release %s is built from %s", treePath, tree.Commit, rel.Name, rel.Source.RLark)
-	}
-	run.Tree = &tree
-	run.Desired.Compose = environment.Compose(tree, rel)
-	run.Desired.Record, err = release.CurrentRelease(environment, rel, tree)
-	return err
-}
-
 func stateCommand() *cobra.Command {
 	var environmentPath string
 	cmd := &cobra.Command{
@@ -158,7 +82,7 @@ leaves whatever was put in place outside a release as it is.`,
 			if err != nil {
 				return err
 			}
-			site, err := site(cmd.Context(), environment)
+			site, err := environment.Open(cmd.Context())
 			if err != nil {
 				return err
 			}

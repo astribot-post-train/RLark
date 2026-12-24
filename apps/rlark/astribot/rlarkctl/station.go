@@ -63,7 +63,7 @@ func (r memberRegistration) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	managementClient, managementDynamic, err := kubeconfigClients(r.kubeconfig)
+	managementClient, managementDynamic, err := release.KubeconfigClients(r.kubeconfig)
 	if err != nil {
 		return err
 	}
