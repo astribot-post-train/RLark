@@ -46,7 +46,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 // checkCredentials returns the account the name and password open, or records and returns why they open none.
 func (s *Server) checkCredentials(r *http.Request, username, password string) (User, error) {
 	// No account has such a name, and it may be as long as the request body: it is neither counted nor recorded.
-	if !validUsername(username) {
+	if !usernamePattern.MatchString(username) {
 		s.audit(r, anonymous, "login", "", auditFailure, map[string]any{"reason": "invalid username"})
 		return User{}, &refusal{http.StatusUnauthorized, "invalid credentials"}
 	}

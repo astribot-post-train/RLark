@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -39,8 +40,8 @@ func loadPolicy() []rule {
 }
 
 func (r rule) matches(scope, role, method, address string) bool {
-	return r.scope == scope && containsWord(role, r.roles) &&
-		(r.methods == "*" || containsWord(method, r.methods)) && matchesPath(address, r.path)
+	return r.scope == scope && slices.Contains(strings.Fields(r.roles), role) &&
+		(r.methods == "*" || slices.Contains(strings.Fields(r.methods), method)) && matchesPath(address, r.path)
 }
 
 // APIPath normalizes an API request once before matching or signing it.
@@ -95,15 +96,6 @@ func evaluate(scope, role, method, address string) bool {
 		allowed = true
 	}
 	return allowed
-}
-
-func containsWord(value, choices string) bool {
-	for choice := range strings.FieldsSeq(choices) {
-		if value == choice {
-			return true
-		}
-	}
-	return false
 }
 
 // matchesPath uses literal segments, one-segment parameters and an optional

@@ -396,7 +396,7 @@ func TestUsernameUniqueness(t *testing.T) {
 	if err := store.CreateUser(context.Background(), u); err != ErrConflict {
 		t.Fatalf("duplicate username error=%v", err)
 	}
-	if validUsername("Upper") || validUsername("x") || !validUsername("user_2") {
+	if usernamePattern.MatchString("Upper") || usernamePattern.MatchString("x") || !usernamePattern.MatchString("user_2") {
 		t.Fatal("username validation did not enforce canonical lowercase form")
 	}
 }

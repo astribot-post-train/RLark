@@ -3,6 +3,7 @@ package iam
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,7 +36,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, a auth
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	if !validUsername(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
+	if !usernamePattern.MatchString(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
 		return errInvalidUser
 	}
 	u := User{
@@ -135,17 +136,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, _ authConte
 	return nil
 }
 
-func validUsername(v string) bool {
-	if len(v) < 3 || len(v) > 32 {
-		return false
-	}
-	for i, c := range v {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || i > 0 && (c == '_' || c == '-')) {
-			return false
-		}
-	}
-	return true
-}
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{2,31}$`)
 
 func validPassword(value string) bool { return utf8.RuneCountInString(value) >= 8 && len(value) <= 72 }
 
