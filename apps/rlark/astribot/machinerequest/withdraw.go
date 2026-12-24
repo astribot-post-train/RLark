@@ -22,9 +22,11 @@ func (s Service) Withdraw(ctx context.Context, name, actor string) *refuse.Refus
 	if err != nil {
 		return machineLookupRefusal(err)
 	}
-	withdrawal, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (specChange, *refuse.Refusal) {
-		stopped, refused := s.stoppedJoin(ctx, machine)
-		return specChange{spec: map[string]any{"admit": nil}, stopped: stopped}, refused
+	var operation *stationv1alpha1.NodeOperation
+	machine, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
+		var refused *refuse.Refusal
+		operation, refused = s.stoppedJoin(ctx, machine)
+		return map[string]any{"admit": nil}, refused
 	})
 	if refused != nil {
 		return refused
@@ -32,14 +34,14 @@ func (s Service) Withdraw(ctx context.Context, name, actor string) *refuse.Refus
 	if err != nil {
 		return refuse.New(http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
 	}
-	if operation := withdrawal.stopped; operation != nil {
+	if operation != nil {
 		asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(operation.UID))}
 		if refused := operationDeleteRefusal(s.Operations(operation.Namespace).Delete(ctx, operation.Name, asRead)); refused != nil {
 			return refused
 		}
 	}
 	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", actor,
-		"machine", name, "operation", withdrawal.machine.Status.Operation)
+		"machine", name, "operation", machine.Status.Operation)
 	return nil
 }
 
