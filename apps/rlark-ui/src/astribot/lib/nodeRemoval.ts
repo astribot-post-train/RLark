@@ -131,8 +131,9 @@ export function removalNextPollDelayMs(
   return Math.round(base * (0.8 + random() * 0.4));
 }
 
+// Of a removal that ended without success, so its phase is set.
 export function removalFailureMessage(operation: NodeOperation): string {
-  return operationReason(operation, " · ") || operation.status?.phase || "Removal failed";
+  return operationReason(operation, " · ") || operation.status!.phase!;
 }
 
 export interface StoredRemoval {
