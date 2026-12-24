@@ -191,13 +191,12 @@ type sources struct {
 	// static is the installer's file on a machine whose service this is. It
 	// bootstraps a node that cannot reach Station API without the tunnel.
 	static string
+	// passedOver is what read last said of an unusable document.
+	passedOver lastSaid
 }
 
-// passedOver is what read last said of an unusable document. Only the passes of the tunnel read more than once.
-var passedOver lastSaid
-
 // read returns the first document that exists and parses, and its origin.
-func (s sources) read() ([]byte, *desired, string, error) {
+func (s *sources) read() ([]byte, *desired, string, error) {
 	var firstErr error
 	candidates := []struct{ origin, path string }{
 		{"computed", s.computed}, {"last-applied", s.lastApplied}, {"static", s.static},
@@ -215,7 +214,7 @@ func (s sources) read() ([]byte, *desired, string, error) {
 			// A document this program cannot read is passed over for the
 			// next source, and said once: the node then runs on an older
 			// document than the one it was given.
-			passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+			s.passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
 		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
 			firstErr = err
