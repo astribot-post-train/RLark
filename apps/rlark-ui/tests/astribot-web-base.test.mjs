@@ -120,7 +120,7 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
   assert.match(publicNginx, /listen 18081;/);
-  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?include snippets\/page-gate\.conf;[\s\S]*?try_files \/public-prefix-does-not-serve-the-console =404;/);
+  assert.match(publicNginx, /location ~ \^\/rlark\/\?\$ \{[\s\S]*?include snippets\/page-gate\.conf;[\s\S]*?try_files \$uri =404;/);
   assert.match(pageGate, /^auth_request \/_iam_page;$/m);
   assert.match(publicNginx, /location = \/rlark\/login/);
   assert.match(publicNginx, /location ~ \^\/rlark\/admin\/\?\$ \{\s+if \(\$request_method !~ \^\(GET\|HEAD\)\$\) \{ return 405; \}\s+return 302 \/rlark\/admin\/stations;/);
