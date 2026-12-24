@@ -61,11 +61,16 @@ func Interrupted(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost)
 }
 
-// ExecutorInterrupted marks an error that the Job's next Pod may not meet
-// again, which includes an outage of the member API.
+// Resumable reports an error that the Job's next Pod may not meet again, such as an outage of the member API.
+func Resumable(ctx context.Context, err error) bool {
+	return Interrupted(ctx, err) || TemporaryAPIError(err)
+}
+
+// ExecutorInterrupted marks a Resumable error. A step whose temporary API error
+// is a final result, as in a failed rollout, must return it unmarked.
 func ExecutorInterrupted(ctx context.Context, err error) error {
-	if Interrupted(ctx, err) || TemporaryAPIError(err) {
-		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
+	if errors.Is(err, ErrExecutorInterrupted) || !Resumable(ctx, err) {
+		return err
 	}
-	return err
+	return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
 }

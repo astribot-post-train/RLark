@@ -12,7 +12,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Request is what the Agent's Job asks of its executor.
 type Request struct {
 	clusterupgrade.ExecutorIdentity
 	Mode, Cluster, Deployment string
@@ -38,12 +37,7 @@ func Run(ctx context.Context, member kubernetes.Interface, reader client.Reader,
 	if err != nil {
 		return err
 	}
-	err = runAttempt(lease, reader, request, plan)
-	cause := context.Cause(lease.Work)
-	if lease.Finish(lease.Work, err, "release member upgrade lease") {
-		return errors.Join(err, clusterupgrade.ErrExecutorInterrupted, cause)
-	}
-	return err
+	return lease.Finish(lease.Work, runAttempt(lease, reader, request, plan), "release member upgrade lease")
 }
 
 func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, request Request,
@@ -72,7 +66,7 @@ func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, reque
 	}
 	executor := Executor{
 		Deployments: lease.Member.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: request.Deployment,
-		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoints, NodeAgents: nodes,
+		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoints, NodeAgents: nodes, CheckLease: lease.Check,
 	}
 	return executor.Run(lease.Work, plan, request.AutoRollback)
 }

@@ -34,13 +34,11 @@ func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := clusterupgrade.Images{Agent: "next-agent", Tools: "next-tools"}
-	executor := Executor{Deployments: deployments, Checkpoints: ConfigMapCheckpoint{
-		CheckLease: func(context.Context) error { return errors.New("lease lost") },
-	}}
+	executor := Executor{Deployments: deployments, CheckLease: func(context.Context) error { return errors.New("lease lost") }}
 	if err := executor.replaceImages(ctx, target, target.Before, next); err == nil {
 		t.Fatal("write without a lease succeeded")
 	}
-	executor.Checkpoints.CheckLease = func(context.Context) error { return nil }
+	executor.CheckLease = func(context.Context) error { return nil }
 	if err := executor.replaceImages(ctx, target, target.Before, next); err != nil {
 		t.Fatal(err)
 	}

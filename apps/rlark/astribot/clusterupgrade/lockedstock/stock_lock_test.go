@@ -46,7 +46,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stock.Finish(ctx, nil, "release")
+	defer func() { _ = stock.Finish(ctx, nil, "release") }()
 	if guard, _, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/next", "next", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("release entered while stock installer held the Lease")

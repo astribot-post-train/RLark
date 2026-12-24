@@ -51,12 +51,13 @@ type Executor struct {
 	NodeAgents         NodeAgentImages
 	Checkpoints        ConfigMapCheckpoint
 	HealthTimeout      time.Duration
+	CheckLease         func(context.Context) error
 }
 
 func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRollback bool) error {
 	checkpoint, err := e.openCheckpoint(ctx, plan)
 	if err != nil {
-		return err
+		return clusterupgrade.ExecutorInterrupted(ctx, err)
 	}
 	switch {
 	case checkpoint.RollingBack:
@@ -74,7 +75,7 @@ func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRo
 		return nil
 	}
 	if clusterupgrade.Interrupted(ctx, err) || !autoRollback {
-		return errors.Join(err, context.Cause(ctx))
+		return err
 	}
 	checkpoint.RollingBack = true
 	if saveErr := e.saveCheckpoint(ctx, checkpoint); saveErr != nil {
@@ -87,14 +88,10 @@ func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRo
 func (e Executor) openCheckpoint(ctx context.Context, plan clusterupgrade.ImagePlan) (Checkpoint, error) {
 	saved, err := clusterupgrade.ReadMemberAPI(ctx, e.Checkpoints.Load)
 	if err != nil {
-		return Checkpoint{}, fmt.Errorf("load upgrade checkpoint: %w", clusterupgrade.ExecutorInterrupted(ctx, err))
+		return Checkpoint{}, fmt.Errorf("load upgrade checkpoint: %w", err)
 	}
 	if saved == nil {
-		created, err := e.newCheckpoint(ctx, plan)
-		if err != nil {
-			return Checkpoint{}, clusterupgrade.ExecutorInterrupted(ctx, err)
-		}
-		return created, nil
+		return e.newCheckpoint(ctx, plan)
 	}
 	if saved.ImagePlan != plan || saved.Deployment.Name != e.ExpectedDeployment {
 		return Checkpoint{}, errors.New("upgrade request differs from the persisted checkpoint")
@@ -142,7 +139,9 @@ func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) er
 }
 
 func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) error {
-	return clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) error { return e.Checkpoints.Save(call, checkpoint) })
+	return clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) error {
+		return e.Checkpoints.Save(call, checkpoint)
+	})
 }
 
 func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeErr error) error {
@@ -152,8 +151,6 @@ func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeEr
 	return errors.Join(clusterupgrade.ErrRolledBack, upgradeErr)
 }
 
-// upgrade moves the cluster Agent and then the managed node Agents to the
-// checkpoint's target.
 func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 	deployment, nodes := checkpoint.Deployment, checkpoint.NodeAgent
 	if err := e.writeDeployment(ctx, deployment, deployment.Before, checkpoint.Target); err != nil {
@@ -164,7 +161,8 @@ func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 	if err := e.waitDeployment(health, deployment, checkpoint.Target); err != nil {
 		return err
 	}
-	if err := clusterupgrade.RetryMemberAPI(health, func(call context.Context) error { return e.NodeAgents.Apply(call, nodes) }); err != nil {
+	apply := func(call context.Context) error { return e.NodeAgents.Apply(call, nodes) }
+	if err := clusterupgrade.RetryMemberAPI(health, apply); err != nil {
 		return err
 	}
 	return e.NodeAgents.WaitReady(health, nodes, checkpoint.NodeImage)
@@ -175,7 +173,9 @@ func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 // cluster Agent must not prevent the node image rollback, nor the reverse.
 func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
 	deployment, nodes := checkpoint.Deployment, checkpoint.NodeAgent
-	nodeErr := clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) error { return e.NodeAgents.Restore(call, nodes) })
+	nodeErr := clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) error {
+		return e.NodeAgents.Restore(call, nodes)
+	})
 	deploymentErr := e.writeDeployment(ctx, deployment, checkpoint.Target, deployment.Before)
 	if err := errors.Join(nodeErr, deploymentErr); err != nil {
 		return err
@@ -196,7 +196,7 @@ func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, 
 
 func (e Executor) waitDeployment(ctx context.Context, target DeploymentTarget, images clusterupgrade.Images) error {
 	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := clusterupgrade.RetryMemberAPI(ctx, e.Checkpoints.CheckLease); err != nil {
+		if err := clusterupgrade.RetryMemberAPI(ctx, e.CheckLease); err != nil {
 			return false, err
 		}
 		deployment, err := e.Deployments.Get(ctx, target.Name, metav1.GetOptions{})

@@ -60,7 +60,8 @@ func executorIdentity() clusterupgrade.ExecutorIdentity {
 	}
 }
 
-func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
+func runImageOnly(ctx context.Context, mode string, config *upgrade.Config,
+	identity clusterupgrade.ExecutorIdentity) int {
 	data, err := os.ReadFile(config.DeployConfigPath)
 	if err != nil {
 		log.GetLogger().Error(err, "read image-only upgrade config")
@@ -108,13 +109,13 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 	request := lockedstock.Request{
 		DeployConfig: string(requested), ConfigFromState: fromState, AutoRollback: config.AutoRollback,
 	}
-	err = stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
+	err = stock.Finish(ctx, stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
 		config.StockDeployConfig = &effective
 		config.StockRollbackConfig = &baseline
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
-	})
-	if stock.Finish(ctx, err, "release stock member upgrade lease") {
+	}), "release stock member upgrade lease")
+	if errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
 		return ExitExecutorInterrupted
 	}
 	if err != nil {

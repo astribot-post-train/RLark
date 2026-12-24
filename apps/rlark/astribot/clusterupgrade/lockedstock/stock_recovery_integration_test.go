@@ -176,7 +176,7 @@ func runStockRecoveryFixture(ctx context.Context, config *rest.Config, identity 
 	if err != nil {
 		return err
 	}
-	defer stock.Finish(ctx, nil, "release")
+	defer func() { _ = stock.Finish(ctx, nil, "release") }()
 	return stock.Run(Request{DeployConfig: "target", AutoRollback: true}, func(target, baseline string) (Operations, error) {
 		write := func(ctx context.Context, stage, clusterImage, nodeImage string) error {
 			if err := stock.Check(ctx); err != nil {

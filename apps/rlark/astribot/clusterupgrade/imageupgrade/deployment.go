@@ -61,19 +61,17 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	selected.Image = to.Agent
 	// The live images equal from, whose tools image is never empty: the argument is there.
 	clusteragent.SetArgument(selected.Args, "--image", to.Tools)
-	if err := e.Checkpoints.CheckLease(ctx); err != nil {
+	if err := e.CheckLease(ctx); err != nil {
 		return fmt.Errorf("check cluster upgrade lease before writing Agent: %w", err)
 	}
 	_, err = e.Deployments.Update(ctx, deployment, metav1.UpdateOptions{})
 	return err
 }
 
-// liveImages finds the original workload's target container and the image
-// pair it currently declares.
 func liveImages(deployment *appsv1.Deployment,
 	target DeploymentTarget) (*corev1.Container, clusterupgrade.Images, error) {
 	containers := deployment.Spec.Template.Spec.Containers
-	at := slices.IndexFunc(containers, func(container corev1.Container) bool { return container.Name == target.Container })
+	at := slices.IndexFunc(containers, func(c corev1.Container) bool { return c.Name == target.Container })
 	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
 		return nil, clusterupgrade.Images{}, clusterupgrade.ErrTargetChanged
 	}

@@ -81,7 +81,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 	nodes := &fakeNodeImages{image: "previous-node-agent", target: "next-node-agent"}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
-		HealthTimeout: 5 * time.Millisecond,
+		HealthTimeout: 5 * time.Millisecond, CheckLease: held,
 	}
 	for i := 0; i < 2; i++ {
 		if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, clusterupgrade.ErrRolledBack) {
@@ -123,7 +123,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	nodes := &fakeNodeImages{image: "old-node", target: nodeTarget}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
-		HealthTimeout: 3 * time.Second,
+		HealthTimeout: 3 * time.Second, CheckLease: held,
 	}
 	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
 		t.Fatal(err)
@@ -183,6 +183,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 					Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", HealthTimeout: time.Second,
 					NodeAgents:  &fakeNodeImages{image: "old-node", target: "next-node", readErr: func() error { return refuse("read node Agents") }},
 					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: "attempt", CheckLease: held},
+					CheckLease:  held,
 				}
 				run := func() error {
 					return executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: clusterupgrade.Images{Agent: "next-agent", Tools: "next-tools"}, NodeImage: "next-node"}, true)
@@ -252,7 +253,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 				nodes := &fakeNodeImages{image: "old-node", target: "next-node"}
 				executor := Executor{
 					Deployments: client.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
-					Checkpoints: store, HealthTimeout: time.Second,
+					Checkpoints: store, HealthTimeout: time.Second, CheckLease: held,
 				}
 				err := executor.Run(ctx, clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node"}, true)
 				if lostResponse {
