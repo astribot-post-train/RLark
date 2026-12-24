@@ -22,8 +22,7 @@ HOLD_SECONDS = 3.0  # an operator's hold-to-move lasts this long without a renew
 
 
 class Hold:
-    """An operator's hold-to-move under way (``request``; "": none): the movement goes on until ``deadline``, which each
-    newer ``revision`` of the request renews."""
+    """An operator's hold-to-move ``request`` under way ("": none), until ``deadline``."""
 
     def __init__(self, request="", deadline=0.0, revision=0):
         self.request, self.deadline, self.revision = request, deadline, revision
@@ -44,8 +43,8 @@ class Hold:
 
 
 class Movement:
-    """One home movement from its start to its end: for an operator's ``hold`` or none, for the ``press`` (the desired
-    pose's value then), or started by the service itself for the desired pose (``auto``)."""
+    """One home movement: for an operator's ``hold`` or none, at the ``press`` that was the desired pose's value then,
+    or started by the service itself for the desired pose (``auto``)."""
 
     def __init__(self, hold=None, press=None, auto=False):
         self.hold, self.press, self.auto = hold or Hold(), press, auto
@@ -53,15 +52,13 @@ class Movement:
 
 
 class Pose:
-    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)``
-    makes the robot's roll call, which moves it home first (roll_call.py). ``restarting()``: whether a restart a Run
-    asked for is under way. A movement that takes the ``robot`` (robot.Robot) from its Run does for as long as it
-    lasts."""
+    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call``: the one
+    under way (roll_call_record.UnderWay), which every stop interrupts. ``restarting()``: whether a restart a Run asked
+    for is under way. A movement that takes the ``robot`` (robot.Robot) from its Run does for as long as it lasts."""
 
     def __init__(self, robot, restarting, address, roll_call):
-        self.robot, self.restarting, self.address = robot, restarting, address
+        self.robot, self.restarting, self.address, self.roll_call = robot, restarting, address, roll_call
         self.home = DesiredHome()
-        self.roll_call = roll_call(self)
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says
         # otherwise.
@@ -112,31 +109,33 @@ class Pose:
             return "operator_hold_expired"
         return self.why if time.monotonic() < self.quiet_until else self.refusal()
 
-    def busy(self, roll_call=False, take=False):
-        if not roll_call and self.roll_call.active():
-            return "roll_call_busy"
+    def busy(self, take):
+        """Why no movement but a roll call's own may start now, or ""."""
+        return "roll_call_busy" if self.roll_call.active() else self.unready(take)
+
+    def unready(self, take):
         if self.moving:
             return "moving"
         return "just_stopped" if time.monotonic() < self.quiet_until else self.refusal(take)
 
-    def permit(self):
-        """Until when a movement found possible now may start."""
-        return time.monotonic() + PERMIT_SECONDS
-
     def check(self, take=False):
         """(HTTP status, body): a permit to start, for PERMIT_SECONDS."""
-        refused = self.busy(take=take)
-        if not refused:
-            refused, _ = self.hear()
+        refused = self.busy(take) or self.hear()[0]
         if refused:
             return 409, dict(reason=refused, state=self.robot.monitor.state())
-        return 200, dict(before=self.permit())
+        return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before, held=None, *, roll_call=False, take=False, auto=False):
+    def start(self, before, held=None, *, take=False, auto=False):
+        """begin, unless a roll call has the robot."""
+        if self.roll_call.active():
+            return 409, dict(reason="roll_call_busy", state=self.robot.monitor.state())
+        return self.begin(before, held, take=take, auto=auto)
+
+    def begin(self, before, held=None, *, take=False, auto=False):
         """(HTTP status, body) of a movement started under the permit ``before`` (check), for an operator's hold
         (``held``) only while that lasts."""
         with self.lock:
-            refused = self.busy(roll_call, take) or ("" if time.monotonic() < before else "expired")
+            refused = self.unready(take) or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.robot.monitor.state())
             if held and held.lapsed():
@@ -163,10 +162,12 @@ class Pose:
         if status != 202:
             self.hold_report = dict(request_id=request, phase="refused", reason=permit["reason"], at=time.time())
 
-    def stop(self, why="stop", cancel_roll_call=True):
+    def stop(self, why="stop"):
+        self.roll_call.interrupt(why)
+        return self.stop_moving(why)
+
+    def stop_moving(self, why):
         """Takes no lock, so that nothing holds it up: whether the vendor took the pose_stop, or none was needed."""
-        if cancel_roll_call:
-            self.roll_call.interrupt(why)
         self.why, self.quiet_until = why, time.monotonic() + QUIET_SECONDS
         return not self.moving or self.vendor("pose_stop")
 
@@ -176,7 +177,7 @@ class Pose:
         with self.lock:  # a start that was accepted is seen here
             moving = self.moving
         if moving:
-            self.stop(why)
+            self.stop_moving(why)
             if not (self.decided.wait(2.5) and self.rest.wait(1.0)):
                 kube.say("the home movement is not known to have stopped before %s" % why)
 
@@ -186,7 +187,7 @@ class Pose:
         self.lowering = True
 
     def terminate(self):
-        """The process ends: a movement is stopped as by the button (settle), which is waited for."""
+        """The process ends: a movement is stopped as by the button, which is waited for."""
         self.stop("service_restarted")
         until = time.monotonic() + QUIET_SECONDS + 2.0
         while (self.moving or self.roll_call.active()) and time.monotonic() < until:
@@ -237,13 +238,13 @@ class Pose:
         if not self.home.sought():
             return
         take = self.home.taken_for != self.home.label  # a new press takes the robot from its Run, once
-        refused, at_home = self.busy(take=take), False
+        refused, at_home = self.busy(take), False
         if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.home.retry_after):
             return
         if not refused:
             refused, at_home = self.hear()
         if self.home.found(refused, at_home):
-            status, answer = self.start(self.permit(), take=take, auto=True)
+            status, answer = self.start(time.monotonic() + PERMIT_SECONDS, take=take, auto=True)
             if status != 202:  # nothing was sent: looked at again next time
                 self.home.state, self.home.waiting = "waiting", answer["reason"]
 
@@ -331,29 +332,32 @@ class Pose:
                 return "failed", "not_arrived"
 
     def settle(self, feed, phase, reason):
-        """pose_stop again and again until QUIET_SECONDS after the last stop and after the first one the vendor took (a
-        blocked vendor runs pose_running late, and its check begins then); then it has ended once the robot is known to
-        lie still, and until then it is not_stopped, a further stop does the same again and nothing starts. One that is
-        lowered moves no more once its driver or power is gone: its arms only sink. A movement under another control
-        source than the page's is its Run's or person's."""
+        """The movement being stopped (repeat_stop) until it has ended (over); while it is not known to have, it is
+        not_stopped, a further stop does the same again and nothing starts. One that is lowered moves no more once its
+        driver or power is gone: its arms only sink."""
         self.tell("stopping", reason)
         self.quiet_until, taken = max(self.quiet_until, time.monotonic() + QUIET_SECONDS), False
         while not self.sinking():
             now = time.monotonic()
-            if now < self.quiet_until or not taken:
-                if self.vendor("pose_stop") and not taken:
-                    taken, self.quiet_until = True, max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
+            taken = self.repeat_stop(now, taken)
             if now >= self.quiet_until + TAKEN_BACK_SECONDS:
                 if self.over(feed, taken):
                     break
                 if self.report["phase"] != "failed":
                     self.tell("failed", "not_stopped")
-            if feed.still(0.3):
-                self.rest.set()
-            else:
-                self.rest.clear()
+            (self.rest.set if feed.still(0.3) else self.rest.clear)()
             time.sleep(STOP_PERIOD)
         self.end(feed, phase, reason)
+
+    def repeat_stop(self, now, taken):
+        """pose_stop until QUIET_SECONDS after the last stop and after the first one the vendor took (a blocked vendor
+        runs pose_running late, and its check begins then): whether it has ``taken`` one."""
+        if taken and now >= self.quiet_until:
+            return True
+        took = self.vendor("pose_stop")
+        if took and not taken:
+            self.quiet_until = max(self.quiet_until, time.monotonic() + QUIET_SECONDS)
+        return taken or took
 
     def sinking(self):
         """Whether the robot was lowered and its driver or power is gone."""
@@ -362,7 +366,7 @@ class Pose:
 
     def over(self, feed, taken):
         """Whether the movement being stopped has ended: the robot lies still by the stop the vendor took (``taken``)
-        or without a driver, or something else steers it."""
+        or without a driver, or it is under another control source than the page's, its Run's or a person's."""
         still = feed.still(1.0)
         if feed.source not in (None, "WEB") or (taken and still):
             return True

@@ -4,6 +4,7 @@ robot."""
 import json
 import threading
 import time
+from dataclasses import dataclass, field
 
 import host
 import kube
@@ -21,6 +22,15 @@ CLAIM = "rlark.io/robot-claim"
 LEASE, HOME, REPAIR = "lease", "home", "repair"
 
 
+@dataclass
+class Node:
+    """The robot's Node as last watched (node_link.watch); ``read``: whether it ever was."""
+    read: bool = False
+    labels: dict = field(default_factory=dict)
+    annotations: dict = field(default_factory=dict)
+    metadata: dict = field(default_factory=dict)  # whole, for an operator's commands; {} once the Node is deleted
+
+
 class Robot:
     """``call(service, value)`` answers (success, message) for the vendor's three services; ``record`` keeps the desired
     state on the host."""
@@ -30,14 +40,14 @@ class Robot:
         self.changed = threading.Event()  # something the convergence goes by changed (node_link.follow)
         self.lock = threading.Lock()  # one button at a time
         self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
-        self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (node_link.watch)
+        self.node = Node()
         self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
         self.takers = {}  # what takes the robot from its Run now (take): {LEASE | HOME | REPAIR: its step}
         self.before_lowering = None  # called with each button that lowers the robot (power.py: Pose.give_way)
 
     def claim(self):
         """The Run that holds the robot by its Node as last watched, or None."""
-        return self.node.get("labels", {}).get(CLAIM)
+        return self.node.labels.get(CLAIM)
 
     def taken(self, holder):
         """Whether RLark takes the robot from the Run ``holder`` now: for one of ``takers``, or by a lowering made while

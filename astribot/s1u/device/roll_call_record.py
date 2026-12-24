@@ -1,8 +1,26 @@
 """The roll calls asked for and what became of each (roll_call.py), kept in a database on the host: an operation is a
 request_id for a node_uid, its phase and why."""
 import sqlite3
+import threading
 
 ACTIVE = ("homing", "nodding", "answering", "stopping", "stop_unconfirmed")
+
+
+class UnderWay:
+    """The roll call under way or the last one (``current``, {} before the first), and its interruption (``cancel``,
+    for ``reason``): what the home movement (pose.py) knows of it."""
+
+    def __init__(self):
+        self.current, self.reason, self.cancel = {}, "", threading.Event()
+
+    def active(self):
+        return self.current.get("phase") in ACTIVE
+
+    def interrupt(self, reason):
+        # Pose's stop path must never wait for a device command or contend with the roll call's worker.
+        if self.active():
+            self.reason = reason
+            self.cancel.set()
 
 
 class Operations:

@@ -124,7 +124,7 @@ def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeyp
     device = tmp_path / "in-use" / host.DEVICE_MARK
     device.write_text("a session of Run run-a is attached to the device layer")
     service, pipeline, clock, calls, events = robot(tmp_path)
-    service.robot.node.update(labels={CLAIM: "run-a"})
+    service.robot.node.labels = {CLAIM: "run-a"}
     service.robot.mirror()
     assert service.repair_refusal() == ""
     seen = []

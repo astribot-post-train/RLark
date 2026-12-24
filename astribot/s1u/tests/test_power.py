@@ -29,7 +29,7 @@ import kube  # noqa: E402
 import node_link  # noqa: E402
 import power_service  # noqa: E402
 import vendor_control  # noqa: E402
-from robot import CLAIM, REPAIR  # noqa: E402
+from robot import CLAIM, REPAIR, Node  # noqa: E402
 from robots import pose_of, power_of  # noqa: E402
 
 NONE = dict(kind="")  # the node tuner has spoken and no maintenance holds the robot
@@ -171,17 +171,18 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     assert (body["desired"], body["waiting"], body["station"], body["station_mark"]) == ("powered", "", None, None)
     mark = {"mark": "repair", "reason": "左臂异响", "by": "operator-1", "at": "2026-11-26T08:00:00Z"}
     service.convergence.waiting = "emergency stop"
-    service.robot.node.update(labels={"rlark.io/station": "S03", "rlark.io/station-mark": "repair"},
-                        annotations={"rlark.io/station-mark-set": json.dumps(mark)})
+    service.robot.node.labels = {"rlark.io/station": "S03", "rlark.io/station-mark": "repair"}
+    service.robot.node.annotations = {"rlark.io/station-mark-set": json.dumps(mark)}
     body = call("GET", "/power")[1]
     assert (body["waiting"], body["station"], body["station_mark"]) == ("emergency stop", "S03", mark)
-    service.robot.node.update(labels={}, annotations={})  # the mark cleared, the Station taken off
+    service.robot.node.labels = {}
+    service.robot.node.annotations = {}  # the mark cleared, the Station taken off
     body = call("GET", "/power")[1]
     assert (body["station"], body["station_mark"], body["calling"]) == (None, None, False)
     # A call speaks unless the robot's calls are muted (the label), whatever called.
-    service.robot.node.update(annotations={"rlark.io/robot-call": "true"})
+    service.robot.node.annotations = {"rlark.io/robot-call": "true"}
     assert call("GET", "/power")[1]["call_voice"]
-    service.robot.node.update(labels={"rlark.io/robot-call-mute": "true"})
+    service.robot.node.labels = {"rlark.io/robot-call-mute": "true"}
     body = call("GET", "/power")[1]
     assert body["calling"] and not body["call_voice"]
     assert call("POST", "/power", {"action": "fly"})[0] == 400
@@ -193,12 +194,12 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
 def test_a_roll_call_waits_for_who_works_at_the_station_and_for_a_call(tmp_path):
     service = power_of(lambda name, value: (True, ""), tmp_path)
     assert service.roll_call_refusal() == ""
-    service.robot.node.update(annotations={"rlark.io/station-mark-set": "{}"})
+    service.robot.node.annotations = {"rlark.io/station-mark-set": "{}"}
     assert service.roll_call_refusal() == "station_unavailable"
     for call in ("true", "silent"):
-        service.robot.node.update(annotations={"rlark.io/robot-call": call})
+        service.robot.node.annotations = {"rlark.io/robot-call": call}
         assert service.roll_call_refusal() == "locate_call_active"
-    service.robot.node.update(annotations={})
+    service.robot.node.annotations = {}
     service.robot.take(REPAIR, "driver")
     assert service.roll_call_refusal() == "station_unavailable"
     service.robot.give_back(REPAIR)
@@ -445,9 +446,9 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
         assert pose.start(permit)[1]["reason"] == reason
         (tmp_path / path).unlink()
     # The Node's claim while its file is withheld (RLark took the robot for a maintenance's lease).
-    service.robot.node["labels"] = {CLAIM: "run-1"}
+    service.robot.node.labels = {CLAIM: "run-1"}
     refused("claimed")
-    service.robot.node["labels"] = {}
+    service.robot.node.labels = {}
     for source in ("DARG", "WEB_DRAG", "JOYSTICK", "VR_CONTROL"):
         vendor.source = source
         refused("control_source: " + source)
@@ -612,7 +613,7 @@ def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_p
     """User 12-08: RLark is bound by no Run. A person's home press withholds the Run's claim from the device layer,
     moves once that session is released, and gives the claim back; a wanted home pressed anew does so once."""
     service, pose, vendor = home
-    service.robot.node.update(labels={CLAIM: "run-a"})
+    service.robot.node.labels = {CLAIM: "run-a"}
     service.robot.mirror()
     (tmp_path / "in-use" / "fleet-station").write_text("the Station serves Run run-a")
     device = tmp_path / "in-use" / "s1u-device"
@@ -649,7 +650,7 @@ def test_a_person_lowers_a_robot_a_run_holds_and_the_run_is_kept_off_until_it_is
     the service the Run brings nothing up until the robot is set again at RLark or another Run holds it."""
     monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
-    service.robot.node.update(labels={CLAIM: "run-a"})
+    service.robot.node.labels = {CLAIM: "run-a"}
     service.convergence.step("ready.1", 0.0, NONE)
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
     (tmp_path / "in-use" / "fleet-station").write_text("the Station serves Run run-a")
@@ -663,13 +664,13 @@ def test_a_person_lowers_a_robot_a_run_holds_and_the_run_is_kept_off_until_it_is
     service.convergence.step("off.2", 7.0, NONE)
     assert vendor.sent == [("driver_command", False), ("power_command", False)] and service.robot.monitor.summary() == "off"
     restarted = power_of(vendor, tmp_path)
-    restarted.robot.node.update(labels={CLAIM: "run-a"})
+    restarted.robot.node.labels = {CLAIM: "run-a"}
     restarted.robot.mirror()
     assert not (tmp_path / "claim").exists() and restarted.act("bring_up")[1]["reason"] == "taken"
-    restarted.robot.node.update(labels={CLAIM: "run-b"})
+    restarted.robot.node.labels = {CLAIM: "run-b"}
     restarted.robot.mirror()
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-b")
-    restarted.robot.node.update(labels={CLAIM: "run-a"})
+    restarted.robot.node.labels = {CLAIM: "run-a"}
     restarted.convergence.step("ready.3", 10.0, NONE)
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a") and restarted.robot.desired.state == "ready"
 
@@ -679,7 +680,7 @@ def test_a_maintenance_takes_the_robot_from_the_run_that_holds_it_and_gives_it_b
     the driver stops once that session is released, and the claim is back once the lease ends."""
     monkeypatch.setattr(host, "CLAIM_FILE", tmp_path / "claim")
     service, vendor = robot(tmp_path, monkeypatch, "12000000,13000000")
-    service.robot.node.update(labels={CLAIM: "run-a"})
+    service.robot.node.labels = {CLAIM: "run-a"}
     service.convergence.step("ready.1", 0.0, NONE)
     device = tmp_path / "in-use" / "s1u-device"
     device.write_text("a session of Run run-a is attached to the device layer")
@@ -1001,7 +1002,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(node_link, "maintenance", lambda: NONE)
     monkeypatch.setattr(node_link, "LOOK_SECONDS", 60.0)  # nothing is found by looking again
     monkeypatch.setattr(node_link, "watch", lambda service: None)
-    service.robot.node.update(labels={node_link.WANTED: "ready.1"}, annotations={})
+    service.robot.node.read, service.robot.node.labels = True, {node_link.WANTED: "ready.1"}
 
 
     def follow():
@@ -1017,7 +1018,7 @@ def test_what_changes_is_acted_on_and_reported_at_once(tmp_path, monkeypatch):
         states.append(written.get(timeout=2))
     assert vendor.sent == [("driver_command", True)]
     service.robot.changed.clear()
-    service.robot.node["labels"][node_link.WANTED] = "powered.2"
+    service.robot.node.labels[node_link.WANTED] = "powered.2"
     service.robot.changed.set()  # what the watch does
     while written.get(timeout=2) != "powered":
         pass
@@ -1033,7 +1034,7 @@ def test_a_step_held_up_by_a_sessions_bring_up_goes_by_what_the_robot_is_after_i
     leases = []
     monkeypatch.setattr(node_link, "maintenance", lambda: leases.append(1) or NONE)
     monkeypatch.setattr(service.robot.changed, "wait", lambda pause: sys.exit())
-    service.robot.node.update(labels={node_link.WANTED: "ready.1"}, annotations={})
+    service.robot.node.read, service.robot.node.labels = True, {node_link.WANTED: "ready.1"}
 
     def follow():
         with pytest.raises(SystemExit):
@@ -1200,7 +1201,7 @@ def test_a_robot_whose_desired_state_was_never_read_is_left_as_it_is(tmp_path, m
     service.convergence.step("off.1794737413", 5.0, NONE)
     assert vendor.sent == [] and service.robot.desired.state == "off" and service.convergence.waiting == ""
     # An operator's command that is not verified takes no step, and says so.
-    service.robot.node["labels"] = {}
+    service.robot.node.read = True
     node_link.converge(service, None)
     assert vendor.sent == [] and service.convergence.waiting == "the operator's power command is not verified"
     # A restart while the API server is away keeps what was read.
@@ -1416,7 +1417,7 @@ def test_the_claim_file_follows_the_watched_nodes_label_and_stays_while_the_api_
         node_link.watch(service.robot)
     assert changed.is_set() and files == [dict(holder="run-a"), dict(holder="run-a"), dict(holder="run-b"), dict(holder="run-b"), None]
     assert asked[0] == ("/api/v1/nodes?watch=true&fieldSelector=metadata.name%3Ds1u-03-x86&timeoutSeconds=30", 35)
-    assert seen == dict(labels={}, annotations={}, uid="member-uid", operator_node=dict(labels={}, uid="member-uid"))
+    assert seen == Node(read=True, metadata=dict(labels={}, uid="member-uid"))
 
 
 def test_a_failed_watch_is_tried_again_soon_and_less_often_while_it_keeps_failing(tmp_path, monkeypatch):
@@ -1468,7 +1469,7 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
         service.robot.monitor.receive(",".join(service.robot.monitor.codes))
 
     service = power_of(call, tmp_path, driver_stop_seconds=5.0)
-    service.robot.node.update(labels={CLAIM: "run_a"})
+    service.robot.node.labels = {CLAIM: "run_a"}
     service.robot.monitor.receive("12000000,13000000")
     service.convergence.step("ready", clock[0], NONE)
     run = dict(id="20", level="power", holder="run_a")

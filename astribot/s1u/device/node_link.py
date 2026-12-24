@@ -7,6 +7,7 @@ import threading
 import time
 from http.client import HTTPException
 from pathlib import Path
+from types import SimpleNamespace
 
 import kube
 import repair
@@ -102,18 +103,15 @@ def watch(robot):
     and the Run that holds the robot (the label CLAIM) into CLAIM_FILE for whatever drives the robot, within a moment
     of the change (Robot.mirror); ``robot.changed`` is set at each. While the API server is away both stay as last
     read: a claim ends at RLark, not here."""
-    seen = robot.node
+    node = robot.node
     for kind, metadata in kube.watch_node("the Node is not watched, its claim and desired state stay as last read"):
         if kind not in ("ADDED", "MODIFIED", "DELETED"):
             continue
         if kind != "DELETED":
-            seen.update(labels=metadata.get("labels", {}), annotations=metadata.get("annotations", {}))
+            node.labels, node.annotations = metadata.get("labels", {}), metadata.get("annotations", {})
+            node.read = True
             robot.mirror()
-        if kind == "DELETED" or metadata.get("deletionTimestamp"):
-            seen.pop("operator_node", None)
-            seen.pop("uid", None)
-        else:
-            seen.update(operator_node=metadata, uid=metadata["uid"])
+        node.metadata = {} if kind == "DELETED" or metadata.get("deletionTimestamp") else metadata
         robot.changed.set()
 
 
@@ -131,7 +129,7 @@ def report(power, label, operator):
             waiting=power.convergence.waiting, recovered=power.convergence.recovered,
             errors=state["errors"] if summary == "fault" else [],
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
-            roll_call=pose.roll_call.snapshot())),
+            roll_call=power.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
     if power.restart.now:  # never written empty: a restart is not forgotten at the Node either
         annotations[RESTARTED] = json.dumps(power.restart.now)
@@ -154,25 +152,17 @@ def operator_acknowledgements(pose, label, summary, operator):
     return acknowledged
 
 
-class Told:
-    """The report follow last made for the Node; ``changed`` is set when tell has it to write."""
-
-    def __init__(self):
-        self.report, self.changed = None, threading.Event()
-
-
 def follow(power):
     """At every change, and every LOOK_SECONDS: a restart asked for at RLark started, the desired state from the Node
     as last watched (the last one seen while the API server is away), one step towards it, and what the robot is, why
     it is not converging and the restart's progress reported when they change (tell)."""
-    robot, told = power.robot, Told()
-    seen = robot.node
+    robot, node, told = power.robot, power.robot.node, SimpleNamespace(report=None, changed=threading.Event())
     was_called, verified, said = False, None, None
     vital(watch, robot)
     vital(tell, told)
     while True:
-        operator, read = seen.get("operator_node", {}), "labels" in seen
-        wanted = seen["labels"].get(WANTED, "") if read else robot.desired.label
+        operator, read = node.metadata, node.read
+        wanted = node.labels.get(WANTED, "") if read else robot.desired.label
         try:
             label = check_operator_power(operator, wanted, verified)
             if label is not None:
@@ -180,12 +170,12 @@ def follow(power):
         except (OSError, ValueError, KeyError, HTTPException) as error:
             print("cannot verify operator power: %s" % error, flush=True)
             label = None
-        if read and RESTART in seen["annotations"]:
-            power.restart.ask(json.loads(seen["annotations"][RESTART]))
+        if RESTART in node.annotations:
+            power.restart.ask(json.loads(node.annotations[RESTART]))
         pause = converge(power, label)
         if read:
-            was_called = follow_repair(power.repair, seen, was_called)
-            follow_pose(power.pose, seen, operator)
+            was_called = follow_repair(power.repair, node, was_called)
+            follow_pose(power.pose, node, operator)
         now = report(power, label, operator)
         state = now[0][STATE]
         if state != said:
@@ -202,8 +192,7 @@ def converge(power, label):
     """One step towards the desired state ``label`` (None: not known or not verified, no step); the pause until the
     next look."""
     if label is None:
-        read = "labels" in power.robot.node
-        power.convergence.waiting = ("the operator's power command is not verified" if read else
+        power.convergence.waiting = ("the operator's power command is not verified" if power.robot.node.read else
                                      "the Node has not been read: the desired state is not known")
         return LOOK_SECONDS
     try:
@@ -216,19 +205,19 @@ def converge(power, label):
         return SERVICE_SECONDS
 
 
-def follow_repair(pipeline, seen, was_called):
+def follow_repair(pipeline, node, was_called):
     """One look of the repair ``pipeline``, whose call ends too when the call button is pressed off at RLark; whether
     the button is on now."""
-    called = seen["annotations"].get(CALL) == "true"
+    called = node.annotations.get(CALL) == "true"
     if was_called and not called:
         pipeline.acknowledge()
-    pipeline.tick(seen["labels"], seen["annotations"])
+    pipeline.tick(node.labels, node.annotations)
     return called
 
 
-def follow_pose(pose, seen, operator):
+def follow_pose(pose, node, operator):
     """The desired pose, and an operator's stop and hold-to-move."""
-    pose.want(seen["labels"].get(WANTED_POSE, ""))
+    pose.want(node.labels.get(WANTED_POSE, ""))
     try:
         operator_pose(pose, operator)
         operator_hold(pose, operator)

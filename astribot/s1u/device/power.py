@@ -22,6 +22,7 @@ from repair import STATION_MARK, Repair
 from repair_record import Record
 from restart import Restart
 from robot import LOWERS, Robot
+from roll_call_record import UnderWay
 
 RAISES = ("power_on", "driver_on", "bring_up")
 CALL = "rlark.io/robot-call"
@@ -40,8 +41,8 @@ class Power:
         kept = Record(record.with_name("repair.json"), record.with_name("repairs.jsonl"), self.robot.desired)
         self.convergence = Convergence(self.robot, hardware_serves, self.own_work, kept.driver_refusal)
         # Stopped before the robot is lowered or brought up for a Run.
-        self.pose = Pose(self.robot, self.restart.running, control_address,
-                         lambda pose: roll_call(pose, self.roll_call_refusal))
+        self.pose = Pose(self.robot, self.restart.running, control_address, UnderWay())
+        self.roll_call = roll_call(self.pose, self.roll_call_refusal)
         self.robot.before_lowering = self.pose.give_way
         self.repair = Repair(self.robot, self.pose, self.convergence, kept, restart_cameras, event, self.repair_refusal)
 
@@ -95,7 +96,7 @@ class Power:
 
     def roll_call_refusal(self):
         """Why the robot may not answer a roll call beside what is done at its Station now, or ""."""
-        annotations = self.robot.node.get("annotations", {})
+        annotations = self.robot.node.annotations
         if annotations.get(STATION_MARK) or self.robot.repairing:
             return "station_unavailable"
         called = annotations.get(CALL) in ("true", "silent") or self.repair.calling()
