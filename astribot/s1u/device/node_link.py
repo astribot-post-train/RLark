@@ -129,7 +129,7 @@ def report(power, label, operator):
         ANNOTATION: json.dumps(dict(
             desired=robot.desired.state, used_by_a_run=robot.desired.used is not None, state=summary,
             waiting=power.convergence.waiting, recovered=power.convergence.recovered,
-            errors=state["errors"] if summary == "fault" else [],
+            errors=state["errors"] if summary == "fault" else [], last_errors=power.convergence.fell_on,
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
             roll_call=pose.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
@@ -203,6 +203,7 @@ def converge(power, label):
     next look."""
     if label is None:
         read = "labels" in power.robot.node
+        power.convergence.fell_on = []
         power.convergence.waiting = ("the operator's power command is not verified" if read else
                                      "the Node has not been read: the desired state is not known")
         return LOOK_SECONDS

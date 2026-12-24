@@ -888,6 +888,11 @@ def test_a_robot_wanted_ready_is_brought_up_and_brought_back_when_its_driver_die
     for now in (15.2, 20.0, 24.9, 25.0, 44.0, 45.0, 84.0):
         service.convergence.step("ready", now, NONE)
     assert vendor.sent[3:] == [("driver_command", True)] * 2 and "does not take" in service.convergence.waiting  # at 25 s and 45 s
+    # The codes it fell on are told beside the sentence, for as long as the next start waits.
+    service.robot.monitor.last_errors = ["12244180"]
+    service.convergence.step("ready", 84.5, NONE)
+    told = json.loads(node_link.report(service, "ready", {})[1][node_link.ANNOTATION])
+    assert told["last_errors"] == ["12244180"] and told["waiting"].endswith("last error codes 12244180")
     # Up for STEADY_SECONDS, its next end is a first one again.
     service.robot.monitor.receive("12000000,13000000")
     for now in (90.0, 90.0 + convergence.STEADY_SECONDS):

@@ -55,6 +55,7 @@ class Convergence:
         self.robot, self.hardware_serves = robot, hardware_serves
         self.own_work, self.driver_refusal = own_work, driver_refusal
         self.waiting, self.recovered = "", []  # why nothing converges now; the recoveries
+        self.fell_on = []  # the error codes a driver that falls at once fell on, while its next start waits
         self.converged, self.steady_at = False, None  # as desired; since when it is up
         self.up = StepUp()
         self.down, self.down_again_at = None, 0.0  # the last step down, and when it may be sent again
@@ -64,7 +65,7 @@ class Convergence:
         """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a
         held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is."""
-        self.waiting = self.own_work()
+        self.waiting, self.fell_on = self.own_work(), []
         if self.waiting:
             return
         desired = self.read_label(label)
@@ -113,9 +114,9 @@ class Convergence:
             self.up = StepUp(action)
         if now < self.up.retry_at:
             # A driver that falls at once falls on the hardware's codes (a motor's undervoltage), only for a moment.
-            last_errors = self.robot.monitor.last_errors
-            fell_on = "; last error codes %s" % ",".join(last_errors) if last_errors else ""
-            return "%s asked for; again %d s after it if it does not take%s" % (action, self.up.pause / 2, fell_on)
+            self.fell_on = self.robot.monitor.last_errors
+            said = "; last error codes %s" % ",".join(self.fell_on) if self.fell_on else ""
+            return "%s asked for; again %d s after it if it does not take%s" % (action, self.up.pause / 2, said)
         was = self.robot.monitor.summary()
         kube.say("%s: the desired state is %s and the robot is %s" % (action, target, was))
         if self.converged:  # it was as desired and fell from it: a recovery, for people to read
