@@ -85,7 +85,7 @@ export function restartPhaseOf(
   if (recorded && record.done) return "done";
   if (recorded && record.failed) return "failed";
   if (recorded || state === "lowering" || state === "acting") return "acting";
-  if (state === "waiting" || state === "queued") return "waiting";
+  if (state === "waiting") return "waiting";
   return "";
 }
 
