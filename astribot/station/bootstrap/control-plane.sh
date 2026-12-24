@@ -62,7 +62,6 @@ install_runtime() {
 # install_kubelet: the bundle's kubelet, and what it leaves to everything that is not
 # Kubernetes (SYSTEM_RESERVED_*).
 install_kubelet() {
-  kubelet_changed=
   kubelet_unit
   kubelet_drop_in $KUBELET_CONF_D/20-rlark-control-plane.conf <<CONF
 systemReserved:

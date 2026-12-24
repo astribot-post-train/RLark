@@ -565,6 +565,32 @@ func TestSwapIsRefusedBeforeTheKubeletIsReplaced(t *testing.T) {
 	}
 }
 
+// An upgraded node's tunnel service runs the bundle's station-gateway from one restart, whether or not its unit changed;
+// a document that cannot be read leaves the service as it is.
+func TestAnUpgradeRenewsTheTunnelService(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/systemd/system/.keep", "")
+	h.write("etc/rlark/station/resolv.conf", "")
+	h.write("opt/rlark/bin/station-gateway", "old")
+	h.command("station-gateway", "")
+	renew := func(document string) (string, error) {
+		h.write("calls", "")
+		h.write("etc/rlark/station/bootstrap.json", document)
+		return h.run("set -eu; . ./lib.sh; . ./lib-tunnel.sh; . ./upgrade-confirm.sh; renew_tunnel_service")
+	}
+	if output, err := renew("not a document"); err == nil || strings.Contains(h.calls(), "restart") || h.exists("etc/systemd/system/rlark-station-gateway.service") {
+		t.Fatalf("an unreadable document: %v\n%s\n%s", err, output, h.calls())
+	}
+	for _, unit := range []string{"new", "unchanged"} {
+		h.write("opt/rlark/bin/station-gateway", "old")
+		output, err := renew(`{"interface":"st-hub0"}`)
+		written, _ := os.ReadFile(h.path("etc/systemd/system/rlark-station-gateway.service"))
+		if err != nil || strings.Count(h.calls(), "systemctl restart rlark-station-gateway\n") != 1 || !strings.Contains(string(written), "addr show dev st-hub0 ") {
+			t.Fatalf("%s unit: %v\n%s\n%s\n%s", unit, err, output, h.calls(), written)
+		}
+	}
+}
+
 // The watchdog of an upgrade puts the node's old kubelet and its configuration back by itself, and says how that went.
 func TestTheWatchdogPutsTheOldKubeletBack(t *testing.T) {
 	for healthy, want := range map[string]struct {

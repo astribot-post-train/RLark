@@ -1,6 +1,9 @@
 #!/bin/sh
-# The kubelet as a service of the machine, and its settings of this bundle. A file that is written anew
-# sets kubelet_changed. Sourced after lib.sh by install.sh, control-plane.sh, upgrade.sh and upgrade-watchdog.sh.
+# The kubelet as a service of the machine, and its settings of this bundle. Sourced after lib.sh by install.sh,
+# control-plane.sh, upgrade.sh and upgrade-watchdog.sh.
+
+# Set where a file the kubelet reads when it starts was written.
+kubelet_changed=
 
 # kubelet_binary: the program kubelet.service runs, or nothing.
 kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
@@ -11,6 +14,7 @@ kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&
 # restore_kubelet KEEP BIN: the programs an upgrade kept in KEEP (none before its kubelet phase, no kubectl
 # of a node without one) are in BIN again, and the kubelet has its configuration of then.
 restore_kubelet() {
+  local program
   for program in kubelet kubectl; do
     if [ -e "$1/bin/$program" ]; then replace_binary "$1/bin/$program" "$2/$program"; fi
   done
@@ -20,7 +24,7 @@ restore_kubelet() {
 KUBELET_CONF_D=/etc/kubernetes/kubelet.conf.d
 # kubelet_drop_in FILE: FILE holds the settings on standard input, which the kubelet reads when it starts.
 kubelet_drop_in() {
-  drop_in=$(printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\n' && cat)
+  local drop_in; drop_in=$(printf 'apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\n' && cat)
   [ "$(cat "$1" 2>/dev/null)" != "$drop_in" ] || return 0
   install -d "${1%/*}"
   printf '%s\n' "$drop_in" > "$1" || fail "write $1"
@@ -43,8 +47,7 @@ CONF
 
 # own_kubelet_settings KUBECTL CLUSTER_FILE PATCH_FILE: what this node's kubelet
 # configuration has that its cluster's does not, as a patch for kubeadm. The cluster's,
-# asked by KUBECTL, is kept in CLUSTER_FILE. PATCH_FILE is there only once the cluster
-# answered: an upgrade that is run again takes the one it finds for complete.
+# asked by KUBECTL, is kept in CLUSTER_FILE.
 own_kubelet_settings() {
   $1 -n kube-system get configmap kubelet-config -o jsonpath='{.data.kubelet}' > "$2"
   "$B/station-bootstrap" kubelet-overrides /var/lib/kubelet/config.yaml "$2" > "$3"

@@ -8,7 +8,6 @@ phase_confirm() {
   renew_tunnel_service
   # The kubelet's settings of this bundle, on a node the installer made.
   if [ -e $KUBELET_CONF_D/10-rlark.conf ]; then
-    kubelet_changed=
     kubelet_settings
     if [ -n "$kubelet_changed" ]; then systemctl restart kubelet; fi
     stamp "the kubelet has this bundle's settings"
@@ -24,10 +23,10 @@ phase_confirm() {
 renew_tunnel_service() {
   systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || return 0
   ! cmp -s "$B/bin/station-gateway" /opt/rlark/bin/station-gateway || return 0
-  TUNNEL_INTERFACE=$("$B/station-bootstrap" document-interface "$(tunnel_document)")
+  local interface; interface=$("$B/station-bootstrap" document-interface "$(tunnel_document)")
+  tunnel_unit "$interface"
   install -m 755 "$B/bin/station-gateway" /opt/rlark/bin/station-gateway
-  changed=
-  tunnel_service
-  [ "$changed" = tunnel ] || systemctl restart rlark-station-gateway
+  update_units rlark-station-gateway.service || true
+  start_tunnel_service
   stamp "the tunnel service runs the station-gateway of this bundle"
 }

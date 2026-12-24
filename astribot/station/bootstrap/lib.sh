@@ -1,7 +1,9 @@
 # What the scripts of the bundle do the same way: what they say and wait for, and how they put
 # a file on the machine. The parts of making a node are beside this file (lib-*.sh).
-# Sourced, not run. The variable changed names what a function here wrote on the machine.
+# Sourced, not run.
 B=/var/lib/rlark/bootstrap
+# What the last step that wrote something on the machine is called; empty while nothing was changed.
+changed=
 started=$(date +%s)
 stamp() { echo "$(date +%T) +$(( $(date +%s) - started ))s $*"; }
 fail() { echo "$(date +%T) FAILED: $*" >&2; exit 1; }

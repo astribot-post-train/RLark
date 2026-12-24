@@ -1,6 +1,7 @@
 #!/bin/sh
 # The site tunnel of this machine, on the interface TUNNEL_INTERFACE, and the address
 # it gives a node. Sourced after lib.sh by install.sh, control-plane.sh, tunnel.sh and upgrade.sh.
+# TUNNEL_ADDRESS is in the environment of a machine a code has just admitted (station-bootstrap), and of no other.
 
 # The documents a tunnel runs on, in station-gateway's order: the one the node's agent has
 # computed, the last of those that was applied, and the one the machine was admitted with.
@@ -27,6 +28,7 @@ tunnel_ip() { ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{pri
 # tunnel_address: this machine's address in the site tunnel: the one a code admitted
 # it with, else the interface's, or the one its document gives it.
 tunnel_address() {
+  local document
   if [ -n "${TUNNEL_ADDRESS:-}" ]; then echo "$TUNNEL_ADDRESS"; return; fi
   tunnel_ip | grep . && return 0
   for document in $APPLIED_DOCUMENT $ADMITTED_DOCUMENT; do
@@ -37,6 +39,7 @@ tunnel_address() {
 # tunnel_document: the document the machine's tunnel runs on: the one of the code that
 # admitted it, else the first there is; nothing on a machine without one.
 tunnel_document() {
+  local document
   if [ -n "${TUNNEL_ADDRESS:-}" ]; then echo $ADMITTED_DOCUMENT; return; fi
   for document in $COMPUTED_DOCUMENT $APPLIED_DOCUMENT $ADMITTED_DOCUMENT; do
     if [ -s "$document" ]; then echo "$document"; return; fi
@@ -66,12 +69,10 @@ tunnel_of_before() {
   stamp "the tunnel interface of an earlier join ($before) is removed: this join's address is $1"
 }
 
-# tunnel_service: the site tunnel as a host service, started before the kubelet
-# on every boot, on the agent's configuration once the node has enrolled and the
-# administrator's document until then. It keeps the site's names in /etc/hosts and
-# its name servers in RESOLV_CONF. One running as written, with that file there, is left alone.
-tunnel_service() {
-  install -d /etc/rlark/station
+# tunnel_unit INTERFACE: the unit of the site tunnel, in the bundle's directory: started before the kubelet on
+# every boot, on the agent's configuration once the node has enrolled and the administrator's document until
+# then. It keeps the site's names in /etc/hosts and its name servers in RESOLV_CONF.
+tunnel_unit() {
   # The shell joins the lines of ExecStart: in the unit it is one, as the container node, which reads units line by
   # line, needs it.
   cat > "$B/rlark-station-gateway.service" <<UNIT
@@ -87,22 +88,31 @@ ExecStart=/opt/rlark/bin/station-gateway --config $ADMITTED_DOCUMENT \
 --computed-config $COMPUTED_DOCUMENT --identity-file /run/station-observation/identity.json \
 --observation-file /run/station-observation/wireguard.json --prune-routes --hosts-file /etc/hosts \
 --resolv-file $RESOLV_CONF
-ExecStartPost=/bin/sh -c 'for i in \$(seq 100); do ip -4 addr show dev $TUNNEL_INTERFACE 2>/dev/null | grep -q inet && exit 0; sleep 0.2; done; exit 1'
+ExecStartPost=/bin/sh -c 'for i in \$(seq 100); do ip -4 addr show dev $1 2>/dev/null | grep -q inet && exit 0; sleep 0.2; done; exit 1'
 Restart=always
 RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-  if ! update_units rlark-station-gateway.service && [ -e $RESOLV_CONF ] &&
-    systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 &&
-    systemctl is-active rlark-station-gateway >/dev/null 2>&1; then
-    return 0
-  fi
+}
+# start_tunnel_service: the unit systemd has now, started anew.
+start_tunnel_service() {
   systemctl daemon-reload
   systemctl enable rlark-station-gateway >/dev/null 2>&1
   systemctl restart rlark-station-gateway || fail "the tunnel service did not start: journalctl -u rlark-station-gateway"
   # Its first pass also writes the names and the name servers, which the next steps read.
   retry 100 0.2 "the tunnel service has not written $RESOLV_CONF in 20 s: journalctl -u rlark-station-gateway" test -e $RESOLV_CONF
+}
+# tunnel_service: the site tunnel as a host service. One running as written, with RESOLV_CONF there, is left alone.
+tunnel_service() {
+  install -d /etc/rlark/station
+  tunnel_unit "$TUNNEL_INTERFACE"
+  if ! update_units rlark-station-gateway.service && [ -e $RESOLV_CONF ] &&
+    systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 &&
+    systemctl is-active rlark-station-gateway >/dev/null 2>&1; then
+    return 0
+  fi
+  start_tunnel_service
   changed=tunnel
 }
