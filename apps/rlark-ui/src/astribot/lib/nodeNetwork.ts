@@ -107,9 +107,11 @@ export function nodeNetworkKey(node: { metadata: Pick<CRDNode["metadata"], "name
   return `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
 }
 
+type AddressedNode = Pick<CRDNode, "status">;
+
 // The S1U's vendor page, proxied by the console's nginx at the robot's node address, because the page's script dials
 // a fixed address only the robot's own network reaches. undefined for other nodes.
-export function vendorPageURL(node: CRDNode): string | undefined {
+export function vendorPageURL(node: { metadata: Pick<CRDNode["metadata"], "labels"> } & AddressedNode): string | undefined {
   const address = nodeNetworkModel(node).addresses[0]?.address;
   return node.metadata.labels?.["rlark.io/robot-model"] === "s1u" && address
     ? `http://${window.location.hostname}:5141/${address}/`
@@ -117,7 +119,7 @@ export function vendorPageURL(node: CRDNode): string | undefined {
 }
 
 // The address a node is reached at: its InternalIP, else the first it reports; "" for none.
-export function nodePrimaryAddress(node: CRDNode): string {
+export function nodePrimaryAddress(node: AddressedNode): string {
   const addresses = node.status?.addresses ?? [];
   return (addresses.find((item) => item.type === "InternalIP") ?? addresses[0])?.address ?? "";
 }
@@ -137,7 +139,7 @@ function wireGuardAddresses(wireguard: NodeNetworkDisplay["wireguard"]): NodeAdd
     .filter((entry) => entry.address);
 }
 
-export function nodeNetworkModel(node: CRDNode, network?: NodeNetworkDisplay) {
+export function nodeNetworkModel(node: AddressedNode, network?: NodeNetworkDisplay) {
   const primary = nodePrimaryAddress(node);
   const wireguard = network?.wireguard;
   const tunnel = wireGuardAddresses(wireguard);

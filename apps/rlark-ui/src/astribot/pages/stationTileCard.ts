@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from "react";
-import type { ClusterSummary } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { NodeRef } from "../components/NodeName";
 import type { useRobotCommands } from "../components/useRobotCommands";
@@ -21,7 +21,7 @@ export interface StationPower {
 // What the administrator's and the robot operator's page both give a robot's card.
 export interface TileCard {
   station: StationItem;
-  node: NodeRef;
+  node: NodeRef & Pick<CRDNode, "status">;
   labels?: Record<string, string>;
   zh: boolean;
   expanded: boolean;

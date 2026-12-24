@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { StationItem } from "../api";
-import type { CRDNode } from "../../types";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { useRobotCommands } from "../components/useRobotCommands";
 import { cameraCells, publishedCameras } from "../lib/cameras";
@@ -85,7 +84,7 @@ export function AdminStationTile({ card, admin }: { card: TileCard; admin: Stati
   const report = publishedCameras(admin.cameraReport);
   const cells = cameraCells(report, zh, admin.siteDataState !== "unavailable");
   const { namespace } = station.metadata;
-  const robotNode = { ...node, metadata: { ...node.metadata, namespace, labels } } as CRDNode;
+  const robotNode = { ...node, metadata: { ...node.metadata, namespace, labels } };
   return (
     <StationTile
       card={card}
