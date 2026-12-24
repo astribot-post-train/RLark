@@ -83,13 +83,6 @@ socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.
 # ctr_of SOCKET: the ctr beside the containerd that serves the socket. A
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
-# every_task COMMAND [FLAG...]: ctr tasks COMMAND for each container that runs in the runtime at SOCKET.
-every_task() {
-  ctr=$(ctr_of "$SOCKET")
-  for task in $("$ctr" -a "$SOCKET" -n k8s.io tasks ls -q); do
-    "$ctr" -a "$SOCKET" -n k8s.io tasks "$@" "$task" >/dev/null 2>&1 || true
-  done
-}
 
 # runtime_endpoint: the runtime socket this node's kubelet is configured with,
 # or nothing: its flag, or where kubeadm 1.34 on keeps it (NodeLocalCRISocket:

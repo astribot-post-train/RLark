@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -314,56 +313,15 @@ func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	}
 }
 
-// A copy into a new volume that fails leaves no part of the volume behind, which a later run would take for a whole
-// one, and the node says that it failed also when it does not come back.
-func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
-	for name, heartbeat := range map[string]string{"failed; back to the data as it was": "True 9999", "failed; the node did not come back": "Unknown 0"} {
-		t.Run(name, func(t *testing.T) {
-			h := newHost(t)
-			listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
-			if err != nil {
-				t.Skipf("no unix socket at this path: %v", err)
-			}
-			defer listener.Close()
-			h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String())
-			h.write("var/lib/data/file", "1")
-			for command, body := range map[string]string{
-				"ss": "", "ps": "echo runtime.service", "numfmt": "echo 1000000", "mountpoint": "exit 1", "cp": "exit 1", "systemd-escape": "echo data.mount",
-				"fallocate": `touch "$3"`, "kubectl": `case "$*" in *" get node "*) echo "` + heartbeat + `" ;; esac`,
-			} {
-				h.command(command, body)
-			}
-			output, err := h.run("./volumes.sh", "NODE_NAME=n1", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
-			if err == nil || !strings.Contains(output, "FAILED: copy") {
-				t.Fatalf("the copy did not fail: %v\n%s", err, output)
-			}
-			if h.exists("var/lib/rlark/volumes/data.img") || !h.exists("var/lib/data/file") {
-				t.Fatalf("the part of the volume stayed, or the data did not:\n%s", output)
-			}
-			annotated := h.calls()[strings.LastIndex(h.calls(), "rlark.io/node-volumes="):]
-			if !strings.HasPrefix(annotated, "rlark.io/node-volumes="+name) {
-				t.Fatalf("the node says %q, want %q", annotated, name)
-			}
-		})
-	}
-}
-
-// Run by hand, the volumes script speaks for the node the machine is, which its kubelet may name by a flag.
-func TestTheVolumesScriptNamesTheNodeAsItsKubeletDoes(t *testing.T) {
+// A node's name is the one its kubelet has by a flag, else the hostname.
+func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
 	h := newHost(t)
-	listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
-	if err != nil {
-		t.Skipf("no unix socket at this path: %v", err)
-	}
-	defer listener.Close()
-	h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String()+" --hostname-override=n1")
-	h.command("ss", "")
-	h.command("ps", "echo runtime.service")
-	h.command("mountpoint", "")
-	h.command("df", "printf 'h\n/dev/x 100 0 90 10%% /\n'")
-	output, err := h.run("./volumes.sh", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
-	if err != nil || !strings.Contains(h.calls(), "annotate node n1 --overwrite rlark.io/node-volumes=data=1M:") {
-		t.Fatalf("%v\n%s\n%s", err, output, h.calls())
+	h.command("hostname", "echo Machine")
+	for flags, want := range map[string]string{"--node-ip=10.0.0.1 --hostname-override=n1": "n1\n", "--node-ip=10.0.0.1": "machine\n"} {
+		h.write("var/lib/kubelet/kubeadm-flags.env", `KUBELET_KUBEADM_ARGS="`+flags+`"`)
+		if output, err := h.run(". ./lib.sh; node_name"); err != nil || output != want {
+			t.Errorf("%s: %q, %v", flags, output, err)
+		}
 	}
 }
 

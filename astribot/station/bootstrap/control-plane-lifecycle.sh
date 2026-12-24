@@ -39,7 +39,10 @@ stop_control_plane() {
   retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. $back" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
-  every_task kill -s SIGKILL
+  ctr=$(ctr_of "$SOCKET")
+  for task in $("$ctr" -a "$SOCKET" -n k8s.io tasks ls -q); do
+    "$ctr" -a "$SOCKET" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true
+  done
   date '+%F %T' > "$S/handed-over"
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
 }

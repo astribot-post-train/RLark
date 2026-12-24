@@ -96,8 +96,6 @@ func main() {
 		onHost("control-plane.sh", arguments...)
 	case "tunnel":
 		onHost("tunnel.sh")
-	case "volumes":
-		onHost("volumes.sh", arguments...)
 	default:
 		join()
 	}

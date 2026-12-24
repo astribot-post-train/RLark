@@ -1,6 +1,6 @@
 #!/bin/sh
 # The room a node needs on the machine's disk, and its volumes there (NODE_VOLUMES).
-# Sourced after lib.sh by install.sh, control-plane.sh and volumes.sh.
+# Sourced after lib.sh by install.sh and control-plane.sh.
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # disk [MIN_FREE_PERCENT [MIN_FREE_GIB]]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
@@ -32,8 +32,8 @@ disk() {
 volume_path_is_free() {
   path=$(volume_path "$1")
   mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
-    fail "$path holds data and is not the volume ${1%%=*}: the data of a node is moved into its volumes with" \
-      "node-volumes.sh, the node stopped meanwhile"
+    fail "$path holds data and is not the volume ${1%%=*}: move that data away first, a volume" \
+      "is mounted over an empty directory only"
 }
 # volume_at PATH: NODE_VOLUMES declares a volume there.
 volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
@@ -80,7 +80,7 @@ volume_make() {
   stamp "volume ${1%%=*}: $(volume_size "$1") in $image"
 }
 # volume_mount VOLUME: mounted at its path, now and on every boot (disk has
-# refused a path that holds data of its own; volumes.sh moves such data in).
+# refused a path that holds data of its own).
 volume_mount() {
   path=$(volume_path "$1") unit=$(volume_unit "$1")
   cat > "$B/$unit" <<UNIT

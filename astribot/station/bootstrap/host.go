@@ -114,8 +114,7 @@ func replaceFile(from, to string) error {
 // onHost is the other use of the image: a script of the bundle that needs
 // nothing from Station API runs as a host process. upgrade.sh, from a Job
 // pinned to a node, takes that node's Kubernetes one minor version up;
-// control-plane.sh makes the machine a cluster's control plane; volumes.sh
-// moves a node's data into its volumes.
+// control-plane.sh makes the machine a cluster's control plane.
 func onHost(script string, arguments ...string) {
 	enterHost()
 	settings := append(os.Environ(), "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
