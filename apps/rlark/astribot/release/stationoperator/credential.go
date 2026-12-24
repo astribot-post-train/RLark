@@ -87,9 +87,7 @@ func currentToken(ctx context.Context, member kubernetes.Interface, component id
 	}
 	for i := len(tokens) - 1; i >= 0; i-- {
 		item := &tokens[i]
-		if item.Type == corev1.SecretTypeServiceAccountToken &&
-			item.Annotations[corev1.ServiceAccountNameKey] == component.ServiceAccount &&
-			item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
+		if item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
 			return item, nil
 		}
 	}
