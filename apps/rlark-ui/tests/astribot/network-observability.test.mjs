@@ -148,6 +148,7 @@ function makeFixtureSnapshot(
         state: "fresh",
         settledCount: 25,
         timeoutCount: 3,
+        disconnectCount: 0,
         successCount: 22,
         rttP50Ms: 42,
         rttP95Ms: 88,

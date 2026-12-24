@@ -70,7 +70,7 @@ export interface NetworkProbeSample {
   state: NetworkSourceState;
   settledCount: number;
   timeoutCount: number;
-  disconnectCount?: number;
+  disconnectCount: number;
   successCount: number;
   rttP50Ms: number | null;
   rttP95Ms: number | null;

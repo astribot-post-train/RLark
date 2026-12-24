@@ -38,9 +38,7 @@ export function calculateNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
 ): number | null {
   if (!probe || probe.settledCount <= 0) return null;
-  return (
-    (probe.timeoutCount + (probe.disconnectCount ?? 0)) / probe.settledCount
-  );
+  return (probe.timeoutCount + probe.disconnectCount) / probe.settledCount;
 }
 
 export function isAnomalousPath(path: NetworkPathSummary): boolean {
@@ -151,7 +149,7 @@ export function formatNoReplyRate(
   if (ratio == null || !probe) return "—";
   const percent = formatPercent(ratio);
   return includeCount
-    ? `${percent} (${probe.timeoutCount + (probe.disconnectCount ?? 0)}/${probe.settledCount})`
+    ? `${percent} (${probe.timeoutCount + probe.disconnectCount}/${probe.settledCount})`
     : percent;
 }
 

@@ -27,6 +27,6 @@ test("a cluster's control plane is the node its Kubernetes role says, with its I
   ];
   assert.deepEqual(controlPlanesOf(nodes, "rlark-local-dev-gpu"), [{ name: "cailiang", displayName: undefined, address: "10.11.14.128" }]);
   assert.deepEqual(controlPlanesOf(nodes, "managed"), []);
-  assert.equal(isControlPlaneLabels({ "kubernetes.io/role": "master" }), true);
+  assert.equal(isControlPlaneLabels({ "node-role.kubernetes.io/control-plane": "" }), true);
   assert.equal(isControlPlaneLabels(undefined), false);
 });
