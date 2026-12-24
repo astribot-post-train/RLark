@@ -1,5 +1,22 @@
-{{- define "config" -}}
-{"periodicUpdateInterval":60,"configList":[{"resourcePrefix":"rdma","resourceName":{{ printf "%q" .Values.resourceName }},"rdmaHcaMax":{{ .Values.maxPods }},"selectors":{"vendors":["15b3"],"deviceIDs":[{{ range $i, $id := splitList "," .Values.deviceIDs }}{{ if $i }},{{ end }}{{ printf "%q" $id }}{{ end }}]}}]}
+{{- /* The indentation fits both places: the ConfigMap's data and the Pods' annotation. */ -}}
+{{- define "config" }}
+          {
+            "periodicUpdateInterval": 60,
+            "configList": [{
+              "resourcePrefix": "rdma",
+              "resourceName": {{ printf "%q" .Values.resourceName }},
+              "rdmaHcaMax": {{ .Values.maxPods }},
+              "selectors": {
+                "vendors": ["15b3"],
+                "deviceIDs": [
+                  {{- range $i, $id := splitList "," .Values.deviceIDs }}
+                  {{- if $i }},{{ end }}
+                  {{ printf "%q" $id }}
+                  {{- end }}
+                ]
+              }
+            }]
+          }
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
@@ -8,7 +25,7 @@ metadata:
   namespace: rlark-system
 data:
   config.json: |
-    {{ template "config" . }}
+    {{- template "config" . }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -28,7 +45,7 @@ spec:
       annotations:
         # The plugin reads its config only when it starts: a changed one replaces the Pods.
         rlark.io/config: |
-          {{ template "config" . }}
+          {{- template "config" . }}
     spec:
       # The plugin looks each NIC's interface up by name, in the host's network.
       hostNetwork: true
