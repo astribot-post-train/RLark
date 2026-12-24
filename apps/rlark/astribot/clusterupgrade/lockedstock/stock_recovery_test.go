@@ -85,7 +85,7 @@ func holdTestStock(t *testing.T, member *fake.Clientset, job *batchv1.Job, child
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = stock.Finish(context.Background(), clusterupgrade.ErrExecutorInterrupted, "") })
+	t.Cleanup(func() { _ = stock.Finish(clusterupgrade.ErrExecutorInterrupted, "") })
 	return stock
 }
 
@@ -221,12 +221,13 @@ func TestStockInstallerDoesNotStartInAnInterruptedPod(t *testing.T) {
 		job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace}})
 	stock := holdTestStock(t, member, job, "child")
 	member.PrependReactor("update", "leases", func(ktesting.Action) (bool, runtime.Object, error) {
-		_ = stock.Finish(t.Context(), clusterupgrade.ErrExecutorInterrupted, "")
+		_ = stock.Finish(clusterupgrade.ErrExecutorInterrupted, "")
 		return false, nil, nil
 	})
 	err := stock.Run(Request{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (Operations, error) {
 		return stockTestOperations{upgrade: func(context.Context) error { t.Fatal("the installer ran"); return nil }}, nil
 	})
+	err = stock.Finish(err, "")
 	if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
 		t.Fatalf("interrupted before the installer: %v", err)
 	}

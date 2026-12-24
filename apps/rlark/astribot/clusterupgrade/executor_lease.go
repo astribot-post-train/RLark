@@ -87,19 +87,20 @@ func (l *ExecutorLease) Check(ctx context.Context) error {
 	return l.Guard.Check(ctx)
 }
 
-// Finish returns the attempt's result err and releases the Lease, or logs message when that fails. An interrupted
-// attempt is marked as such and keeps the Lease held for the Job's next Pod.
-func (l *ExecutorLease) Finish(ctx context.Context, err error, message string) error {
-	if Interrupted(ctx, err) {
-		defer l.Guard.stopRenewing() // it cancels Work, whose cause the result names
-		return ExecutorInterrupted(ctx, err)
+// Finish returns the attempt's result err and releases the Lease, or logs message when that fails. A resumable
+// attempt is marked as interrupted and keeps the Lease held for the Job's next Pod.
+func (l *ExecutorLease) Finish(err error, message string) error {
+	result := ExecutorInterrupted(l.Work, err)
+	if errors.Is(result, ErrExecutorInterrupted) {
+		l.Guard.stopRenewing()
+		return result
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(l.Work), 5*time.Second)
 	defer cancel()
 	if releaseErr := l.Guard.Release(cleanup); releaseErr != nil {
-		log.FromContext(ctx).Error(releaseErr, message)
+		log.FromContext(l.Work).Error(releaseErr, message)
 	}
-	return err
+	return result
 }
 
 func leaseExecutor(pod *corev1.Pod) string {

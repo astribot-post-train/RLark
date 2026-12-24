@@ -84,7 +84,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 		HealthTimeout: 5 * time.Millisecond, CheckLease: held,
 	}
 	for i := 0; i < 2; i++ {
-		if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, clusterupgrade.ErrRolledBack) {
+		if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, clusterupgrade.ErrRolledBack) || clusterupgrade.Resumable(t.Context(), err) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 		got, err := executor.Deployments.Get(t.Context(), deployment.Name, metav1.GetOptions{})
@@ -95,6 +95,12 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 		if err != nil || checkpoint == nil || !checkpoint.RollingBack || checkpoint.Deployment.Before != old {
 			t.Fatalf("rollback checkpoint lost: %v", err)
 		}
+	}
+	store.JobUID = "job-without-rollback"
+	executor.Checkpoints = store
+	err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "next-node-agent"}, false)
+	if !errors.Is(err, context.DeadlineExceeded) || clusterupgrade.Resumable(t.Context(), err) {
+		t.Fatalf("a rollout that ran out of time was left to the next Pod: %v", err)
 	}
 }
 
@@ -195,7 +201,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 					}
 				}
 				failures = 1000
-				if err := run(); !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+				if err := run(); !clusterupgrade.Resumable(t.Context(), err) {
 					t.Fatalf("a lasting outage must leave the attempt to the next Pod: %v", err)
 				}
 				failures = 1
@@ -261,7 +267,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 						t.Fatalf("already persisted completion was written again: %d writes, %v", completionWrites, err)
 					}
 				} else {
-					if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || !apierrors.IsServiceUnavailable(err) || completionWrites < 2 {
+					if !clusterupgrade.Resumable(ctx, err) || !apierrors.IsServiceUnavailable(err) || completionWrites < 2 {
 						t.Fatalf("completion outage was not retryable: %d writes, %v", completionWrites, err)
 					}
 					saved, err := store.Load(ctx)

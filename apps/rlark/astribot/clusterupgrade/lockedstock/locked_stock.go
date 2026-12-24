@@ -94,16 +94,11 @@ func hash(values ...string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-// Run marks every error that the Job's next Pod may not meet again: that Pod
-// resumes the attempt from its record, whichever step it ended in.
+// Run persists the direction before invoking the native installer, so that another Pod of the same Job restores
+// the original baseline. It never infers a rollback configuration from partially upgraded objects. No error is final:
+// that Pod resumes the attempt from its record, whichever step it ended in.
 func (s *LockedStock) Run(request Request, prepare func(effective, baseline string) (Operations, error)) error {
-	return clusterupgrade.ExecutorInterrupted(s.Work, s.runRecorded(s.Work, request, prepare))
-}
-
-// runRecorded persists the direction before invoking the native installer, so that another Pod of the same Job restores
-// the original baseline. It never infers a rollback configuration from partially upgraded objects.
-func (s *LockedStock) runRecorded(ctx context.Context, request Request,
-	prepare func(effective, baseline string) (Operations, error)) error {
+	ctx := s.Work
 	state, err := clusterupgrade.ReadMemberAPI(ctx, s.readState)
 	if apierrors.IsNotFound(err) {
 		return errors.Join(clusterupgrade.ErrStockRecoveryUnverified, err)

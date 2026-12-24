@@ -109,7 +109,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 	request := lockedstock.Request{
 		DeployConfig: string(requested), ConfigFromState: fromState, AutoRollback: config.AutoRollback,
 	}
-	err = stock.Finish(ctx, stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
+	err = stock.Finish(stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
 		config.StockDeployConfig = &effective
 		config.StockRollbackConfig = &baseline
 		config.CheckStockWrite = stock.Check

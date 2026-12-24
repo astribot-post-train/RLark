@@ -46,7 +46,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = stock.Finish(ctx, nil, "release") }()
+	defer func() { _ = stock.Finish(nil, "release") }()
 	if guard, _, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/next", "next", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("release entered while stock installer held the Lease")
@@ -72,7 +72,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err := stock.Check(ctx); err == nil {
 		t.Fatal("deleted executor wrote state")
 	}
-	stock.Finish(ctx, nil, "release")
+	stock.Finish(nil, "release")
 	if err := stock.Check(ctx); err == nil {
 		// The stale Pod is fenced independently of the caller's context.
 		t.Fatalf("stale Pod check = %v", err)

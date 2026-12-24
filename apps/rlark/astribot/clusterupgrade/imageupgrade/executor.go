@@ -54,10 +54,12 @@ type Executor struct {
 	CheckLease         func(context.Context) error
 }
 
+// Run marks as final what went wrong in a rollout or a rollback. Any other outage of the member API leaves the
+// attempt to the Job's next Pod.
 func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRollback bool) error {
 	checkpoint, err := e.openCheckpoint(ctx, plan)
 	if err != nil {
-		return clusterupgrade.ExecutorInterrupted(ctx, err)
+		return err
 	}
 	switch {
 	case checkpoint.RollingBack:
@@ -69,17 +71,17 @@ func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRo
 	if err == nil {
 		checkpoint.Completed = true
 		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
-			// The rollout has converged: the same Job may verify and record it again.
-			return fmt.Errorf("record completed upgrade: %w", clusterupgrade.ExecutorInterrupted(ctx, err))
+			// Not final: the rollout has converged, and the same Job may verify and record it again.
+			return fmt.Errorf("record completed upgrade: %w", err)
 		}
 		return nil
 	}
 	if clusterupgrade.Interrupted(ctx, err) || !autoRollback {
-		return err
+		return clusterupgrade.FinalError{Err: err}
 	}
 	checkpoint.RollingBack = true
 	if saveErr := e.saveCheckpoint(ctx, checkpoint); saveErr != nil {
-		return errors.Join(err, clusterupgrade.ErrRollbackFailed, saveErr)
+		return clusterupgrade.FinalError{Err: errors.Join(err, clusterupgrade.ErrRollbackFailed, saveErr)}
 	}
 	return e.rollback(ctx, checkpoint, err)
 }
@@ -128,14 +130,17 @@ func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) er
 		return e.Deployments.Get(call, checkpoint.Deployment.Name, metav1.GetOptions{})
 	})
 	if err != nil {
-		return clusterupgrade.ExecutorInterrupted(ctx, err)
+		return err
 	}
 	if ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target); err != nil || !ready {
 		return clusterupgrade.ErrTargetChanged
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
 	defer cancel()
-	return e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, checkpoint.NodeImage)
+	if err := e.NodeAgents.WaitReady(health, checkpoint.NodeAgent, checkpoint.NodeImage); err != nil {
+		return clusterupgrade.FinalError{Err: err}
+	}
+	return nil
 }
 
 func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) error {
@@ -146,9 +151,9 @@ func (e Executor) saveCheckpoint(ctx context.Context, checkpoint Checkpoint) err
 
 func (e Executor) rollback(ctx context.Context, checkpoint Checkpoint, upgradeErr error) error {
 	if err := e.restore(ctx, checkpoint); err != nil {
-		return errors.Join(clusterupgrade.ErrRollbackFailed, upgradeErr, err)
+		return clusterupgrade.FinalError{Err: errors.Join(clusterupgrade.ErrRollbackFailed, upgradeErr, err)}
 	}
-	return errors.Join(clusterupgrade.ErrRolledBack, upgradeErr)
+	return clusterupgrade.FinalError{Err: errors.Join(clusterupgrade.ErrRolledBack, upgradeErr)}
 }
 
 func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {

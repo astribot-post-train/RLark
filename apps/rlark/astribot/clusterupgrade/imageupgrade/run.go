@@ -37,7 +37,7 @@ func Run(ctx context.Context, member kubernetes.Interface, reader client.Reader,
 	if err != nil {
 		return err
 	}
-	return lease.Finish(lease.Work, runAttempt(lease, reader, request, plan), "release member upgrade lease")
+	return lease.Finish(runAttempt(lease, reader, request, plan), "release member upgrade lease")
 }
 
 func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, request Request,
@@ -62,7 +62,7 @@ func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, reque
 		return broker, err
 	})
 	if err != nil {
-		return clusterupgrade.ExecutorInterrupted(lease.Work, err)
+		return err
 	}
 	executor := Executor{
 		Deployments: lease.Member.AppsV1().Deployments(clusterupgrade.Namespace), ExpectedDeployment: request.Deployment,
