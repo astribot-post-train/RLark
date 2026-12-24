@@ -4,7 +4,8 @@ import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
 import { controlledRobot, type ControlledRobot } from "../lib/controlledRobot";
 import { homeBlocked } from "../lib/robotPose";
-import { heldByVendor, type RobotPowerDesired } from "../lib/robotPower";
+import { vendorHolds } from "../lib/robotHolder";
+import type { RobotPowerDesired } from "../lib/robotPower";
 import { confirmInPage, useConfirmHost } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
 import { askHome, askStop, usePoseViews } from "./useRobotPose";
@@ -152,7 +153,7 @@ export function RobotControls({
 // The controls of one robot's node page; nothing for a node that is not a robot.
 export function RobotNodeControls({ node, zh }: { node: CRDNode; zh: boolean }) {
   const power = useRobotPower(zh);
-  if (!hasNodeCategory(node, "robot") || heldByVendor(node)) return null;
+  if (!hasNodeCategory(node, "robot") || vendorHolds(node.metadata.labels)) return null;
   const robot = controlledRobot(node);
   return <RobotControls robots={[robot]} chosen={[robot]} power={power} zh={zh} single />;
 }

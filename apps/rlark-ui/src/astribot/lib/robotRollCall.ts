@@ -1,7 +1,7 @@
 import { ApiError } from "../../api.js";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { robotPowerNote } from "./robotPower.js";
+import { robotPowerNote } from "./robotPowerNote.js";
 import { robotReasonLabel } from "./robotReasons.js";
 
 const phaseText: Record<RobotRollCallPhase, ZhEn> = {

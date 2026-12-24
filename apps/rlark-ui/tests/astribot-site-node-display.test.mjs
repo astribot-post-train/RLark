@@ -22,18 +22,19 @@ import {
 } from "../dist/test/astribot/lib/machine.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach } from "../dist/test/astribot/lib/machineReach.js";
 import {
+  isRobot,
   isRobotNode,
   robotPowerActionBlocked,
   robotPowerActionTiming,
   robotPowerActionWait,
   robotPowerAfter,
   robotPowerStateNote,
-  robotPowerNote,
   robotPowerDesired,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
 } from "../dist/test/astribot/lib/robotPower.js";
+import { robotPowerNote } from "../dist/test/astribot/lib/robotPowerNote.js";
 import { robotSelfCheckLabel, robotSelfCheckState } from "../dist/test/astribot/lib/robotHealth.js";
 
 test("a WireGuard key shows as the beginning wg show prints", () => {
@@ -177,6 +178,9 @@ test("a robot's desired power, its power and its self-check read from its Node's
   const robot = { "rlark.io/robot-model": "s1u" };
   assert.equal(isRobotNode(robot), true);
   assert.equal(isRobotNode({ "rlark.io/node-category": "gpu" }), false);
+  const returned = { "rlark.io/robot-model": "s1u", "rlark.io/robot-holder": "vendor" };
+  assert.deepEqual([isRobot(returned), isRobotNode(returned)], [true, false]);
+  assert.deepEqual([{ "rlark.io/node-category": "robot" }, { "rlark.io/node-category": "gpu" }, undefined].map(isRobot), [true, false, false]);
 });
 
 test("a fixed tile action says why the current state blocks it and how long the device takes", () => {

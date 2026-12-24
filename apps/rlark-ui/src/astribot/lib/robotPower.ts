@@ -1,7 +1,5 @@
-import type { CRDNode } from "../../types.js";
-import type { RobotRollCallPhase } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { vendorHolds } from "./robotHolder.js";
 
 // A robot's desired power is kept on its Node: the label rlark.io/robot-power (off | powered | ready, with the time it
 // was set; without it a robot is wanted ready), which this page sets through the Gateway (PUT …/robots/power,
@@ -29,16 +27,14 @@ export function robotPowerDesired(
   return value === "off" || value === "powered" ? value : "ready";
 }
 
-// Its vendor's software has the robot: RLark runs nothing on it.
-export const vendorHolds = (labels?: Record<string, string>) =>
-  labels?.["rlark.io/robot-holder"] === "vendor";
+// A robot by its labels, as the Gateway counts them: whoever holds it.
+export const isRobot = (labels?: Record<string, string>) =>
+  Boolean(labels?.["rlark.io/robot-model"]) || labels?.["rlark.io/node-category"] === "robot";
 
-// A node is a robot when it carries a robot model: its desired power can be set whether or not its model Addon
-// reports the power yet (one that has not started).
-// One its vendor holds is not RLark's to command.
-export function isRobotNode(labels?: Record<string, string>): boolean {
-  return !!labels?.["rlark.io/robot-model"] && !vendorHolds(labels);
-}
+// A robot RLark commands: it carries a robot model (its desired power can be set whether or not its model Addon
+// reports the power yet), and its vendor does not hold it.
+export const isRobotNode = (labels?: Record<string, string>) =>
+  Boolean(labels?.["rlark.io/robot-model"]) && !vendorHolds(labels);
 
 interface PowerStateView {
   label: ZhEn;
@@ -179,41 +175,3 @@ export function robotPowerStateNote(state: RobotPowerState | "", zh: boolean): s
   const note = powerStateNotes[state];
   return note ? bilingual(zh)(...note) : "";
 }
-
-// The last home movement as the robot's power service reports it; at is when the phase began, by the robot's clock.
-export interface RobotPoseReport {
-  phase: "moving" | "stopping" | "arrived" | "stopped" | "failed";
-  reason: string;
-  at: number;
-}
-
-// The power service's annotation rlark.io/power. waiting: why the robot is not converging on the desired state now (in
-// use, the 10-second wait after a power-off, a pressed emergency stop, the vendor's service). errors: the vendor's codes.
-export function robotPowerNote(annotation?: string): {
-  waiting?: string;
-  errors?: string[];
-  // Why a robot wanted home is not moving there.
-  pose_waiting?: string | null;
-  pose?: RobotPoseReport | null;
-  roll_call?: {
-    available?: boolean;
-    request_id?: string;
-    node_uid?: string;
-    phase?: RobotRollCallPhase;
-    reason?: string;
-  } | null;
-} {
-  return parseAnnotation(annotation, {});
-}
-
-// The vendor codes behind a robot not being what is wanted: the errors of its fault, or the last error codes a driver
-// that falls at once fell on (waiting "…; last error codes 12244050"); "" for none.
-export function robotPowerCodes(annotation?: string): string {
-  const power = robotPowerNote(annotation);
-  return power.errors?.length
-    ? power.errors.join(",")
-    : (power.waiting?.match(/last error codes ([\d,]+)/)?.[1] ?? "");
-}
-
-// A robot its vendor holds has its tunnel and no kubelet.
-export const heldByVendor = (node: CRDNode) => vendorHolds(node.metadata.labels);

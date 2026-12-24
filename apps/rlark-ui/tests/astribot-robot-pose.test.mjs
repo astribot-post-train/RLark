@@ -6,7 +6,8 @@ import ts from "typescript";
 import { ApiError } from "../dist/test/api.js";
 import * as controlledRobot from "../dist/test/astribot/lib/controlledRobot.js";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
-import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
+import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
 import { robotReasonLabel } from "../dist/test/astribot/lib/robotReasons.js";
 
 const { homeBlocked, poseView, robotPoseView } = robotPose;
@@ -45,7 +46,7 @@ function loadAsks(globals) {
       calls.push(call);
     }) } },
     "../lib/robotPose": robotPose,
-    "../lib/robotPower": robotPower,
+    "../lib/robotPowerNote": robotPowerNote,
   }, globals);
   return { ...asks, calls, said: (robots) => asks.usePoseViews(robots, false).map((view) => view?.text) };
 }
@@ -179,7 +180,7 @@ function loadControls(answer = true, views = () => undefined) {
     "../i18n": { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) },
     "../lib/controlledRobot": controlledRobot,
     "../lib/robotPose": robotPose,
-    "../lib/robotPower": robotPower,
+    "../lib/robotHolder": robotHolder,
     "./ConfirmDialog": { confirmInPage: async (...question) => { questions.push(question); await undefined; return answer; } },
     "./useRobotPose": { askHome: async (robots) => sent.push(["home", ...robots.map(({ node }) => node)]), askStop: async (robots) => sent.push(["stop", ...robots.map(({ node }) => node)]),
       usePoseViews: (robots) => robots.map(views) },
@@ -252,5 +253,5 @@ test("a joint limit is said whole in Chinese, with nothing of the vendor's Engli
 
 test("a hardware fault's vendor codes are said in words", () => {
   assert.equal(robotReasonLabel("fault: 12244050,12230800", true), "硬件报错（12244050 5 号电机欠压、12230800 EtherCAT 3 号板 CAN8 故障）");
-  assert.equal(robotPower.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");
+  assert.equal(robotPowerNote.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");
 });

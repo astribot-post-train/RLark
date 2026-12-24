@@ -3,12 +3,9 @@ import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 import { machineModel, type SiteNode } from "./siteNodeDisplay.js";
 import { robotMaintenanceState, robotSelfCheckFailures, robotSelfCheckState } from "./robotHealth.js";
-import {
-  robotPowerCodes,
-  robotPowerState,
-  vendorHolds,
-  type RobotPowerState,
-} from "./robotPower.js";
+import { vendorHolds } from "./robotHolder.js";
+import { robotPowerState, type RobotPowerState } from "./robotPower.js";
+import { robotPowerCodes } from "./robotPowerNote.js";
 import { robotRepair } from "./robotRepair.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
@@ -131,7 +128,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
       item.site?.observed_type ||
       "",
     zone: item.status?.site ?? "",
-    powerBucket: powerBuckets[power] ?? "unknown",
+    powerBucket: powerBuckets[power],
     driverReady: power === "ready",
     home: wantedHome && atHome,
     notHome,

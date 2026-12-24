@@ -8,9 +8,10 @@ import type { ControlledRobot } from "../lib/controlledRobot";
 import type { NodeRestartObservation, NodeRestartOutstanding, NodeRestartProgress } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
 import {
-  robotPowerActionBlocked, robotPowerActionWait, robotPowerActions, robotPowerCodes,
+  robotPowerActionBlocked, robotPowerActionWait, robotPowerActions,
   robotPowerStateNote, type RobotPowerAction, type RobotPowerActionItem,
 } from "../lib/robotPower.js";
+import { robotPowerCodes } from "../lib/robotPowerNote.js";
 import type { StationTileState } from "../lib/stationTile";
 import { vendorCodesLabel } from "../lib/vendorCodes";
 

@@ -3,7 +3,7 @@ import { ApiError } from "../../api";
 import { stationsApi } from "../api";
 import type { ControlledRobot } from "../lib/controlledRobot";
 import { poseMark, robotPoseView, type PoseAsk } from "../lib/robotPose";
-import { robotPowerNote } from "../lib/robotPower";
+import { robotPowerNote } from "../lib/robotPowerNote";
 
 const STOP_TIMEOUT_MS = 7000;
 

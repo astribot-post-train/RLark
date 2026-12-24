@@ -22,7 +22,7 @@ import { useAutoRefresh } from "../hooks";
 import { formatChinaDateTime } from "../utils/time";
 import { RefreshOverlay } from "../components/shared";
 import { NodeName } from "../astribot/components/NodeName";
-import { heldByVendor } from "../astribot/lib/robotPower";
+import { vendorHolds } from "../astribot/lib/robotHolder";
 
 type DashboardData = {
   nodes: CRDNode[];
@@ -103,7 +103,7 @@ export function AdminDashboard({
     ).length;
     const attentionNodes = data.nodes.filter(
       (node) =>
-        node.status?.phase !== "Online" || (node.spec.unschedulable === true && !heldByVendor(node)),
+        node.status?.phase !== "Online" || (node.spec.unschedulable === true && !vendorHolds(node.metadata.labels)),
     );
     const runningJobs = data.jobs.filter(
       (job) => job.status?.phase === "Running",

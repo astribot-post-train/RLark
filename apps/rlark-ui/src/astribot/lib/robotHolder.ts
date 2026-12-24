@@ -6,6 +6,9 @@ import type { Machine } from "./machine.js";
 // reads): a robot passes between its vendor's software and RLark by the Gateway's robot-holder API.
 export type RobotHolder = "vendor" | "rlark";
 
+// Its vendor's software has the robot: it has its tunnel and no kubelet, and RLark runs nothing on it.
+export const vendorHolds = (labels?: Record<string, string>) => labels?.["rlark.io/robot-holder"] === "vendor";
+
 export interface RobotHolderState {
   holder: RobotHolder;
   desired: RobotHolder;

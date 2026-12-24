@@ -4,7 +4,7 @@ import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
 import { robotOf } from "../lib/controlledRobot";
 import { readNodeRestart } from "../lib/nodeRestart";
-import { isRobotNode } from "../lib/robotPower.js";
+import { isRobot, isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import { cameraReportOf } from "../lib/stationCameras";
 import { clusterForStation } from "../lib/stationDisplay";
@@ -91,14 +91,14 @@ function useFleetItems({
 
   const robotPlaces = useMemo(() => {
     const isRobotPlace = (item: FleetStation) =>
-      Boolean(item.labels?.["rlark.io/robot-model"]) ||
+      isRobot(item.labels) ||
       seenRobots.current.has(keyOf(item)) ||
       Boolean(holderMachines[item.metadata.name]);
     return new Set(fleet.filter((item) => isRobotPlace(item) && !isRetired(item)).map(keyOf));
   }, [fleet, holderMachines]);
   useEffect(() => {
     for (const item of fleet) {
-      if (item.labels?.["rlark.io/robot-model"]) seenRobots.current.set(keyOf(item), item);
+      if (isRobot(item.labels)) seenRobots.current.set(keyOf(item), item);
     }
   }, [fleet]);
 

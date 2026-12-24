@@ -14,7 +14,7 @@ import { machineLANKey } from "../lib/machineLAN";
 import { nodeLinkHealth, type NodeNetworkDisplay } from "../lib/nodeNetwork";
 import { removalOutcome, removalStageProgress } from "../lib/nodeRemoval";
 import { isControlPlaneLabels } from "../lib/nodeRole";
-import { heldByVendor } from "../lib/robotPower";
+import { vendorHolds } from "../lib/robotHolder";
 import { keyOf as nodeKey } from "../lib/stationKeys";
 import { ClusterName } from "./ClusterName";
 import { NodeName } from "./NodeName";
@@ -318,7 +318,7 @@ function NodeRow({
       </span>
       {!admin.onToggleScheduling ? (
         <ChevronRight size={15} className="node-row-chevron" />
-      ) : heldByVendor(node) ? (
+      ) : vendorHolds(node.metadata.labels) ? (
         <span className="node-scheduling-actions"><span className="node-scheduling-state">{t("归厂商使用", "Vendor's")}</span></span>
       ) : (
         <NodeAdminActions

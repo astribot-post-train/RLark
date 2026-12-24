@@ -1,5 +1,5 @@
 import type { StationClusterSummary, StationSummary } from "../api";
-import { isRobotNode } from "./robotPower.js";
+import { isRobot } from "./robotPower.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 import { groupOf, type FleetStation, type StationFleetMeta } from "./stationFleet.js";
 
@@ -13,11 +13,6 @@ export function selectFleetSummary(
     ? server
     : local;
 }
-
-const isRobot = (labels: Record<string, string> = {}) =>
-  isRobotNode(labels) ||
-  Boolean(labels["rlark.io/robot-id"]) ||
-  labels["rlark.io/node-category"] === "robot";
 
 function addToCluster(
   cluster: StationClusterSummary,

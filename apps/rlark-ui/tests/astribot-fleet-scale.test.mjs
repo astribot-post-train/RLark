@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
 import * as robotReasons from "../dist/test/astribot/lib/robotReasons.js";
 import { extractStationMeta, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
 import { defaultViewModeForCount, filterAndSortFleetItems } from "../dist/test/astribot/lib/stationFleetFilters.js";
@@ -146,6 +147,7 @@ function loadPower(setRobotPower, refreshAll) {
       if (name === "../i18n") return { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) };
       if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
       if (name === "../lib/robotPower") return robotPower;
+      if (name === "../lib/robotPowerNote") return robotPowerNote;
       if (name === "../lib/robotReasons") return robotReasons;
       throw new Error(`Unexpected module ${name}`);
     },

@@ -1,10 +1,7 @@
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { ControlledRobot } from "./controlledRobot.js";
-import {
-  robotPowerNote,
-  robotPowerState,
-  type RobotPoseReport,
-} from "./robotPower.js";
+import { robotPowerState } from "./robotPower.js";
+import { robotPowerNote, type RobotPoseReport } from "./robotPowerNote.js";
 import { parenthesized, robotReasonLabel } from "./robotReasons.js";
 
 // What this page asked of a robot last. status is the Gateway's for the robot, 0 while it has not answered; reportedAt is
