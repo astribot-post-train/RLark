@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
@@ -73,7 +74,9 @@ type Service struct {
 	hooks      Hooks
 	http       HTTP
 	provisions stagedRuns
-	nodeJoins  stagedRuns
+	// declaring is held while a making chooses its networks.
+	declaring sync.Mutex
+	nodeJoins stagedRuns
 }
 
 func New(config Config, client versioned.Interface, raw kubernetes.Interface, station dynamic.Interface, bootstrap Bootstrap, hooks Hooks, httpTools HTTP) *Service {

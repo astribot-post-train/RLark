@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -227,8 +229,6 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "bd-gpu-1", "config": "{}"})
 	fixture.SetUID("network-uid")
-	g := provisionGateway(t, fixture)
-	run := testProvisionRun(g, nil)
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", Port: 8023, User: "root", TunnelEndpoint: "1.2.3.4:8100"}},
@@ -236,6 +236,8 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 			NodeName: "bd-gpu-1", PrivateAddress: "192.168.0.10", PublicKey: "KEY", Routes: []string{"10.200.0.0/16"},
 		}},
 	}
+	g := provisionGateway(t, fixture, p.DeepCopy())
+	run := testProvisionRun(g, nil)
 	readback, err := run.declare(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +281,12 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T) {
 	fixture := provisionTestNetwork(map[string]interface{}{"clusterID": "rlark-baidu-gpu", "nodeName": "bd-gpu-1", "config": "{}"})
 	fixture.SetUID("network-uid")
-	g := provisionGateway(t, fixture)
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", PublicKey: "KEY"}},
+	}
+	g := provisionGateway(t, fixture, p.DeepCopy())
 	station := g.stationClient.(*dynamicfake.FakeDynamicClient)
 	raced := false
 	station.PrependReactor("update", "sitenetworks", func(ktesting.Action) (bool, runtime.Object, error) {
@@ -296,11 +303,6 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 		}
 		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
 	})
-	p := &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "provision-uid"},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "1.2.3.4", TunnelEndpoint: "1.2.3.4:51820"}},
-		Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", PublicKey: "KEY"}},
-	}
 	if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +310,42 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 	own, _ := provisioning.DeclaredNode(network, "rlark-baidu-gpu", "bd-gpu-1")
 	if own.Address != "10.254.240.6" || p.Status.Facts.TunnelAddress != own.Address || len(network.Spec.Nodes) != 3 {
 		t.Fatalf("the making is at %q (facts %q), want 10.254.240.6: the other machine has 10.254.240.5", own.Address, p.Status.Facts.TunnelAddress)
+	}
+}
+
+// Clusters made at the same time each get an address and subnets of their own.
+func TestDeclareGivesClustersMadeTogetherDifferentNetworks(t *testing.T) {
+	fixture := provisionTestNetwork()
+	fixture.SetUID("network-uid")
+	making := func(name string) *rlarkv1alpha1.ClusterProvision {
+		return &rlarkv1alpha1.ClusterProvision{
+			ObjectMeta: metav1.ObjectMeta{Name: "rlark-" + name + "-gpu", UID: types.UID(name)},
+			Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: name},
+			Status:     rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: name + "-01"}},
+		}
+	}
+	makings := []*rlarkv1alpha1.ClusterProvision{making("east"), making("west"), making("north")}
+	g := provisionGateway(t, fixture, makings[0].DeepCopy(), makings[1].DeepCopy(), makings[2].DeepCopy())
+	var wait sync.WaitGroup
+	for _, p := range makings {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wait.Wait()
+	holder := map[string]string{}
+	for _, p := range makings {
+		facts := p.Status.Facts
+		for _, held := range []string{facts.TunnelAddress, facts.PodSubnet, facts.ServiceSubnet} {
+			if held == "" || holder[held] != "" {
+				t.Errorf("%s has %q, which %q has too", p.Name, held, holder[held])
+			}
+			holder[held] = p.Name
+		}
 	}
 }
 
@@ -320,7 +358,6 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	nodes[0].(map[string]interface{})["clusterID"] = "rlark-local-dev-gpu"
 	nodes[0].(map[string]interface{})["endpoints"] = []interface{}{map[string]interface{}{"address": "192.168.60.173:51820", "scope": "Site"}}
 	_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
-	g := provisionGateway(t, fixture)
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-dev-gpu", UID: "provision-uid"},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "dev", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.60.171", Port: 22, User: "ops", TunnelEndpoint: "192.168.60.171:51820"}},
@@ -328,6 +365,7 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 			NodeName: "dev-1", PrivateAddress: "192.168.60.171", PublicKey: "KEY", Routes: []string{"172.17.0.0/16", "192.168.60.0/24"},
 		}},
 	}
+	g := provisionGateway(t, fixture, p.DeepCopy())
 	for range 2 {
 		if _, err := (testProvisionRun(g, nil)).declare(context.Background(), p); err != nil {
 			t.Fatal(err)
@@ -359,7 +397,6 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 		nodes = append(nodes, map[string]interface{}{"clusterID": "rlark-local-dev-gpu", "nodeName": "server008", "role": "Hub", "address": "10.254.240.1",
 			"endpoints": []interface{}{map[string]interface{}{"address": "192.168.60.173:51820", "scope": "Site"}}})
 		_ = unstructured.SetNestedSlice(fixture.Object, nodes, "spec", "nodes")
-		g := provisionGateway(t, fixture)
 		p := &rlarkv1alpha1.ClusterProvision{
 			ObjectMeta: metav1.ObjectMeta{Name: "rlark-encode", UID: "provision-uid"},
 			Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "encode", Machine: &rlarkv1alpha1.ClusterProvisionMachine{Address: "192.168.61.70", Port: 12000, User: "ops", TunnelEndpoint: tc.endpoint}},
@@ -367,6 +404,7 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 				NodeName: "encode-1", PrivateAddress: "192.168.31.64", PublicKey: "KEY", Routes: []string{"192.168.31.0/24"},
 			}},
 		}
+		g := provisionGateway(t, fixture, p.DeepCopy())
 		if _, err := testProvisionRun(g, nil).declare(context.Background(), p); err != nil {
 			t.Fatal(err)
 		}

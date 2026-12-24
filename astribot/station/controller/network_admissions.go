@@ -70,6 +70,10 @@ func (n *networkNodes) takenAddresses(spec stationv1alpha1.SiteNetworkSpec, admi
 			taken = append(taken, node.Address)
 		}
 	}
+	// The control plane of a cluster whose machine has yet to join holds its address by its name alone.
+	for _, name := range spec.Names {
+		taken = append(taken, name.Address)
+	}
 	for i := range admissions {
 		admission := &admissions[i]
 		if address := cmp.Or(admission.Spec.Address, admission.Status.Address); address != "" {

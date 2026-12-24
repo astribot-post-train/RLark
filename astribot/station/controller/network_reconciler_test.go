@@ -982,6 +982,22 @@ func TestNetworkLeavesOutADeclaredNodeAtAnAddressAnAdmissionHolds(t *testing.T) 
 	}
 }
 
+// A cluster whose machine has yet to join holds its control plane's address by name alone: no admission is given it.
+func TestAnAdmissionIsNotGivenANamedAddress(t *testing.T) {
+	siteNetwork := testSiteNetwork()
+	siteNetwork.Spec.Names = []stationv1alpha1.SiteNetworkName{{Name: "cp.away.rlark.internal", Address: "10.254.240.5"}}
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-dev", Name: "desk", Generation: 1},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "dev", CodeHash: strings.Repeat("a", 64), ExpiresAt: metav1.NewTime(time.Unix(1_800_000_600, 0)), JoinKey: "key-join"}}
+	r, c := newNetworkTest(t, siteNetwork, admission)
+	reconcileNetwork(t, r)
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(admission), admission); err != nil {
+		t.Fatal(err)
+	}
+	if got := admission.Status; got.Address != "10.254.240.6" || got.JoinAddress != "10.254.240.7" {
+		t.Fatalf("address %s, join address %s; want .6 and .7: .5 is the control plane's", got.Address, got.JoinAddress)
+	}
+}
+
 // A redeemed admission says where its join stands, step by step.
 func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 	now := time.Now().UTC()

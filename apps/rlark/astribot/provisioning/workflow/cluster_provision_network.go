@@ -194,28 +194,7 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	if err != nil || server.Hostname() == "" {
 		return "", fmt.Errorf("the Gateway's --server-address %q names no host", r.g.serverAddress)
 	}
-	taken, otherAddresses, unread, err := r.g.takenNetworks(ctx, p)
-	if err != nil {
-		return "", err
-	}
-	var origin string
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := r.g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
-		if origin, err = checkProvisionSite(network, p, server.Hostname()); err != nil {
-			return err
-		}
-		if err := allocateProvisionNetwork(network, p, taken, otherAddresses); err != nil {
-			return err
-		}
-		if err := editProvisionSiteNetwork(network, p, registryHost, origin, server.Hostname()); err != nil {
-			return err
-		}
-		_, err = r.g.updateSiteNetwork(ctx, network)
-		return err
-	})
+	origin, unread, err := r.g.declareNetworks(ctx, p, registryHost, server.Hostname())
 	if err != nil {
 		return "", err
 	}
@@ -237,6 +216,43 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	return readback + "; status.declared holds its tunnel document", nil
 }
 
+// declareNetworks chooses the provision's address and subnets, declares them in the SiteNetwork and records them in the
+// provision. One making at a time: the next one sees what this one chose in its record.
+func (g *Service) declareNetworks(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, registryHost, server string) (origin string, unread []string, err error) {
+	g.declaring.Lock()
+	defer g.declaring.Unlock()
+	taken, otherAddresses, unread, err := g.takenNetworks(ctx, p)
+	if err != nil {
+		return "", nil, err
+	}
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		network, err := g.siteNetwork(ctx)
+		if err != nil {
+			return err
+		}
+		if origin, err = checkProvisionSite(network, p, server); err != nil {
+			return err
+		}
+		// station-controller gives admissions their addresses meanwhile: they are read right before the choice.
+		admitted, err := g.admissionAddresses(ctx)
+		if err != nil {
+			return err
+		}
+		if err := allocateProvisionNetwork(network, p, taken, append(admitted, otherAddresses...)); err != nil {
+			return err
+		}
+		if err := editProvisionSiteNetwork(network, p, registryHost, origin, server); err != nil {
+			return err
+		}
+		_, err = g.updateSiteNetwork(ctx, network)
+		return err
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return origin, unread, g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.Facts = p.Status.Facts })
+}
+
 // checkProvisionSite refuses a site or cluster the SiteNetwork already has elsewhere, and a SiteNetwork without the
 // names a new site needs; it answers the origin registry's address.
 func checkProvisionSite(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, server string) (string, error) {
@@ -254,16 +270,13 @@ func checkProvisionSite(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.C
 	return origin, nil
 }
 
-// takenNetworks are the Pod and Service networks and tunnel addresses other clusters hold: other makings' records,
-// the node admissions, and, until the provision has chosen its subnets, every online cluster's own API. unread names
+// takenNetworks are the Pod and Service networks and tunnel addresses other clusters hold: other makings' records
+// and, until the provision has chosen its subnets, every online cluster's own API. unread names
 // the clusters that were offline and so not read.
 func (g *Service) takenNetworks(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (taken []netip.Prefix, addresses, unread []string, err error) {
 	others, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list cluster provisions: %w", err)
-	}
-	if addresses, err = g.admissionAddresses(ctx); err != nil {
-		return nil, nil, nil, err
 	}
 	for _, other := range others.Items {
 		if other.Name != p.Name {
