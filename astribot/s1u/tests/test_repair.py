@@ -746,6 +746,15 @@ def test_a_driver_not_started_under_an_emergency_stop_is_no_fault(tmp_path):
     assert pipeline.now["phase"] == "repaired"
 
 
+def test_a_stuck_cameras_record_without_a_code_is_told_by_its_text():
+    """The record an earlier image left on the Node is still there when this one starts."""
+    for reason, found in ((camera_reasons.NO_DEVICE, ()), (camera_reasons.NO_SERVICE, ("no answer",)),
+                          (camera_reasons.UNANSWERING, ("2-3.2.3",)),
+                          (camera_reasons.MISWIRED, ("wrist_left", "2-1.3.3", "wrist_left", "2-1.2"))):
+        assert camera_reasons.code_of(dict(last_result=reason.of(*found).text)) == reason.code
+    assert camera_reasons.code_of(dict(last_result=camera_reasons.STUCK.text)) is None
+
+
 def test_a_camera_that_needs_hands_is_called_for_at_once(tmp_path):
     miswired = camera_reasons.MISWIRED.of("wrist_left", "2-1.3.3", "wrist_left", "2-1.2")
     for index, (reason, state) in enumerate(((miswired, "ok"), (camera_reasons.UNANSWERING.of("2-3.2.3"), "absent"))):
