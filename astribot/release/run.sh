@@ -83,11 +83,13 @@ digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$L
 # 1. The public images the Dockerfiles start from (the file mirror), into the site's registry's mirror/…: those it
 # lacks, copied as they are (Docker Hub limits what is asked of it).
 mirror_base_images() {
-  local mirror source
+  local mirror source held
   while read -r mirror source; do
     [[ -n $mirror && $mirror != \#* ]] || continue
-    skopeo inspect --raw --tls-verify=false "docker://$LOCAL/${mirror%%:*}@${source#*@}" > /dev/null 2>&1 ||
-      skopeo --insecure-policy copy -q --preserve-digests --retry-times 3 --dest-tls-verify=false "docker://$source" "docker://$LOCAL/$mirror"
+    held=$LOCAL/${mirror%%:*}@${source#*@}
+    skopeo inspect --raw --tls-verify=false "docker://$held" > /dev/null 2>&1 ||
+      skopeo --insecure-policy copy -q --preserve-digests --retry-times 3 --dest-tls-verify=false \
+        "docker://$source" "docker://$LOCAL/$mirror"
   done < "$RELEASE/mirror"
 }
 
@@ -179,17 +181,20 @@ archive_installer_images() {
   done
 }
 
-# build_installer <Dockerfile.installer's target> <repository>: leaves what it pushed in $reference. The target artifact
-# is the release's installer-live; image is what hack/upgrade-cluster.sh takes as IMAGE.
+# build_installer <Dockerfile.installer's target> <repository> [the release's component it is]
 build_installer() {
-  local target=$1 repository=$2 live=$RELEASE/environments/live.yaml log=build-installer-$1.log
-  build astribot/station/bootstrap/Dockerfile.installer \
+  local target=$1 repository=$2 component=${3:-} live=$RELEASE/environments/live.yaml log=build-installer-$1.log
+  local tag=$TAG-installer-live base ca reference
+  base=$(yaml_value "$live" installer base)
+  ca=$RELEASE/environments/$(yaml_value "$live" installer registryCA)
+  build astribot/station/bootstrap/Dockerfile.installer --opt "target=$target" \
     --local "installer-images=$WORK/installer-images" --opt context:installer-images=local:installer-images \
-    --opt "target=$target" --opt "build-arg:BASE=$(yaml_value "$live" installer base)" --opt "build-arg:SUFFIX=${RLARK_COMMIT:0:7}-live" \
-    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$RELEASE/environments/$(yaml_value "$live" installer registryCA)")" \
-    --output "$(push "$repository:$TAG-installer-live")" > "$WORK/$log" 2>&1 || failed "$log" "the installer, $target"
-  reference=$REGISTRY/$repository@$(digest "$repository:$TAG-installer-live")
+    --opt "build-arg:BASE=$base" --opt "build-arg:SUFFIX=${RLARK_COMMIT:0:7}-live" \
+    --opt "build-arg:REGISTRY_CA=$(base64 -w0 "$ca")" \
+    --output "$(push "$repository:$tag")" > "$WORK/$log" 2>&1 || failed "$log" "the installer, $target"
+  reference=$REGISTRY/$repository@$(digest "$repository:$tag")
   built+=("$reference")
+  if [[ $component ]]; then images+=(--image "$component=$reference"); fi
   echo "installer ($target) $reference"
 }
 
@@ -222,9 +227,8 @@ run_tests
 build_images
 extract_rlarkctl
 archive_installer_images
-build_installer artifact rlark/staging-artifact
-images+=(--image "installer-live=$reference")
-build_installer image rlark/node-bootstrap
+build_installer artifact rlark/staging-artifact installer-live
+build_installer image rlark/node-bootstrap # what hack/upgrade-cluster.sh takes as IMAGE
 docker rm -f rlark-build > /dev/null && trap - EXIT
 rm -rf "$WORK/installer-images"
 cd "$RELEASE"
