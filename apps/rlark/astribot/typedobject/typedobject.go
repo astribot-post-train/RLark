@@ -42,8 +42,7 @@ func Encode(typed any) (*unstructured.Unstructured, error) {
 func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
 	object, err := resource.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		var none T
-		return none, err
+		return *new(T), err
 	}
 	return Decode[T](object)
 }
@@ -93,8 +92,7 @@ func write[T any](typed *T, send func(*unstructured.Unstructured) (*unstructured
 		object, err = send(object)
 	}
 	if err != nil {
-		var none T
-		return none, err
+		return *new(T), err
 	}
 	return Decode[T](object)
 }
