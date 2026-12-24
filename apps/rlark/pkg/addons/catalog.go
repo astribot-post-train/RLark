@@ -121,7 +121,7 @@ func (r *registry) load() error {
 			meta:          meta,
 			dir:           entry.Name(),
 			manifestFiles: manifestFiles,
-			readFile:      manifestsFS.ReadFile,
+			readFile:      func(name string) ([]byte, error) { return readManifest(manifestsFS, name, builtInShared) },
 		}
 		r.addons[meta.Name] = a
 	}

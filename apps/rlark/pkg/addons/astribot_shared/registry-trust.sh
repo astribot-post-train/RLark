@@ -1,4 +1,5 @@
-certs=$(sed -n "s/^ *config_path *= *[\"']\([^\"':]*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1)
+directories=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1)
+certs=${directories%%:*}
 certs=${certs:-/etc/$runtime/certs.d}
 # hosts_toml HOST: how containerd pulls from HOST. ca is relative to the file's directory: the same file holds
 # for any runtime's certs.d, so the installer can lay down exactly these bytes before the node joins.
@@ -17,30 +18,29 @@ trust_hosts() {
     echo "trusted $host in $certs"
   done
 }
-# containerd 2.x pulls through its transfer service, which takes the registry config_path as one directory: a
-# list there ('a:b', the 2.x default config) leaves certs.d unread. Such a config keeps its first directory and
-# the runtime restarts once; running containers are not affected. Any other config is left alone.
+# containerd 2.x pulls through its transfer service, which takes the registry config_path as one directory: a list there
+# ('a:b', the 2.x default config) leaves certs.d unread. A machine that kept its own runtime can have one: the config
+# keeps the first directory and the runtime restarts once; running containers are not affected. containerd-fleet, which
+# every robot runs, has one directory from the installer, and is never restarted under a robot's device layer.
 single_config_path() {
-  old=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*:[^\"']*\)[\"'].*/\1/p" "$config" 2>/dev/null | head -n 1)
-  if [ -z "$old" ] || ! grep -q "^ *use_local_image_pull *= *false" "$config"; then return 0; fi
-  if [ "$ROBOT" = true ]; then
-    # Never restarted under the robot's device layer and Station: the node stays reported as deferred.
-    note="$stamp: registry config_path '$old' needs '$certs'; deferred on a robot node"
-    state="deferred $spec: containerd config_path waits for a robot restart window"
-  else
-    back_up_config registry-trust
-    sed -i "s#^\( *config_path *= *[\"']\)$old#\1$certs#" "$config"
-    restart_runtime
-    note="$stamp: registry config_path '$old' -> '$certs', $runtime restarted; was ${backup#/host}"
-  fi
+  [ "$runtime" != containerd-fleet ] || return 0
+  case $directories in *:*) ;; *) return 0 ;; esac
+  grep -q "^ *use_local_image_pull *= *false" "$config" || return 0
+  back_up_config registry-trust
+  sed -i "s#^\( *config_path *= *[\"']\)$directories#\1$certs#" "$config"
+  restart_runtime
+  note="$stamp: registry config_path '$directories' -> '$certs', $runtime restarted; was ${backup#/host}"
   echo "$note"
+  echo "    rlark.io/registry-trust-containerd: \"$note\"" >> /shared/node.yaml
 }
-# What this node is asked for (a digest of the parameters) and whether it holds.
+# What this node is asked for (a digest of the parameters), said to hold once it does.
 spec=$(printf '%s\n%s\n%s' "$HOSTS" "$MIRRORS" "$CA_CERT" | sha256sum | cut -c1-16)
-state="applied $spec"
-note=""  # what was done to the runtime's config, or waits
 trust_hosts
+cat > /shared/node.yaml <<PATCH
+metadata:
+  annotations:
+    rlark.io/registry-trust.spec: "$spec"
+    rlark.io/registry-trust.state: applied $spec
+PATCH
 single_config_path
-echo "$state"
-printf '{"metadata":{"annotations":{"rlark.io/registry-trust.spec":"%s","rlark.io/registry-trust.state":"%s"%s}}}\n' \
-  "$spec" "$state" "${note:+,\"rlark.io/registry-trust-containerd\":\"$note\"}" > /shared/node.json
+echo "applied $spec"

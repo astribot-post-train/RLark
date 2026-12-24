@@ -29,9 +29,7 @@ func newHost(t *testing.T) host {
 	}
 	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\nexec env AS_STATION_BOOTSTRAP=1 "+program+" \"$@\"\n")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
-	const shared = "../../../apps/rlark/pkg/addons/astribot_shared/"
 	scripts, _ := filepath.Glob("*.sh")
-	scripts = append(scripts, shared+"mount-unit.sh", shared+"volume-image.sh")
 	for _, script := range scripts {
 		data, err := os.ReadFile(script)
 		if err != nil {
@@ -317,7 +315,7 @@ func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
 		return h.run("set -eu; . ./lib.sh; . ./mount-unit.sh; . ./volume-image.sh; . ./lib-volumes.sh; volumes", append(settings, "NODE_VOLUMES=data=4:"+h.path("data"))...)
 	}
 	image := "var/lib/rlark/volumes/data.img"
-	if output, err := volumes("NO_ROOM=1"); err == nil || !strings.Contains(output, "FAILED: make the volume data in ") || h.exists(image) || h.exists(image+".new") {
+	if output, err := volumes("NO_ROOM=1"); err == nil || !strings.Contains(output, "FAILED: make the volume data of 4 in ") || h.exists(image) || h.exists(image+".new") {
 		t.Fatalf("on a full disk: %v\n%s", err, output)
 	}
 	for range 2 {
@@ -343,6 +341,35 @@ func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
 	h.write("size", "8\n")
 	if output, err := volumes(); err == nil || !strings.Contains(output, "a volume is not resized") {
 		t.Fatalf("at another size: %v\n%s", err, output)
+	}
+}
+
+// A path that is mounted already keeps its root's mode: its service may have closed it to others.
+func TestAMountedVolumeKeepsItsMode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mountpoint string
+		mode       os.FileMode
+		started    bool
+	}{"mounted": {"", 0o700, false}, "not mounted": {"exit 1", 0o755, true}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			h.command("systemd-escape", "echo data.mount")
+			h.command("mountpoint", tc.mountpoint)
+			h.write("etc/systemd/system/.keep", "")
+			if err := os.Mkdir(h.path("data"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := h.run("set -eu; . ./mount-unit.sh; mount_unit data /data.img " + h.path("data") + " loop"); err != nil {
+				t.Fatalf("%v\n%s", err, output)
+			}
+			if info, err := os.Stat(h.path("data")); err != nil || info.Mode().Perm() != tc.mode {
+				t.Fatalf("the volume's root: %v, %v, want mode %o", info, err, tc.mode)
+			}
+			if calls := h.calls(); !strings.Contains(calls, "systemctl enable -q data.mount") ||
+				strings.Contains(calls, "systemctl start data.mount") != tc.started {
+				t.Fatalf("calls:\n%s", calls)
+			}
+		})
 	}
 }
 

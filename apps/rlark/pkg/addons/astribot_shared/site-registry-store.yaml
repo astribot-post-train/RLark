@@ -1,0 +1,14 @@
+version: 0.1
+log: {level: warn}
+storage:
+  {{- if eq .Values.storage "filesystem" }}
+  filesystem:
+    rootdirectory: /var/lib/registry
+  {{- else }}
+  @shared site-registry-s3-store.yaml
+  redirect:
+    disable: true
+  {{- end }}
+  # Images go by digest (an image no one names any more is deleted, then garbage-collect frees its layers).
+  delete:
+    enabled: true

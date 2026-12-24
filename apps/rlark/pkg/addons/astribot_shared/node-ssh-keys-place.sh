@@ -21,9 +21,9 @@ place() {
     log "$name: $(echo "$want" | grep -c "$OPERATOR") people's keys"
   done
 }
-while :; do
+keep_placed() {
   # At boot the tunnel address may come after sshd, which then cannot listen and stays down.
   [ "$SSHD" = keep ] || h systemctl is-active -q ssh || { log "ssh was down, restarted"; h systemctl restart ssh; }
-  if place; then touch /tmp/placed; else rm -f /tmp/placed; log "not placed, tried again in 30 s"; fi
-  sleep 30 & wait $!
-done
+  place || { log "not placed, tried again in 30 s"; return 1; }
+}
+keep 30 keep_placed

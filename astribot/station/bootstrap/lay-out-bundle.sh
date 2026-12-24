@@ -1,8 +1,8 @@
 #!/bin/sh
 # What an installer's bundle takes from this tree, laid into BUNDLE for build.sh and Dockerfile.installer alike:
-# station-gateway from PROGRAMS, the scripts, the two it shares with RLark's addons, the tag a node says it was installed
-# from (rlark.io/node-install-spec) and, with CA_FILE, the first trust in the site's registry. ARCHIVE is the bundle as it
-# lies on a machine, with PROGRAMS' station-bootstrap beside its files: the same bytes from the same files.
+# station-gateway from PROGRAMS, the scripts, the tag a node says it was installed from (rlark.io/node-install-spec) and,
+# with CA_FILE, the first trust in the site's registry. ARCHIVE is the bundle as it lies on a machine, with PROGRAMS'
+# station-bootstrap beside its files: the same bytes from the same files.
 #
 #   lay-out-bundle.sh BUNDLE TAG PROGRAMS ARCHIVE [CA_FILE]
 set -eu
@@ -11,9 +11,6 @@ here=$(dirname "$0")
 install -m 755 "$programs/station-gateway" "$bundle/bin/"
 for script in "$here"/*.sh; do
   case ${script##*/} in build.sh|lay-out-*.sh) ;; *) install -m 755 "$script" "$bundle/" ;; esac
-done
-for script in mount-unit.sh volume-image.sh; do
-  install -m 755 "$here/../../../apps/rlark/pkg/addons/astribot_shared/$script" "$bundle/"
 done
 echo "$tag" > "$bundle/tag"
 if [ -n "$ca" ]; then

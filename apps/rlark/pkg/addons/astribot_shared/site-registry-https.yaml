@@ -1,0 +1,9 @@
+http:
+  addr: {{ .Values.listen }}
+  tls:
+    certificate: /run/site-registry/tls.crt
+    key: /run/site-registry/tls.key
+auth:
+  htpasswd:
+    realm: RLark registry
+    path: /run/site-registry/htpasswd

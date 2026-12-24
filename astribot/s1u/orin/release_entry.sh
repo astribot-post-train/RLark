@@ -10,7 +10,7 @@ if [ -e "$home/rl/.rlark-payloads" ]; then
   done
 fi
 if [ -e "$home/rl/camera-timestamps/libastribot_camera_lib.vendor.so" ]; then
-  camera_timestamps restore
+  restore_camera_files "$changed_camera_files"
   start_vendor cameras 192.168.0.11 192.168.0.10
 fi
 take_back_system /etc/udev/rules.d/70-s1u-camera.rules

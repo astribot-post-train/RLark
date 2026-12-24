@@ -1,0 +1,7 @@
+# The registry's files, the manifest's data. It gives its Pods the same text as an annotation, since the
+# registry reads them only when it starts: a changed value replaces the Pods.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .AddonName }}
+  namespace: rlark-system

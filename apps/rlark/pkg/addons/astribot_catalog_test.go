@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"path"
 	"reflect"
 	"testing"
 
@@ -113,8 +112,7 @@ func TestRcloneNodesFollowASelectorThatReadsAsABoolean(t *testing.T) {
 }
 
 // An Item is rendered by the official Render from its own templates. The manifests of every built-in item must come out
-// as the official Registry's do (the bytes, or the error of a value a template cannot take). The official one knows no
-// @shared lines: both are given the manifests as the files have them.
+// as the official Registry's do (the bytes, or the error of a value a template cannot take).
 func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 	for name, item := range Catalog.builtIn {
 		values := map[string]string{}
@@ -123,17 +121,9 @@ func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 				values[p.Name] = "value"
 			}
 		}
-		asWritten := &Item{meta: item.meta, templates: map[string][]byte{}}
-		for file := range item.templates {
-			raw, err := manifestsFS.ReadFile(path.Join("catalog", name, "manifests", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			asWritten.templates[file] = raw
-		}
 		official, _ := Registry.Get(name)
 		want, wantErr := official.Render(values, "rlark-system", name, "uid")
-		got, err := asWritten.Render(values, "rlark-system", name, "uid")
+		got, err := item.Render(values, "rlark-system", name, "uid")
 		if fmt.Sprint(err) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s renders differently from the official registry: official %v, item %v", name, wantErr, err)
 		}

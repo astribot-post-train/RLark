@@ -1,0 +1,10 @@
+config.yml: |
+  @shared site-registry-store.yaml
+  @shared site-registry-https.yaml
+{{- if .Values.localListen }}
+# The same store at an entry on the node's loopback, for what runs on the node itself: plain HTTP, no account.
+config-local.yml: |
+  @shared site-registry-store.yaml
+  http:
+    addr: {{ .Values.localListen }}
+{{- end }}

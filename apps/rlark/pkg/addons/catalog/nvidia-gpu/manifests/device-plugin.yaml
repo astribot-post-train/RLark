@@ -1,18 +1,10 @@
+{{- $app := "nvidia-device-plugin" }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: nvidia-device-plugin
-  namespace: rlark-system
-  labels:
-    app: nvidia-device-plugin
+  @shared app-metadata.yaml
 spec:
-  selector:
-    matchLabels:
-      app: nvidia-device-plugin
-  template:
-    metadata:
-      labels:
-        app: nvidia-device-plugin
+  @shared app-pods.yaml
     spec:
       # The sandbox's runtime is chosen when the Pod is made: nvidia, which exists once nvidia-runtime has run.
       runtimeClassName: nvidia

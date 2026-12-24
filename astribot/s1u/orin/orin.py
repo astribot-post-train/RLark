@@ -123,7 +123,7 @@ class Orin:
             return dict(label="removed", error=None, waiting=None)
         listed = self.login.read(key, dict(declared=orin_payloads.DECLARED))["declared"]
         steps = [step for name in listed.split() for step in orin_payloads.drop(self.login, key, name)]
-        restored = self.login.run(key, "camera_timestamps.py", "restore")
+        restored = self.login.run(key, "remote/restore_camera_files.py", camera_timestamps.changed_files())
         steps.append(restored)
         if not restored.returncode:
             steps.append(self.login.run(key, "remote/start_vendor.sh", "cameras",

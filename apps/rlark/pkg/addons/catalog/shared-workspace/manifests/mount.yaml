@@ -1,21 +1,13 @@
+{{- $app := .AddonName }}
 # The workspace in each node's own file system, where the person at the machine uses it as a directory.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 共享工作区没有挂上
 spec:
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared app-pods.yaml
     spec:
       # Mounted in the node's own mount and network namespaces (nsenter -t 1): the connection outlives the Pod.
       hostPID: true
@@ -38,6 +30,5 @@ spec:
             - {name: MOUNT_PATH, value: {{ .Values.path | printf "%q" }}}
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
           readinessProbe:
-            exec:
-              command: [test, -f, /tmp/answers]
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 5

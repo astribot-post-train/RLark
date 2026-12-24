@@ -1,22 +1,14 @@
+{{- $app := .AddonName }}
 # People's keys of RLark's SSH key page on every node but the robots (s1u-robot places theirs), and each node's own
 # keys on its Node for the gateway's ssh_config and known_hosts.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 节点 SSH 公钥没有放上
 spec:
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared app-pods.yaml
     spec:
       serviceAccountName: node-ssh-keys
       # The node's own accounts and files, in its mount and network namespaces (nsenter -t 1).
@@ -71,8 +63,7 @@ spec:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
             - {name: SSHD, value: {{ .Values.sshd | printf "%q" }}}
           readinessProbe:
-            exec:
-              command: [test, -f, /tmp/placed]
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10
           volumeMounts:
             # A change of the page reaches the Pod without its restart; without the secret no key is placed.

@@ -1,22 +1,14 @@
+{{- $app := .AddonName }}
 # CAKE on the ingress of the chosen nodes' interface: the queue a bulk download builds moves from the
 # provider's deep buffer to this node, where small interactive flows pass it.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 节点入向整形没有挂上
 spec:
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared app-pods.yaml
     spec:
       hostNetwork: true
       # The node's own tc, ip and modprobe, in its mount namespace (nsenter -t 1).
@@ -41,8 +33,6 @@ spec:
             - {name: INTERFACE, value: {{ .Values.interface | printf "%q" }}}
             - {name: ISOLATION, value: {{ .Values.isolation | printf "%q" }}}
             - {name: EXEMPT, value: {{ .Values.exempt | printf "%q" }}}
-          # Ready while the shaping is in place: the script keeps this file only then.
           readinessProbe:
-            exec:
-              command: [test, -f, /tmp/shaped]
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10

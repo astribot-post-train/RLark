@@ -1,0 +1,30 @@
+{{- /* What annotate-node.yaml needs, for the ServiceAccount named by the argument. */ -}}
+{{- define "annotate-node-rbac" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ . }}
+  namespace: rlark-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rlark-{{ . }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rlark-{{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: rlark-{{ . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ . }}
+    namespace: rlark-system
+{{- end }}

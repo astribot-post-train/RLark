@@ -1,31 +1,17 @@
 {{- if eq .Values.role "server" }}
+{{- $app := printf "%s-server" .AddonName }}
 # The workspace itself: a logical volume of the node, shared by Samba on the node's own network, where the other
 # machines reach it by the node's address in the site tunnel.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}-server
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}-server
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 共享工作区的 Samba 不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}-server
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}-server
+  @shared one-pod.yaml
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       # The volume is made in the node's own namespaces (the init container).
       hostPID: true
       @shared image-pull-secret.yaml
@@ -58,9 +44,6 @@ spec:
               cat > /etc/samba/smb.conf <<CONF
               @shared samba-global.conf
                 guest account = workspace
-                load printers = no
-                disable spoolss = yes
-                log level = 1
               [shared_workspace]
                 path = /share
                 read only = no

@@ -1,21 +1,13 @@
+{{- $app := .AddonName }}
 # Kernel modules and sysctls on nodes already joined: the installer sets its own only at the join.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 节点内核参数没有设上
 spec:
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared app-pods.yaml
     spec:
       hostNetwork: true
       # The node's own modprobe and sysctl, in its mount namespace (nsenter -t 1).
@@ -37,6 +29,5 @@ spec:
             - {name: MODULES, value: {{ .Values.modules | printf "%q" }}}
             - {name: SYSCTLS, value: {{ .Values.sysctls | printf "%q" }}}
           readinessProbe:
-            exec:
-              command: [test, -f, /tmp/held]
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10

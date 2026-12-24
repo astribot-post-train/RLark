@@ -1,3 +1,4 @@
+{{- $app := "rdma-device-plugin" }}
 {{- /* The indentation fits both places: the ConfigMap's data and the Pods' annotation. */ -}}
 {{- define "config" }}
           {
@@ -21,7 +22,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: rdma-device-plugin
+  name: {{ $app }}
   namespace: rlark-system
 data:
   config.json: |
@@ -30,18 +31,9 @@ data:
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: rdma-device-plugin
-  namespace: rlark-system
-  labels:
-    app: rdma-device-plugin
+  @shared app-metadata.yaml
 spec:
-  selector:
-    matchLabels:
-      app: rdma-device-plugin
-  template:
-    metadata:
-      labels:
-        app: rdma-device-plugin
+  @shared app-pods.yaml
       annotations:
         # The plugin reads its config only when it starts: a changed one replaces the Pods.
         rlark.io/config: |
@@ -116,7 +108,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: rdma-device-plugin
+            name: {{ $app }}
         - name: plugins-registry
           hostPath:
             path: /var/lib/kubelet/plugins_registry

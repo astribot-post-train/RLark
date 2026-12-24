@@ -1,0 +1,5 @@
+# The Pods of $app, each with its label: the manifest goes on with the template's annotations and spec.
+selector: {matchLabels: {app: {{ $app }}}}
+template:
+  metadata:
+    labels: {app: {{ $app }}}

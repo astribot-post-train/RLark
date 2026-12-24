@@ -1,7 +1,6 @@
 #!/bin/sh
 # The room a node needs on the machine's disk, and its volumes there (NODE_VOLUMES).
-# Sourced after lib.sh by install.sh and control-plane.sh, with the steps the node volumes of
-# RLark's addons are made by too: volume-image.sh and mount-unit.sh (lay-out-bundle.sh).
+# Sourced after lib.sh, mount-unit.sh and volume-image.sh by install.sh and control-plane.sh.
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # mount_points_empty: a volume is mounted where nothing is, or over itself.
@@ -56,26 +55,14 @@ volumes() {
   local volume volume_name path image unit
   for volume in $(declared_volumes); do
     volume_name=${volume%%=*} path=${volume#*:} image=$(volume_image "$volume")
-    declared_image "$volume_name" "$volume" "$image"
+    make_volume_image "$volume_name" "$(volume_size "$volume")"
     unit=$(systemd-escape --path --suffix=mount "$path")
-    if ! mountpoint -q "$path"; then
-      install -d "$path"
-    elif grep -sqxF "What=$image" "/etc/systemd/system/$unit" && systemctl is-enabled -q "$unit"; then
+    if mountpoint -q "$path" && grep -sqxF "What=$image" "/etc/systemd/system/$unit" && systemctl is-enabled -q "$unit"; then
       continue
     fi
     mount_unit "RLark node volume $volume_name" "$image" "$path" loop ||
       fail "mount the volume $volume_name at $path: journalctl -u $unit"
   done
-}
-# declared_image NAME VOLUME IMAGE: the file IMAGE is there, of the size VOLUME declares.
-declared_image() {
-  if [ ! -e "$3" ]; then
-    make_volume_image "$1" "$(volume_bytes "$2")" "$3" || fail "make the volume $1 in /var/lib/rlark/volumes"
-    stamp "volume $1: $(volume_size "$2") in $3"
-  elif [ "$(stat -c %s "$3")" != "$(volume_bytes "$2")" ]; then
-    fail "the volume $1 is $(stat -c %s "$3" | numfmt --to=iec) on this machine, not the declared" \
-      "$(volume_size "$2"): a volume is not resized"
-  fi
 }
 # volumes_kept: the volumes the kubelet's data and its runtime's are in already,
 # as NODE_VOLUMES names them: a machine that was a node before has them still.

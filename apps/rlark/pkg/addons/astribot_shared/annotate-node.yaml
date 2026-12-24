@@ -1,6 +1,6 @@
-image: {{ $.Values.kubectlImage }}
+image: {{ .Values.kubectlImage }}
 imagePullPolicy: IfNotPresent
-args: [patch, node, $(NODE_NAME), --type=merge, --patch-file=/shared/node.json]
+args: [patch, node, $(NODE_NAME), --type=merge, --patch-file=/shared/node.yaml]
 env:
   - name: NODE_NAME
     valueFrom:

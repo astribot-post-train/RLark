@@ -1,0 +1,18 @@
+# The node profile and the bodies as the tuner installs them on the host. Created empty on a robot that just
+# joined: the device layer waits for the tuner.
+- name: profile
+  hostPath: {path: /etc/rlark/s1u, type: DirectoryOrCreate}
+# The device layer's data on the host (what its sessions record before it is uploaded) and its run directory,
+# where the application's Station on the same robot finds its socket.
+- name: device-data
+  hostPath: {path: {{ .Values.deviceData }}, type: DirectoryOrCreate}
+- name: device-run
+  hostPath: {path: {{ .Values.deviceData }}/run, type: DirectoryOrCreate}
+- name: device-token
+  secret:
+    secretName: {{ .Values.deviceTokenSecret }}
+    defaultMode: 0400
+- name: device-shm
+  emptyDir: {medium: Memory, sizeLimit: 512Mi}
+- name: station-shm
+  emptyDir: {medium: Memory, sizeLimit: 512Mi}

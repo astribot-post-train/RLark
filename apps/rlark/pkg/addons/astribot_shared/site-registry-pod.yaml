@@ -1,7 +1,9 @@
 # The Pod of a registry or a cache but for its containers. The manifest's $directory is where the node keeps the content,
 # empty for a registry that keeps it in the object store.
 @shared node-selector.yaml
-@shared on-node-network.yaml
+hostNetwork: true
+dnsPolicy: ClusterFirstWithHostNet
+automountServiceAccountToken: false
 tolerations:
   - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
   @shared node-pressure-tolerations.yaml
@@ -9,13 +11,11 @@ priorityClassName: system-node-critical
 {{- if $directory }}
 {{- if .Values.volumeSize }}
 hostPID: true
-{{- end }}
 initContainers:
-  {{- if .Values.volumeSize }}
   - name: make-volume
     @shared make-volume.yaml
-  {{- end }}
-  # Refuses a directory on the disk the node itself runs on: volumeSize is empty, or the mount there is a bind of it.
+{{- else }}
+initContainers:
   - name: volume
     image: {{ .Values.image }}
     imagePullPolicy: IfNotPresent
@@ -29,6 +29,7 @@ initContainers:
       - {name: data, mountPath: /var/lib/registry}
       - {name: cache-parent, mountPath: /run/parent, readOnly: true}
 {{- end }}
+{{- end }}
 volumes:
   - name: config
     configMap:
@@ -41,10 +42,12 @@ volumes:
     hostPath:
       path: {{ $directory }}
       type: DirectoryOrCreate
+  {{- if not .Values.volumeSize }}
   - name: cache-parent
     hostPath:
       path: /var/lib
       type: Directory
+  {{- end }}
   {{- end }}
   - name: credentials
     secret:

@@ -15,9 +15,11 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/yaml"
 )
 
 // An item of the catalog directory is offered and rendered like a built-in
@@ -243,6 +245,17 @@ func containerNames(containers []corev1.Container) []string {
 	return names
 }
 
+// patchedAnnotations are those of the Node's patch an init container left in dir (annotate-node.yaml sends it).
+func patchedAnnotations(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	raw, _ := os.ReadFile(filepath.Join(dir, "node.yaml"))
+	var patch metav1.PartialObjectMetadata
+	if err := yaml.UnmarshalStrict(raw, &patch); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	return patch.Annotations
+}
+
 // The live robots' s1u-robot: the device layer, its Station and the Orin payloads, each payload an init container of
 // its own.
 func TestS1URobotRendersTheDeviceLayerAndEachPayload(t *testing.T) {
@@ -411,50 +424,43 @@ func TestRDMADevicePluginRendersItsConfig(t *testing.T) {
 }
 
 // registry-trust on stubbed nodes: a config_path that is a list becomes its first directory and the runtime restarts
-// once; it does not on a node that has one directory already, nor on a robot, which is annotated as deferred.
+// once; it does not on a node that has one directory already, nor where the runtime is the installer's, as on robots.
 func TestRegistryTrustRestartsOnlyARuntimeWithAListOfDirectories(t *testing.T) {
 	const list, single = "/etc/containerd/certs.d:/etc/docker/certs.d", "/etc/containerd/certs.d"
-	scripts := map[string]string{}
+	var script string
 	values := map[string]string{"hosts": "a.internal:5443,b:1", "mirrors": "http://127.0.0.1:5444", "caCert": "CA", "image": "busybox", "kubectlImage": "kubectl"}
 	for _, object := range render(t, "registry-trust", values) {
 		if object, ok := object.(*appsv1.DaemonSet); ok {
-			scripts[object.Name] = object.Spec.Template.Spec.InitContainers[0].Command[2]
+			script = object.Spec.Template.Spec.InitContainers[0].Command[2]
 		}
 	}
 	for _, test := range []struct {
-		daemonSet, robot, path, wantPath, wantState string
-		restarts                                    int
+		runtime, path, wantPath string
+		restarts                int
 	}{
-		{"registry-trust", "false", list, single, "applied ", 1},
-		{"registry-trust", "false", single, single, "applied ", 0},
-		{"registry-trust-robot", "true", list, list, "deferred ", 0},
+		{"containerd", list, single, 1},
+		{"containerd", single, single, 0},
+		{"containerd-fleet", list, list, 0},
 	} {
 		dir := t.TempDir()
-		os.MkdirAll(filepath.Join(dir, "host/etc/containerd-fleet"), 0o755)
+		os.MkdirAll(filepath.Join(dir, "host/etc", test.runtime), 0o755)
 		os.MkdirAll(filepath.Join(dir, "host/var/lib/kubelet"), 0o755)
-		os.WriteFile(filepath.Join(dir, "host/var/lib/kubelet/config.yaml"), []byte("containerRuntimeEndpoint: \"unix:///run/containerd-fleet/containerd.sock\"\n"), 0o644)
-		config := filepath.Join(dir, "host/etc/containerd-fleet/config.toml")
+		os.WriteFile(filepath.Join(dir, "host/var/lib/kubelet/config.yaml"), []byte("containerRuntimeEndpoint: \"unix:///run/"+test.runtime+"/containerd.sock\"\n"), 0o644)
+		config := filepath.Join(dir, "host/etc", test.runtime, "config.toml")
 		os.WriteFile(config, []byte("config_path = '"+test.path+"'\nuse_local_image_pull = false\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+dir+"/asked\n"), 0o755)
-		script := strings.NewReplacer("/host/", dir+"/host/", "/host$", dir+"/host$", "/shared/", dir+"/").Replace(scripts[test.daemonSet])
-		command := exec.Command("sh", "-ec", script)
-		command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ROBOT="+test.robot, "HOSTS="+values["hosts"], "MIRRORS="+values["mirrors"], "CA_CERT=CA")
+		stubbed := strings.NewReplacer("/host/", dir+"/host/", "/host$", dir+"/host$", "/shared/", dir+"/").Replace(script)
+		command := exec.Command("sh", "-ec", stubbed)
+		command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "HOSTS="+values["hosts"], "MIRRORS="+values["mirrors"], "CA_CERT=CA")
 		if out, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("%v: %v %s", test, err, out)
 		}
-		var patch struct {
-			Metadata struct{ Annotations map[string]string }
-		}
-		raw, _ := os.ReadFile(filepath.Join(dir, "node.json"))
-		if err := json.Unmarshal(raw, &patch); err != nil {
-			t.Fatalf("%v: %v %s", test, err, raw)
-		}
-		notes := patch.Metadata.Annotations
+		notes := patchedAnnotations(t, dir)
 		asked, _ := os.ReadFile(filepath.Join(dir, "asked"))
 		left, _ := os.ReadFile(config)
-		if strings.Count(string(asked), "systemctl restart containerd-fleet") != test.restarts || !strings.Contains(string(left), "'"+test.wantPath+"'") ||
-			!strings.HasPrefix(notes["rlark.io/registry-trust.state"], test.wantState+notes["rlark.io/registry-trust.spec"]) ||
-			(notes["rlark.io/registry-trust-containerd"] != "") != (test.path == list) {
+		if strings.Count(string(asked), "systemctl restart "+test.runtime+"\n") != test.restarts || !strings.Contains(string(left), "'"+test.wantPath+"'") ||
+			len(notes["rlark.io/registry-trust.spec"]) != 16 || notes["rlark.io/registry-trust.state"] != "applied "+notes["rlark.io/registry-trust.spec"] ||
+			(notes["rlark.io/registry-trust-containerd"] != "") != (test.restarts == 1) {
 			t.Fatalf("%v: asked %q, config %q, annotations %v", test, asked, left, notes)
 		}
 		hosts, _ := os.ReadFile(filepath.Join(dir, "host/etc/containerd/certs.d/b:1/hosts.toml"))
@@ -474,7 +480,7 @@ func TestSiteRegistryRendersTheSitesRoles(t *testing.T) {
 		containers  int
 	}{
 		{map[string]string{"storage": "filesystem", "volumeSize": "300G", "localListen": "127.0.0.1:5443"}, 1, 2},
-		{map[string]string{"role": "cache", "upstream": "https://origin.rlark.internal:5443", "caCert": "x", "prewarm": "registry.rlark.internal:5443/fleet/robot@sha256:z"}, 2, 2},
+		{map[string]string{"role": "cache", "upstream": "https://origin.rlark.internal:5443", "caCert": "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----", "prewarm": "registry.rlark.internal:5443/fleet/robot@sha256:z"}, 2, 2},
 	} {
 		values := maps.Clone(base)
 		maps.Copy(values, test.values)
@@ -511,7 +517,7 @@ func TestNodeIngressShapingRenders(t *testing.T) {
 	}
 	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["kubernetes.io/hostname"] != "gpu-1" || !*shape.SecurityContext.Privileged ||
 		!maps.Equal(env, map[string]string{"INGRESS_RATE": "184mbit", "EGRESS_RATE": "", "INTERFACE": "", "ISOLATION": "triple-isolate", "EXEMPT": "192.168.0.0/16"}) ||
-		!slices.Equal(shape.ReadinessProbe.Exec.Command, []string{"test", "-f", "/tmp/shaped"}) {
+		!slices.Equal(shape.ReadinessProbe.Exec.Command, []string{"test", "-f", "/tmp/ready"}) {
 		t.Fatalf("shaping %+v", pod)
 	}
 	if out, err := exec.Command("sh", "-n", "-c", shape.Args[0]).CombinedOutput(); err != nil {
@@ -542,7 +548,7 @@ func TestNodeKernelRenders(t *testing.T) {
 	dir := t.TempDir()
 	asked := filepath.Join(dir, "asked")
 	os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+asked+"\ncase \"$*\" in *systemctl*) echo \"$NODE_STATE\";; esac\n"), 0o755)
-	script := strings.Replace(kernel.Args[0], "first=1\n", "kill -TERM $$\n", 1)
+	script := strings.Replace(kernel.Args[0], "keep 60 hold", "kill -TERM $$", 1)
 	for state, removed := range map[string]bool{"running": true, "degraded": true, "stopping": false, "offline": false, "": false} {
 		os.Remove(asked)
 		command := exec.Command("sh", "-c", script)
@@ -552,6 +558,49 @@ func TestNodeKernelRenders(t *testing.T) {
 		}
 		if calls, _ := os.ReadFile(asked); strings.Contains(string(calls), "rm -f /etc/modules-load.d/rlark-node-kernel.conf /etc/sysctl.d/91-rlark-node-kernel.conf") != removed {
 			t.Fatalf("%q: %s", state, calls)
+		}
+	}
+}
+
+// One round of what node-kernel and node-ingress-shaping keep on a stubbed node: a Pod that is not ready yet, at its start
+// or after a round that failed, always sets it; a ready one only where it was changed.
+func TestNodeScriptsSetWhatDoesNotHold(t *testing.T) {
+	addons := map[string]struct{ round, set, changed, failed string }{
+		"node-kernel":          {"hold", "modules: m; sysctls: a=1", "a value was changed on the node", "not set, tried again in 60 s"},
+		"node-ingress-shaping": {"dev='' told=false; keep_shaped", "eth0: ingress at 1mbit", "the shaping was removed or changed", "eth0: shaping failed, tried again in 10 s"},
+	}
+	for name, addon := range addons {
+		values := map[string]string{"image": "busybox", "ingressRate": "1mbit", "interface": "eth0", "modules": "m", "sysctls": "a=1"}
+		script := render(t, name, values)[0].(*appsv1.DaemonSet).Spec.Template.Spec.Containers[0].Args[0]
+		for _, test := range []struct {
+			ready, held, settable bool
+			said                  []string
+		}{
+			{false, true, true, []string{addon.set}},
+			{false, false, false, []string{addon.failed}},
+			{true, true, true, nil},
+			{true, false, false, []string{addon.changed, addon.failed}},
+		} {
+			dir := t.TempDir()
+			if test.ready {
+				os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
+			}
+			// What the node answers when it is asked for its state, and whether it takes a change.
+			os.WriteFile(filepath.Join(dir, "nsenter"), []byte(`#!/bin/sh
+case "$*" in
+*"sysctl -n"*) $HELD && echo 1; exit 0 ;;
+*show*) $HELD && echo "<A,UP> qdisc cake 1: Redirect to device ifb-ingress"; exit 0 ;;
+esac
+$SETTABLE`), 0o755)
+			round := strings.ReplaceAll(script[:strings.Index(script, "\ntrap ")], "/tmp/", dir+"/") + "\n" + addon.round
+			command := exec.Command("sh", "-c", round)
+			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "MODULES=m", "SYSCTLS=a=1", "INTERFACE=eth0", "INGRESS_RATE=1mbit",
+				"EXEMPT=", "EGRESS_RATE=", "ISOLATION=flows", "HELD="+strconv.FormatBool(test.held), "SETTABLE="+strconv.FormatBool(test.settable))
+			out, err := command.CombinedOutput()
+			missing := slices.ContainsFunc(test.said, func(line string) bool { return !strings.Contains(string(out), line) })
+			if (err == nil) != test.settable || missing || strings.Count(string(out), "\n") != len(test.said) {
+				t.Fatalf("%s %+v: %v %s", name, test, err, out)
+			}
 		}
 	}
 }
@@ -607,7 +656,7 @@ func TestNodeSSHKeysPlaces(t *testing.T) {
 	for name, body := range stubs {
 		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 	}
-	script = strings.ReplaceAll(script[:strings.Index(script, "while :")], "/ssh-keys/authorized_keys", page) + "place\n"
+	script = strings.ReplaceAll(script[:strings.Index(script, "\nkeep ")], "/ssh-keys/authorized_keys", page) + "\nplace\n"
 	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
 	file := filepath.Join(home, ".ssh", "authorized_keys")
 	os.WriteFile(file, []byte("ssh-ed25519 OWN me@laptop\nssh-ed25519 OLD rlark-operator:gone\n"), 0o644)
@@ -644,14 +693,13 @@ func TestNodeSSHKeysReadsNodeWithoutAccounts(t *testing.T) {
 	} {
 		os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 	}
-	told := filepath.Join(dir, "node.json")
-	command := exec.Command("sh", "-ec", strings.ReplaceAll(script, "/shared/node.json", told))
+	command := exec.Command("sh", "-ec", strings.ReplaceAll(script, "/shared/", dir+"/"))
 	command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "ACCOUNTS=server", "SSHD=keep")
 	if out, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("read: %v %s", err, out)
 	}
-	if got, _ := os.ReadFile(told); !strings.Contains(string(got), `\"account\": \"\"`) {
-		t.Fatalf("node.json %s", got)
+	if keys := patchedAnnotations(t, dir)["rlark.io/ssh-keys"]; !strings.Contains(keys, `"account": ""`) || !json.Valid([]byte(keys)) {
+		t.Fatalf("keys %s", keys)
 	}
 }
 

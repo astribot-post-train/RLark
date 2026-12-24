@@ -1,22 +1,10 @@
-{{- /* Robots have a DaemonSet of their own, whose Pods never restart the container runtime. */ -}}
-{{- range $name := splitList "," "registry-trust,registry-trust-robot" }}
-{{- $robot := eq $name "registry-trust-robot" }}
----
+{{- $app := "registry-trust" }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ $name }}
-  namespace: rlark-system
-  labels:
-    app: {{ $name }}
+  @shared app-metadata.yaml
 spec:
-  selector:
-    matchLabels:
-      app: {{ $name }}
-  template:
-    metadata:
-      labels:
-        app: {{ $name }}
+  @shared app-pods.yaml
     spec:
       serviceAccountName: registry-trust
       hostPID: true
@@ -24,18 +12,10 @@ spec:
       priorityClassName: system-node-critical
       tolerations:
         - operator: Exists
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: rlark.io/node-category
-                    operator: {{ if $robot }}In{{ else }}NotIn{{ end }}
-                    values: [robot]
       terminationGracePeriodSeconds: 1
       initContainers:
         - name: install
-          image: {{ $.Values.image }}
+          image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -44,15 +24,13 @@ spec:
               @shared kubelet-runtime.sh
               @shared registry-trust.sh
           env:
-            - name: ROBOT
-              value: "{{ $robot }}"
             - name: HOSTS
-              value: "{{ $.Values.hosts }}"
+              value: "{{ .Values.hosts }}"
             - name: MIRRORS
-              value: "{{ $.Values.mirrors }}"
+              value: "{{ .Values.mirrors }}"
             - name: CA_CERT
               value: |
-{{ indent 16 $.Values.caCert }}
+{{ indent 16 .Values.caCert }}
           securityContext:
             privileged: true
           volumeMounts:
@@ -67,7 +45,7 @@ spec:
           @shared annotate-node.yaml
       containers:
         - name: idle
-          image: {{ $.Values.image }}
+          image: {{ .Values.image }}
           @shared idle.yaml
           resources:
             requests: {cpu: 1m, memory: 8Mi}
@@ -80,4 +58,3 @@ spec:
             path: /var/lib/kubelet
         - name: shared
           emptyDir: {}
-{{- end }}

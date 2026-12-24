@@ -18,7 +18,15 @@ must_read_codes() {
     *) busy "读不到机器人的电源状态（厂商的系统监控没有应答），等机器人启动完再试" ;;
   esac
 }
-running() { pgrep -f '[v]r_control_main[.]py' >/dev/null; }
+# wait_until TENTHS COMMAND: whether COMMAND comes to hold before n, the tenths of a second waited, is TENTHS.
+wait_until() {
+  until "$2"; do
+    [ $n -lt "$1" ] || return 1
+    n=$((n + 1))
+    sleep 0.1
+  done
+}
+teleoperation_ended() { ! pgrep -f '[v]r_control_main[.]py' >/dev/null; }
 end_teleoperation() {
   install -d -m 700 /var/lib/rlark/handover
   { echo teleoperation; if has "$vr"; then echo vr; fi; } > $kept
@@ -27,15 +35,9 @@ end_teleoperation() {
   vendor vr_start_teleop_driver false 2>/dev/null || true
   # The program goes on after the page's messages and after SIGINT; SIGTERM ends it at once.
   n=0
-  while running && [ $n -lt 30 ]; do
-    case $n in
-      5) pkill -TERM -f '[v]r_control_main[.]py' || true ;;
-      25) pkill -KILL -f '[v]r_control_main[.]py' || true ;;
-    esac
-    n=$((n + 1))
-    sleep 0.1
-  done
-  if running; then busy "官方遥操作程序结束不了"; fi
+  wait_until 5 teleoperation_ended || pkill -TERM -f '[v]r_control_main[.]py' || true
+  wait_until 25 teleoperation_ended || pkill -KILL -f '[v]r_control_main[.]py' || true
+  wait_until 30 teleoperation_ended || busy "官方遥操作程序结束不了"
 }
 # What an ended teleoperation leaves of its CPU shield, by the vendor's own way of ending it.
 remove_cpu_shield() {
@@ -57,7 +59,7 @@ keep_network() {
 systemctl stop rlark-teleoperation 2>/dev/null || true
 must_read_codes
 took="codes $(since)"
-if running; then
+if ! teleoperation_ended; then
   end_teleoperation
   took="$took, teleoperation ended $(since) (n=$n), "
   must_read_codes

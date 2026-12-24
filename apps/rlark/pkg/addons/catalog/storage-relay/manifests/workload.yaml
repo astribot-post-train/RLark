@@ -1,30 +1,16 @@
+{{- $app := .AddonName }}
 # One Samba over a node's directory, on the node's own network, where the clusters that relay through it reach the
 # node's address in the site tunnel.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 存储中继不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared one-pod.yaml
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       containers:
@@ -42,10 +28,7 @@ spec:
               cat > /etc/samba/smb.conf <<CONF
               @shared samba-global.conf
                 map to guest = never
-                load printers = no
-                disable spoolss = yes
                 use sendfile = yes
-                log level = 1
               [{{ .Values.share }}]
                 path = /share
                 read only = {{ if eq .Values.readOnly "true" }}yes{{ else }}no{{ end }}

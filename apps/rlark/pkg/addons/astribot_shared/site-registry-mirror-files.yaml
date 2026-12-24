@@ -1,0 +1,14 @@
+config.yml: |
+  version: 0.1
+  log: {level: warn}
+  storage:
+    @shared site-registry-s3-store.yaml
+    maintenance:
+      readonly:
+        enabled: true
+      uploadpurging:
+        enabled: false
+    redirect:
+      disable: false
+  http:
+    addr: {{ .Values.listen }}

@@ -1,32 +1,17 @@
+{{- $app := .AddonName }}
 {{- $directory := .Values.dataDir }}
 # A site's standing episode relay (Fleet's fleet.workers.relay_service): one process on the node the site chose, on
 # the node's own network, where the robots reach it by the node's address in the site tunnel.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 场站 episode 中继不可用
 spec:
-  replicas: 1
-  # One process over the volume and the port.
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
-  template:
-    metadata:
-      labels:
-        app: {{ .AddonName }}
+  @shared one-pod.yaml
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       # The node volume is made in the node's own namespaces (the init container).
       hostPID: true
       @shared image-pull-secret.yaml
@@ -52,10 +37,7 @@ spec:
           readinessProbe:
             httpGet: {path: /health, port: {{ .Values.port }}}
             periodSeconds: 5
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
             limits: {memory: 1Gi}

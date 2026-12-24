@@ -11,13 +11,9 @@ attach() {
     h mount -i -t cifs "//$ADDRESS/shared_workspace" "$MOUNT_PATH" -o "$options" &&
     log "$MOUNT_PATH mounted for $account"
 }
+answers() {
+  { mounted || attach; } && timeout 60 nsenter -t 1 -m -- /usr/bin/env stat -f "$MOUNT_PATH" > /dev/null ||
+    { log "$MOUNT_PATH does not answer, tried again in 30 s"; return 1; }
+}
 trap 'mounted && h umount -l "$MOUNT_PATH"; log "$MOUNT_PATH unmounted"; exit 0' TERM INT
-while :; do
-  if { mounted || attach; } && timeout 60 nsenter -t 1 -m -- /usr/bin/env stat -f "$MOUNT_PATH" > /dev/null; then
-    touch /tmp/answers
-  else
-    rm -f /tmp/answers
-    log "$MOUNT_PATH does not answer, tried again in 30 s"
-  fi
-  sleep 30 & wait $!
-done
+keep 30 answers

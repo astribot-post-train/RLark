@@ -7,12 +7,10 @@ auth="Authorization: Basic $(printf '%s' "$login" | base64 | tr -d '\n')"
 accept="Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json"
 accept="$accept,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
 
-get() { # url file; retried=1 when the first request did not return it
-  retried=0
+get() { # url file: prints how many requests it took
   for attempt in 1 2 3 4 5; do
-    wget -q -T "$STALL" --header "$auth" --header "$accept" -O "$2" "$1" && return 0
+    wget -q -T "$STALL" --header "$auth" --header "$accept" -O "$2" "$1" && { echo "$attempt"; return 0; }
     echo "  retry $attempt: $1" >&2
-    retried=1
     sleep $((attempt * 5))
   done
   echo "FAILED: $1" >&2
@@ -30,18 +28,18 @@ blobs() { # file
       NR % 2 == 0 { print digest, size }'
 }
 
-fetch() { # repo digest: the manifest and every blob below it; adds the blobs retried or slower than local to $slow
-  get "$URL/v2/$1/manifests/$2" "/tmp/manifest.$2"
+fetch() { # repo digest: the manifest and every blob below it; prints the blobs retried or slower than local
+  get "$URL/v2/$1/manifests/$2" "/tmp/manifest.$2" > /dev/null
   if grep -q '"manifests"' "/tmp/manifest.$2"; then
     for child in $(grep -o 'sha256:[0-9a-f]\{64\}' "/tmp/manifest.$2"); do fetch "$1" "$child"; done
   else
     blobs "/tmp/manifest.$2" | while read -r blob size; do
+      local_seconds=$((size / (LOCAL_MBPS * 1048576) + 1))
       start=$(date +%s)
-      get "$URL/v2/$1/blobs/$blob" /dev/null
+      requests=$(get "$URL/v2/$1/blobs/$blob" /dev/null)
       took=$(($(date +%s) - start))
-      if [ "$retried" = 1 ] || [ "$took" -gt $((size / (LOCAL_MBPS * 1048576) + 1)) ]; then echo "$blob"; fi
-    done > /tmp/slow
-    slow=$((slow + $(wc -l < /tmp/slow)))
+      if [ "$requests" -gt 1 ] || [ "$took" -gt "$local_seconds" ]; then echo "$blob"; fi
+    done
   fi
   rm -f "/tmp/manifest.$2"
 }
@@ -52,11 +50,10 @@ warm() { # image reference
   repo=${path%@*}
   repo=${repo%:*}
   for pass in 1 2 3 4 5 6 7 8 9 10; do
-    slow=0
     began=$(date +%s)
-    fetch "$repo" "$digest"
-    echo "pass $pass: $1, $(($(date +%s) - began))s, $slow layers slower than local"
-    [ "$slow" != 0 ] || return 0
+    fetch "$repo" "$digest" > /tmp/slow # not $(fetch): busybox drops -e there, and a failed layer would count as warm
+    echo "pass $pass: $1, $(($(date +%s) - began))s, $(wc -l < /tmp/slow) layers slower than local"
+    [ -s /tmp/slow ] || return 0
     [ "$pass" = 10 ] || sleep 30
   done
   echo "NOT WARM: $1"

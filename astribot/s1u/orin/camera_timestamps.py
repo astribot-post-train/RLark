@@ -7,12 +7,10 @@ instead: the kernel's first-packet time on the wall clock, and for camera id 9 (
 frame about 57 ms before sending it) 57 ms earlier. HEAD_CONFIG is HEAD_SDK, color and depth through the Orbbec SDK,
 whose frames the patch does not stamp, or HEAD_COLOR, the vendor's color-only UVC.
 
-    python3 - apply HEAD_CONFIG [uvckeep]
-    python3 - restore
+    python3 - HEAD_CONFIG [uvckeep]
 
-apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
-driver lock (camera_switch.py), so nothing starts it twice. restore, run when the Addon leaves the robot and that
-container with it, leaves it stopped too: remote/start_vendor.sh starts it the vendor's way.
+It stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
+driver lock (camera_switch.py), so nothing starts it twice. remote/restore_camera_files.py puts the vendor's files back.
 """
 import contextlib
 import fcntl
@@ -37,6 +35,7 @@ UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR = "head_depth_camera.yaml", "head_depth_camera_color.yaml"
 HEAD_SDK = "rlark_head_color_depth.yaml"
+HEAD_SDK_FILE = "per_camera_config/" + HEAD_SDK
 # The vendor's color and depth configuration of the head, ours by name: its head_depth_camera.yaml is color-only UVC on
 # some robots.
 HEAD_SDK_CONFIG = """Location: "Head"
@@ -80,6 +79,7 @@ WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n'
                          r'    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
 WRIST_WIDTH, WRIST_HEIGHT = 1280, 720
 WRIST = "%dx%d" % (WRIST_WIDTH, WRIST_HEIGHT)
+STOP = SCRIPTS / "debug_stop_camera.sh"
 STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
 USBDEVFS_RESET = 0x5514
 PRELOAD = re.compile(rb"^export LD_PRELOAD=.*\n", re.M)  # never the vendor's: ours, from an apply cut short
@@ -114,15 +114,10 @@ def replace(path, data):
     os.replace(staged, path)  # the running driver keeps the file it mapped
 
 
-def stop_driver():
-    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 def stop():
     """The vendor's stop, then a USB reset of the Bolt: the Orbbec SDK leaves it bound to uvcvideo without its video
     devices, and it does not re-enumerate by itself. A UVC driver started before they are back runs without the head."""
-    stop_driver()
+    subprocess.run(["bash", str(STOP)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for device in Path("/sys/bus/usb/devices").iterdir():
         if (device / "product").exists() and "Femto Bolt" in (device / "product").read_text():
             place = tuple(int((device / name).read_text()) for name in ("busnum", "devnum"))
@@ -142,13 +137,9 @@ def original(path):
     return (KEPT / FILES[path]).read_text()
 
 
-def last_written():
-    return json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
-
-
 def is_vendors(path, written):
     """Whether the file ``path`` is the vendor's: not as apply left it (another version of its software, or put back by
-    restore). Without a record of it, only a library the vendor built is known to be."""
+    remote/restore_camera_files.py). Without a record of it, only a library the vendor built is known to be."""
     kept = FILES[path]
     if kept in written:
         return md5(path) != written[kept]
@@ -157,7 +148,7 @@ def is_vendors(path, written):
 
 def keep_vendors_files():
     KEPT.mkdir(parents=True, exist_ok=True)
-    written = last_written()
+    written = json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
     for path, kept in FILES.items():
         if is_vendors(path, written) or not (KEPT / kept).exists():
             (KEPT / kept).write_bytes(PRELOAD.sub(b"", path.read_bytes()) if path in STARTS else path.read_bytes())
@@ -173,7 +164,7 @@ def patch_library(build):
 
 def configure(head):
     """The head on the configuration file ``head``, the wrists at their size, from the vendor's files each time."""
-    replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
+    replace(CONFIG.parent / HEAD_SDK_FILE, HEAD_SDK_CONFIG.encode())
     cameras = original(CONFIG).replace('"%s"' % HEAD_DEPTH, '"%s"' % head)
     replace(CONFIG, WRIST_DEPTH.sub("", cameras).encode())
     for path in (CONFIG.parent / name for name in WRIST_FILES):
@@ -207,16 +198,15 @@ def apply(head, uvckeep=""):
     stop()  # last: whatever starts the driver next starts it on these files
 
 
-def restore():
-    stop_driver()
-    written = last_written()
-    for path, kept in FILES.items():
-        # One the vendor has replaced since is newer than the kept one and stays; one it has no more is not made again.
-        if path.exists() and (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
-            replace(path, (KEPT / kept).read_bytes())
-    (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
-    UVCKEEP.unlink(missing_ok=True)
+def changed_files():
+    """What remote/restore_camera_files.py puts back, as JSON, each path in the account's home: the files changed and
+    the names of their originals in ``kept``, those added, and the script that stops the driver."""
+    def at_home(path):
+        return str(path.relative_to(Path.home()))
+    return json.dumps(dict(stop=at_home(STOP), kept=at_home(KEPT),
+                           files={at_home(path): kept for path, kept in FILES.items()},
+                           added=[at_home(CONFIG.parent / HEAD_SDK_FILE), at_home(UVCKEEP)]), indent=1)
 
 
 if __name__ == "__main__":
-    {"apply": apply, "restore": restore}[sys.argv[1]](*sys.argv[2:])
+    apply(*sys.argv[1:])

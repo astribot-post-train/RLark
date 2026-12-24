@@ -1,18 +1,10 @@
+{{- $app := "nvidia-runtime" }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: nvidia-runtime
-  namespace: rlark-system
-  labels:
-    app: nvidia-runtime
+  @shared app-metadata.yaml
 spec:
-  selector:
-    matchLabels:
-      app: nvidia-runtime
-  template:
-    metadata:
-      labels:
-        app: nvidia-runtime
+  @shared app-pods.yaml
     spec:
       hostPID: true
       priorityClassName: system-node-critical
