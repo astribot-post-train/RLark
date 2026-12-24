@@ -526,3 +526,41 @@ func TestCalicoIsSetToTheCluster(t *testing.T) {
 		t.Fatalf("%v\n%s", err, output)
 	}
 }
+
+// The watchdog of an upgrade puts the node's old kubelet and its configuration back by itself, and says how that went.
+func TestTheWatchdogPutsTheOldKubeletBack(t *testing.T) {
+	for healthy, want := range map[string]struct {
+		says  string
+		fails bool
+	}{"exit 0": {"back on v1.36.6, whose kubelet is healthy", false}, "exit 1": {"whose kubelet is NOT healthy 2 min after its start either", true}} {
+		h := newHost(t)
+		h.command("curl", healthy)
+		h.command("journalctl", "echo its log")
+		h.write("keep/bin/kubelet", "old")
+		h.write("keep/kubelet/config.yaml", "old")
+		h.write("keep/kubelet/kubeadm-flags.env", "old")
+		h.write("var/lib/kubelet/config.yaml", "new")
+		h.write("node/kubelet", "new")
+		h.write("etc/systemd/system/.keep", "")
+		watch := h.path("var/lib/rlark/kube-upgrade")
+		if output, err := h.run(`set -eu; . ./lib.sh; . ./upgrade-kubelet.sh; arm_watchdog`,
+			"KUBE_VERSION=v1.37.0", "from=v1.36.6", "keep="+h.path("keep"), "BIN="+h.path("node"), "WATCH="+watch); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		output, err := h.run("env -i PATH=$PATH sh " + watch + "/restore.sh")
+		if (err != nil) != want.fails {
+			t.Fatalf("%s: %v\n%s", healthy, err, output)
+		}
+		for file, content := range map[string]string{"node/kubelet": "old", "var/lib/kubelet/config.yaml": "old", "keep/kubelet-failed.log": "its log\n"} {
+			if got, _ := os.ReadFile(h.path(file)); string(got) != content {
+				t.Errorf("%s: %q, want %q", file, got, content)
+			}
+		}
+		if said, _ := os.ReadFile(watch + "/restored"); !strings.Contains(string(said), want.says) {
+			t.Errorf("says %q, want %q", said, want.says)
+		}
+		if h.exists("node/kubectl") || !strings.Contains(h.calls(), "systemctl disable --now rlark-kube-upgrade-watchdog.timer\nsystemctl restart kubelet\n") {
+			t.Errorf("the timer goes before the kubelet starts, and no kubectl is given:\n%s", h.calls())
+		}
+	}
+}
