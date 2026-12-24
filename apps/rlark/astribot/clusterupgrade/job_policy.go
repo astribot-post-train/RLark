@@ -31,8 +31,7 @@ type JobPolicy struct {
 	ExecutorImage string
 	Deployment    string
 	Mode          string
-	BrokerOrigin  string
-	BrokerCA      string
+	broker        *brokerConnection
 }
 
 // ResolveJobPolicy returns a nil policy when the member has neither the Astribot
@@ -55,7 +54,9 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 		return nil, fmt.Errorf("read member upgrade policy: %w", err)
 	}
 	mode := config.Data["mode"]
-	if mode != DriverStock && ((mode != ClusterOnlyMode && mode != ManagedNodeMode) || len(validation.IsDNS1123Subdomain(config.Data["deployment"])) != 0) {
+	imageOnly := mode == ClusterOnlyMode || mode == ManagedNodeMode
+	namesDeployment := len(validation.IsDNS1123Subdomain(config.Data["deployment"])) == 0
+	if mode != DriverStock && !(imageOnly && namesDeployment) {
 		return nil, errors.New("invalid member upgrade mode or Deployment")
 	}
 	image, err := pinnedImage(config.Data["executorImage"])
@@ -64,8 +65,7 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 	}
 	policy := &JobPolicy{ExecutorImage: image, Deployment: config.Data["deployment"], Mode: mode}
 	if mode == ManagedNodeMode {
-		policy.BrokerOrigin, policy.BrokerCA = config.Data["brokerOrigin"], config.Data["brokerCA"]
-		if _, err := brokerTLSClient(policy.BrokerOrigin, policy.BrokerCA); err != nil {
+		if policy.broker, err = newBrokerConnection(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
 			return nil, err
 		}
 	}

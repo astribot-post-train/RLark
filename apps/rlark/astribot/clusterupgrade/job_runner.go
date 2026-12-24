@@ -14,11 +14,11 @@ import (
 )
 
 type JobRequest struct {
-	JobUID, PodName, PodUID, Deployment string
-	DeployConfig                        string
-	Mode, Cluster, ChildName            string
-	AutoRollback                        bool
-	HealthTimeout                       time.Duration
+	ExecutorIdentity
+	Mode, Cluster, Deployment string
+	DeployConfig              string
+	AutoRollback              bool
+	HealthTimeout             time.Duration
 }
 
 // RunInCluster executes the mode approved by the member policy.
@@ -45,8 +45,8 @@ func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 }
 
 func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) (result error) {
-	if request.JobUID == "" || request.PodName == "" || request.PodUID == "" || request.Deployment == "" || request.HealthTimeout <= 0 {
-		return errors.New("invalid image-only upgrade executor identity or timeout")
+	if request.HealthTimeout <= 0 {
+		return errors.New("invalid image-only upgrade executor timeout")
 	}
 	policy, err := ResolveJobPolicy(ctx, reader)
 	if err != nil {
@@ -59,7 +59,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	identity := ExecutorIdentity{ChildUID: request.JobUID, ChildName: request.ChildName, PodName: request.PodName, PodUID: request.PodUID}
+	identity := request.ExecutorIdentity
 	pod, _, err := readExecutor(ctx, member, identity)
 	if err != nil {
 		return executorInterrupted(ctx, err)
@@ -81,9 +81,17 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		}
 		lease.release(ctx, "release member upgrade lease")
 	}()
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.JobUID, CheckLease: lease.check}
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: identity.ChildUID, CheckLease: lease.check}
+	broker := &brokerNodeImages{
+		broker: policy.broker, cluster: request.Cluster, identity: identity,
+		target: nodeImage, deployment: target, token: readBrokerToken,
+	}
+	// Under the held Lease, topology and grants are rechecked on every recovery.
 	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
-		return nodeAgentImages(call, reader, policy, request.Cluster, identity, target, nodeImage, checkpoint)
+		if policy.Mode == ManagedNodeMode {
+			return broker, broker.verifyRecovery(call, checkpoint)
+		}
+		return clusterOnlyNodeImages{}, ValidateClusterOnly(call, reader)
 	})
 	if err != nil {
 		return executorInterrupted(lease.work, err)
@@ -95,43 +103,11 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	return executor.Run(lease.work, target, nodeImage, request.AutoRollback)
 }
 
-// nodeAgentImages returns the node Agent adapter of the policy's mode. It runs
-// under the held Lease, so topology and grants are rechecked on every recovery.
-func nodeAgentImages(ctx context.Context, reader client.Reader, policy *JobPolicy, cluster string, identity ExecutorIdentity, target Images, nodeImage string, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
-	if policy.Mode != ManagedNodeMode {
-		return clusterOnlyNodeImages{reader: reader}, ValidateClusterOnly(ctx, reader)
-	}
-	if cluster == "" {
-		return nil, errors.New("managed node upgrade requires the member cluster identity")
-	}
-	httpClient, err := brokerTLSClient(policy.BrokerOrigin, policy.BrokerCA)
-	if err != nil {
-		return nil, err
-	}
-	adapter, err := NewBrokerNodeImages(policy.BrokerOrigin, cluster, nodeImage, target, identity, readBrokerToken, httpClient)
-	if err != nil {
-		return nil, err
-	}
-	saved, exists, err := checkpoint.Load(ctx)
-	if err != nil || !exists {
-		return adapter, err
-	}
-	// A replacement Pod must prove the original grant still exists before it
-	// can perform any further Deployment writes.
-	grant, err := adapter.call(ctx, ReadNodeImage)
-	if err != nil {
-		return nil, err
-	}
-	if !matchesNodeSnapshot(grant, saved.NodeAgent) || (grant.Phase == NodeImageRolledBack && !saved.RollingBack) {
-		return nil, ErrNodeImageGrant
-	}
-	return adapter, nil
-}
+// clusterOnlyNodeImages is the adapter of a member without managed node Agents.
+type clusterOnlyNodeImages struct{}
 
-type clusterOnlyNodeImages struct{ reader client.Reader }
-
-func (n clusterOnlyNodeImages) Read(ctx context.Context) (NodeAgentTarget, error) {
-	return NodeAgentTarget{}, ValidateClusterOnly(ctx, n.reader)
+func (clusterOnlyNodeImages) Read(context.Context) (NodeAgentTarget, error) {
+	return NodeAgentTarget{}, nil
 }
 func (clusterOnlyNodeImages) CompareAndSet(context.Context, NodeAgentTarget, string, string, bool) error {
 	return errors.New("node Agents are outside cluster-only upgrade mode")

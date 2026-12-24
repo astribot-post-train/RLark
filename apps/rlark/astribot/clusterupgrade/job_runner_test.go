@@ -62,7 +62,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
-	req := JobRequest{JobUID: childUID, Mode: ClusterOnlyMode, PodName: pod.Name, PodUID: "wrong", Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
+	req := JobRequest{ExecutorIdentity: ExecutorIdentity{ChildUID: childUID, PodName: pod.Name, PodUID: "wrong"}, Mode: ClusterOnlyMode, Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
 	if err := runImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}

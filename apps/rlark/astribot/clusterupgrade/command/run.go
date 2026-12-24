@@ -52,29 +52,40 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
 		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
-	identity := clusterupgrade.ExecutorIdentity{ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID")}
+	identity := clusterupgrade.ExecutorIdentity{
+		ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
+		PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID"),
+	}
 	if mode == clusterupgrade.DriverStock {
 		return true, runLockedStock(ctx, config, identity)
 	}
+	return true, runImageOnly(ctx, mode, config, identity)
+}
+
+func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
+	logger := log.GetLogger()
 	data, err := os.ReadFile(config.DeployConfigPath)
 	if err != nil {
 		logger.Error(err, "read image-only upgrade config")
-		return true, ExitPrecheckFailed
+		return ExitPrecheckFailed
 	}
 	err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
-		JobUID: identity.ChildUID, PodName: identity.PodName, PodUID: identity.PodUID,
-		Mode: mode, Cluster: os.Getenv("RLARK_UPGRADE_CLUSTER"), ChildName: os.Getenv("RLARK_UPGRADE_CHILD_NAME"),
-		Deployment: os.Getenv("RLARK_UPGRADE_DEPLOYMENT"), DeployConfig: string(data),
-		AutoRollback: config.AutoRollback, HealthTimeout: config.HealthCheckTimeout,
+		ExecutorIdentity: identity,
+		Mode:             mode,
+		Cluster:          os.Getenv("RLARK_UPGRADE_CLUSTER"),
+		Deployment:       os.Getenv("RLARK_UPGRADE_DEPLOYMENT"),
+		DeployConfig:     string(data),
+		AutoRollback:     config.AutoRollback,
+		HealthTimeout:    config.HealthCheckTimeout,
 	})
 	if err != nil {
 		logger.Error(err, "image-only upgrade completed with an error")
 		clusterupgrade.WriteJobDiagnostic(err)
 		if clusterupgrade.Interrupted(ctx, err) {
-			return true, ExitExecutorInterrupted
+			return ExitExecutorInterrupted
 		}
 	}
-	return true, exitCode(err)
+	return exitCode(err)
 }
 
 func runLockedStock(ctx context.Context, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {

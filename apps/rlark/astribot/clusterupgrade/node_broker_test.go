@@ -3,6 +3,7 @@ package clusterupgrade
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -98,10 +99,11 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	}}
 	server := httptest.NewTLSServer(broker)
 	t.Cleanup(server.Close)
-	newClient := func(cluster, token string) *BrokerNodeImages {
-		adapter, err := NewBrokerNodeImages(server.URL, cluster, grant.Target, grant.Deployment, id, func() (string, error) { return token, nil }, server.Client())
-		require.NoError(t, err)
-		return adapter
+	connection, err := newBrokerConnection(server.URL, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
+	require.NoError(t, err)
+	newClient := func(cluster, token string) *brokerNodeImages {
+		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, target: grant.Target, deployment: grant.Deployment,
+			token: func() (string, error) { return token, nil }}
 	}
 
 	_, err = newClient("other", "bound-token").Read(ctx)
