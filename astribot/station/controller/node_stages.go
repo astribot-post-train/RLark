@@ -12,7 +12,8 @@ type OperationStage struct {
 	run  stageRun
 }
 
-// stageRun answers the UID of the Node the operation is of, empty while there is none.
+// stageRun observes the stage's effect before it acts, and is done only once current state shows that effect. It answers
+// the UID of the Node the operation is of, empty while there is none.
 type stageRun func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error)
 
 // Those of onMachine, onNode and onRobot run on the operation's machine or need its class; the others act on the

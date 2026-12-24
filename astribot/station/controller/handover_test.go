@@ -187,7 +187,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	// Hold reads neither the class nor its passwords.
 	hold := op.DeepCopy()
 	hold.Spec.NodeClass = "absent"
-	if done, _, err := executor.Execute(ctx, hold, stageHold); !done || err != nil || holder() != stationv1alpha1.RobotHeldVendor || kept() == "" {
+	if done, _, err := stageHold.run(executor, ctx, hold); !done || err != nil || holder() != stationv1alpha1.RobotHeldVendor || kept() == "" {
 		t.Fatalf("hold: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
 	said["# resume.sh"] = "install-spec=v1-abc.f00d\ngone=\n"

@@ -20,17 +20,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-// NodeOperationExecutor must observe the requested effect before taking action.
-// It returns done only after the effect has been independently verified.
-type NodeOperationExecutor interface {
-	Execute(context.Context, *stationv1alpha1.NodeOperation, OperationStage) (done bool, nodeUID string, err error)
-}
-
 type NodeOperationReconciler struct {
 	Client   client.Client
 	Reader   client.Reader
 	Clusters ClusterResolver
-	Executor NodeOperationExecutor
+	Executor *NodeLifecycleExecutor
 
 	// unanswered is, by operation UID, since when the member API has not answered its verification.
 	unanswered sync.Map
@@ -86,7 +80,7 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	if target.Spec.Action != stationv1alpha1.NodeOperationJoin && target.Spec.NodeUID == "" {
 		target.Spec.NodeUID = op.Status.NodeUID
 	}
-	done, uid, err := r.Executor.Execute(ctx, target, stage)
+	done, uid, err := stage.run(r.Executor, ctx, target)
 	if err != nil {
 		return r.stageFailed(ctx, op, stage.Name, err)
 	}

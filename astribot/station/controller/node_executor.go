@@ -76,13 +76,6 @@ type NodeLifecycleExecutor struct {
 
 var ErrNodeStageUnavailable = errors.New("node operation stage is not implemented")
 
-// Execute only completes stages whose effects are verified by current state.
-func (e *NodeLifecycleExecutor) Execute(
-	ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage,
-) (done bool, nodeUID string, err error) {
-	return stage.run(e, ctx, op)
-}
-
 // nodeWork is what a stage does that finds no Node: the operation stays of the one it is of (ofNode).
 type nodeWork func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (done bool, err error)
 
