@@ -25,10 +25,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"golang.org/x/sys/unix"
@@ -91,25 +89,14 @@ func (d *Driver) ControllerGetCapabilities(context.Context, *csi.ControllerGetCa
 	}}}, nil
 }
 
-// CreateVolume names a volume of the root: the claim's PersistentVolume.
+// CreateVolume names a volume of the root: the claim's PersistentVolume. The
+// Gateway checked the directory when the storage was declared.
 func (d *Driver) CreateVolume(_ context.Context, request *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
-	root := request.GetParameters()[ParameterRoot]
-	if !path.IsAbs(root) || path.Clean(root) != root || root == "/" {
-		return nil, status.Errorf(codes.InvalidArgument, "parameter %s must be a clean absolute directory other than /, got %q", ParameterRoot, root)
-	}
-	readOnly := request.GetParameters()[ParameterReadOnly]
-	if readOnly != "" && readOnly != "true" && readOnly != "false" {
-		return nil, status.Errorf(codes.InvalidArgument, "parameter %s must be true or false", ParameterReadOnly)
-	}
-	for key := range request.GetParameters() {
-		if key != ParameterRoot && key != ParameterReadOnly && key != ParameterFSType && !strings.HasPrefix(key, "csi.storage.k8s.io/") {
-			return nil, status.Errorf(codes.InvalidArgument, "unknown parameter %q", key)
-		}
-	}
+	class := request.GetParameters()
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId:      request.GetName(),
 		CapacityBytes: request.GetCapacityRange().GetRequiredBytes(),
-		VolumeContext: map[string]string{ParameterRoot: root, ParameterReadOnly: readOnly, ParameterFSType: request.GetParameters()[ParameterFSType]},
+		VolumeContext: map[string]string{ParameterRoot: class[ParameterRoot], ParameterReadOnly: class[ParameterReadOnly], ParameterFSType: class[ParameterFSType]},
 	}}, nil
 }
 

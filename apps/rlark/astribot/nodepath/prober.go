@@ -175,16 +175,14 @@ func (p *Prober) reportStale(ctx context.Context, mounts []Mount) error {
 		if err == nil && current.Device == record.Device {
 			continue
 		}
-		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now ", record.Root, record.Device)
+		now := "device " + current.Device
 		if err != nil {
-			reason += "not mounted: " + err.Error()
-		} else {
-			reason += "device " + current.Device
+			now = "not mounted: " + err.Error()
 		}
-		reason += "); the Pod still sees the old mount: restart the Pod"
-		if record.PodName != "" {
-			p.event(ctx, corev1.ObjectReference{Kind: "Pod", APIVersion: "v1", Namespace: record.PodNamespace, Name: record.PodName}, corev1.EventTypeWarning, reasonRemounted, reason)
-		}
+		reason := fmt.Sprintf("the node's mount of %s changed after this Pod bound it (device %s, now %s); the Pod still sees the old mount: restart the Pod",
+			record.Root, record.Device, now)
+		pod := corev1.ObjectReference{Kind: "Pod", APIVersion: "v1", Namespace: record.PodNamespace, Name: record.PodName}
+		p.event(ctx, pod, corev1.EventTypeWarning, reasonRemounted, reason)
 		p.event(ctx, p.nodeRef(), corev1.EventTypeWarning, reasonRemounted, fmt.Sprintf("pod %s/%s: %s", record.PodNamespace, record.PodName, reason))
 		record.Reported = true
 		if err := p.Published.Put(record); err != nil {
