@@ -20,38 +20,39 @@ import (
 
 const restartRequestLabel = "rlark.io/restart-request"
 
-// robotReboot requests a whole-machine restart like the console does. It writes a one-shot label that the robot's node
-// tuner acts on under its own safety checks, and only if the Node still matches the Station record and has no pending
-// request.
 func (o *options) robotReboot() *cobra.Command {
 	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "reboot <name>", Short: "Restart a robot's whole machine and wait until it has booted", Args: cobra.ExactArgs(1),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			ctx, name := cmd.Context(), args[0]
-			robot, err := c.rebootable(ctx, name, namespace)
-			if err != nil {
-				return err
-			}
-			question := "Restart the whole machine " + name + ": its driver stops, the arms come down, the power goes off, " +
-				"and it boots again. A Run that uses it is interrupted."
-			if err := o.confirm(cmd, question); err != nil {
-				return err
-			}
-			request := "ctl-" + uuid.NewString()[:13]
-			// With the version that was checked: another change of the Node meanwhile makes it 409.
-			if _, err := c.call(ctx, http.MethodPatch, nodeAddress(name, robot.namespace), map[string]any{"metadata": map[string]any{
-				"labels": map[string]string{restartRequestLabel: request}, "resourceVersion": robot.version,
-			}}); err != nil {
-				return err
-			}
-			return c.watchRestart(cmd, robot, request, timeout)
+			return o.reboot(cmd, c, args[0], namespace, timeout)
 		}),
 	}
 	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 8*time.Minute, "How long to watch it")
 	return cmd
+}
+
+// reboot requests a whole-machine restart like the console does. It writes a one-shot label that the robot's node tuner
+// acts on under its own safety checks, and only if the Node still matches the Station record and has no pending request.
+func (o *options) reboot(cmd *cobra.Command, c *client, name, namespace string, timeout time.Duration) error {
+	robot, err := c.rebootable(cmd.Context(), name, namespace)
+	if err != nil {
+		return err
+	}
+	question := "Restart the whole machine " + name + ": its driver stops, the arms come down, the power goes off, " +
+		"and it boots again. A Run that uses it is interrupted."
+	if err := o.confirm(cmd, question); err != nil {
+		return err
+	}
+	request := "ctl-" + uuid.NewString()[:13]
+	// With the version that was checked: another change of the Node meanwhile makes it 409.
+	body := object{"metadata": object{"labels": object{restartRequestLabel: request}, "resourceVersion": robot.version}}
+	if _, err := c.call(cmd.Context(), http.MethodPatch, nodeAddress(name, robot.namespace), body); err != nil {
+		return err
+	}
+	return c.watchRestart(cmd, robot, request, timeout)
 }
 
 // checkedRobot is a Node that may be restarted: uid is its machine's, version the Node's when it was checked.

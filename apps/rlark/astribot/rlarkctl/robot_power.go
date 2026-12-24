@@ -146,22 +146,27 @@ on an S1U; the robot's power service does both). Nothing moves the robot otherwi
 			if err != nil {
 				return err
 			}
-			var robots []*poweredRobot
-			var failed []error
-			for _, target := range targets {
-				at, err := c.place(cmd.Context(), target.name, cmp.Or(namespace, target.namespace), "")
-				if err != nil {
-					failed = append(failed, err)
-					continue
-				}
-				robots = append(robots, &poweredRobot{Ref: robotbatch.Ref{Namespace: at.namespace, Name: target.name}})
-			}
-			failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
-			return errors.Join(failed...)
+			return c.power(cmd, action, targets, namespace, timeout)
 		}),
 	}
 	o.selectFlag(cmd)
 	namespaceFlag(cmd, &namespace)
 	cmd.Flags().DurationVar(&timeout, "timeout", 90*time.Second, "How long a robot may take")
 	return cmd
+}
+
+// power does action on the robots that are found and waits for them; one that is not does not keep the others from it.
+func (c *client) power(cmd *cobra.Command, action string, targets []picked, namespace string, timeout time.Duration) error {
+	var robots []*poweredRobot
+	var failed []error
+	for _, target := range targets {
+		at, err := c.place(cmd.Context(), target.name, cmp.Or(namespace, target.namespace), "")
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		robots = append(robots, &poweredRobot{Ref: robotbatch.Ref{Namespace: at.namespace, Name: target.name}})
+	}
+	failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
+	return errors.Join(failed...)
 }

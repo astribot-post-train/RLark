@@ -51,8 +51,6 @@ func say(cmd *cobra.Command, name, what string) {
 	fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", time.Now().Format(time.TimeOnly), name, what)
 }
 
-// robotStopMove stops home movements in one request. With --namespace it reads nothing first; otherwise it reads the
-// Nodes to find each namespace, and a robot that is not found does not block the others.
 func (o *options) robotStopMove(list operation) *cobra.Command {
 	var namespace string
 	cmd := &cobra.Command{
@@ -63,25 +61,31 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			robots, failed := c.robotRefs(cmd.Context(), targets, namespace)
-			if len(robots) == 0 {
-				return errors.Join(failed...)
-			}
-			done, err := c.batch(cmd.Context(), http.MethodPost, "pose", map[string]any{"action": "stop"}, robots)
-			for _, robot := range robots {
-				if done[robot] {
-					say(cmd, robot.Name, "stopped")
-				}
-			}
-			if err != nil {
-				failed = append(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
-			}
-			return errors.Join(failed...)
+			return c.stopMove(cmd, targets, namespace)
 		}),
 	}
 	o.selectFlag(cmd)
 	namespaceFlag(cmd, &namespace)
 	return cmd
+}
+
+// stopMove stops home movements in one request. With a namespace it reads nothing first; otherwise it reads the Nodes to
+// find each one's, and a robot that is not found does not block the others.
+func (c *client) stopMove(cmd *cobra.Command, targets []picked, namespace string) error {
+	robots, failed := c.robotRefs(cmd.Context(), targets, namespace)
+	if len(robots) == 0 {
+		return errors.Join(failed...)
+	}
+	done, err := c.batch(cmd.Context(), http.MethodPost, "pose", object{"action": "stop"}, robots)
+	for _, robot := range robots {
+		if done[robot] {
+			say(cmd, robot.Name, "stopped")
+		}
+	}
+	if err != nil {
+		failed = append(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
+	}
+	return errors.Join(failed...)
 }
 
 // robotRefs reads the Nodes only for a robot whose namespace is not known; the ones it does not find are the errors.

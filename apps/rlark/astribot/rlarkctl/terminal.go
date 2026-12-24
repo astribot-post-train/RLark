@@ -63,40 +63,44 @@ func (c *client) terminal(cmd *cobra.Command, pod string, query url.Values) (*we
 	return connection, err
 }
 
-// podTerminal is a worker's shell. At a terminal it is interactive; otherwise standard input is typed into the shell,
-// which then ends.
 func (o *options) podTerminal() *cobra.Command {
 	var container, command string
 	cmd := &cobra.Command{
 		Use: "terminal <pod>", Short: "A shell in a worker", Args: cobra.ExactArgs(1),
 		Example: `  rlarkctl pod terminal <pod>
   echo 'nvidia-smi' | rlarkctl pod terminal <pod>`,
-		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) (result error) {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			connection, err := c.terminal(cmd, args[0], url.Values{"container": {container}, "command": {command}})
 			if err != nil {
 				return err
 			}
 			defer connection.Close()
-			var writing sync.Mutex
-			send := func(kind int, data []byte) error {
-				writing.Lock()
-				defer writing.Unlock()
-				return connection.WriteMessage(kind, data)
-			}
-			if cmd.InOrStdin() == os.Stdin && term.IsTerminal(int(os.Stdin.Fd())) {
-				restore, err := interactiveTerminal(send)
-				if err != nil {
-					return err
-				}
-				defer func() { result = errors.Join(result, restore()) }()
-			}
-			go pumpInput(cmd.InOrStdin(), send)
-			return readTerminal(cmd.OutOrStdout(), connection)
+			return runShell(cmd, connection)
 		}),
 	}
 	cmd.Flags().StringVar(&container, "container", "main", "The container")
 	cmd.Flags().StringVar(&command, "command", "/bin/bash", "The shell")
 	return cmd
+}
+
+// runShell runs a worker's shell. At a terminal it is interactive; otherwise standard input is typed into the shell,
+// which then ends.
+func runShell(cmd *cobra.Command, connection *websocket.Conn) (result error) {
+	var writing sync.Mutex
+	send := func(kind int, data []byte) error {
+		writing.Lock()
+		defer writing.Unlock()
+		return connection.WriteMessage(kind, data)
+	}
+	if cmd.InOrStdin() == os.Stdin && term.IsTerminal(int(os.Stdin.Fd())) {
+		restore, err := interactiveTerminal(send)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, restore()) }()
+	}
+	go pumpInput(cmd.InOrStdin(), send)
+	return readTerminal(cmd.OutOrStdout(), connection)
 }
 
 // interactiveTerminal puts standard input in raw mode and tells the shell the window size, again whenever it changes.
