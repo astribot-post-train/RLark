@@ -211,7 +211,7 @@ test("page and API authorization use separate internal IAM endpoints", () => {
   assert.match(nginx, /location = \/login \{\s+include snippets\/sign-in-page\.conf;/);
   assert.match(signInPage, /^add_header Set-Cookie "astribot_session=; Path=\$session_path; Max-Age=0; HttpOnly; SameSite=Lax" always;$/m);
   assert.match(signInPage, /^try_files \/login\.html =404;$/m);
-  assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
+  assert.match(gatewayCall, /^auth_request \/_iam_api;$/m);
   assert.match(nginx, /^    include snippets\/iam-locations\.conf;$/m);
   assert.match(iamLocations, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
   assert.match(iamLocations, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;\s+include snippets\/iam-subrequest\.conf;/);
@@ -219,7 +219,7 @@ test("page and API authorization use separate internal IAM endpoints", () => {
 });
 
 test("the proxy takes the workload submitter assertion from IAM", () => {
-  assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;\s+include snippets\/gateway-call\.conf;/);
+  assert.match(nginx, /location \/api\/ \{\s+include snippets\/gateway-call\.conf;/);
   assert.match(gatewayCall, /auth_request_set \$iam_submitter \$upstream_http_x_rlark_submitter;/);
   assert.match(gatewayCall, /proxy_set_header X-RLark-Submitter \$iam_submitter;/);
 });
