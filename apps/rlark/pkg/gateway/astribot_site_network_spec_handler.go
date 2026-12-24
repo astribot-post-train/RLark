@@ -36,6 +36,25 @@ func siteNetworkListsOf(network *unstructured.Unstructured) gin.H {
 	return view
 }
 
+// replaceIn puts each list given in the place of the spec's and names them.
+func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (changed []string, refused *refusal) {
+	for list, data := range map[string]json.RawMessage{"nodes": lists.Nodes, "names": lists.Names, "sites": lists.Sites} {
+		if data == nil {
+			continue
+		}
+		var entries []any
+		if err := utiljson.Unmarshal(data, &entries); err != nil || entries == nil {
+			return nil, refuseInvalid(list + " must be a list")
+		}
+		_ = unstructured.SetNestedSlice(network.Object, entries, "spec", list)
+		changed = append(changed, list)
+	}
+	if len(changed) == 0 {
+		return nil, refuseInvalid("give nodes, names or sites")
+	}
+	return changed, nil
+}
+
 // handleGetSiteNetworkSpec answers GET /api/v1/station/site-network/spec.
 func (g *Gateway) handleGetSiteNetworkSpec(c *gin.Context) {
 	network, err := g.siteNetwork(c.Request.Context())
@@ -63,21 +82,9 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	var changed []string
-	for list, data := range map[string]json.RawMessage{"nodes": request.Nodes, "names": request.Names, "sites": request.Sites} {
-		if data == nil {
-			continue
-		}
-		var entries []any
-		if err := utiljson.Unmarshal(data, &entries); err != nil || entries == nil {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, list+" must be a list")
-			return
-		}
-		_ = unstructured.SetNestedSlice(network.Object, entries, "spec", list)
-		changed = append(changed, list)
-	}
-	if len(changed) == 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "give nodes, names or sites")
+	changed, refused := request.replaceIn(network)
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	// The write is refused unless the object is still the one the caller read, and a field the schema does not have is

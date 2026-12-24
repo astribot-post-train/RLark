@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -32,22 +33,13 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	}
 	displayNameMu.Lock()
 	defer displayNameMu.Unlock()
-	if displayName != "" {
-		all, err := nodes.list(ctx, metav1.NamespaceAll, metav1.ListOptions{})
-		if err != nil {
-			respondKubeError(c, err.Error(), err)
-			return
-		}
-		for _, other := range all.(*rlarkv1alpha1.NodeList).Items {
-			if (other.Namespace != namespace || other.Name != name) && (other.Name == displayName || other.Spec.DisplayName == displayName) {
-				respondError(c, http.StatusConflict, CodeResourceConflict, errDisplayNameUsed.Error()+" by "+other.Namespace+"/"+other.Name)
-				return
-			}
-		}
-	}
 	// null takes the field away: the CRD refuses an empty display name.
 	var value any
 	if displayName != "" {
+		if refused := g.nodeDisplayNameUsed(ctx, namespace, name, displayName); refused != nil {
+			respondRefusal(c, refused)
+			return
+		}
 		value = displayName
 	}
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"displayName": value}})
@@ -59,4 +51,19 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// nodeDisplayNameUsed refuses a display name that another Node has as its display name or its name.
+func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, displayName string) *refusal {
+	nodes, err := g.accessors["nodes"].list(ctx, metav1.NamespaceAll, metav1.ListOptions{})
+	if err != nil {
+		return refuseKubeError(err.Error(), err)
+	}
+	for _, other := range nodes.(*rlarkv1alpha1.NodeList).Items {
+		sameNode := other.Namespace == namespace && other.Name == name
+		if !sameNode && (other.Name == displayName || other.Spec.DisplayName == displayName) {
+			return refuseConflict(errDisplayNameUsed.Error() + " by " + other.Namespace + "/" + other.Name)
+		}
+	}
+	return nil
 }
