@@ -13,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
@@ -115,29 +114,18 @@ type machineAdmission struct {
 
 // admit writes one Machine's admission, or returns why it is refused.
 func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) error {
-	object, err := a.resource.Get(ctx, target.Name, metav1.GetOptions{})
+	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, a.resource, target.Name)
 	if apierrors.IsNotFound(err) {
 		return errors.New("no such machine")
 	}
 	if err != nil {
-		return errMachineRequest
-	}
-	machine, err := typedobject.Decode[stationv1alpha1.Machine](object)
-	if err != nil {
 		log.FromContext(ctx).Error(err, "read Machine")
 		return errMachineRequest
 	}
-	admit, err := a.judge(ctx, target, &machine)
-	if err != nil {
+	if machine.Spec.Admit, err = a.judge(ctx, target, &machine); err != nil {
 		return err
 	}
-	written, err := typedobject.Encode(admit)
-	if err == nil {
-		err = unstructured.SetNestedMap(object.Object, written.Object, "spec", "admit")
-	}
-	if err == nil {
-		_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
-	}
+	_, err = typedobject.Update(ctx, a.resource, &machine)
 	if apierrors.IsConflict(err) {
 		return errors.New("the machine changed meanwhile; try again")
 	}
