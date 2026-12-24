@@ -52,14 +52,8 @@ func (g *Service) HandleListClusterProvisions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": list.Items})
 }
 
-// provisionOf reads the making the request names; when it is not read, the request is answered and found is false.
-func (g *Service) provisionOf(c *gin.Context) (p *rlarkv1alpha1.ClusterProvision, found bool) {
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
-		return nil, false
-	}
-	return p, true
+func (g *Service) provisionOf(c *gin.Context) (*rlarkv1alpha1.ClusterProvision, bool) {
+	return readNamed(g, c, "cluster provision", g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get)
 }
 
 func (g *Service) HandleGetClusterProvision(c *gin.Context) {
@@ -220,31 +214,20 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	if !found {
 		return
 	}
-	if err := retryRefusal("the making of "+p.Name, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
+	what := "the making of " + p.Name
+	if err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
-	p, err := g.resumeProvision(c.Request.Context(), p, req)
+	var account *string
+	if p.Spec.Machine != nil {
+		account = &p.Spec.Machine.User
+	}
+	p, err := resume(c.Request.Context(), g.newProvisionRun(p.Name, req.Password).stagedRun, what, p.Status.Stage,
+		p, account, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
-}
-
-// resumeProvision goes on with a stopped making from its stage, from now on as the request's user when it gives one.
-func (g *Service) resumeProvision(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
-) (*rlarkv1alpha1.ClusterProvision, error) {
-	if p.Spec.Machine != nil {
-		update := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update
-		var err error
-		if p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, update); err != nil {
-			return nil, err
-		}
-	}
-	if !g.newProvisionRun(p.Name, req.Password).start(ctx, p.Status.Stage) {
-		return nil, conflict("the making of " + p.Name + " is running")
-	}
-	return p, nil
 }

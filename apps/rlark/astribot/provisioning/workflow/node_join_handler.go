@@ -248,14 +248,8 @@ func nodeJoinRequestProblem(request createNodeJoinRequest) string {
 	return ""
 }
 
-// nodeJoinOf reads the join the request names; when it is not read, the request is answered and found is false.
-func (g *Service) nodeJoinOf(c *gin.Context) (j *rlarkv1alpha1.NodeJoin, found bool) {
-	j, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get node join: "+err.Error(), err)
-		return nil, false
-	}
-	return j, true
+func (g *Service) nodeJoinOf(c *gin.Context) (*rlarkv1alpha1.NodeJoin, bool) {
+	return readNamed(g, c, "node join", g.kubeClient.RlinfV1alpha1().NodeJoins().Get)
 }
 
 func (g *Service) HandleGetNodeJoin(c *gin.Context) {
@@ -281,7 +275,8 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 		g.http.RespondError(c, http.StatusConflict, Conflict, "the SSH join is being cleared; retry cleanup")
 		return
 	}
-	if err := retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
+	what := "the join of " + j.Spec.NodeName
+	if err := retryRefusal(what, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
 		g.respondJoinError(c, err)
 		return
 	}
@@ -289,25 +284,14 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	if j, err = g.resumeNodeJoin(c.Request.Context(), j, namespace, request); err != nil {
+	run := g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword)
+	j, err = resume(c.Request.Context(), run.stagedRun, what, j.Status.Stage,
+		j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	if err != nil {
 		g.respondJoinError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": j})
-}
-
-// resumeNodeJoin goes on with a stopped join from its stage, from now on as the request's user when it gives one.
-func (g *Service) resumeNodeJoin(
-	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request nodeJoinRequest,
-) (*rlarkv1alpha1.NodeJoin, error) {
-	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
-	if err != nil {
-		return nil, err
-	}
-	if !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
-		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
-	}
-	return j, nil
 }
 
 // HandleClearNodeJoin clears owned tunnel state before installation, or

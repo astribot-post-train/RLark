@@ -1,12 +1,15 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // ErrorKind describes a failure without coupling the workflows to the Gateway's error codes.
@@ -47,13 +50,30 @@ func retryRefusal(what string, phase rlarkv1alpha1.ClusterProvisionPhase, stage 
 	return nil
 }
 
-// respondProvisionError answers in the envelope of the cluster provisions.
-func (g *Service) respondProvisionError(c *gin.Context, err error) {
-	if refused := (*refusal)(nil); errors.As(err, &refused) {
-		g.http.RespondError(c, refused.status, refused.kind, refused.message)
-		return
+// readNamed reads the object of kind the request names; when it is not read, the request is answered and found is false.
+func readNamed[T any](
+	g *Service, c *gin.Context, kind string, get func(context.Context, string, metav1.GetOptions) (T, error),
+) (object T, found bool) {
+	object, err := get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	if err != nil {
+		g.http.RespondKubeError(c, "get "+kind+": "+err.Error(), err)
 	}
-	g.http.RespondKubeError(c, err.Error(), err)
+	return object, err == nil
+}
+
+// respondProvisionError answers in the envelope of the cluster provisions; a code that is refused, in that of the node
+// admissions.
+func (g *Service) respondProvisionError(c *gin.Context, err error) {
+	var refused *refusal
+	var codeRefused *nodeadmission.Error
+	switch {
+	case errors.As(err, &refused):
+		g.http.RespondError(c, refused.status, refused.kind, refused.message)
+	case errors.As(err, &codeRefused):
+		c.JSON(codeRefused.HTTPStatus(), gin.H{"error": codeRefused.Error()})
+	default:
+		g.http.RespondKubeError(c, err.Error(), err)
+	}
 }
 
 // respondJoinError answers in the envelope of the node joins.

@@ -37,10 +37,6 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		return
 	}
 	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if refused := (*nodeadmission.Error)(nil); errors.As(err, &refused) {
-		c.JSON(refused.HTTPStatus(), gin.H{"error": refused.Error()})
-		return
-	}
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
@@ -102,24 +98,29 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
 		if apierrors.IsNotFound(err) {
 			admission, err = typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(p.Name), p.Spec.NodeName)
 		}
-		var waiting string
-		var late error
-		switch {
-		case err == nil:
+		if err == nil {
 			lastCode = time.Now()
-			if waiting, err = codeProgress(&admission); err != nil {
-				return "", err
+			progress, ended := codeProgress(&admission)
+			if ended != nil {
+				return "", ended
 			}
-		case apierrors.IsNotFound(err):
-			waiting, late = "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
-		default:
-			waiting, late = "reading the code again: "+err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
+			r.line(ctx, stageControlPlane, progress)
+			continue
 		}
-		if late != nil && time.Since(lastCode) > time.Hour {
+		waiting, late := codeMissing(err)
+		if time.Since(lastCode) > time.Hour {
 			return "", late
 		}
 		r.line(ctx, stageControlPlane, waiting)
 	}
+}
+
+// codeMissing is what the wait for a code says while err is why none is read, and why it ends after an hour of that.
+func codeMissing(err error) (waiting string, late error) {
+	if apierrors.IsNotFound(err) {
+		return "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
+	}
+	return "reading the code again: " + err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
 }
 
 // codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.
