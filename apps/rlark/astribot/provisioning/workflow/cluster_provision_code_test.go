@@ -10,7 +10,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,12 +36,12 @@ func codeGateway(t *testing.T) *Service {
 	go func() {
 		defer close(done)
 		for ; ctx.Err() == nil; time.Sleep(5 * time.Millisecond) {
-			list, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").List(ctx, metav1.ListOptions{})
+			list, _ := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").List(ctx, metav1.ListOptions{})
 			for i := range list.Items {
 				item := &list.Items[i]
 				if config, _, _ := unstructured.NestedString(item.Object, "status", "joinConfig"); config == "" {
 					_ = unstructured.SetNestedField(item.Object, `{"address":"10.254.240.9/32","mtu":1380,"peers":[{"publicKey":"HUB","endpoint":"203.0.113.7:51820","allowedIPs":["10.254.240.2/32","10.254.240.0/24"],"keepaliveSeconds":25},{"publicKey":"LAN","endpoint":"192.168.60.173:51820","allowedIPs":["10.254.240.3/32"]}]}`, "status", "joinConfig")
-					_, _ = g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Update(ctx, item, metav1.UpdateOptions{})
+					_, _ = g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Update(ctx, item, metav1.UpdateOptions{})
 				}
 			}
 		}
@@ -117,7 +117,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	if strings.Contains(string(script), "LAN") {
 		t.Errorf("a hub with a private endpoint is not dialled from the Internet:\n%s", script)
 	}
-	admission, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(p.Name).Get(context.Background(), "desk", metav1.GetOptions{})
+	admission, _ := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace(p.Name).Get(context.Background(), "desk", metav1.GetOptions{})
 	spec := admission.Object["spec"].(map[string]interface{})
 	if spec["address"] != p.Status.Facts.TunnelAddress || spec["controlPlane"].(map[string]interface{})["podSubnet"] != p.Status.Facts.PodSubnet || len(spec["joinKey"].(string)) != 44 {
 		t.Fatalf("admission: %v", spec)
@@ -126,10 +126,10 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 		t.Error("the line holds the private key, not the public one that is stored")
 	}
 
-	if _, err := g.rawClient.CoreV1().Secrets(stationidentity.ControlPlaneNamespace).Create(context.Background(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: stationidentity.ControlPlaneSecretName(p.Name), Namespace: stationidentity.ControlPlaneNamespace},
-		Data: map[string][]byte{stationidentity.ControlPlaneKubeconfig: []byte("the kubeconfig"), stationidentity.ControlPlaneRegistryCA: []byte("the CA"),
-			stationidentity.ControlPlaneGPUs: []byte("NVIDIA RTX 3090\nNVIDIA RTX 3090\n")},
+	if _, err := g.rawClient.CoreV1().Secrets(stationresource.ControlPlaneNamespace).Create(context.Background(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: stationresource.ControlPlaneSecretName(p.Name), Namespace: stationresource.ControlPlaneNamespace},
+		Data: map[string][]byte{stationresource.ControlPlaneKubeconfig: []byte("the kubeconfig"), stationresource.ControlPlaneRegistryCA: []byte("the CA"),
+			stationresource.ControlPlaneGPUs: []byte("NVIDIA RTX 3090\nNVIDIA RTX 3090\n")},
 	}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 	admission := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 		"metadata": map[string]interface{}{"name": "desk", "namespace": "rlark-shenzhen-gpu"},
 		"spec":     map[string]interface{}{"publicKey": "KEY", "redeemedAt": time.Now().Add(-codeMachineWithin - time.Minute).UTC().Format(time.RFC3339)}}}
-	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
+	if _, err := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	p := waitProvision(t, g, "rlark-shenzhen-gpu")
@@ -179,7 +179,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/code", "", ``); status != 201 {
 		t.Fatalf("code: %d %v", status, body)
 	}
-	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
+	admissions := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
 	expire := func() {
 		admission, _ := admissions.Get(context.Background(), "desk", metav1.GetOptions{})
 		_ = unstructured.SetNestedField(admission.Object, "2020-01-01T00:00:00Z", "spec", "expiresAt")

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
@@ -105,7 +105,7 @@ func holdersByKey[T any](client dynamic.Interface, resource schema.GroupVersionR
 
 // Enrolled indexes the NetworkEnrollments that are Enrolled: one that was rejected leaves its key behind.
 func Enrolled(client dynamic.Interface) *Index {
-	return holdersByKey(client, stationidentity.NetworkEnrollmentGVR, func(enrollment *v1alpha1.NetworkEnrollment) *Holder {
+	return holdersByKey(client, stationresource.NetworkEnrollmentGVR, func(enrollment *v1alpha1.NetworkEnrollment) *Holder {
 		if enrollment.Status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
 			return nil
 		}
@@ -115,14 +115,14 @@ func Enrolled(client dynamic.Interface) *Index {
 
 // Admitted indexes the NodeAdmissions that hold a document.
 func Admitted(client dynamic.Interface) *Index {
-	return holdersByKey(client, stationidentity.NodeAdmissionGVR, admittedHolder)
+	return holdersByKey(client, stationresource.NodeAdmissionGVR, admittedHolder)
 }
 
 // Declared indexes the nodes the SiteNetwork declares with their key: a new site's machines, which have their tunnel before
 // they redeem a code.
 func Declared(client dynamic.Interface) *Index {
 	return &Index{Now: time.Now, list: func(ctx context.Context) (map[string]*Holder, error) {
-		network, err := stationidentity.SiteNetworkOrEmpty(ctx, client)
+		network, err := stationresource.SiteNetworkOrEmpty(ctx, client)
 		if err != nil {
 			return nil, err
 		}

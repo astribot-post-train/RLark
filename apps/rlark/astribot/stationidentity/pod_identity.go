@@ -1,3 +1,6 @@
+// Package stationidentity is the proof of which Node a Pod runs on, and what a node's agent sends Station API with it. The
+// station agent is stationagent, Station API stationapi, the codes that admit machines nodeadmission and the Gateway's
+// way to Station API stationclient.
 package stationidentity
 
 import (

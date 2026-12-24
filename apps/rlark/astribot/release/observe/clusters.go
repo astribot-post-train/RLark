@@ -4,7 +4,7 @@ import (
 	"context"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -12,12 +12,12 @@ import (
 
 // ReadCluster is the management plane's Cluster name.
 func ReadCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
-	return typedobject.Get[rlark.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR), name)
+	return typedobject.Get[rlark.Cluster](ctx, management.Resource(stationresource.RLarkClusterGVR), name)
 }
 
 // Clusters are the management plane's Clusters by their names.
 func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rlark.Cluster, error) {
-	list, err := typedobject.List[rlark.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
+	list, err := typedobject.List[rlark.Cluster](ctx, management.Resource(stationresource.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -30,5 +30,5 @@ func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rla
 
 // Addons are the Addons of the cluster whose objects the management plane keeps in namespace.
 func Addons(ctx context.Context, management dynamic.Interface, namespace string) ([]rlark.Addon, error) {
-	return typedobject.List[rlark.Addon](ctx, management.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace), metav1.ListOptions{})
+	return typedobject.List[rlark.Addon](ctx, management.Resource(stationresource.RLarkAddonGVR).Namespace(namespace), metav1.ListOptions{})
 }

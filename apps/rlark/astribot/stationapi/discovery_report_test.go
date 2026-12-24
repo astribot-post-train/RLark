@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -23,7 +23,7 @@ import (
 // startScan asks the hubs of site lab for one discovery scan, as the Gateway does.
 func startScan(t *testing.T, client *dynamicfake.FakeDynamicClient, now time.Time, id string, hubs ...types.UID) {
 	t.Helper()
-	networks := client.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system")
+	networks := client.Resource(stationresource.SiteNetworkGVR).Namespace("station-system")
 	network, err := networks.Get(context.Background(), "default", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestAHubsDiscoveredHostsBecomeMachinesOfTheClassWhoseKeyTheyShow(t *testing
 	if status := report(hub, hosts); status != http.StatusOK {
 		t.Fatalf("the hub's report: %d", status)
 	}
-	machines := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
+	machines := client.Resource(stationresource.MachineGVR).Namespace("station-system")
 	list, _ := machines.List(context.Background(), metav1.ListOptions{})
 	if len(list.Items) != 1 || list.Items[0].GetName() != "lab-48b02d5c9a11" {
 		t.Fatalf("one Machine, of the host with the class's key: %v", list.Items)
@@ -147,7 +147,7 @@ func TestAHubsDiscoveredHostsBecomeMachinesOfTheClassWhoseKeyTheyShow(t *testing
 		"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "agents-robots", "annotations": map[string]interface{}{stationv1alpha1.EntryHostKeyAnnotation: rotated}},
 		"spec":     map[string]interface{}{"clusterID": "robots"},
 	}}
-	if _, err := client.Resource(stationidentity.NodeAdmissionGVR).Namespace("agents-robots").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NodeAdmissionGVR).Namespace("agents-robots").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	_ = report(hub, `[{"address":"192.168.31.140","port":22,"mac":"48:b0:2d:5c:9a:11","host_key":"`+factory+`"}]`)
@@ -222,7 +222,7 @@ func TestOptedInHubCreatesCredentialFreeUnclassifiedMachine(t *testing.T) {
 	if code := request(challenged.Challenge, hubNode.prove(challenged)); code != http.StatusOK {
 		t.Fatalf("report status %d", code)
 	}
-	list, err := client.Resource(stationidentity.MachineGVR).Namespace("station-system").List(context.Background(), metav1.ListOptions{})
+	list, err := client.Resource(stationresource.MachineGVR).Namespace("station-system").List(context.Background(), metav1.ListOptions{})
 	if err != nil || len(list.Items) != 1 {
 		t.Fatalf("candidate list %v %v", list.Items, err)
 	}
@@ -271,7 +271,7 @@ func TestRoutedHostsAreKnownBySSHHostKeyOrSharedFactoryClass(t *testing.T) {
 	// Unclassified routed host is named by its SSH host key fingerprint and keeps the same Machine across IP/subnet changes.
 	report(`[{"address":"192.168.61.23","port":22,"mac":"","host_key":"` + uniqueKey + `","host_key_algorithm":"ssh-ed25519","ssh_banner":"SSH-2.0-test","unclassified":true}]`)
 	wantName := hostKeyMachineName("lab", uniqueKey)
-	machines := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
+	machines := client.Resource(stationresource.MachineGVR).Namespace("station-system")
 	machine, err := machines.Get(context.Background(), wantName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get %s: %v", wantName, err)
@@ -316,7 +316,7 @@ func TestRoutedHostsAreKnownBySSHHostKeyOrSharedFactoryClass(t *testing.T) {
 }
 
 func TestDiscoveryKeepsNoMoreUnclassifiedMachinesThanTheLimit(t *testing.T) {
-	machines := testDynamicClient().Resource(stationidentity.MachineGVR).Namespace("station-system")
+	machines := testDynamicClient().Resource(stationresource.MachineGVR).Namespace("station-system")
 	report := &discoveryReport{site: "lab", via: "10.254.240.5:18022", scanID: "scan", includeUnclassified: true, now: time.Now(),
 		store: machines, machines: newSiteMachines("lab", nil, nil), written: map[string]bool{}}
 	report.machines.unclassified = maxUnclassified - 1

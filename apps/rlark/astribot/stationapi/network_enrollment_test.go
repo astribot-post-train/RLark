@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"golang.org/x/time/rate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -64,7 +65,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	enroller := &KubernetesNetworkEnroller{Client: client}
 	evidence := validEvidence()
 	request := stationidentity.NetworkEnrollmentRequest{PublicKey: testPublicKey, Addresses: []string{"10.11.13.192"}}
-	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-c")
+	resource := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-c")
 
 	// The node's first report makes its record; until then there is nothing to enroll.
 	if _, err := enroller.Enroll(context.Background(), evidence, request, "10.11.13.192"); !errors.Is(err, ErrNodeNotRecorded) {
@@ -139,7 +140,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 	// Another cluster cannot take over the object.
 	foreign := validEvidence()
 	foreign.ClusterID = "d"
-	if _, err := client.Resource(stationidentity.RLarkClusterGVR).Create(context.Background(), testCluster("d", "agent-c"), metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.RLarkClusterGVR).Create(context.Background(), testCluster("d", "agent-c"), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := enroller.Enroll(context.Background(), foreign, request, "10.11.13.192"); err == nil {

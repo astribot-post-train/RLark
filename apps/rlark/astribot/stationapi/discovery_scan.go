@@ -9,7 +9,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -40,7 +40,7 @@ func (d discoveryScans) pending(ctx context.Context, key string) (*pendingScan, 
 	if site == "" {
 		return nil, nil
 	}
-	network, err := stationidentity.SiteNetworkOrEmpty(ctx, d.Client)
+	network, err := stationresource.SiteNetworkOrEmpty(ctx, d.Client)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (d discoveryScans) serveScan(w http.ResponseWriter, r *http.Request) {
 // finish records on the enrollment of the scan's Hub, if it is still the one of the key, how the scan ended.
 func (d discoveryScans) finish(ctx context.Context, scan *pendingScan, key string, failed bool) error {
 	hub := scan.hub
-	enrollments := d.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(hub.Namespace)
+	enrollments := d.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(hub.Namespace)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, hub.Name)
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -52,7 +53,7 @@ func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID 
 
 // registered is the cluster's registration and the client its credential Secret makes.
 func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID string) (registeredReader, error) {
-	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, r.Management.Resource(RLarkClusterGVR), clusterID)
+	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, r.Management.Resource(stationresource.RLarkClusterGVR), clusterID)
 	if apierrors.IsNotFound(err) {
 		return registeredReader{}, ErrClusterNotRegistered
 	}

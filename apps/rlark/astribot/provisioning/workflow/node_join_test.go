@@ -23,7 +23,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
@@ -129,8 +129,8 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 	s := &joinScene{t: t, reach: map[string]bool{}, follow: "10:00:00 loading the installer\n10:00:02 admitted as box in cluster-a\n10:01:00 joined\n" + sshJoinExit + "0"}
 	s.bootstrap = &fakeStationBootstrap{}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList",
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NodeClassGVR: "NodeClassList",
+		stationresource.SiteNetworkGVR: "SiteNetworkList", stationresource.NodeAdmissionGVR: "NodeAdmissionList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.NodeOperationGVR: "NodeOperationList", stationresource.NodeClassGVR: "NodeClassList",
 	}, network)
 	kube := clientset.NewSimpleClientset(rlark...)
 	var serial int
@@ -192,7 +192,7 @@ func (s *joinScene) answer(script string) (string, error) {
 		}
 		s.issued = j.Status.Facts.AdmissionIssuedAt != nil
 		// station-controller's part: the machine redeems and its admission becomes Joined.
-		admissions := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
+		admissions := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a")
 		admission, err := admissions.Get(context.Background(), "box", metav1.GetOptions{})
 		if err != nil {
 			return "", err
@@ -273,7 +273,7 @@ func readyNode(gpus int64) *rlarkv1alpha1.Node {
 
 func (s *joinScene) enrolled() {
 	s.t.Helper()
-	_, err := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
+	_, err := s.g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
 		"spec": map[string]interface{}{"clusterID": "cluster-a"}, "status": map[string]interface{}{"phase": "Enrolled", "address": "10.254.240.6", "publicKey": joinKey},
 	}}, metav1.CreateOptions{})
@@ -328,7 +328,7 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 		t.Fatalf("the code's line %q", line)
 	}
 	stored, _ := json.Marshal(j)
-	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	admission, _ := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	marks, _ := json.Marshal(admission.Object)
 	if strings.Contains(string(stored), joinPassword) || strings.Contains(string(marks), joinPassword) || admission.GetAnnotations()[nodeadmission.SSHHostKeyAnnotation] != "SHA256:box" {
 		t.Fatalf("the password is kept, or the host key is not: %s %s", stored, marks)
@@ -392,7 +392,7 @@ func TestAJoinRetiresTheRecordOfTheMachineItReplaces(t *testing.T) {
 
 func joinRetiresTheRecordWithKey(t *testing.T, key string) {
 	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(0))
-	enrollments := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
+	enrollments := s.g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a")
 	if _, err := enrollments.Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
 		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": key},
@@ -420,7 +420,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 	s.reach["10.254.240.1:18443"] = true
 	s.precheck = "bundle=" + sha256Hex(fakeInstaller) + "\npublickey=" + joinKey + "\n"
 	s.enrolled()
-	before, _ := stationidentity.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
+	before, _ := stationresource.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
 	s.create()
 	j := s.wait()
 	if j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Status.Facts.Route != rlarkv1alpha1.NodeJoinRouteTunnelUp {
@@ -439,7 +439,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 			t.Fatal("the installer was taken from Station API")
 		}
 	}
-	after, _ := stationidentity.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
+	after, _ := stationresource.SiteNetworkOrEmpty(context.Background(), s.g.stationClient)
 	if after.GetResourceVersion() != before.GetResourceVersion() {
 		t.Fatal("the SiteNetwork was written")
 	}
@@ -455,7 +455,7 @@ func tunnelScene(t *testing.T, step time.Duration) (*joinScene, func(peers ...ma
 	s := newJoinScene(t, joinNetwork(nil, []interface{}{map[string]interface{}{"clusterID": "cluster-a", "nodeName": "box", "config": boxDocument}}))
 	s.precheck = "bundle=" + sha256Hex(fakeInstaller) + "\n"
 	ctx := context.Background()
-	enrollments := s.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("ksyun")
+	enrollments := s.g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace("ksyun")
 	report := func(peers ...map[string]interface{}) {
 		listed := []interface{}{}
 		for _, peer := range peers {
@@ -519,7 +519,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 	if s.rounds != 4 {
 		t.Fatalf("rounds %d", s.rounds)
 	}
-	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	admission, _ := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	if !strings.Contains(admission.GetAnnotations()[nodeadmission.InstallFailureAnnotation], "FAILED: kubeadm join") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
@@ -591,7 +591,7 @@ func TestAnInstallersFailureIsKeptWhenItsNodeIsNotConfirmed(t *testing.T) {
 	if !strings.Contains(install.Message, "the installer stopped (exit 1): \x1b[31mFAILED") || !strings.Contains(install.Message, "UID") {
 		t.Fatalf("install %+v", install)
 	}
-	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
+	admission, _ := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	if !strings.Contains(admission.GetAnnotations()[nodeadmission.InstallFailureAnnotation], "FAILED: 镜像") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
@@ -717,7 +717,7 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
 	s.enrolled()
-	if _, err := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
+	if _, err := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a").Create(context.Background(), &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "box", "namespace": "agent-a"},
 		"spec": map[string]interface{}{"clusterID": "cluster-a", "publicKey": joinKey}, "status": map[string]interface{}{"phase": "Joined"},
 	}}, metav1.CreateOptions{}); err != nil {
@@ -819,7 +819,7 @@ func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 	if code != http.StatusOK || len(out["steps"].([]any)) != 1 || out["steps"].([]any)[0] != "deleted the record of this SSH join" {
 		t.Fatalf("clear = %d %v", code, out)
 	}
-	operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
+	operations, err := s.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
 	if err != nil || len(operations.Items) != 0 {
 		t.Fatalf("node operations %v %v", operations, err)
 	}
@@ -861,7 +861,7 @@ func TestClearInterruptedJoinUsesOriginalUIDOrRefusesLegacyRecord(t *testing.T) 
 			replacement.Status.KubernetesNodeUID = "replacement-native-uid"
 			s := newJoinScene(t, joinNetwork(nil, nil), j, replacement)
 			code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
-			operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
+			operations, err := s.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -923,7 +923,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			}
 			s := newJoinScene(t, joinNetwork(nil, nil), j, readyNode(0))
 			ctx := t.Context()
-			admissions := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
+			admissions := s.g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a")
 			spec := map[string]any{}
 			if scenario.redeemed != "" {
 				spec["redeemedAt"] = scenario.redeemed
@@ -946,7 +946,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			if _, err := admissions.Get(ctx, "box", metav1.GetOptions{}); scenario.remove != apierrors.IsNotFound(err) {
 				t.Fatalf("unexpected admission after clear: %v", err)
 			}
-			operations, err := s.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").List(ctx, metav1.ListOptions{})
+			operations, err := s.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace("agent-a").List(ctx, metav1.ListOptions{})
 			if err != nil || len(operations.Items) != 0 {
 				t.Fatalf("unknown identity triggered a native Node removal: %v %v", operations, err)
 			}
@@ -1013,7 +1013,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			s := newJoinScene(t, joinNetwork([]any{hub}, nil), join)
 			ctx := t.Context()
 			fakeStation := s.g.stationClient.(*dynamicfake.FakeDynamicClient)
-			admissions := fakeStation.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a")
+			admissions := fakeStation.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-a")
 			admission := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 				"spec": map[string]any{"expiresAt": now.Add(time.Hour).UTC().Format(time.RFC3339)},

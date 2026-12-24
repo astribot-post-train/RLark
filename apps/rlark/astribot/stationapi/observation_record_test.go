@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	"golang.org/x/time/rate"
 	authv1 "k8s.io/api/authentication/v1"
@@ -73,7 +74,7 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 		if response := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", observationBody, "pod-token"); response.Code != http.StatusAccepted {
 			t.Fatalf("report status=%d body=%s", response.Code, response.Body.String())
 		}
-		stored, err := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "node-a", metav1.GetOptions{})
+		stored, err := management.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "node-a", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,4 +1,4 @@
-package stationidentity
+package stationresource
 
 import (
 	"context"

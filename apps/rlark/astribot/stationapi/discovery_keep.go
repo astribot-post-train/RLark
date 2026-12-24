@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
@@ -66,7 +67,7 @@ func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingSca
 	if err != nil {
 		return nil, err
 	}
-	store := d.Client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	store := d.Client.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace)
 	machines, err := typedobject.ListAll[v1alpha1.Machine](ctx, store, "Machines")
 	if err != nil {
 		return nil, err

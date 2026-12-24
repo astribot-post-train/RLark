@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,7 +37,7 @@ func TestStationOperatorPreflightChecksOnlySelectedRegistrations(t *testing.T) {
 		}}
 	}
 	inventory := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList"},
+		map[schema.GroupVersionResource]string{stationresource.RLarkClusterGVR: "ClusterList"},
 		cluster("selected", "uid-1"), cluster("excluded", "uid-2"), cluster("handed-back", "uid-3"))
 	core := kubefake.NewSimpleClientset()
 	check := func(wanted string) {
@@ -59,11 +59,11 @@ func TestStationOperatorPreflightChecksOnlySelectedRegistrations(t *testing.T) {
 	check("cluster handed-back reader:")
 	delisted := cluster("handed-back", "uid-3")
 	delisted.Object["spec"] = map[string]any{"delisted": true}
-	if _, err := inventory.Resource(stationidentity.RLarkClusterGVR).Update(t.Context(), delisted, metav1.UpdateOptions{}); err != nil {
+	if _, err := inventory.Resource(stationresource.RLarkClusterGVR).Update(t.Context(), delisted, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	check("cluster selected reader:")
-	if _, err := inventory.Resource(stationidentity.RLarkClusterGVR).Update(t.Context(), cluster("selected", "uid-replacement"), metav1.UpdateOptions{}); err != nil {
+	if _, err := inventory.Resource(stationresource.RLarkClusterGVR).Update(t.Context(), cluster("selected", "uid-replacement"), metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	check("missing or replaced")

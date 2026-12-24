@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -76,7 +76,7 @@ func TestARefusedClusterLeavesTheCodeOpenAndSaysWhy(t *testing.T) {
 	digest := sha256.Sum256([]byte(code))
 	now := time.Unix(1_800_000_000, 0)
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.RLarkAddonGVR: "AddonList"},
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.RLarkAddonGVR: "AddonList"},
 		&unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 			"metadata": map[string]interface{}{"name": "cailiang-desktop", "namespace": "agent-office"},
@@ -91,7 +91,7 @@ func TestARefusedClusterLeavesTheCodeOpenAndSaysWhy(t *testing.T) {
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
 	open := func() bool {
-		stored, _ := management.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-office").Get(context.Background(), "cailiang-desktop", metav1.GetOptions{})
+		stored, _ := management.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-office").Get(context.Background(), "cailiang-desktop", metav1.GetOptions{})
 		_, bound, _ := unstructured.NestedString(stored.Object, "spec", "publicKey")
 		return !bound
 	}
@@ -132,7 +132,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 			"labels": map[string]interface{}{"rlark.io/robot-id": "before", "rlark.io/robot-model": "s1u"}},
 	}}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.RLarkAddonGVR: "AddonList"}, admission, known)
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.RLarkAddonGVR: "AddonList"}, admission, known)
 	member := joinableCluster(true)
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
@@ -151,7 +151,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 		t.Fatalf("no join token before the tunnel is computed: %+v %d", answer, status)
 	}
 
-	resource := management.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-local-dev-gpu")
+	resource := management.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-local-dev-gpu")
 	stored, err := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 			"status":   map[string]interface{}{"phase": phase, "message": message, "observedGeneration": seen},
 		}}
 	}
-	addons := management.Resource(stationidentity.RLarkAddonGVR).Namespace("rlark-local-dev-gpu")
+	addons := management.Resource(stationresource.RLarkAddonGVR).Namespace("rlark-local-dev-gpu")
 	_, _ = addons.Create(ctx, addon("origin", "registry", "Failed", "站点缓存不可用: no", 1, 1), metav1.CreateOptions{})
 	_, _ = addons.Create(ctx, addon("cache", "cache", "Installing", "站点缓存预热中: pass 1", 1, 1), metav1.CreateOptions{})
 	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != (nodeapi.ClusterJoin{}) {
@@ -191,7 +191,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	if stored, _ := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{}); stored.GetAnnotations()[v1alpha1.JoinTokenIssuedAnnotation] != now.UTC().Format(time.RFC3339) {
 		t.Fatalf("the admission does not say the machine has its join token: %v", stored.GetAnnotations())
 	}
-	node, err := management.Resource(stationidentity.RLarkNodeGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{})
+	node, err := management.Resource(stationresource.RLarkNodeGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{})
 	if want := map[string]string{"rlark.io/robot-id": "s1u-01", "rlark.io/node-category": "robot", "rlark.io/robot-model": "s1u", "rlark.io/enabled": "true", "rlark.io/cluster-id": "rlark-local-dev-gpu"}; err != nil || !reflect.DeepEqual(node.GetLabels(), want) {
 		t.Fatalf("labels of the management Node after the admission: %v %v", node.GetLabels(), err)
 	}
@@ -262,7 +262,7 @@ func TestBootstrapServesTheClassUplinkSetupForAnUnredeemedCode(t *testing.T) {
 	_ = os.WriteFile(addons+"/addons/site-robot/bootstrap/orin-uplink.sh", []byte(setup), 0644)
 	_ = os.WriteFile(addons+"/secret", []byte("not an addon's"), 0644)
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList"},
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList"},
 		admission("s1u-03-x86", "robot-s1u", "s1u", "robotcode"), admission("gpu-9", "office-gpu", "", "officecode"),
 		admission("gpu-8", "robot-s1u", "gpu", "gpucode"), admission("out", "escape", "escape", "escapecode"), admission("s1u-04-x86", "robot-s1u", "built-in", "builtincode"),
 		class("s1u", uplink("bootstrap/orin-uplink.sh")), class("gpu", map[string]interface{}{}), class("escape", uplink("../../secret")),
@@ -311,7 +311,7 @@ func TestBootstrapServesTheClassUplinkSetupForAnUnredeemedCode(t *testing.T) {
 	}
 
 	// Redeemed by the leaf, the code opens nothing more; nor does it after its time.
-	resource := management.Resource(stationidentity.NodeAdmissionGVR).Namespace("robot-s1u")
+	resource := management.Resource(stationresource.NodeAdmissionGVR).Namespace("robot-s1u")
 	stored, _ := resource.Get(context.Background(), "s1u-03-x86", metav1.GetOptions{})
 	_ = unstructured.SetNestedField(stored.Object, strings.Repeat("A", 43)+"=", "spec", "publicKey")
 	if _, err := resource.Update(context.Background(), stored, metav1.UpdateOptions{}); err != nil {
@@ -360,7 +360,7 @@ func TestRedeemClearsWhatTheSameMachineLeftOfAnUnfinishedJoin(t *testing.T) {
 		}}
 	}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.RLarkAddonGVR: "AddonList"},
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.RLarkAddonGVR: "AddonList"},
 		admission("nb260706069", map[string]interface{}{"codeHash": hex.EncodeToString(digest[:]), "expiresAt": now.Add(time.Hour).UTC().Format(time.RFC3339)}, map[string]interface{}{}),
 		admission("cailiang-desktop", map[string]interface{}{"codeHash": "x", "publicKey": key}, map[string]interface{}{"phase": "Redeemed", "address": "10.254.240.8"}),
 		admission("joined-elsewhere", map[string]interface{}{"codeHash": "y", "publicKey": key}, map[string]interface{}{"phase": "Joined"}),
@@ -374,7 +374,7 @@ func TestRedeemClearsWhatTheSameMachineLeftOfAnUnfinishedJoin(t *testing.T) {
 	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted {
 		t.Fatalf("redemption: %+v %d", answer, status)
 	}
-	resource := management.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-office")
+	resource := management.Resource(stationresource.NodeAdmissionGVR).Namespace("agent-office")
 	if _, err := resource.Get(ctx, "cailiang-desktop", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the unfinished admission of the same machine must be cleared: %v", err)
 	}
@@ -461,7 +461,7 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 		},
 	}}
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.RLarkAddonGVR: "AddonList"}, admission)
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.RLarkAddonGVR: "AddonList"}, admission)
 	member := joinableCluster(true)
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
@@ -474,7 +474,7 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 		t.Fatalf("a second machine must not redeem the server code: %d", status)
 	}
 
-	resource := management.Resource(stationidentity.NodeAdmissionGVR).Namespace(clusterID)
+	resource := management.Resource(stationresource.NodeAdmissionGVR).Namespace(clusterID)
 	stored, err := resource.Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -513,7 +513,7 @@ func TestRetiredAdmissionCannotBeRedeemedOrReissued(t *testing.T) {
 		"spec":     map[string]any{"codeHash": hex.EncodeToString(digest[:]), "expiresAt": now.Add(time.Hour).Format(time.RFC3339)},
 	}}
 	admission.SetAnnotations(map[string]string{nodeadmission.CleanupAnnotation: "original-join"})
-	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList"}, admission)
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList"}, admission)
 	b := &Bootstrap{Management: client, Now: func() time.Time { return now }}
 	answer, status := redeem(t, b, code, strings.Repeat("A", 43)+"=")
 	if status != http.StatusGone || answer.State != "rejected" {

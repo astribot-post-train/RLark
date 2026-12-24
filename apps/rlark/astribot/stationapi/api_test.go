@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -66,7 +67,7 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
 		t.Fatalf("valid status=%d body=%s", w.Code, w.Body.String())
 	}
-	stored, err := typedobject.Get[v1alpha1.NetworkEnrollment](t.Context(), client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-c"), "node")
+	stored, err := typedobject.Get[v1alpha1.NetworkEnrollment](t.Context(), client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-c"), "node")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -57,7 +57,7 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 		"status":   map[string]interface{}{"clusterID": "cluster-a", "nodeName": "s1u-01-x86", "observedIdentity": map[string]interface{}{"category": "Robot", "model": "s1u-v2"}, "identityVerified": "False", "identityReason": "ModelMismatch"},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList",
+		stationresource.RLarkClusterGVR: "ClusterList", stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.RLarkNodeGVR: "NodeList", stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.MachineGVR: "MachineList",
 	}, stationHandlerCluster("cluster-a", "agent-a"), enrollment, node, admission, machine)
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}}
 
@@ -101,14 +101,14 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 
 	// A node that never enrolled a key is in no tunnel network; a removed node is not served.
 	unstructured.RemoveNestedField(enrollment.Object, "spec", "publicKey")
-	if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Update(t.Context(), enrollment, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Update(t.Context(), enrollment, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if code, got = siteNodeRequest(t, gateway, "s1u-01-x86", "?cluster_id=cluster-a"); code != 200 || got.Network != nil || got.RobotID != "s1u-01" {
 		t.Fatalf("a node without a key: %d %+v", code, got)
 	}
 	_ = unstructured.SetNestedField(enrollment.Object, true, "spec", "retired")
-	if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Update(t.Context(), enrollment, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Update(t.Context(), enrollment, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ = siteNodeRequest(t, gateway, "s1u-01-x86", "?cluster_id=cluster-a"); code != 404 {

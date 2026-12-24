@@ -12,7 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -73,7 +73,7 @@ func discoveryChange(previous, discovery *stationv1alpha1.SiteNetworkDiscovery) 
 func (g *Gateway) networkWithDiscovery(
 	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
 ) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
-	network, err := stationidentity.ReadSiteNetwork(ctx, g.stationClient)
+	network, err := stationresource.ReadSiteNetwork(ctx, g.stationClient)
 	if err != nil {
 		return nil, nil, refuseKubeError(siteNetworkRequestFailed, err)
 	}

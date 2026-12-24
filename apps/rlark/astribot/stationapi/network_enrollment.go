@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
@@ -66,7 +67,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 	if err != nil {
 		return answer, err
 	}
-	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := s.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, resource, evidence.NodeName)
 	if apierrors.IsNotFound(err) {
 		return answer, ErrNodeNotRecorded

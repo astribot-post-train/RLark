@@ -8,6 +8,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -40,7 +41,7 @@ func (s *KubernetesObservationSink) Store(
 	if err != nil {
 		return err
 	}
-	records := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	records := s.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 	record, err := nodeRecord(ctx, records, evidence)
 	if err != nil {
 		return err

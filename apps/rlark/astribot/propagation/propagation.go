@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -75,7 +75,7 @@ func (e *Evidence) ReadPeers(
 		}
 		peer.Name = member.Member()
 		// The index is up to 30 s old; the peer's report is read now.
-		enrollments := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(member.Namespace)
+		enrollments := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(member.Namespace)
 		current, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, member.Name)
 		if apierrors.IsNotFound(err) {
 			continue

@@ -9,7 +9,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 )
 
@@ -18,11 +18,11 @@ import (
 
 // siteNetworks holds the one SiteNetwork, "default".
 func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+	return g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace(machineNamespace)
 }
 
 func (g *Gateway) clusters() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.RLarkClusterGVR)
+	return g.stationClient.Resource(stationresource.RLarkClusterGVR)
 }
 
 // registeredClusters is every Cluster.
@@ -32,29 +32,29 @@ func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Clust
 
 // machines holds every Machine, in the namespace of the SiteNetwork.
 func (g *Gateway) machines() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	return g.stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace)
 }
 
 // rlarkNodes, nodeOperations, nodeAdmissions and enrollments hold a cluster's, in its agent namespace; "" is every
 // cluster's.
 func (g *Gateway) rlarkNodes(namespace string) dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace)
+	return g.stationClient.Resource(stationresource.RLarkNodeGVR).Namespace(namespace)
 }
 
 func (g *Gateway) nodeOperations(namespace string) dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
+	return g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace(namespace)
 }
 
 func (g *Gateway) nodeAdmissions(namespace string) dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	return g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace(namespace)
 }
 
 func (g *Gateway) enrollments(namespace string) dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	return g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 }
 
 func (g *Gateway) nodeClasses() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.NodeClassGVR)
+	return g.stationClient.Resource(stationresource.NodeClassGVR)
 }
 
 func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refuse.Refusal) {

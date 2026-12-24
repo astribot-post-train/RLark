@@ -16,6 +16,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -91,7 +92,7 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 
 func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (http.Handler, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
+		map[schema.GroupVersionResource]string{stationresource.RLarkClusterGVR: "ClusterList", stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.NodeClassGVR: "NodeClassList", stationresource.MachineGVR: "MachineList", stationresource.SiteNetworkGVR: "SiteNetworkList"}, objects...)
 	keys := NewNodeKeys(client, keyindex.Enrolled(client))
 	clock := func() time.Time { return *now }
 	keys.Now, keys.Enrolled.Now, keys.Admitted.Now = clock, clock, clock
@@ -115,7 +116,7 @@ func TestNetworkDocumentIsGivenForAProofOfTheNodesKey(t *testing.T) {
 
 	// The document is the enrollment's of now, not of when the keys were listed.
 	moved := documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{"interface":"st-wg0","names":[]}`)
-	if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("farm").Update(context.Background(), moved, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("farm").Update(context.Background(), moved, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if status, answer := node.ask(api, challenged.Challenge, node.prove(challenged)); status != http.StatusOK || string(answer.Config) != `{"interface":"st-wg0","names":[]}` {
@@ -186,7 +187,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	if got != token {
 		t.Fatalf("Hub relay token %q", got)
 	}
-	stored, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("robots").Get(context.Background(), "cp", metav1.GetOptions{})
+	stored, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("robots").Get(context.Background(), "cp", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

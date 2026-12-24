@@ -11,7 +11,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -118,7 +118,7 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 
 // updateAdmission writes the admission; one that has changed since it was read is left as it is.
 func (b *Bootstrap) updateAdmission(ctx context.Context, admission *v1alpha1.NodeAdmission) error {
-	admissions := b.Management.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace)
+	admissions := b.Management.Resource(stationresource.NodeAdmissionGVR).Namespace(admission.Namespace)
 	_, err := typedobject.Update(ctx, admissions, admission)
 	if apierrors.IsConflict(err) {
 		return nil
@@ -169,7 +169,7 @@ func (b *Bootstrap) reclaim(
 			continue
 		}
 		options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID}}
-		err := b.Management.Resource(stationidentity.NodeAdmissionGVR).Namespace(other.Namespace).Delete(ctx, other.Name, options)
+		err := b.Management.Resource(stationresource.NodeAdmissionGVR).Namespace(other.Namespace).Delete(ctx, other.Name, options)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, fmt.Errorf("clear the unfinished admission %s/%s of this machine: %w", other.Namespace, other.Name, err)
 		}
@@ -181,7 +181,7 @@ func (b *Bootstrap) reclaim(
 // registryCachePending says why a node of a site whose registry cache is still being filled waits: it would pull through
 // the uplink what the cache is there to spare it. A cluster with no cache waits for none.
 func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) (string, error) {
-	resource := b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID)
+	resource := b.Management.Resource(stationresource.RLarkAddonGVR).Namespace(clusterID)
 	addons, err := typedobject.ListAll[rlarkv1alpha1.Addon](ctx, resource, "the Addons of "+clusterID)
 	if err != nil {
 		return "", err
@@ -213,7 +213,7 @@ func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeA
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": declared}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
-	nodes := b.Management.Resource(stationidentity.RLarkNodeGVR).Namespace(admission.Namespace)
+	nodes := b.Management.Resource(stationresource.RLarkNodeGVR).Namespace(admission.Namespace)
 	_, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("declare the labels on management Node %s/%s: %w", admission.Namespace, admission.Name, err)

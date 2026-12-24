@@ -12,7 +12,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -102,19 +102,19 @@ func SiteNodes(ctx context.Context, station dynamic.Interface, clusterID, namesp
 	ofCluster := func(resource schema.GroupVersionResource) dynamic.ResourceInterface {
 		return station.Resource(resource).Namespace(namespace)
 	}
-	enrollments, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, ofCluster(stationidentity.NetworkEnrollmentGVR), "NetworkEnrollments")
+	enrollments, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, ofCluster(stationresource.NetworkEnrollmentGVR), "NetworkEnrollments")
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, ofCluster(stationidentity.RLarkNodeGVR), "Nodes")
+	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, ofCluster(stationresource.RLarkNodeGVR), "Nodes")
 	if err != nil {
 		return nil, err
 	}
-	admissions, err := typedobject.ListAll[stationv1alpha1.NodeAdmission](ctx, ofCluster(stationidentity.NodeAdmissionGVR), "NodeAdmissions")
+	admissions, err := typedobject.ListAll[stationv1alpha1.NodeAdmission](ctx, ofCluster(stationresource.NodeAdmissionGVR), "NodeAdmissions")
 	if err != nil {
 		return nil, err
 	}
-	machines, err := typedobject.ListAll[stationv1alpha1.Machine](ctx, station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace), "Machines")
+	machines, err := typedobject.ListAll[stationv1alpha1.Machine](ctx, station.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace), "Machines")
 	if err != nil {
 		return nil, err
 	}

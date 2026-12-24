@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,8 +21,8 @@ import (
 
 func registryDynamic(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		RLarkClusterGVR:      "ClusterList",
-		NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		stationresource.RLarkClusterGVR:      "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList",
 	}, objects...)
 }
 

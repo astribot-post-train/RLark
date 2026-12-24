@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,7 +51,7 @@ func siteNetworkGateway() (*Gateway, *unstructured.Unstructured) {
 	clusterA := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster", "metadata": map[string]any{"name": "cluster-a"}}}
 	clusterB := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster", "metadata": map[string]any{"name": "cluster-b"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.RLarkClusterGVR: "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.SiteNetworkGVR: "SiteNetworkList", stationresource.NodeClassGVR: "NodeClassList", stationresource.RLarkClusterGVR: "ClusterList",
 	}, network, class, withoutDiscovery, clusterA, clusterB)
 	return &Gateway{astribotState: astribotState{stationClient: client}}, network
 }
@@ -116,7 +116,7 @@ func TestSiteNetworkMembersOfClusterInTwoSites(t *testing.T) {
 func TestGetSiteNetworkNotFound(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g, _ := siteNetworkGateway()
-	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Delete(context.Background(), "default", metav1.DeleteOptions{}); err != nil {
+	if err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace("station-system").Delete(context.Background(), "default", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := siteNetworkCall(t, g, g.handleGetSiteNetwork, "GET", "/api/v1/station/site-network", "", "admin"); status != 404 {
@@ -138,7 +138,7 @@ func TestUpdateSiteDiscoveryPreservesOtherNetworkFields(t *testing.T) {
 	if err := json.Unmarshal(body, &view); err != nil || view.ResourceVersion != "8" {
 		t.Fatalf("updated view rv=%q err=%v body=%s", view.ResourceVersion, err, body)
 	}
-	stored, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+	stored, err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func updateSiteNetworkVersion(g *Gateway) {
 	client.PrependReactor("update", "sitenetworks", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		object := action.(k8stesting.UpdateAction).GetObject().(*unstructured.Unstructured)
 		object.SetResourceVersion("8")
-		if err := client.Tracker().Update(stationidentity.SiteNetworkGVR, object, "station-system"); err != nil {
+		if err := client.Tracker().Update(stationresource.SiteNetworkGVR, object, "station-system"); err != nil {
 			return true, nil, err
 		}
 		return true, object, nil
@@ -195,14 +195,14 @@ func TestUpdateSiteDiscoveryValidationAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g, _ := siteNetworkGateway()
 			if tc.name == "from unregistered cluster" {
-				network, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+				network, err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
 				nodes, _, _ := unstructured.NestedSlice(network.Object, "spec", "nodes")
 				nodes = append(nodes, map[string]any{"clusterID": "cluster-c", "nodeName": "hub-c", "role": "Hub"})
 				_ = unstructured.SetNestedSlice(network.Object, nodes, "spec", "nodes")
-				if _, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
+				if _, err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -263,7 +263,7 @@ func TestUpdateSiteDiscoveryReturnsConflictFromAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g, _ := siteNetworkGateway()
 	g.stationClient.(*dynamicfake.FakeDynamicClient).PrependReactor("update", "sitenetworks", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", fmt.Errorf("stale"))
+		return true, nil, apierrors.NewConflict(stationresource.SiteNetworkGVR.GroupResource(), "default", fmt.Errorf("stale"))
 	})
 	body := `{"resourceVersion":"7","discovery":null}`
 	if status, response := siteNetworkCall(t, g, g.handleUpdateSiteDiscovery, "PUT", "/api/v1/station/site-network/sites/office/discovery", body, "admin"); status != 409 {

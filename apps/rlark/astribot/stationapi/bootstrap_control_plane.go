@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
@@ -51,11 +51,11 @@ func (b *Bootstrap) HandOver(ctx context.Context, req nodeapi.ControlPlaneHandov
 		return errNotForControlPlane
 	}
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: stationidentity.ControlPlaneSecretName(admission.Spec.ClusterID)},
+		ObjectMeta: metav1.ObjectMeta{Name: stationresource.ControlPlaneSecretName(admission.Spec.ClusterID)},
 		Data: map[string][]byte{
-			stationidentity.ControlPlaneKubeconfig: []byte(req.Kubeconfig),
-			stationidentity.ControlPlaneRegistryCA: []byte(req.RegistryCA),
-			stationidentity.ControlPlaneGPUs:       []byte(req.GPUs),
+			stationresource.ControlPlaneKubeconfig: []byte(req.Kubeconfig),
+			stationresource.ControlPlaneRegistryCA: []byte(req.RegistryCA),
+			stationresource.ControlPlaneGPUs:       []byte(req.GPUs),
 		},
 	}
 	_, err = b.ControlPlanes.Create(ctx, secret, metav1.CreateOptions{})

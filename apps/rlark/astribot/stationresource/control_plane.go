@@ -1,4 +1,4 @@
-package stationidentity
+package stationresource
 
 // ControlPlaneNamespace holds what the control planes of new clusters handed over, a Secret each, apart from the member
 // credentials Station API only reads.

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -89,7 +89,7 @@ func (svc Service) declareAdmission(
 }
 
 func (svc Service) admissions(namespace string) dynamic.ResourceInterface {
-	return svc.Client.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	return svc.Client.Resource(stationresource.NodeAdmissionGVR).Namespace(namespace)
 }
 
 func (svc Service) update(ctx context.Context, admission *v1alpha1.NodeAdmission) (v1alpha1.NodeAdmission, *refuse.Refusal) {
@@ -165,7 +165,7 @@ type joinCode struct {
 // newJoinCode reads what a machine's command is made of (the SiteNetwork, the digest of Station API's
 // bootstrap CA) and makes a code: nothing is admitted unless the command can be made.
 func (svc Service) newJoinCode(ctx context.Context) (joinCode, *refuse.Refusal) {
-	network, err := stationidentity.SiteNetworkOrEmpty(ctx, svc.Client)
+	network, err := stationresource.SiteNetworkOrEmpty(ctx, svc.Client)
 	if err != nil {
 		return joinCode{}, refuse.Unavailable("SiteNetwork request failed")
 	}

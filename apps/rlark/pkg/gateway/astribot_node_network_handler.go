@@ -9,14 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type nodeNetworkSummaryClient interface {
-	Read(context.Context, string, string) (stationidentity.NodeNetworkSummary, error)
+	Read(context.Context, string, string) (stationresource.NodeNetworkSummary, error)
 }
 
 func (g *Gateway) handleNodeNetwork(c *gin.Context) {
@@ -39,10 +39,10 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 	if !found {
 		return
 	}
-	var summary stationidentity.NodeNetworkSummary
+	var summary stationresource.NodeNetworkSummary
 	if stations.HeldByVendor(node) {
 		// Its cluster has no Node of it to ask Station API about: its record is of the management Node.
-		summary, err = stationidentity.ReadNodeNetwork(c.Request.Context(), g.enrollments(namespace), nodeName, string(node.UID), time.Now())
+		summary, err = stationresource.ReadNodeNetwork(c.Request.Context(), g.enrollments(namespace), nodeName, string(node.UID), time.Now())
 	} else {
 		summary, err = g.networkSummary.Read(c.Request.Context(), clusterID, nodeName)
 	}

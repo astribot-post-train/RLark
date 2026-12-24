@@ -1,7 +1,6 @@
-// Package stationidentity is what the programs of the station network share: the resources they keep, the proof of which
-// Node a Pod runs on, and what a node reports. The station agent is stationagent, Station API stationapi, the codes that
-// admit machines nodeadmission and the Gateway's way to Station API stationclient.
-package stationidentity
+// Package stationresource is the resources the programs of the station network keep and what is read of them alike: their
+// names, the SiteNetwork, a node's network and what a new control plane handed over.
+package stationresource
 
 import (
 	"context"

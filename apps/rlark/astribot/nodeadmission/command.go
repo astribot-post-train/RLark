@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -70,7 +70,7 @@ func (svc Service) deviceOf(ctx context.Context, admission View, join joinCode) 
 	if address == "" || class == "" {
 		return nil, nil
 	}
-	declared, err := typedobject.Get[v1alpha1.NodeClass](ctx, svc.Client.Resource(stationidentity.NodeClassGVR), class)
+	declared, err := typedobject.Get[v1alpha1.NodeClass](ctx, svc.Client.Resource(stationresource.NodeClassGVR), class)
 	if err != nil {
 		return nil, fmt.Errorf("read NodeClass %s: %w", class, err)
 	}

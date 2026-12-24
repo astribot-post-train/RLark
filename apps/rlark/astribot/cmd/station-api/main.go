@@ -15,6 +15,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationapi"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,11 +107,11 @@ func newAPI(o options) (*stationapi.API, error) {
 		Enrollments:       &stationapi.KubernetesNetworkEnroller{Client: management},
 		EnrollmentLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
 		Ready: func(readyCtx context.Context) error {
-			_, err := management.Resource(stationidentity.RLarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
+			_, err := management.Resource(stationresource.RLarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
 			return err
 		},
 		Bootstrap: &stationapi.Bootstrap{
-			Management: management, Member: registry.MemberClient, ControlPlanes: core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace),
+			Management: management, Member: registry.MemberClient, ControlPlanes: core.CoreV1().Secrets(stationresource.ControlPlaneNamespace),
 			CA: ca, BundleFile: o.bundleFile, AddonsDir: o.addonsDir, Now: time.Now,
 		},
 		GatewayCredentialFile: o.gatewayCredentialFile,

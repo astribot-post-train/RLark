@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -69,7 +69,7 @@ func TestPropagationAnswersThePeersReportsOfTheNode(t *testing.T) {
 		reportingHub("ksyun", "10-0-2-57", hub, now, map[string]interface{}{"name": "baidu/gpu-2"}),
 		reportingHub("office", "desk", other, now, map[string]interface{}{"name": "baidu/gpu-2"}),
 	} {
-		if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(peer.GetNamespace()).Update(context.Background(), peer, metav1.UpdateOptions{}); err != nil {
+		if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(peer.GetNamespace()).Update(context.Background(), peer, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}

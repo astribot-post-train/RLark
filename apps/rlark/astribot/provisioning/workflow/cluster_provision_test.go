@@ -31,8 +31,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	corev1 "k8s.io/api/core/v1"
@@ -128,7 +128,7 @@ func provisionGateway(t *testing.T, network *unstructured.Unstructured, objects 
 	g := &Service{
 		kubeClient: clientset.NewSimpleClientset(objects...),
 		rawClient:  kubefake.NewSimpleClientset(provisionTestRecord()),
-		stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, network,
+		stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationresource.SiteNetworkGVR: "SiteNetworkList", stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, network,
 			// A robot that joined by a code holds its tunnel address on its admission, not in the SiteNetwork.
 			&unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 				"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "rlark-local-dev-gpu"}, "status": map[string]interface{}{"address": "10.254.240.4"}}}),
@@ -303,10 +303,10 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 		nodes, _, _ := unstructured.NestedSlice(theirs.Object, "spec", "nodes")
 		nodes = append(nodes, map[string]interface{}{"clusterID": "rlark-local-dev-gpu", "nodeName": "other", "role": "Hub", "address": "10.254.240.5", "publicKey": "OTHER"})
 		_ = unstructured.SetNestedSlice(theirs.Object, nodes, "spec", "nodes")
-		if err := station.Tracker().Update(stationidentity.SiteNetworkGVR, theirs, "station-system"); err != nil {
+		if err := station.Tracker().Update(stationresource.SiteNetworkGVR, theirs, "station-system"); err != nil {
 			t.Error(err)
 		}
-		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
+		return true, nil, apierrors.NewConflict(stationresource.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
 	})
 	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
 		t.Fatal(err)
@@ -665,9 +665,9 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 		{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]interface{}{"name": "gpu-2", "namespace": "rlark-baidu-gpu"},
 			"spec": map[string]interface{}{"publicKey": "second"}}},
 	} {
-		resource := stationidentity.NetworkEnrollmentGVR
+		resource := stationresource.NetworkEnrollmentGVR
 		if object.GetKind() == "NodeAdmission" {
-			resource = stationidentity.NodeAdmissionGVR
+			resource = stationresource.NodeAdmissionGVR
 		}
 		if _, err := g.stationClient.Resource(resource).Namespace("rlark-baidu-gpu").Create(ctx, object, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
@@ -699,13 +699,13 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	if _, err := g.rawClient.CoreV1().Secrets(stationmember.CredentialNamespace).Get(ctx, memberclient.SecretName("rlark-baidu-gpu"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("Station's member credential: %v", err)
 	}
-	if left, _ := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
+	if left, _ := g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
 		t.Fatalf("the cluster's site node records must stay without provenance: %d", len(left.Items))
 	}
-	if left, _ := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
+	if left, _ := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-baidu-gpu").List(ctx, metav1.ListOptions{}); len(left.Items) != 1 {
 		t.Fatalf("the cluster's admissions must stay without provenance: %d", len(left.Items))
 	}
-	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{}); err != nil {
+	if _, err := g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{}); err != nil {
 		t.Fatalf("another cluster's admission must stay: %v", err)
 	}
 	after, err := g.siteNetwork(ctx)
@@ -998,7 +998,7 @@ func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "original", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}},
 	}
 	g := provisionGateway(t, provisionTestNetwork(), p, cluster)
-	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
+	if err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)

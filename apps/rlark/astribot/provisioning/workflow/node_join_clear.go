@@ -11,7 +11,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -213,7 +213,7 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resource := r.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(r.namespace)
+	resource := r.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace(r.namespace)
 	// The request ID is the join's own, so an existing removal of it is this one's when it carries the join's UID.
 	if _, err := resource.Create(ctx, operation, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
 		current, err := resource.Get(ctx, name, metav1.GetOptions{})

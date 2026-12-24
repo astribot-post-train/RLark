@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,10 +41,10 @@ func testObservationSink(client dynamic.Interface, now func() time.Time) *Kubern
 
 func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR:      "ClusterList",
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
-		stationidentity.NodeAdmissionGVR:     "NodeAdmissionList",
-		stationidentity.SiteNetworkGVR:       "SiteNetworkList",
+		stationresource.RLarkClusterGVR:      "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		stationresource.NodeAdmissionGVR:     "NodeAdmissionList",
+		stationresource.SiteNetworkGVR:       "SiteNetworkList",
 	}, objects...)
 }
 
@@ -69,7 +70,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
-	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
+	resource := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a")
 	store := func(e stationidentity.Evidence, o stationidentity.Observation) map[string]interface{} {
 		t.Helper()
 		if err := sink.Store(context.Background(), e, o); err != nil {
@@ -227,7 +228,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 		if err := sink.Store(context.Background(), e, stationidentity.Observation{Wireguard: reportedWireguard(t, wireguard)}); err != nil {
 			t.Fatal(err)
 		}
-		stored, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +289,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 				lists++
 			}
 		}
-		stored, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +303,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	if lists, names := report(time.Second, first); lists != 1 || names != "robot-01/first " {
 		t.Fatalf("first reports: %d lists, %q", lists, names)
 	}
-	if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if lists, names := report(time.Second, first, second); lists != 1 || names != "robot-01/first " {

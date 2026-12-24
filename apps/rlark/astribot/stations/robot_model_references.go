@@ -8,7 +8,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -55,7 +55,7 @@ func visitAll[T any](ctx context.Context, resource dynamic.ResourceInterface, vi
 }
 
 func (r RobotModelRoutes) countNodeClasses(ctx context.Context, references robotModelReferences) error {
-	return visitAll(ctx, r.Station.Resource(stationidentity.NodeClassGVR), func(class stationv1alpha1.NodeClass) {
+	return visitAll(ctx, r.Station.Resource(stationresource.NodeClassGVR), func(class stationv1alpha1.NodeClass) {
 		references.of(class.Spec.Model).NodeClasses++
 	})
 }
@@ -64,13 +64,13 @@ func (r RobotModelRoutes) countNodeClasses(ctx context.Context, references robot
 func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelReferences) error {
 	type nodeOfModel struct{ model, namespace, name string }
 	seen := map[nodeOfModel]bool{}
-	err := visitAll(ctx, r.Station.Resource(stationidentity.RLarkNodeGVR), func(node metav1.PartialObjectMetadata) {
+	err := visitAll(ctx, r.Station.Resource(stationresource.RLarkNodeGVR), func(node metav1.PartialObjectMetadata) {
 		seen[nodeOfModel{node.Labels[stationv1alpha1.RobotModelLabel], node.Namespace, node.Name}] = true
 	})
 	if err != nil {
 		return err
 	}
-	err = visitAll(ctx, r.Station.Resource(stationidentity.NetworkEnrollmentGVR), func(enrollment stationv1alpha1.NetworkEnrollment) {
+	err = visitAll(ctx, r.Station.Resource(stationresource.NetworkEnrollmentGVR), func(enrollment stationv1alpha1.NetworkEnrollment) {
 		seen[nodeOfModel{enrollment.Labels[stationv1alpha1.RobotModelLabel], enrollment.Namespace, enrollment.Name}] = true
 		if observation := enrollment.Status.Observation; observation != nil && observation.Identity != nil {
 			seen[nodeOfModel{observation.Identity.Model, enrollment.Namespace, enrollment.Name}] = true
@@ -84,7 +84,7 @@ func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelR
 
 // countMachines counts a Machine for the model it is admitted as and for another one it is observed as.
 func (r RobotModelRoutes) countMachines(ctx context.Context, references robotModelReferences) error {
-	machines := r.Station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	machines := r.Station.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace)
 	return visitAll(ctx, machines, func(machine stationv1alpha1.Machine) {
 		admitted := ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Model
 		observed := ptr.Deref(machine.Status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{}).Model
@@ -96,7 +96,7 @@ func (r RobotModelRoutes) countMachines(ctx context.Context, references robotMod
 }
 
 func (r RobotModelRoutes) countNodeAdmissions(ctx context.Context, references robotModelReferences) error {
-	return visitAll(ctx, r.Station.Resource(stationidentity.NodeAdmissionGVR), func(admission stationv1alpha1.NodeAdmission) {
+	return visitAll(ctx, r.Station.Resource(stationresource.NodeAdmissionGVR), func(admission stationv1alpha1.NodeAdmission) {
 		references.of(ptr.Deref(admission.Spec.Machine, stationv1alpha1.NodeMachine{}).Model).NodeAdmissions++
 	})
 }

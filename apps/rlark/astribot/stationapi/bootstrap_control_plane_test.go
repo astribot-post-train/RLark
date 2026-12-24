@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,7 +28,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	digest := sha256.Sum256([]byte(code))
 	now := time.Unix(1_800_000_000, 0)
 	management := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NodeAdmissionGVR: "NodeAdmissionList"},
+		map[schema.GroupVersionResource]string{stationresource.NodeAdmissionGVR: "NodeAdmissionList"},
 		&unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
 			"metadata": map[string]interface{}{"name": "desk", "namespace": "rlark-shenzhen-gpu"},
@@ -36,7 +36,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 				"controlPlane": map[string]interface{}{"name": "cp.rlark-shenzhen-gpu.rlark.internal", "podSubnet": "10.204.0.0/16", "serviceSubnet": "10.205.0.0/16"}},
 		}})
 	core := kubefake.NewSimpleClientset()
-	b := &Bootstrap{Management: management, Now: func() time.Time { return now }, ControlPlanes: core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace),
+	b := &Bootstrap{Management: management, Now: func() time.Time { return now }, ControlPlanes: core.CoreV1().Secrets(stationresource.ControlPlaneNamespace),
 		Member: func(context.Context, string) (kubernetes.Interface, error) {
 			t.Fatal("no cluster is asked for what a control plane needs none of")
 			return nil, nil
@@ -55,7 +55,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted {
 		t.Fatalf("redeem: %+v %d", answer, status)
 	}
-	admissions := management.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
+	admissions := management.Resource(stationresource.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
 	admission, _ := admissions.Get(context.Background(), "desk", metav1.GetOptions{})
 	admission.Object["status"] = map[string]interface{}{"phase": "Redeemed", "publicKey": key, "address": "10.254.240.3", "config": `{"interface":"st-wg0"}`}
 	if _, err := admissions.Update(context.Background(), admission, metav1.UpdateOptions{}); err != nil {
@@ -74,8 +74,8 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 			t.Fatalf("handed over: %d", got)
 		}
 	}
-	secret, err := core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace).Get(context.Background(), stationidentity.ControlPlaneSecretName("rlark-shenzhen-gpu"), metav1.GetOptions{})
-	if err != nil || string(secret.Data[stationidentity.ControlPlaneKubeconfig]) != "the kubeconfig" || string(secret.Data[stationidentity.ControlPlaneRegistryCA]) != "the CA" {
+	secret, err := core.CoreV1().Secrets(stationresource.ControlPlaneNamespace).Get(context.Background(), stationresource.ControlPlaneSecretName("rlark-shenzhen-gpu"), metav1.GetOptions{})
+	if err != nil || string(secret.Data[stationresource.ControlPlaneKubeconfig]) != "the kubeconfig" || string(secret.Data[stationresource.ControlPlaneRegistryCA]) != "the CA" {
 		t.Fatalf("stored: %+v %v", secret, err)
 	}
 	admission.Object["status"].(map[string]interface{})["phase"] = "Joined"
