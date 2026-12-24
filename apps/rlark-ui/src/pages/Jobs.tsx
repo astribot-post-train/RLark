@@ -2,6 +2,7 @@ import { storageMountLabel } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
+import { PublicJobName } from "../astribot/components/PublicJobName";
 import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
 import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
@@ -52,8 +53,9 @@ import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
 import { crdToJob, describeVolumeSource } from "../utils/crd";
-import { summaryToJob } from "../astribot/lib/jobSummary";
+import { listJobs } from "../astribot/lib/jobList";
 import { publicEdition } from "../astribot/lib/webBase";
+import { bilingual } from "../astribot/i18n";
 import { effectiveJobPhase, type JobDisplayPhase } from "../utils/jobPhase";
 import { formatChinaDateTime } from "../utils/time";
 import { resolveSSHKeyOwners, type SSHUserKey } from "../utils/sshKeys";
@@ -235,11 +237,8 @@ export function JobsPage({
       const tagSelector = Object.entries(tagFilter)
         .flatMap(([key, values]) => values.map((value) => `${key}=${value}`))
         .join(",");
-      const query = { tagSelector: tagSelector || undefined };
       const [jobs, tags] = await Promise.all([
-        publicSummary
-          ? jobsApi.listSummaries(query).then((items) => items.map(summaryToJob))
-          : jobsApi.list(query).then((items) => items.map(crdToJob)),
+        listJobs({ tagSelector: tagSelector || undefined }, publicSummary),
         jobsApi.listTags(),
       ]);
       setRealJobs(jobs);
@@ -600,9 +599,10 @@ export function JobsPage({
           </h2>
           <p>
             {publicSummary
-              ? zh
-                ? "查看任务摘要。这里没有工作负载、详情和操作。"
-                : "Review job summaries. Workload, detail, and actions are not shown."
+              ? bilingual(zh)(
+                  "查看任务摘要。这里没有工作负载、详情和操作。",
+                  "Review job summaries. Workload, detail, and actions are not shown.",
+                )
               : adminMode
                 ? zh
                   ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
@@ -740,12 +740,7 @@ export function JobsPage({
                   <td>
                     <div className="job-id-cell-wrap">
                       {publicSummary ? (
-                        <strong
-                          className={`job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
-                          title={job.displayName}
-                        >
-                          {job.displayName}
-                        </strong>
+                        <PublicJobName job={job} />
                       ) : (
                         <button
                           className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
