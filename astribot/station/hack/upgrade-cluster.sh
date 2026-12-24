@@ -133,7 +133,10 @@ distribute_images() {
     [[ $step == 1 || " $nodes " == *" node/$node "* ]] || continue
     # IMAGES_SKIP: nodes left out here (one whose link takes too long for a bundle per hop); they get the images of
     # their own run, and pull kube-proxy's meanwhile.
-    [[ " ${IMAGES_SKIP:-} " != *" $node "* ]] || { stamp "$node: images left to its own run (IMAGES_SKIP)"; continue; }
+    if [[ " ${IMAGES_SKIP:-} " == *" $node "* ]]; then
+      stamp "$node: images left to its own run (IMAGES_SKIP)"
+      continue
+    fi
     job "$node" images
   done
   stamp "images of $VERSION on every Ready node"

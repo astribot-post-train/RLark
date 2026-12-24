@@ -5,7 +5,8 @@ bundle() {
   rm -rf "$images" "$D/manifests"; mkdir -p "$images/control-plane" "$D/manifests" "$D/bin"
   refs=$("$KUBE_DIR/$VERSION/kubeadm" config images list --kubernetes-version "$VERSION")
   docker save --platform linux/amd64 $(echo "$refs" | grep -E '/(kube-proxy|pause):') -o "$images/node.tar"
-  docker save --platform linux/amd64 $(echo "$refs" | grep -v -E '/(kube-proxy|pause):') quay.io/calico/kube-controllers:$CALICO_VERSION -o "$images/control-plane/control-plane.tar"
+  docker save --platform linux/amd64 $(echo "$refs" | grep -v -E '/(kube-proxy|pause):') \
+    quay.io/calico/kube-controllers:$CALICO_VERSION -o "$images/control-plane/control-plane.tar"
   docker save --platform linux/amd64 quay.io/calico/node:$CALICO_VERSION quay.io/calico/cni:$CALICO_VERSION -o "$images/calico.tar"
   echo "$refs" | grep '/pause:' > "$images/pause.ref"
   cp "$CALICO" "$D/manifests/calico.yaml"

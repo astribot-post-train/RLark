@@ -34,7 +34,8 @@ server() {
 
 # The cluster as the nodes and its objects show it: who they are, not how they do.
 cluster_state() {
-  k "$1" get namespaces,nodes,deployments,daemonsets,secrets,configmaps,serviceaccounts -A -o jsonpath='{range .items[*]}{.kind} {.metadata.namespace}/{.metadata.name} {.metadata.uid}{"\n"}{end}' | sort
+  k "$1" get namespaces,nodes,deployments,daemonsets,secrets,configmaps,serviceaccounts -A \
+    -o jsonpath='{range .items[*]}{.kind} {.metadata.namespace}/{.metadata.name} {.metadata.uid}{"\n"}{end}' | sort
 }
 # api_watch NODE: the API as a node's host sees it at the name, twice a second, until $D/api-watch.stop.
 api_watch() {
@@ -84,7 +85,7 @@ takeover_to() {
   local taking=$!
   run_cp "$from" handover SUCCESSOR=$to
   stamp "handed over $(since "$t0") after the command"
-  [[ -z ${REBOOT_A:-} ]] || restart_machine "$from"
+  if [[ -n ${REBOOT_A:-} ]]; then restart_machine "$from"; fi
   # A robot, a node of the cluster too, is not given the cluster's keys.
   status=$(on robot1 curl -s -m 5 -o /dev/null -w '%{http_code}' --cacert /etc/kubernetes/pki/ca.crt \
     --cert /var/lib/kubelet/pki/kubelet-client-current.pem --resolve "$ROBOT:6444:${TUN[$from]}" "https://$ROBOT:6444/" || true)
@@ -134,7 +135,8 @@ move_cp() {
   local to=$1 from; from=$(cat "$D/robot-cp" 2>/dev/null || echo ws)
   join_worker "$to" "$from"
   for node in "$from" "$to"; do
-    on "$node" sh -c "ctr -a /run/containerd-fleet/containerd.sock -n k8s.io images import - || ctr -n k8s.io images import -" < "$D/installer.tar" >/dev/null 2>&1
+    on "$node" sh -c "ctr -a /run/containerd-fleet/containerd.sock -n k8s.io images import - ||
+      ctr -n k8s.io images import -" < "$D/installer.tar" >/dev/null 2>&1
   done
   on "$from" cat /etc/kubernetes/admin.conf | on robot2 sh -c 'cat > /root/admin.conf'
   cluster_state "$from" > "$D/state-before"

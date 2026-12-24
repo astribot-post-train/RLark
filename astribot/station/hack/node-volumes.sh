@@ -41,7 +41,10 @@ ENV
 t0=$(date +%s)
 stamp "$NODE: ${ACTION:-move into $VOLUMES} (Job $NS/$name)"
 if [[ $ACTION == confirm ]]; then
-  k -n "$NS" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null || { k -n "$NS" logs "job/$name" >&2; exit 1; }
+  if ! k -n "$NS" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null; then
+    k -n "$NS" logs "job/$name" >&2
+    exit 1
+  fi
   k -n "$NS" logs "job/$name" | sed 's/^/    /'
   exit 0
 fi

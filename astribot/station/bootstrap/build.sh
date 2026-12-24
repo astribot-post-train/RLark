@@ -43,11 +43,11 @@ for binary in containerd containerd-shim-runc-v2 ctr runc; do
   fi
   install -m 755 "$CONTAINERD_BIN/$binary" "$W/bundle/bin/"
 done
-[[ -z ${CNI_BIN:-} ]] || find "$CNI_BIN" -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} "$W/bundle/cni/" \;
+if [[ -n ${CNI_BIN:-} ]]; then find "$CNI_BIN" -maxdepth 1 -type f -perm -u+x -exec install -m 755 {} "$W/bundle/cni/" \;; fi
 cp "$IMAGES"/*.tar "$W/bundle/images/"
-[[ ! -e $IMAGES/pause.ref ]] || cp "$IMAGES/pause.ref" "$W/bundle/images/"
-[[ ! -d $IMAGES/control-plane ]] || cp -r "$IMAGES/control-plane" "$W/bundle/images/"
-[[ -z ${MANIFESTS:-} ]] || cp -r "$MANIFESTS" "$W/bundle/manifests"
+if [[ -e $IMAGES/pause.ref ]]; then cp "$IMAGES/pause.ref" "$W/bundle/images/"; fi
+if [[ -d $IMAGES/control-plane ]]; then cp -r "$IMAGES/control-plane" "$W/bundle/images/"; fi
+if [[ -n ${MANIFESTS:-} ]]; then cp -r "$MANIFESTS" "$W/bundle/manifests"; fi
 sh "$HERE/lay-out-bundle.sh" "$W/bundle" "${REF##*:}" "${REGISTRY_CA:-}"
 cat > "$W/Dockerfile" <<'DOCKERFILE'
 FROM scratch

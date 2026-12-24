@@ -116,7 +116,10 @@ moved() {
 
 witness() {
   k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.nodeInfo.kubeletVersion} ready='"$READY"' maxPods={.status.capacity.pods}{"\n"}{end}'
-  k get pods -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} started={.status.containerStatuses[0].state.running.startedAt} id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
+  k get pods -o jsonpath='{range .items[*]}{.metadata.name}'\
+' restarts={.status.containerStatuses[0].restartCount}'\
+' started={.status.containerStatuses[0].state.running.startedAt}'\
+' id={.status.containerStatuses[0].containerID}{"\n"}{end}' | cut -c1-140
 }
 
 to() {

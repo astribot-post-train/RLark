@@ -13,37 +13,7 @@ up() {
   on ws sh -c "ctr -n k8s.io -a /run/containerd-fleet/containerd.sock images import -" < <(docker save "$GATEWAY_IMAGE")
   k office create namespace station-system
   tunnels
-  k office apply -f - <<DS
-apiVersion: apps/v1
-kind: DaemonSet
-metadata: {name: station-agent-network, namespace: station-system}
-spec:
-  selector: {matchLabels: {app: station-agent-network}}
-  template:
-    metadata: {labels: {app: station-agent-network}}
-    spec:
-      hostNetwork: true
-      nodeSelector: {station.rlark.io/network: enabled}
-      tolerations: [{operator: Exists}]
-      containers:
-      - name: wireguard
-        image: $GATEWAY_IMAGE
-        imagePullPolicy: IfNotPresent
-        env:
-        - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
-        - {name: STATION_GATEWAY_COMPUTED_CONFIG, value: "/documents/\$(NODE_NAME).json"}
-        - {name: STATION_GATEWAY_PRUNE_ROUTES, value: "true"}
-        - {name: STATION_GATEWAY_HOSTS_FILE, value: /host/etc/hosts}
-        securityContext: {runAsUser: 0, capabilities: {drop: [ALL], add: [NET_ADMIN]}}
-        volumeMounts:
-        - {name: key, mountPath: /var/lib/station/wg}
-        - {name: documents, mountPath: /documents}
-        - {name: hosts, mountPath: /host/etc/hosts}
-      volumes:
-      - {name: hosts, hostPath: {path: /etc/hosts, type: File}}
-      - {name: key, hostPath: {path: /var/lib/station/wg, type: DirectoryOrCreate}}
-      - {name: documents, configMap: {name: tunnel-documents}}
-DS
+  sed "s#REPLACE_GATEWAY_IMAGE#$GATEWAY_IMAGE#" "$HERE/control-plane/station-agent-network.yaml" | k office apply -f -
   on ws systemctl disable --now rlark-station-gateway
   k office label node ws --overwrite station.rlark.io/network=enabled
   k office -n station-system rollout status ds/station-agent-network --timeout=120s

@@ -4,7 +4,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib-etcd.sh" # etcdctl_by
 stamp() { echo "$(date +%T) $*"; }
 NS=${JOB_NAMESPACE:-kube-system}
-pull=; [[ -z ${PULL_SECRET:-} ]] || pull="imagePullSecrets: [{name: $PULL_SECRET}]"
+pull=${PULL_SECRET:+"imagePullSecrets: [{name: $PULL_SECRET}]"}
 fail() { echo "$*" >&2; exit 1; }
 # wait_seconds SECONDS COMMAND...: COMMAND, quiet, every 2 s until it succeeds;
 # false if it has not after SECONDS.

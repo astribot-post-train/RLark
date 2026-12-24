@@ -44,7 +44,10 @@ start_successor() {
 - {name: SYSTEM_RESERVED_CPU, value: "${SYSTEM_RESERVED_CPU:-}"}
 ENV
   wait_seconds 480 answered || true
-  passed || { job_log_end k "$to_job"; fail "$TO has not passed its pre-flight: $from goes on as the control plane"; }
+  if ! passed; then
+    job_log_end k "$to_job"
+    fail "$TO has not passed its pre-flight: $from goes on as the control plane"
+  fi
 }
 passed() { [[ $(k -n "$NS" logs "job/$to_job") == *"pre-flight passed"* ]]; }
 answered() { passed || job_failed k "$to_job"; }
@@ -99,7 +102,8 @@ pods=$(setting podSubnet) services=$(setting serviceSubnet)
 nodes=$(k get nodes -o name | grep -v -x "node/$from")
 # A control plane without the taint runs its cluster's work: so does the one that takes over.
 tainted=$(k get node "$from" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
-workloads=yes; [[ -z $tainted ]] || workloads=no
+workloads=yes
+if [[ -n $tainted ]]; then workloads=no; fi
 offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, '\
 '{.status.allocatable.memory} of {.status.capacity.memory} memory')
 stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
