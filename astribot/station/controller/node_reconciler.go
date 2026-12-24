@@ -200,11 +200,6 @@ func (r *NodeReconciler) otherNode(
 		refuseNode(node, enrollment, now)
 		return r.patchNode(ctx, enrollment, node)
 	}
-	if admission != nil {
-		if err := r.noteHealed(ctx, enrollment, admission); err != nil {
-			return err
-		}
-	}
 	replaced := nodeCondition("Replaced", metav1.ConditionTrue, "SameMachine", fmt.Sprintf(
 		"Node UID %s took the record over from UID %s: the same machine (systemUUID %s) joined again",
 		observation.NodeUID, enrollment.Spec.NodeUID, observation.SystemUUID))
@@ -212,6 +207,11 @@ func (r *NodeReconciler) otherNode(
 		replaced = nodeCondition("Replaced", metav1.ConditionTrue, "AdmittedAgain", fmt.Sprintf(
 			"Node UID %s took the record over from UID %s by the admission redeemed at %s",
 			observation.NodeUID, enrollment.Spec.NodeUID, admission.Spec.RedeemedAt.UTC().Format(time.RFC3339)))
+	}
+	if admission != nil {
+		if err := r.noteHealed(ctx, enrollment, admission); err != nil {
+			return err
+		}
 	}
 	return r.passRecord(ctx, enrollment, replaced, now)
 }
@@ -242,14 +242,12 @@ func (r *NodeReconciler) passRecord(
 		return err
 	}
 	// The spec change reconciles the name again, as this Node's.
-	base := enrollment.DeepCopy()
-	enrollment.Spec.NodeUID, enrollment.Spec.SystemUUID, enrollment.Spec.Retired = observation.NodeUID, observation.SystemUUID, false
-	// Who holds a robot is written again by what reports for it (HeldRobotReconciler).
-	delete(enrollment.Labels, stationv1alpha1.RobotHolderLabel)
-	if err := r.Client.Patch(ctx, enrollment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("pass NetworkEnrollment %s to Node UID %s: %w", enrollment.Name, observation.NodeUID, err)
-	}
-	return nil
+	what := "pass NetworkEnrollment " + enrollment.Name + " to Node UID " + observation.NodeUID
+	return patchRecord(ctx, r.Client, what, enrollment, func() {
+		enrollment.Spec.NodeUID, enrollment.Spec.SystemUUID, enrollment.Spec.Retired = observation.NodeUID, observation.SystemUUID, false
+		// Who holds a robot is written again by what reports for it (HeldRobotReconciler).
+		delete(enrollment.Labels, stationv1alpha1.RobotHolderLabel)
+	}, client.MergeFromWithOptimisticLock{})
 }
 
 // redeemedSince says whether a machine redeemed the admission after the
@@ -283,12 +281,9 @@ func (r *NodeReconciler) noteHealed(
 	if admission.Annotations[stationv1alpha1.SelfHealedAnnotation] == healed {
 		return nil
 	}
-	noted := admission.DeepCopy()
-	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, stationv1alpha1.SelfHealedAnnotation, healed)
-	if err := r.Client.Patch(ctx, noted, client.MergeFrom(admission)); err != nil {
-		return fmt.Errorf("note on NodeAdmission %s what was put right: %w", name, err)
-	}
-	return nil
+	return patchRecord(ctx, r.Client, "note on NodeAdmission "+name+" what was put right", admission, func() {
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.SelfHealedAnnotation, healed)
+	})
 }
 
 func (r *NodeReconciler) patchNode(
@@ -297,12 +292,8 @@ func (r *NodeReconciler) patchNode(
 	if reflect.DeepEqual(enrollment.Status.Node, node) {
 		return nil
 	}
-	base := enrollment.DeepCopy()
-	enrollment.Status.Node = node
-	if err := r.Client.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-		return fmt.Errorf("patch the node status of NetworkEnrollment %s: %w", enrollment.Name, err)
-	}
-	return nil
+	what := "patch the node status of NetworkEnrollment " + enrollment.Name
+	return patchStatus(ctx, r.Client, what, enrollment, func() { enrollment.Status.Node = node })
 }
 
 func nodeCondition(kind string, status metav1.ConditionStatus, reason, message string) metav1.Condition {

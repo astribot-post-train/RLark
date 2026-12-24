@@ -125,17 +125,17 @@ func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1
 	// The console groups nodes by the management plane's annotation.
 	category := admission.Spec.Labels[rlarkv1alpha1.LabelNodeCategory]
 	if category != "" && node.Annotations[rlarkv1alpha1.LabelNodeCategory] != category {
-		base := node.DeepCopy()
-		metav1.SetMetaDataAnnotation(&node.ObjectMeta, rlarkv1alpha1.LabelNodeCategory, category)
-		if err := r.Client.Patch(ctx, node, client.MergeFrom(base)); err != nil {
-			return nil, fmt.Errorf("write the category of held robot %s: %w", admission.Name, err)
+		if err := patchRecord(ctx, r.Client, "write the category of held robot "+admission.Name, node, func() {
+			metav1.SetMetaDataAnnotation(&node.ObjectMeta, rlarkv1alpha1.LabelNodeCategory, category)
+		}); err != nil {
+			return nil, err
 		}
 	}
 	if addresses := node.Status.Addresses; len(addresses) != 1 || addresses[0].Address != admission.Status.Address {
-		base := node.DeepCopy()
-		node.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: admission.Status.Address}}
-		if err := r.Client.Status().Patch(ctx, node, client.MergeFrom(base)); err != nil {
-			return nil, fmt.Errorf("write the address of held robot %s: %w", admission.Name, err)
+		if err := patchStatus(ctx, r.Client, "write the address of held robot "+admission.Name, node, func() {
+			node.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: admission.Status.Address}}
+		}); err != nil {
+			return nil, err
 		}
 	}
 	return node, nil
@@ -153,9 +153,10 @@ func (r *HeldRobotReconciler) handOver(ctx context.Context, admission *stationv1
 		if !offline || !machineIsNode(machine, admission.Spec.ClusterID, admission.Name) {
 			continue
 		}
-		patch := []byte(`{"spec":{"admit":{"offline":false}}}`)
-		if err := r.Client.Patch(ctx, machine, client.RawPatch(types.MergePatchType, patch)); err != nil {
-			return fmt.Errorf("finish the return of %s: %w", admission.Name, err)
+		if err := patchRecord(ctx, r.Client, "finish the return of "+admission.Name, machine, func() {
+			machine.Spec.Admit.Offline = false
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -183,12 +184,9 @@ func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1al
 			Interface: config.Interface, PublicKey: admission.Spec.PublicKey, Addresses: []string{admission.Status.Address + "/32"},
 		}
 	}
-	base := enrollment.DeepCopy()
-	enrollment.Status.Observation = observation
-	if err := r.Client.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-		return fmt.Errorf("report held robot %s: %w", admission.Name, err)
-	}
-	return nil
+	return patchStatus(ctx, r.Client, "report held robot "+admission.Name, enrollment, func() {
+		enrollment.Status.Observation = observation
+	})
 }
 
 // keepRecord answers the robot's NetworkEnrollment, made when there is none, with the robot's key, Node and holder.
@@ -216,13 +214,11 @@ func (r *HeldRobotReconciler) keepRecord(
 	if sameIdentity && enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
 		return enrollment, nil
 	}
-	base := enrollment.DeepCopy()
-	enrollment.Spec.PublicKey, enrollment.Spec.NodeUID = admission.Spec.PublicKey, nodeUID
-	metav1.SetMetaDataLabel(&enrollment.ObjectMeta, stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor)
-	if err := r.Client.Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-		return nil, fmt.Errorf("write the key and holder of held robot %s: %w", admission.Name, err)
-	}
-	return enrollment, nil
+	what := "write the key and holder of held robot " + admission.Name
+	return enrollment, patchRecord(ctx, r.Client, what, enrollment, func() {
+		enrollment.Spec.PublicKey, enrollment.Spec.NodeUID = admission.Spec.PublicKey, nodeUID
+		metav1.SetMetaDataLabel(&enrollment.ObjectMeta, stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor)
+	})
 }
 
 func (r *HeldRobotReconciler) beat(ctx context.Context, namespace, name string) error {

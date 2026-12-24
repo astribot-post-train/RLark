@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -81,28 +80,33 @@ func (e *NodeLifecycleExecutor) removePeer(ctx context.Context, op *stationv1alp
 func (e *NodeLifecycleExecutor) checkSSHJoinNode(
 	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
 ) error {
-	if op.Spec.NodeUID == "" || enrollment != nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+	if op.Spec.NodeUID == "" || (enrollment != nil && ofAnotherNode(enrollment, op)) {
 		return ErrNodeIdentityChanged
 	}
 	_, _, err := memberNode(ctx, e.Members, op, "member node for peer cleanup")
 	return err
 }
 
+// ofAnotherNode says whether the record is of another Node than the one a removal is of; a removal of a name with no
+// Node in its cluster is of whatever is under the name.
+func ofAnotherNode(enrollment *stationv1alpha1.NetworkEnrollment, op *stationv1alpha1.NodeOperation) bool {
+	return op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID
+}
+
 // retireEnrollment retires the node's enrollment, nil when it has none, and
 // says whether the network still answers it with a place in the tunnel. An
-// enrollment of another Node of the name is left as it is; one of a name with
-// no Node in its cluster is of no live node.
+// enrollment of another Node of the name is left as it is.
 func (e *NodeLifecycleExecutor) retireEnrollment(
 	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
 ) (answered bool, err error) {
-	if enrollment == nil || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+	if enrollment == nil || ofAnotherNode(enrollment, op) {
 		return false, nil
 	}
 	if !enrollment.Spec.Retired {
-		retired := enrollment.DeepCopy()
-		retired.Spec.Retired = true
-		if err := e.Management.Patch(ctx, retired, client.MergeFromWithOptions(enrollment, client.MergeFromWithOptimisticLock{})); err != nil {
-			return false, fmt.Errorf("retire NetworkEnrollment %s: %w", enrollment.Name, err)
+		if err := patchRecord(ctx, e.Management, "retire NetworkEnrollment "+enrollment.Name, enrollment, func() {
+			enrollment.Spec.Retired = true
+		}, client.MergeFromWithOptimisticLock{}); err != nil {
+			return false, err
 		}
 	}
 	return enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled, nil
@@ -120,34 +124,24 @@ func (e *NodeLifecycleExecutor) releaseAdmission(ctx context.Context, op *statio
 		return nil
 	}
 	if op.Spec.NodeUID == "" {
+		// Of a join that never made a node, or of a node long gone (an expired code the console still lists): it goes
+		// with the key and address it holds. A Machine's stays: the Machine reads from it that its node was removed.
 		if claimed, err := e.claimedByMachine(ctx, op); err != nil {
 			return err
 		} else if !claimed {
-			return e.deleteAdmission(ctx, admission)
+			what := "clear the NodeAdmission " + admission.Name + " of no node"
+			return deleteRecord(ctx, e.Management, what, admission, client.Preconditions{UID: &admission.UID})
 		}
 	}
 	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
 	if admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed {
 		return nil
 	}
-	forgotten := admission.DeepCopy()
-	forgotten.Spec.PublicKey, forgotten.Spec.RedeemedAt = "", nil
-	metav1.SetMetaDataAnnotation(&forgotten.ObjectMeta, RemovedNodeAnnotation, removed)
-	if err := e.Management.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("take the machine's key off NodeAdmission %s: %w", admission.Name, err)
-	}
-	return nil
-}
-
-// deleteAdmission clears the admission of a name with no Node and no Machine:
-// of a join that never made a node, or of a node long gone (an expired code
-// the console still lists). It goes with the key and address it holds. A
-// Machine's stays: the Machine reads from it that its node was removed.
-func (e *NodeLifecycleExecutor) deleteAdmission(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
-	if err := e.Management.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
-	}
-	return nil
+	what := "take the machine's key off NodeAdmission " + admission.Name
+	return patchRecord(ctx, e.Management, what, admission, func() {
+		admission.Spec.PublicKey, admission.Spec.RedeemedAt = "", nil
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, RemovedNodeAnnotation, removed)
+	}, client.MergeFromWithOptimisticLock{})
 }
 
 // claimedByMachine says whether a Machine is the operation's node.

@@ -71,9 +71,10 @@ func (r *MemberCredentialReconciler) keep(ctx context.Context, names []stationv1
 		address[name.Name] = name.Address
 	}
 	for _, namespace := range r.Namespaces {
-		var secrets corev1.SecretList
-		if err := r.Reader.List(ctx, &secrets, client.InNamespace(namespace)); err != nil {
-			errs = append(errs, fmt.Errorf("list the member credentials of %s: %w", namespace, err))
+		what := "the member credentials of " + namespace
+		secrets, err := listRecords(ctx, r.Reader, what, &corev1.SecretList{}, client.InNamespace(namespace))
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
 		for i := range secrets.Items {

@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"sync"
@@ -117,12 +116,9 @@ func (r *ClockReporter) record(
 	if clock == nil {
 		return nil
 	}
-	base := enrollment.DeepCopy()
-	enrollment.Status.Clock = clock
-	if err := r.Writer.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-		return fmt.Errorf("write the clock of %s: %w", name, err)
-	}
-	return nil
+	return patchStatus(ctx, r.Writer, "write the clock of "+name.String(), enrollment, func() {
+		enrollment.Status.Clock = clock
+	})
 }
 
 // clockOf is what a measurement makes of a node's clock, nil when there is nothing new to write.

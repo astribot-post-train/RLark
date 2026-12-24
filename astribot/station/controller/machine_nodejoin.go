@@ -2,13 +2,11 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -78,8 +76,5 @@ func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stati
 	}
 	// A concurrent admission or a fresh sighting must win over collection.
 	unchanged := client.Preconditions{UID: &machine.UID, ResourceVersion: &machine.ResourceVersion}
-	if err := r.Client.Delete(ctx, machine, unchanged); err != nil && !apierrors.IsNotFound(err) {
-		return reconcile.Result{}, fmt.Errorf("collect expired Machine %s: %w", machine.Name, err)
-	}
-	return reconcile.Result{}, nil
+	return reconcile.Result{}, deleteRecord(ctx, r.Client, "collect expired Machine "+machine.Name, machine, unchanged)
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -40,8 +39,8 @@ func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconc
 			return reconcile.Result{}, p.moveMachine(ctx, other, seen)
 		}
 		// The same machine, seen before through another device or address.
-		if err := p.Client.Delete(ctx, other); err != nil && !apierrors.IsNotFound(err) {
-			return reconcile.Result{}, fmt.Errorf("remove Machine %s, which %s is now: %w", other.Name, p.machine.Name, err)
+		if err := deleteRecord(ctx, p.Client, "remove Machine "+other.Name+", which "+p.machine.Name+" is now", other); err != nil {
+			return reconcile.Result{}, err
 		}
 	}
 	return p.settleNode(ctx, seen)
@@ -75,21 +74,20 @@ func isMovedMachine(known, sighting *stationv1alpha1.Machine, seen MachineInspec
 // moveMachine: an admitted or joined machine seen at a new routed address keeps its own
 // Machine record (and holder/admission) and takes the new entry address; the sighting's record goes.
 func (p machinePass) moveMachine(ctx context.Context, known *stationv1alpha1.Machine, seen MachineInspection) error {
-	sighting, before := p.machine, known.DeepCopy()
-	known.Status.Entry = sighting.Status.Entry
-	known.Status.InspectedAt = sighting.Status.InspectedAt
-	known.Status.NodeHostKeyFingerprint = seen.NodeHostKey
-	known.Status.BodySerial = seen.BodySerial
-	if known.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
-		known.Status.Problem, known.Status.Message = "", ""
+	sighting := p.machine
+	what := "move Machine " + known.Name + " to " + sighting.Status.Entry.Address
+	if err := patchStatus(ctx, p.Client, what, known, func() {
+		known.Status.Entry = sighting.Status.Entry
+		known.Status.InspectedAt = sighting.Status.InspectedAt
+		known.Status.NodeHostKeyFingerprint = seen.NodeHostKey
+		known.Status.BodySerial = seen.BodySerial
+		if known.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
+			known.Status.Problem, known.Status.Message = "", ""
+		}
+	}, client.MergeFromWithOptimisticLock{}); err != nil {
+		return err
 	}
-	if err := p.Client.Status().Patch(ctx, known, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("move Machine %s to %s: %w", known.Name, sighting.Status.Entry.Address, err)
-	}
-	if err := p.Client.Delete(ctx, sighting); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("remove duplicate sighting %s of Machine %s: %w", sighting.Name, known.Name, err)
-	}
-	return nil
+	return deleteRecord(ctx, p.Client, "remove duplicate sighting "+sighting.Name+" of Machine "+known.Name, sighting)
 }
 
 // settleNode binds a machine that says it is a node to that node's

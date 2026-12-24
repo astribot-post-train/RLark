@@ -245,8 +245,8 @@ func (p machinePass) follow(ctx context.Context) (reconcile.Result, error) {
 		// generation it was asked at too, so a change of hands asked after it stopped replaces it.
 		generation := strconv.FormatInt(p.machine.Generation, 10)
 		if p.machine.Spec.Admit != nil && operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != generation {
-			if err := p.Client.Delete(ctx, operation); err != nil && !apierrors.IsNotFound(err) {
-				return reconcile.Result{}, fmt.Errorf("remove the stopped NodeOperation %s: %w", operation.Name, err)
+			if err := deleteRecord(ctx, p.Client, "remove the stopped NodeOperation "+operation.Name, operation); err != nil {
+				return reconcile.Result{}, err
 			}
 			status.Entry.HostKeyFingerprint = entryLoginKey(p.machine, p.node.ownKey)
 			return reconcile.Result{}, p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)

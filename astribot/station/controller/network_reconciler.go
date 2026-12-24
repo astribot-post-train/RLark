@@ -188,10 +188,11 @@ func (r *NetworkReconciler) answerEnrollments(
 		if reflect.DeepEqual(*answer, enrollment.Status) {
 			continue
 		}
-		base := enrollment.DeepCopy()
-		enrollment.Status = *answer
-		if err := r.client.Status().Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
-			return fmt.Errorf("answer NetworkEnrollment %s/%s: %w", enrollment.Namespace, enrollment.Name, err)
+		what := "answer NetworkEnrollment " + enrollment.Namespace + "/" + enrollment.Name
+		if err := patchStatus(ctx, r.client, what, enrollment, func() {
+			enrollment.Status = *answer
+		}); err != nil {
+			return err
 		}
 	}
 	return nil

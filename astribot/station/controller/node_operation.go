@@ -185,16 +185,12 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, target *stati
 
 // writeStatus changes the status of the operation as it was read; another writer's change since is a conflict.
 func (r *NodeOperationReconciler) writeStatus(
-	ctx context.Context, read *stationv1alpha1.NodeOperation, what string, change func(*stationv1alpha1.NodeOperationStatus),
+	ctx context.Context, op *stationv1alpha1.NodeOperation, what string, change func(*stationv1alpha1.NodeOperationStatus),
 ) error {
-	updated := read.DeepCopy()
-	updated.Status.ObservedGeneration = read.Generation
-	change(&updated.Status)
-	patch := client.MergeFromWithOptions(read, client.MergeFromWithOptimisticLock{})
-	if err := r.Client.Status().Patch(ctx, updated, patch); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
-	}
-	return nil
+	return patchStatus(ctx, r.Client, what, op, func() {
+		op.Status.ObservedGeneration = op.Generation
+		change(&op.Status)
+	}, client.MergeFromWithOptimisticLock{})
 }
 
 func (r *NodeOperationReconciler) SetupWithManager(mgr ctrl.Manager) error {

@@ -184,11 +184,10 @@ func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1al
 // schedulable opens a robot RLark has taken over to its work: held by its
 // vendor it took none.
 func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
-	open := client.RawPatch(types.MergePatchType, []byte(`{"spec":{"unschedulable":false}}`))
-	if err := e.Management.Patch(ctx, managementNode(op.Namespace, op.Spec.NodeName), open); err != nil {
-		return false, "", fmt.Errorf("open the node to work: %w", err)
-	}
-	return true, op.Status.NodeUID, nil
+	node := managementNode(op.Namespace, op.Spec.NodeName)
+	node.Spec.Unschedulable = true // as HeldRobotReconciler made it: the patch takes this off and says nothing else
+	err = patchRecord(ctx, e.Management, "open the node to work", node, func() { node.Spec.Unschedulable = false })
+	return err == nil, op.Status.NodeUID, err
 }
 
 // deleteNode deletes the member Node of the operation's UID, then the
@@ -291,12 +290,9 @@ func (e *NodeLifecycleExecutor) removeEnrollment(ctx context.Context, op *statio
 	if enrollment == nil || err != nil {
 		return err
 	}
-	if op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+	if ofAnotherNode(enrollment, op) {
 		return ErrNodeIdentityChanged
 	}
 	asRead := client.Preconditions{UID: &enrollment.UID, ResourceVersion: &enrollment.ResourceVersion}
-	if err := e.Management.Delete(ctx, enrollment, asRead); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete the node's NetworkEnrollment: %w", err)
-	}
-	return nil
+	return deleteRecord(ctx, e.Management, "delete the node's NetworkEnrollment", enrollment, asRead)
 }
