@@ -164,11 +164,16 @@ var phaseOfJoin = map[joinState]stationv1alpha1.NodeAdmissionPhase{
 	joinDone:         stationv1alpha1.NodeAdmissionJoined,
 }
 
-func (n *networkNode) joinState(now time.Time) joinState {
+// redemptionAnswered says whether the admission's status is of its present redemption, not of an earlier one.
+func redemptionAnswered(admission *stationv1alpha1.NodeAdmission) bool {
+	return admission.Spec.RedeemedAt.Equal(admission.Status.RedeemedAt)
+}
+
+func (n *networkNode) joinState(rejoins string, now time.Time) joinState {
 	redeemed := n.admission.Spec.PublicKey != ""
 	isNode := n.membership == enrolledMember || n.admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined
 	switch {
-	case n.rejoinedNodeUID() != "":
+	case rejoins != "":
 		return joinAgain
 	case redeemed && isNode:
 		return joinDone
@@ -185,7 +190,8 @@ func (n *networkNode) joinState(now time.Time) joinState {
 // redemption says where the code's redemption and the machine's join stand,
 // with the node's document as compute answered it until it has joined.
 func (p *networkPass) redemption(node *networkNode, now time.Time) stationv1alpha1.NodeAdmissionStatus {
-	admission, state, answer := node.admission, node.joinState(now), node.computed
+	admission, answer, rejoins := node.admission, node.computed, node.rejoinedNodeUID()
+	state := node.joinState(rejoins, now)
 	switch {
 	case state == joinDone:
 		answer = stationv1alpha1.NodeAdmissionStatus{}
@@ -193,7 +199,7 @@ func (p *networkPass) redemption(node *networkNode, now time.Time) stationv1alph
 		answer.Config, answer.ConfigHash, answer.PublicKey = node.answer.Config, node.answer.ConfigHash, admission.Spec.PublicKey
 	}
 	answer.ObservedGeneration, answer.Address = admission.Generation, admission.Status.Address
-	answer.Phase, answer.Reason, answer.RejoinsNodeUID = phaseOfJoin[state], p.joinReason(node, state), node.rejoinedNodeUID()
+	answer.Phase, answer.Reason, answer.RejoinsNodeUID = phaseOfJoin[state], p.joinReason(node, state), rejoins
 	if admission.Spec.PublicKey != "" {
 		answer.RedeemedAt = admission.Spec.RedeemedAt
 	}
@@ -226,19 +232,19 @@ func (p *networkPass) joinReason(node *networkNode, state joinState) string {
 // until the node has enrolled under another UID. Until then the admission
 // answers with the configuration the machine has and keeps it among its peers.
 func (n *networkNode) rejoinedNodeUID() string {
-	key, redeemedAt := n.admission.Spec.PublicKey, n.admission.Spec.RedeemedAt
+	key := n.admission.Spec.PublicKey
 	if key == "" {
 		return ""
 	}
-	sameKey := n.enrollment != nil && n.enrollment.Spec.PublicKey == key
-	if answered := redeemedAt.Equal(n.admission.Status.RedeemedAt); !answered {
-		if sameKey {
-			return n.enrollment.Spec.NodeUID
-		}
-		return ""
+	enrolled := "" // the Node UID the key is enrolled under
+	if n.enrollment != nil && n.enrollment.Spec.PublicKey == key {
+		enrolled = n.enrollment.Spec.NodeUID
+	}
+	if !redemptionAnswered(n.admission) {
+		return enrolled
 	}
 	rejoins := n.admission.Status.RejoinsNodeUID
-	if n.membership == enrolledMember && sameKey && n.enrollment.Spec.NodeUID != rejoins {
+	if enrolledAnew := n.membership == enrolledMember && enrolled != "" && enrolled != rejoins; enrolledAnew {
 		return ""
 	}
 	return rejoins
@@ -256,9 +262,7 @@ func (r *NetworkReconciler) joins(admission *stationv1alpha1.NodeAdmission) bool
 	if redeemed := admission.Spec.PublicKey != ""; !redeemed {
 		return r.now().Before(admission.Spec.ExpiresAt.Time)
 	}
-	// A status of an earlier redemption says nothing of this one.
-	answered := admission.Spec.RedeemedAt.Equal(admission.Status.RedeemedAt)
-	return !answered || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
+	return !redemptionAnswered(admission) || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
 }
 
 // joinStep says where the join of a redeemed admission that has its tunnel
