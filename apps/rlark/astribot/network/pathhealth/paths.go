@@ -4,6 +4,7 @@ package pathhealth
 
 import (
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -53,6 +55,24 @@ func InventoryOf(clusters []rlarkv1alpha1.Cluster, nodes []rlarkv1alpha1.Node) I
 	sort.Slice(inventory.Clusters, func(i, j int) bool { return inventory.Clusters[i].ID < inventory.Clusters[j].ID })
 	sort.Slice(inventory.Nodes, func(i, j int) bool { return inventory.Nodes[i].UID < inventory.Nodes[j].UID })
 	return inventory
+}
+
+// TakeSnapshot stores the inventory as it is now, for the scope (one node, one cluster or all), and gives it the paths
+// the windows of the scope show: they are read as of the stored snapshot's time.
+func TakeSnapshot(ctx context.Context, database *db.DB, inventory *Inventory, clusterID, nodeUID string) (db.NetworkSnapshot, error) {
+	snapshot := db.NetworkSnapshot{ID: uuid.NewString(), CapturedAt: time.Now().UTC(), ClusterID: clusterID, NodeUID: nodeUID}
+	snapshot.Inventory, _ = json.Marshal(inventory)
+	if err := database.CreateNetworkSnapshot(ctx, &snapshot); err != nil {
+		return snapshot, err
+	}
+	rows, err := database.ReadNetworkWindows(ctx, snapshot, nil, observability.Retention)
+	if err != nil {
+		return snapshot, err
+	}
+	inventory.Paths = Paths(rows, *inventory, snapshot.CapturedAt)
+	Sort(inventory.Paths, "state", false)
+	snapshot.Inventory, _ = json.Marshal(inventory)
+	return snapshot, database.SetNetworkSnapshotInventory(ctx, snapshot)
 }
 
 type ClusterRef struct {
