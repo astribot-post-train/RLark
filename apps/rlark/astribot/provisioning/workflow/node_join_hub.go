@@ -1,13 +1,10 @@
 package workflow
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -17,18 +14,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// joinTunnelEndpoint is where other sites dial the machine's tunnel: the one given, or its address at port 51820. The
-// precheck refuses a join through a tunnel whose endpoint is not valid (joinRoute).
+// joinTunnelEndpoint is where other sites dial the machine's tunnel. The precheck refuses a join through a tunnel whose
+// endpoint is not valid (joinRoute).
 func joinTunnelEndpoint(j *rlarkv1alpha1.NodeJoin) string {
-	given, address := j.Spec.Machine.TunnelEndpoint, j.Spec.Machine.Address
-	return cmp.Or(given, net.JoinHostPort(address, strconv.Itoa(provisioning.TunnelPort)))
+	return provisioning.TunnelEndpoint(j.Spec.Machine.TunnelEndpoint, j.Spec.Machine.Address)
 }
 
-func (r *nodeJoinRun) bundle(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	if err := routeSkip(j.Status.Facts.Route); err != nil {
+func (r *nodeJoinRun) bundle(ctx context.Context) (string, error) {
+	facts := &r.j.Status.Facts
+	if err := routeSkip(facts.Route); err != nil {
 		return "", err
 	}
-	facts := &j.Status.Facts
 	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey})
 	facts.BundleSHA256, facts.PublicKey = installed.SHA256, installed.PublicKey
 	return readback, err
@@ -51,13 +47,13 @@ func (r *nodeJoinRun) retireEarlierRecord(ctx context.Context, node string) erro
 	return nil
 }
 
-func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	if err := routeSkip(j.Status.Facts.Route); err != nil {
+func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
+	facts := &r.j.Status.Facts
+	if err := routeSkip(facts.Route); err != nil {
 		return "", err
 	}
-	facts := &j.Status.Facts
-	endpoint := joinTunnelEndpoint(j)
-	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
+	endpoint := joinTunnelEndpoint(r.j)
+	cluster, node := r.j.Spec.ClusterID, r.j.Spec.NodeName
 	if err := r.retireEarlierRecord(ctx, node); err != nil {
 		return "", err
 	}
@@ -69,7 +65,7 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	}
 	declaredAt := time.Now()
 	facts.TunnelAddress, facts.DeclaredHub, facts.DeclaredGeneration = address, true, generation
-	addTiming(facts, "hub declared", declaredAt)
+	addTiming(&facts.Timings, "hub declared", declaredAt)
 	// Written before the wait: a join cut off there and cleared takes its declaration out again.
 	if err := r.saveFacts(ctx); err != nil {
 		return "", fmt.Errorf("record the hub declaration: %w", err)
@@ -85,7 +81,7 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	if err != nil {
 		return readback, err
 	}
-	addTiming(facts, "status.declared", time.Now())
+	addTiming(&facts.Timings, "status.declared", time.Now())
 	sum := sha256.Sum256([]byte(document))
 	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)",
 		readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil

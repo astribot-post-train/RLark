@@ -2,6 +2,7 @@
 package provisioning
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +17,11 @@ import (
 // OriginName is the global name of the registry every site's registry is a copy of: a new site pulls from it
 // through the tunnel until it has a cache of its own (site-registry, role=cache).
 const OriginName = "origin.rlark.internal"
+
+// ClusterTypeLabel records the site classification of a Cluster.
+const ClusterTypeLabel = "rlark.io/cluster-type"
+
+func ValidClusterType(value string) bool { return value == "gpu" || value == "robot" }
 
 // NameAddress is the address names give name, if any.
 func NameAddress(names []stationv1alpha1.SiteNetworkName, name string) string {
@@ -105,7 +111,7 @@ func AllocateAddress(network *stationv1alpha1.SiteNetwork, others []string) (str
 	for _, name := range network.Spec.Names {
 		taken = append(taken, name.Address)
 	}
-	// A node or a making that has no address yet takes none.
+	// A node, an admission or a making that has no address yet takes none.
 	taken = slices.DeleteFunc(taken, func(address string) bool { return address == "" })
 	address, err := stationnetwork.Allocate(network.Spec.Pool, taken)
 	if err != nil {
@@ -174,8 +180,8 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	var sites []string
 	for _, node := range network.Spec.Nodes {
 		for _, endpoint := range node.Endpoints {
-			address, err := netip.ParseAddrPort(endpoint.Address)
-			if err != nil || endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
+			address, _ := netip.ParseAddrPort(endpoint.Address)
+			if endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
 				continue
 			}
 			if site := SiteOf(network, node.ClusterID); site != "" && !slices.Contains(sites, site) {
@@ -186,12 +192,12 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	return sites
 }
 
-// OwnSubnet is the narrowest of routes that holds address.
+// OwnSubnet is the narrowest of routes that holds address, as the precheck read them (machineFacts).
 func OwnSubnet(address string, routes []string) netip.Prefix {
 	var own netip.Prefix
-	parsed, err := netip.ParseAddr(address)
+	parsed, _ := netip.ParseAddr(address)
 	for _, route := range routes {
-		if prefix, e := netip.ParsePrefix(route); err == nil && e == nil && prefix.Contains(parsed) && prefix.Bits() > own.Bits() {
+		if prefix, _ := netip.ParsePrefix(route); prefix.Contains(parsed) && prefix.Bits() > own.Bits() {
 			own = prefix
 		}
 	}
@@ -207,6 +213,11 @@ func AddReach(network *stationv1alpha1.SiteNetwork, a, b string) {
 			site.Reaches = append(site.Reaches, to)
 		}
 	}
+}
+
+// TunnelEndpoint is where other sites dial a machine's tunnel: the endpoint given, or its address at port 51820.
+func TunnelEndpoint(given, address string) string {
+	return cmp.Or(given, net.JoinHostPort(address, "51820"))
 }
 
 // ValidTunnelEndpoint is an IPv4 ip:port with a port, as a SiteNetwork endpoint is.

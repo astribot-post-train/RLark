@@ -56,14 +56,11 @@ func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*r
 
 // accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or the
 // node it ran on. Its image is the release's cluster-check. The Job is deleted once its output is read.
-func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) accept(ctx context.Context) (string, error) {
+	p := r.p
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return "", err
-	}
-	image := release.Images["cluster-check"]
-	if image == "" {
-		return "", fmt.Errorf("the release %s states no image cluster-check (a shell, and the C library NVIDIA's tools need) to check a new cluster with", release.Name)
 	}
 	facts := p.Status.Facts
 	name := checkJobName(p.Name)
@@ -71,14 +68,14 @@ func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		return "", err
 	}
 	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
-	job, want := checkJob(name, image, facts)
+	job, want := checkJob(name, release.Images["cluster-check"], facts)
 	tenant.SetIdentity(job, tenant.DefaultID, p.Spec.RequestedBy)
 	if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return "", fmt.Errorf("submit the check Job: %w", err)
 	}
 	defer func() { _ = jobs.Delete(context.WithoutCancel(ctx), name, metav1.DeleteOptions{}) }()
 	output := ""
-	err = await(10*time.Minute, func() string { return r.g.unprintedCheck(ctx, name, want, output) }, func() (bool, error) {
+	err = r.g.await(10*time.Minute, func() string { return r.g.unprintedCheck(ctx, name, want, output) }, func() (bool, error) {
 		var err error
 		if output, err = r.g.jobOutput(ctx, name); strings.Contains(output, want) {
 			return true, nil
@@ -99,7 +96,7 @@ func (g *Service) deleteEarlierCheck(ctx context.Context, name string) error {
 		return err
 	}
 	late := func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }
-	return await(5*time.Minute, late, func() (bool, error) {
+	return g.await(5*time.Minute, late, func() (bool, error) {
 		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return true, nil

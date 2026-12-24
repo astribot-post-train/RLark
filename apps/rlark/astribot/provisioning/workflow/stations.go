@@ -79,7 +79,7 @@ func (g *Service) networkEnrollment(ctx context.Context, namespace, name string)
 }
 
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
-// a machine that joined by a code has its address there, not in the SiteNetwork.
+// a machine that joined by a code has its address there, not in the SiteNetwork. One not given yet is empty.
 func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
 	admissions, err := typedobject.ListAll[stationv1alpha1.NodeAdmission](ctx, g.admissions(""), "node admissions")
 	if err != nil {
@@ -87,11 +87,7 @@ func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, admission := range admissions {
-		for _, address := range []string{admission.Spec.Address, admission.Status.Address, admission.Status.JoinAddress} {
-			if address != "" {
-				out = append(out, address)
-			}
-		}
+		out = append(out, admission.Spec.Address, admission.Status.Address, admission.Status.JoinAddress)
 	}
 	return out, nil
 }

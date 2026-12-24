@@ -28,17 +28,9 @@ import (
 // NodeJoinFacts are what the stages found and chose; later stages, and a
 // retry, go on from them.
 type NodeJoinFactsApplyConfiguration struct {
-	OS             *string                                 `json:"os,omitempty"`
-	Kernel         *string                                 `json:"kernel,omitempty"`
-	GPUs           []ClusterProvisionGPUApplyConfiguration `json:"gpus,omitempty"`
-	DiskFree       *string                                 `json:"diskFree,omitempty"`
-	PrivateAddress *string                                 `json:"privateAddress,omitempty"`
-	Route          *rlarkiov1alpha1.NodeJoinRoute          `json:"route,omitempty"`
-	// BundleSHA256 is the sha256 of the installer the machine holds.
-	BundleSHA256 *string `json:"bundleSHA256,omitempty"`
-	// PublicKey is the machine's tunnel key, made on the machine.
-	PublicKey     *string `json:"publicKey,omitempty"`
-	TunnelAddress *string `json:"tunnelAddress,omitempty"`
+	MachineFactsApplyConfiguration `json:",inline"`
+	Route                          *rlarkiov1alpha1.NodeJoinRoute `json:"route,omitempty"`
+	TunnelAddress                  *string                        `json:"tunnelAddress,omitempty"`
 	// DeclaredHub says this join declared the machine a hub in the SiteNetwork.
 	DeclaredHub *bool `json:"declaredHub,omitempty"`
 	// DeclaredGeneration is the SiteNetwork's generation the declaration wrote.
@@ -59,7 +51,7 @@ func NodeJoinFacts() *NodeJoinFactsApplyConfiguration {
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the OS field is set to the value of the last call.
 func (b *NodeJoinFactsApplyConfiguration) WithOS(value string) *NodeJoinFactsApplyConfiguration {
-	b.OS = &value
+	b.MachineFactsApplyConfiguration.OS = &value
 	return b
 }
 
@@ -67,7 +59,7 @@ func (b *NodeJoinFactsApplyConfiguration) WithOS(value string) *NodeJoinFactsApp
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Kernel field is set to the value of the last call.
 func (b *NodeJoinFactsApplyConfiguration) WithKernel(value string) *NodeJoinFactsApplyConfiguration {
-	b.Kernel = &value
+	b.MachineFactsApplyConfiguration.Kernel = &value
 	return b
 }
 
@@ -79,7 +71,7 @@ func (b *NodeJoinFactsApplyConfiguration) WithGPUs(values ...*ClusterProvisionGP
 		if values[i] == nil {
 			panic("nil value passed to WithGPUs")
 		}
-		b.GPUs = append(b.GPUs, *values[i])
+		b.MachineFactsApplyConfiguration.GPUs = append(b.MachineFactsApplyConfiguration.GPUs, *values[i])
 	}
 	return b
 }
@@ -88,7 +80,7 @@ func (b *NodeJoinFactsApplyConfiguration) WithGPUs(values ...*ClusterProvisionGP
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the DiskFree field is set to the value of the last call.
 func (b *NodeJoinFactsApplyConfiguration) WithDiskFree(value string) *NodeJoinFactsApplyConfiguration {
-	b.DiskFree = &value
+	b.MachineFactsApplyConfiguration.DiskFree = &value
 	return b
 }
 
@@ -96,7 +88,23 @@ func (b *NodeJoinFactsApplyConfiguration) WithDiskFree(value string) *NodeJoinFa
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the PrivateAddress field is set to the value of the last call.
 func (b *NodeJoinFactsApplyConfiguration) WithPrivateAddress(value string) *NodeJoinFactsApplyConfiguration {
-	b.PrivateAddress = &value
+	b.MachineFactsApplyConfiguration.PrivateAddress = &value
+	return b
+}
+
+// WithBundleSHA256 sets the BundleSHA256 field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the BundleSHA256 field is set to the value of the last call.
+func (b *NodeJoinFactsApplyConfiguration) WithBundleSHA256(value string) *NodeJoinFactsApplyConfiguration {
+	b.MachineFactsApplyConfiguration.BundleSHA256 = &value
+	return b
+}
+
+// WithPublicKey sets the PublicKey field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the PublicKey field is set to the value of the last call.
+func (b *NodeJoinFactsApplyConfiguration) WithPublicKey(value string) *NodeJoinFactsApplyConfiguration {
+	b.MachineFactsApplyConfiguration.PublicKey = &value
 	return b
 }
 
@@ -105,22 +113,6 @@ func (b *NodeJoinFactsApplyConfiguration) WithPrivateAddress(value string) *Node
 // If called multiple times, the Route field is set to the value of the last call.
 func (b *NodeJoinFactsApplyConfiguration) WithRoute(value rlarkiov1alpha1.NodeJoinRoute) *NodeJoinFactsApplyConfiguration {
 	b.Route = &value
-	return b
-}
-
-// WithBundleSHA256 sets the BundleSHA256 field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the BundleSHA256 field is set to the value of the last call.
-func (b *NodeJoinFactsApplyConfiguration) WithBundleSHA256(value string) *NodeJoinFactsApplyConfiguration {
-	b.BundleSHA256 = &value
-	return b
-}
-
-// WithPublicKey sets the PublicKey field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the PublicKey field is set to the value of the last call.
-func (b *NodeJoinFactsApplyConfiguration) WithPublicKey(value string) *NodeJoinFactsApplyConfiguration {
-	b.PublicKey = &value
 	return b
 }
 

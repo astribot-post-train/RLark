@@ -24,9 +24,9 @@ import (
 // stagedRecord is the object a staged run records its stages in: a ClusterProvision (provisionRun) or a NodeJoin
 // (nodeJoinRun).
 type stagedRecord interface {
-	// writeStatus changes the object's status as it is now; change gets its stage bookkeeping. withFacts also
-	// writes the facts the stage that ran last found.
-	writeStatus(ctx context.Context, withFacts bool, change func(stageBook)) error
+	// writeStatus changes the object's status as it is now. withFacts also writes the facts the stage that ran last
+	// found.
+	writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error
 	// read reads the object for the stage that runs next.
 	read(ctx context.Context) error
 	// runStage does the stage's work on the object read; it answers what it read back.
@@ -34,13 +34,8 @@ type stagedRecord interface {
 	// login is how the object's machine is logged in to, without a password; dial logs in with the password given.
 	login() provisioning.Login
 	dial(ctx context.Context) (provisioning.Machine, error)
-}
-
-// stageBook is the stage bookkeeping a ClusterProvisionStatus and a NodeJoinStatus share.
-type stageBook struct {
-	phase  *rlarkv1alpha1.ClusterProvisionPhase
-	stage  *string
-	stages []rlarkv1alpha1.ClusterProvisionStage
+	// audit records each state a stage reaches in the admissions' audit trail.
+	audit(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
 // skipped is a stage that had nothing to do, and why.
@@ -63,29 +58,32 @@ type stagedRun struct {
 	keyAuthorized bool
 	progressSent  time.Time
 	record        stagedRecord
-	// audit records each state a stage reaches in the admissions' audit trail; a making has none there.
-	audit func(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
-// start runs the stages in the background from stage on; false when the object's run already runs.
+// start runs the stages in the background from stage on; false when the object's run already runs, and this one is then
+// discarded.
 func (r *stagedRun) start(ctx context.Context, stage string) bool {
 	if !r.runs.start(r.name) {
+		r.discard()
 		return false
 	}
 	go r.run(context.WithoutCancel(ctx), stage)
 	return true
 }
 
+// discard ends the run's session on the machine and clears its passwords.
+func (r *stagedRun) discard() {
+	if r.machine != nil {
+		_ = r.machine.Close()
+	}
+	clear(r.sudoPassword)
+	clear(r.password)
+}
+
 func (r *stagedRun) run(ctx context.Context, from string) {
 	logger := log.FromContext(ctx).WithValues(r.kind, r.name)
 	defer r.runs.end(r.name)
-	defer clear(r.password)
-	defer clear(r.sudoPassword)
-	defer func() {
-		if r.machine != nil {
-			_ = r.machine.Close()
-		}
-	}()
+	defer r.discard()
 	for _, stage := range r.stages[slices.Index(r.stages, from):] {
 		if !r.step(ctx, logger, stage) {
 			return
@@ -99,83 +97,73 @@ func (r *stagedRun) step(ctx context.Context, logger logr.Logger, stage string) 
 	if !r.beginStage(ctx, logger, stage) {
 		return false
 	}
-	ended := outcomeOf(r.record.runStage(ctx, stage))
-	if !r.endStage(ctx, logger, stage, ended) {
+	readback, err := r.record.runStage(ctx, stage)
+	ended := outcomeOf(stage, readback, err)
+	if !r.endStage(ctx, logger, ended) {
 		return false
 	}
-	if ended.state == rlarkv1alpha1.ClusterProvisionStageFailed {
-		logger.Info("staged run stopped", "stage", stage, "reason", ended.message)
+	if ended.State == rlarkv1alpha1.ClusterProvisionStageFailed {
+		logger.Info("staged run stopped", "stage", stage, "reason", ended.Message)
 		return false
 	}
-	logger.Info("stage done", "stage", stage, "readback", ended.readback)
+	logger.Info("stage done", "stage", stage, "readback", ended.Readback)
 	return true
 }
 
-// stageOutcome is how a stage ended, as its record says it.
-type stageOutcome struct {
-	state             rlarkv1alpha1.ClusterProvisionStageState
-	readback, message string
-}
-
-// outcomeOf is the outcome of a stage that read readback back and stopped with err, if it did.
-func outcomeOf(readback string, err error) stageOutcome {
+// outcomeOf is how the stage of that name ended, which read readback back and stopped with err, if it did.
+func outcomeOf(name, readback string, err error) rlarkv1alpha1.ClusterProvisionStage {
+	ended := rlarkv1alpha1.ClusterProvisionStage{Name: name, State: rlarkv1alpha1.ClusterProvisionStageDone, Readback: readback}
 	var reason skipped
-	switch {
-	case errors.As(err, &reason):
-		return stageOutcome{state: rlarkv1alpha1.ClusterProvisionStageSkipped, readback: string(reason)}
-	case err != nil:
-		return stageOutcome{rlarkv1alpha1.ClusterProvisionStageFailed, readback, err.Error()}
+	if errors.As(err, &reason) {
+		ended.State, ended.Readback = rlarkv1alpha1.ClusterProvisionStageSkipped, string(reason)
+	} else if err != nil {
+		ended.State, ended.Message = rlarkv1alpha1.ClusterProvisionStageFailed, err.Error()
 	}
-	return stageOutcome{state: rlarkv1alpha1.ClusterProvisionStageDone, readback: readback}
+	return ended
 }
 
 // beginStage records that the stage runs, and reads the object for it; false when there is no object to go on with.
 func (r *stagedRun) beginStage(ctx context.Context, logger logr.Logger, stage string) bool {
-	written := untilAnswered(logger, "write the start of stage "+stage, func() error {
-		return r.record.writeStatus(ctx, false, func(b stageBook) {
-			*b.phase = rlarkv1alpha1.ClusterProvisionRunning
-			setStage(b.stages, b.stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+	written := r.g.untilAnswered(logger, "write the start of stage "+stage, func() error {
+		return r.record.writeStatus(ctx, false, func(status *rlarkv1alpha1.StagedRunStatus) {
+			status.Phase = rlarkv1alpha1.ClusterProvisionRunning
+			setStage(status, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
 		})
 	})
 	if !written {
 		return false
 	}
-	if !untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
+	if !r.g.untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
 		return false
 	}
-	if r.audit != nil {
-		r.audit(ctx, stage, rlarkv1alpha1.ClusterProvisionStageRunning)
-	}
+	r.record.audit(ctx, stage, rlarkv1alpha1.ClusterProvisionStageRunning)
 	r.progressSent = time.Time{}
 	return true
 }
 
 // endStage records how the stage ended, and with the last one the run; false when there is no object to record it in.
-func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, stage string, ended stageOutcome) bool {
-	written := untilAnswered(logger, "write the end of stage "+stage, func() error {
-		return r.record.writeStatus(ctx, true, func(b stageBook) {
-			if ended.state == rlarkv1alpha1.ClusterProvisionStageFailed {
-				*b.phase = rlarkv1alpha1.ClusterProvisionFailed
-			} else if stage == r.stages[len(r.stages)-1] {
-				*b.phase = rlarkv1alpha1.ClusterProvisionSucceeded
+func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, ended rlarkv1alpha1.ClusterProvisionStage) bool {
+	written := r.g.untilAnswered(logger, "write the end of stage "+ended.Name, func() error {
+		return r.record.writeStatus(ctx, true, func(status *rlarkv1alpha1.StagedRunStatus) {
+			if ended.State == rlarkv1alpha1.ClusterProvisionStageFailed {
+				status.Phase = rlarkv1alpha1.ClusterProvisionFailed
+			} else if ended.Name == r.stages[len(r.stages)-1] {
+				status.Phase = rlarkv1alpha1.ClusterProvisionSucceeded
 			}
-			setStage(b.stages, b.stage, stage, ended.state, ended.readback, ended.message)
+			setStage(status, ended.Name, ended.State, ended.Readback, ended.Message)
 		})
 	})
-	if written && r.audit != nil {
-		r.audit(ctx, stage, ended.state)
+	if written {
+		r.record.audit(ctx, ended.Name, ended.State)
 	}
 	return written
 }
 
-// joinWaitStep is how often the stages that wait for the management plane look again.
-var joinWaitStep = 5 * time.Second
-
 // untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there
 // would leave its object Running with nothing running, which neither a retry nor a clear takes. It answers false when
 // the object is gone or being cleared.
-func untilAnswered(logger logr.Logger, what string, call func() error) bool {
-	for ; ; time.Sleep(joinWaitStep) {
+func (g *Service) untilAnswered(logger logr.Logger, what string, call func() error) bool {
+	for ; ; time.Sleep(g.waitStep) {
 		err := call()
 		if err == nil {
 			return true
@@ -187,10 +175,10 @@ func untilAnswered(logger logr.Logger, what string, call func() error) bool {
 	}
 }
 
-// await looks every joinWaitStep until look is done, for within at most. A look that failed is no end: the management API
+// await looks every waitStep until look is done, for within at most. A look that failed is no end: the management API
 // is away for a moment when it restarts. When the time is up the error says late, and why the last look failed.
-func await(within time.Duration, late func() string, look func() (done bool, err error)) error {
-	for deadline := time.Now().Add(within); ; time.Sleep(joinWaitStep) {
+func (g *Service) await(within time.Duration, late func() string, look func() (done bool, err error)) error {
+	for deadline := time.Now().Add(within); ; time.Sleep(g.waitStep) {
 		done, err := look()
 		switch {
 		case done:
@@ -210,8 +198,8 @@ func (r *stagedRun) line(ctx context.Context, stage, text string) {
 		return
 	}
 	r.progressSent = time.Now()
-	_ = r.record.writeStatus(ctx, false, func(b stageBook) {
-		stageOf(b.stages, stage).Message = text
+	_ = r.record.writeStatus(ctx, false, func(status *rlarkv1alpha1.StagedRunStatus) {
+		stageOf(status.Stages, stage).Message = text
 	})
 }
 
@@ -260,9 +248,9 @@ func (r *stagedRun) sendInstaller(
 
 // interruptedStage is what a stage that was running when the Gateway stopped is: stopped where it was, and retried
 // from there.
-func interruptedStage(b stageBook) {
-	*b.phase = rlarkv1alpha1.ClusterProvisionFailed
-	setStage(b.stages, b.stage, *b.stage, rlarkv1alpha1.ClusterProvisionStageFailed, "",
+func interruptedStage(status *rlarkv1alpha1.StagedRunStatus) {
+	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
+	setStage(status, status.Stage, rlarkv1alpha1.ClusterProvisionStageFailed, "",
 		"the Gateway restarted during this stage; retry goes on from it")
 }
 
@@ -283,13 +271,12 @@ func stageBegun(stages []rlarkv1alpha1.ClusterProvisionStage, name string) bool 
 	return state != rlarkv1alpha1.ClusterProvisionStagePending && state != rlarkv1alpha1.ClusterProvisionStageSkipped
 }
 
-// setStage records where one stage of stages stands, and makes it the current one.
+// setStage records where one stage stands, and makes it the current one.
 func setStage(
-	stages []rlarkv1alpha1.ClusterProvisionStage, current *string, name string,
-	state rlarkv1alpha1.ClusterProvisionStageState, readback, message string,
+	status *rlarkv1alpha1.StagedRunStatus, name string, state rlarkv1alpha1.ClusterProvisionStageState, readback, message string,
 ) {
 	now := metav1.Now()
-	stage := stageOf(stages, name)
+	stage := stageOf(status.Stages, name)
 	stage.State, stage.Message = state, message
 	switch state {
 	case rlarkv1alpha1.ClusterProvisionStageRunning:
@@ -297,39 +284,24 @@ func setStage(
 	case rlarkv1alpha1.ClusterProvisionStageDone, rlarkv1alpha1.ClusterProvisionStageSkipped, rlarkv1alpha1.ClusterProvisionStageFailed:
 		stage.FinishedAt, stage.Readback = &now, readback
 	}
-	*current = name
+	status.Stage = name
 }
 
-// pendingStages are the stages of a run that has not started.
-func pendingStages(names []string) []rlarkv1alpha1.ClusterProvisionStage {
+// newStagedRunStatus is the status of a run that has not started: every stage pending.
+func newStagedRunStatus(names []string) rlarkv1alpha1.StagedRunStatus {
 	stages := make([]rlarkv1alpha1.ClusterProvisionStage, 0, len(names))
 	for _, name := range names {
 		stages = append(stages, rlarkv1alpha1.ClusterProvisionStage{Name: name, State: rlarkv1alpha1.ClusterProvisionStagePending})
 	}
-	return stages
+	return rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: names[0], Stages: stages}
 }
 
 // stagedRuns are the makings of clusters, or the joins of machines, in progress, by name: one at a time for each.
-type stagedRuns struct {
-	mu      sync.Mutex
-	running map[string]bool
-}
+type stagedRuns struct{ names sync.Map }
 
 func (r *stagedRuns) start(name string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.running == nil {
-		r.running = map[string]bool{}
-	}
-	if r.running[name] {
-		return false
-	}
-	r.running[name] = true
-	return true
+	_, running := r.names.LoadOrStore(name, true)
+	return !running
 }
 
-func (r *stagedRuns) end(name string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.running, name)
-}
+func (r *stagedRuns) end(name string) { r.names.Delete(name) }

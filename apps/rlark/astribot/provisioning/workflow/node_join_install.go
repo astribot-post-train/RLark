@@ -32,45 +32,50 @@ const (
 	joinNodeUIDLogPrefix = "RLARK_JOIN_NODE_UID "
 )
 
-func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) install(ctx context.Context) (string, error) {
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
-	facts := &j.Status.Facts
-	admission := types.NamespacedName{Namespace: r.namespace, Name: j.Spec.NodeName}
-	out, err := machine.Run(ctx, joinUnitScript(j, "unit_state", ""), nil, nil)
+	out, err := machine.Run(ctx, joinUnitScript(r.j, "unit_state", ""), nil, nil)
 	if err != nil {
 		return "", err
 	}
 	state := provisioning.OutputValues(out)
-	succeeded := false
-	if facts.AdmissionIssuedAt != nil {
-		receipt, err := machine.Run(ctx, joinUnitScript(j, "unit_receipts", ""), nil, nil)
-		if err != nil {
-			return "", err
-		}
-		if err := r.g.recordJoinedNodeUID(ctx, j, receipt); err != nil {
-			return "", err
-		}
-		// Until this join's line starts, the log on the machine may be an earlier join's.
-		succeeded = state["last"] == sshJoinExit+"0" && strings.Contains(receipt, joinAttemptLogPrefix+string(j.UID)+"\n")
+	ours, err := r.readEarlierLog(ctx, machine)
+	if err != nil {
+		return "", err
 	}
-	// A unit that still runs, after a Gateway restart, is followed as it is.
-	running := state["active"] == "yes"
-	if !running && succeeded {
-		return r.installReadback(ctx, admission, sshJoinExit+"0"), nil
-	}
-	if !running {
-		if err := r.startInstall(ctx, machine, j); err != nil {
+	switch {
+	case state["active"] == "yes":
+		// A unit that still runs, after a Gateway restart, is followed as it is.
+	case ours && state["last"] == sshJoinExit+"0":
+		return r.installReadback(ctx, sshJoinExit+"0"), nil
+	default:
+		if err := r.startInstall(ctx, machine); err != nil {
 			return "", err
 		}
 	}
-	return r.followInstall(ctx, machine, j, admission)
+	return r.followInstall(ctx, machine)
+}
+
+// readEarlierLog answers whether the unit's log on the machine is of an earlier try of this join, not of an earlier
+// join, and records the Node UID it reports.
+func (r *nodeJoinRun) readEarlierLog(ctx context.Context, machine provisioning.Machine) (ours bool, err error) {
+	if r.j.Status.Facts.AdmissionIssuedAt == nil {
+		return false, nil
+	}
+	receipt, err := machine.Run(ctx, joinUnitScript(r.j, "unit_receipts", ""), nil, nil)
+	if err != nil {
+		return false, err
+	}
+	ours = strings.Contains(receipt, joinAttemptLogPrefix+string(r.j.UID)+"\n")
+	return ours, r.g.recordJoinedNodeUID(ctx, r.j, receipt)
 }
 
 // startInstall issues the machine's code and starts its line as the unit rlark-join.
-func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin) error {
+func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Machine) error {
+	j := r.j
 	if j.Annotations[nodeJoinNodeUID] != "" {
 		return errors.New("this SSH join already recorded a Node UID; refusing to issue a new code")
 	}
@@ -82,9 +87,10 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 			Category: stationv1alpha1.MachineCategoryServer, Model: j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation],
 		},
 	}
+	login := joinLoginOf(j)
 	issued, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
-		nodeadmission.SSHLoginAnnotation:     joinLoginOf(j).String(),
-		nodeadmission.SSHHostKeyAnnotation:   j.Status.HostKey,
+		nodeadmission.SSHLoginAnnotation:     login.String(),
+		nodeadmission.SSHHostKeyAnnotation:   login.HostKey,
 		stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID),
 	})
 	if refused != nil {
@@ -92,7 +98,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	}
 	now := metav1.Now()
 	j.Status.Facts.AdmissionIssuedAt = &now
-	addTiming(&j.Status.Facts, "code issued", now.Time)
+	addTiming(&j.Status.Facts.Timings, "code issued", now.Time)
 	// Written before the line starts: a retry after a Gateway restart finds the code issued and reads the unit's
 	// end instead of issuing another code and joining the machine a second time.
 	if err := r.saveFacts(ctx); err != nil {
@@ -105,12 +111,10 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 }
 
 // followInstall follows the unit rlark-join to its end, and records the Node UID its installer reports.
-func (r *nodeJoinRun) followInstall(
-	ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin, admission types.NamespacedName,
-) (string, error) {
+func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Machine) (string, error) {
 	last, status := "", ""
 	var receipts []string
-	_, err := machine.Run(ctx, joinUnitScript(j, "follow_unit", ""), nil, func(line string) {
+	_, err := machine.Run(ctx, joinUnitScript(r.j, "follow_unit", ""), nil, func(line string) {
 		if strings.HasPrefix(line, joinAttemptLogPrefix) || strings.HasPrefix(line, joinNodeUIDLogPrefix) {
 			receipts = append(receipts, line)
 			return
@@ -124,7 +128,7 @@ func (r *nodeJoinRun) followInstall(
 			r.line(ctx, stageInstall, line)
 		}
 	})
-	uidErr := r.g.recordJoinedNodeUID(ctx, j, strings.Join(receipts, "\n"))
+	uidErr := r.g.recordJoinedNodeUID(ctx, r.j, strings.Join(receipts, "\n"))
 	switch {
 	case err != nil:
 		return "", errors.Join(fmt.Errorf("lost the join on the machine before its end (see %s on the machine): %w", sshJoinLog, err), uidErr)
@@ -132,17 +136,17 @@ func (r *nodeJoinRun) followInstall(
 		return "", errors.Join(fmt.Errorf("the join on the machine wrote no end (see %s on the machine); its last line: %s", sshJoinLog, last), uidErr)
 	case status != "0":
 		failure := "the installer stopped (exit " + status + "): " + last
-		r.g.markInstallFailure(admission, failure)
-		return r.installReadback(ctx, admission, sshJoinExit+status), errors.Join(errors.New(failure), uidErr)
+		r.markInstallFailure(failure)
+		return r.installReadback(ctx, sshJoinExit+status), errors.Join(errors.New(failure), uidErr)
 	case uidErr != nil:
 		return "", uidErr
 	}
-	return r.installReadback(ctx, admission, sshJoinExit+"0; "+last), nil
+	return r.installReadback(ctx, sshJoinExit+"0; "+last), nil
 }
 
 // installReadback is the admission's story of the code, and how the line ended.
-func (r *nodeJoinRun) installReadback(ctx context.Context, name types.NamespacedName, ended string) string {
-	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(name.Namespace), name.Name)
+func (r *nodeJoinRun) installReadback(ctx context.Context, ended string) string {
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), r.j.Spec.NodeName)
 	if err != nil {
 		return ended
 	}
@@ -154,7 +158,7 @@ func (r *nodeJoinRun) installReadback(ctx context.Context, name types.Namespaced
 	return readback + "; " + ended
 }
 
-func (g *Service) markInstallFailure(admission types.NamespacedName, failure string) {
+func (r *nodeJoinRun) markInstallFailure(failure string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if len(failure) > 1000 {
@@ -163,8 +167,8 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"annotations": map[string]string{nodeadmission.InstallFailureAnnotation: failure},
 	}})
-	admissions := g.admissions(admission.Namespace)
-	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
+	node := r.j.Spec.NodeName
+	if _, err := r.g.admissions(r.namespace).Patch(ctx, node, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", r.namespace+"/"+node)
 	}
 }

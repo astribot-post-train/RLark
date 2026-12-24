@@ -93,7 +93,7 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
 	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}},
 		Spec:   rlarkv1alpha1.NodeJoinSpec{ClusterID: "robots", NodeName: "server-02"},
-		Status: rlarkv1alpha1.NodeJoinStatus{Phase: "Running", Stage: "Install"}}
+		Status: rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: "Running", Stage: "Install"}}}
 	r, c, inspections := machineFixture(t, machine, join)
 	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	if stored.Status.Message != "" {
 		t.Fatalf("a join that runs keeps the text of one not created: %q", stored.Status.Message)
 	}
-	join.Status = rlarkv1alpha1.NodeJoinStatus{Phase: "Failed", Stage: "Install", Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: "Tunnel", Message: "up"}, {Name: "Install", Message: "no space left on device"}}}
+	join.Status = rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: "Failed", Stage: "Install", Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: "Tunnel", Message: "up"}, {Name: "Install", Message: "no space left on device"}}}}
 	if err := c.Update(ctx, join); err != nil {
 		t.Fatal(err)
 	}

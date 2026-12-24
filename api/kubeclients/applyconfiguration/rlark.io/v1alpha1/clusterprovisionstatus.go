@@ -26,14 +26,8 @@ import (
 //
 // ClusterProvisionStatus is how the making went, stage by stage.
 type ClusterProvisionStatusApplyConfiguration struct {
-	Phase *rlarkiov1alpha1.ClusterProvisionPhase `json:"phase,omitempty"`
-	// Stage is the stage running, or the one the making stopped at.
-	Stage *string `json:"stage,omitempty"`
-	// HostKey is the SHA256 fingerprint the machine showed the first time;
-	// every later connection must show the same.
-	HostKey *string                                   `json:"hostKey,omitempty"`
-	Facts   *ClusterProvisionFactsApplyConfiguration  `json:"facts,omitempty"`
-	Stages  []ClusterProvisionStageApplyConfiguration `json:"stages,omitempty"`
+	StagedRunStatusApplyConfiguration `json:",inline"`
+	Facts                             *ClusterProvisionFactsApplyConfiguration `json:"facts,omitempty"`
 }
 
 // ClusterProvisionStatusApplyConfiguration constructs a declarative configuration of the ClusterProvisionStatus type for use with
@@ -46,7 +40,7 @@ func ClusterProvisionStatus() *ClusterProvisionStatusApplyConfiguration {
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Phase field is set to the value of the last call.
 func (b *ClusterProvisionStatusApplyConfiguration) WithPhase(value rlarkiov1alpha1.ClusterProvisionPhase) *ClusterProvisionStatusApplyConfiguration {
-	b.Phase = &value
+	b.StagedRunStatusApplyConfiguration.Phase = &value
 	return b
 }
 
@@ -54,7 +48,7 @@ func (b *ClusterProvisionStatusApplyConfiguration) WithPhase(value rlarkiov1alph
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Stage field is set to the value of the last call.
 func (b *ClusterProvisionStatusApplyConfiguration) WithStage(value string) *ClusterProvisionStatusApplyConfiguration {
-	b.Stage = &value
+	b.StagedRunStatusApplyConfiguration.Stage = &value
 	return b
 }
 
@@ -62,15 +56,7 @@ func (b *ClusterProvisionStatusApplyConfiguration) WithStage(value string) *Clus
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the HostKey field is set to the value of the last call.
 func (b *ClusterProvisionStatusApplyConfiguration) WithHostKey(value string) *ClusterProvisionStatusApplyConfiguration {
-	b.HostKey = &value
-	return b
-}
-
-// WithFacts sets the Facts field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Facts field is set to the value of the last call.
-func (b *ClusterProvisionStatusApplyConfiguration) WithFacts(value *ClusterProvisionFactsApplyConfiguration) *ClusterProvisionStatusApplyConfiguration {
-	b.Facts = value
+	b.StagedRunStatusApplyConfiguration.HostKey = &value
 	return b
 }
 
@@ -82,7 +68,15 @@ func (b *ClusterProvisionStatusApplyConfiguration) WithStages(values ...*Cluster
 		if values[i] == nil {
 			panic("nil value passed to WithStages")
 		}
-		b.Stages = append(b.Stages, *values[i])
+		b.StagedRunStatusApplyConfiguration.Stages = append(b.StagedRunStatusApplyConfiguration.Stages, *values[i])
 	}
+	return b
+}
+
+// WithFacts sets the Facts field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Facts field is set to the value of the last call.
+func (b *ClusterProvisionStatusApplyConfiguration) WithFacts(value *ClusterProvisionFactsApplyConfiguration) *ClusterProvisionStatusApplyConfiguration {
+	b.Facts = value
 	return b
 }

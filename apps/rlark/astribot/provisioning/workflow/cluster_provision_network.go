@@ -41,25 +41,18 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 			ServiceSubnet string `json:"serviceSubnet"`
 		} `json:"networking"`
 	}
-	// A configuration that does not parse adds no network: the nodes and the Service still show theirs.
-	_ = yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config)
+	if err := yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config); err != nil {
+		return nil, fmt.Errorf("kubeadm-config: %w", err)
+	}
 	cidrs := strings.Split(config.Networking.PodSubnet+","+config.Networking.ServiceSubnet, ",")
 	for _, node := range nodes.Items {
 		cidrs = append(cidrs, node.Spec.PodCIDRs...)
 	}
-	if service.Spec.ClusterIP != "" {
-		cidrs = append(cidrs, service.Spec.ClusterIP+"/16")
-	}
-	var networks []netip.Prefix
-	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil && prefix.Addr().Is4() {
-			networks = append(networks, prefix.Masked())
-		}
-	}
-	return networks, nil
+	return appendPrefixes(nil, append(cidrs, service.Spec.ClusterIP+"/16")...), nil
 }
 
-func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) declare(ctx context.Context) (string, error) {
+	p := r.p
 	facts := &p.Status.Facts
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
@@ -191,7 +184,7 @@ func (g *Service) takenNetworks(
 // appendPrefixes is taken with every cidr that parses.
 func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
 	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(cidr); err == nil {
+		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil {
 			taken = append(taken, prefix)
 		}
 	}
@@ -315,7 +308,7 @@ func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string,
 // a SiteNetwork of generation or later; late says that it did not in 2 min.
 func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
 	document := ""
-	err := await(2*time.Minute, func() string { return late }, func() (bool, error) {
+	err := g.await(2*time.Minute, func() string { return late }, func() (bool, error) {
 		network, err := g.siteNetwork(ctx)
 		if err != nil {
 			return false, err

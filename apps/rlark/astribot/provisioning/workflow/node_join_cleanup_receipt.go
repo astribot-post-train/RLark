@@ -53,11 +53,8 @@ func (g *Service) storeJoinAdmissionCleanup(ctx context.Context, j *rlark.NodeJo
 // reissues it. Only so can the join record that its code was never used, and the record is there before the Admission
 // is gone.
 func (g *Service) retireJoinAdmission(
-	ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
+	ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission,
 ) error {
-	if receipt.AdmissionUID != "" && receipt.AdmissionUID != admission.UID {
-		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
-	}
 	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, nodeadmission.CleanupAnnotation, string(j.UID))
 	admission.Spec.ExpiresAt = metav1.NewTime(time.Unix(0, 0).UTC())
 	resource := g.admissions(namespace)

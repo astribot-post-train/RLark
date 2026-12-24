@@ -598,7 +598,7 @@ Responses:
   - `site`: `string`, required - Site is the new site's name in the SiteNetwork.
 - `status`: `object`, optional - ClusterProvisionStatus is how the making went, stage by stage.
   - `facts`: `object`, optional - ClusterProvisionFacts are what the stages found and chose; later stages, and a retry, go on from them.
-    - `bundleSHA256`: `string`, optional
+    - `bundleSHA256`: `string`, optional - BundleSHA256 is the sha256 of the installer the machine holds.
     - `cacheVolume`: `boolean`, optional
     - `controlPlaneName`: `string`, optional
     - `diskFree`: `string`, optional
@@ -609,7 +609,7 @@ Responses:
     - `os`: `string`, optional
     - `podSubnet`: `string`, optional
     - `privateAddress`: `string`, optional
-    - `publicKey`: `string`, optional
+    - `publicKey`: `string`, optional - PublicKey is the machine's tunnel key, made on the machine.
     - `registryCA`: `string`, optional - RegistryCA is the CA of the site registry the machine's installer trusts (PEM).
     - `release`: `string`, optional
     - `routes`: `array`, optional
@@ -617,7 +617,7 @@ Responses:
     - `tunnelAddress`: `string`, optional
   - `hostKey`: `string`, optional - HostKey is the SHA256 fingerprint the machine showed the first time; every later connection must show the same.
   - `phase`: `string`, optional, enum=Running,Succeeded,Failed - ClusterProvisionPhase is where the making of a cluster stands.
-  - `stage`: `string`, optional - Stage is the stage running, or the one the making stopped at.
+  - `stage`: `string`, optional - Stage is the stage running, or the one the run stopped at.
   - `stages`: `array`, optional
     - `items`: `object`, optional - ClusterProvisionStage is one stage, as it went.
       - `finishedAt`: `string`, optional
@@ -1888,8 +1888,8 @@ Responses:
 - `metadata`: `object`, optional
 - `spec`: `object`, required - NodeJoinSpec is the machine the Gateway joins to a cluster over SSH. The machine's password is never part of it: it i...
   - `clusterID`: `string`, required
-  - `machine`: `object`, required - NodeJoinMachine is the SSH address and account of the machine.
-    - `address`: `string`, required
+  - `machine`: `object`, required - NodeJoinMachine is the machine, as it is logged in to and as other sites dial it.
+    - `address`: `string`, required - Address is the machine's address as the management plane reaches it.
     - `port`: `integer`, optional
     - `tunnelEndpoint`: `string`, optional - TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's tunnel, when it joins through one: empty, the a...
     - `user`: `string`, required
@@ -1914,7 +1914,7 @@ Responses:
     - `tunnelAddress`: `string`, optional
   - `hostKey`: `string`, optional - HostKey is the SHA256 fingerprint the machine showed the first time; every later connection must show the same.
   - `phase`: `string`, optional, enum=Running,Succeeded,Failed - ClusterProvisionPhase is where the making of a cluster stands.
-  - `stage`: `string`, optional - Stage is the stage running, or the one the join stopped at.
+  - `stage`: `string`, optional - Stage is the stage running, or the one the run stopped at.
   - `stages`: `array`, optional
     - `items`: `object`, optional - ClusterProvisionStage is one stage, as it went.
       - `finishedAt`: `string`, optional

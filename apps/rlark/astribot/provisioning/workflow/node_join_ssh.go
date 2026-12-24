@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,13 +29,11 @@ type joinLogin struct {
 	scanned string
 }
 
-// joinLoginOf is the login of a recorded join. Its machine must show the host key it showed when the join was asked for:
-// the annotation has it from the join's first write, the status only from the second.
+// joinLoginOf is the login of a recorded join. Its machine must show the host key it showed when the join was asked for.
 func joinLoginOf(j *rlarkv1alpha1.NodeJoin) joinLogin {
-	machine := j.Spec.Machine
 	return joinLogin{scanned: j.Labels[stationv1alpha1.MachineLabel], Login: provisioning.Login{
-		Machine:          rlarkv1alpha1.ClusterProvisionMachine{Address: machine.Address, Port: machine.Port, User: machine.User},
-		HostKey:          cmp.Or(j.Status.HostKey, j.Annotations[nodeJoinHostKeyAnnotation]),
+		Machine:          j.Spec.Machine.SSHMachine,
+		HostKey:          j.Annotations[nodeJoinHostKeyAnnotation],
 		HostKeyAlgorithm: j.Annotations[nodeJoinHostKeyAlgorithmAnnotation],
 	}}
 }

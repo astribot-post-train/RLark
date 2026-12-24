@@ -50,7 +50,7 @@ func (g *Service) installProvisionAddon(
 	maps.Copy(values, brought.Values)
 	maps.Copy(values, addon.sited)
 	version := newestAddonVersion(addon.name, brought.Version)
-	meta, _, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
+	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
 	if err != nil {
 		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
 	}
@@ -113,28 +113,30 @@ const addonStillFor = 10 * time.Minute
 // awaitAddonReady waits until the Addon is Ready. One that still moves on (its status says something new, as
 // site-registry's first prewarm does, image by image, over a slow site link) is waited for.
 func (g *Service) awaitAddonReady(ctx context.Context, cluster, name string) error {
-	phase, message := "", ""
-	var readErr error
-	for deadline := time.Now().Add(addonStillFor); time.Now().Before(deadline); time.Sleep(joinWaitStep) {
-		var current *rlarkv1alpha1.Addon
-		if current, readErr = g.kubeClient.RlinfV1alpha1().Addons(cluster).Get(ctx, name, metav1.GetOptions{}); readErr != nil {
-			continue
-		}
-		if string(current.Status.Phase) != phase || current.Status.Message != message {
-			deadline = time.Now().Add(addonStillFor)
-		}
-		phase, message = string(current.Status.Phase), current.Status.Message
-		if current.Status.ObservedGeneration >= current.Generation && current.Status.Phase == rlarkv1alpha1.AddonPhaseReady {
-			return nil
+	var last rlarkv1alpha1.AddonStatus
+	late := func() string {
+		return fmt.Sprintf("addon %s has stayed %s for 10 min: %s", name, last.Phase, last.Message)
+	}
+	for ready := false; !ready; {
+		if err := g.await(addonStillFor, late, func() (bool, error) {
+			current, err := g.kubeClient.RlinfV1alpha1().Addons(cluster).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+			seen := current.Status
+			ready = seen.ObservedGeneration >= current.Generation && seen.Phase == rlarkv1alpha1.AddonPhaseReady
+			moved := seen.Phase != last.Phase || seen.Message != last.Message
+			last = seen
+			return ready || moved, nil
+		}); err != nil {
+			return err
 		}
 	}
-	if readErr != nil {
-		return fmt.Errorf("addon %s was last seen %s (%s) and has not been read since: %w", name, phase, message, readErr)
-	}
-	return fmt.Errorf("addon %s has stayed %s for 10 min: %s", name, phase, message)
+	return nil
 }
 
-func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) addons(ctx context.Context) (string, error) {
+	p := r.p
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return "", err
@@ -156,7 +158,7 @@ func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 		})
 	}
 	if facts.CacheVolume {
-		steps = append(steps, func() (string, error) { return r.siteCache(ctx, p, release) })
+		steps = append(steps, func() (string, error) { return r.siteCache(ctx, release) })
 	}
 	steps = append(steps, func() (string, error) {
 		// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
@@ -215,7 +217,7 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 	for _, gpu := range gpus {
 		want += int64(gpu.Count)
 	}
-	err := await(5*time.Minute, func() string {
+	err := g.await(5*time.Minute, func() string {
 		return fmt.Sprintf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
 	}, func() (bool, error) {
 		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
@@ -232,10 +234,8 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the
 // origin registry through the tunnel once, and the site's registry name points to it once it is Ready.
-func (r *provisionRun) siteCache(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, release provisionRelease,
-) (string, error) {
-	facts := p.Status.Facts
+func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) (string, error) {
+	p, facts := r.p, r.p.Status.Facts
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err
 	}
@@ -266,11 +266,8 @@ func (r *provisionRun) siteCache(
 func (g *Service) pointSiteName(ctx context.Context, site, name, address string) error {
 	_, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
 		for _, declared := range network.Spec.Sites {
-			if declared.Name != site {
-				continue
-			}
 			for i := range declared.Names {
-				if declared.Names[i].Name == name {
+				if declared.Name == site && declared.Names[i].Name == name {
 					declared.Names[i].Address = address
 				}
 			}

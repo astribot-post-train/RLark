@@ -16,9 +16,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (r *nodeJoinRun) nodeReady(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) nodeReady(ctx context.Context) (string, error) {
+	j := r.j
 	phase, readback := "", ""
-	err := await(5*time.Minute, func() string {
+	err := r.g.await(5*time.Minute, func() string {
 		return fmt.Sprintf("node %s is not Ready/Online after 5 min (phase %q): see its kubelet and node-agent", j.Spec.NodeName, phase)
 	}, func() (bool, error) {
 		node, err := r.g.kubeClient.RlinfV1alpha1().Nodes(j.Spec.ClusterID).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
@@ -45,11 +46,11 @@ func (r *nodeJoinRun) nodeReady(ctx context.Context, j *rlarkv1alpha1.NodeJoin) 
 	return readback, nil
 }
 
-func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	node := j.Spec.NodeName
+func (r *nodeJoinRun) station(ctx context.Context) (string, error) {
+	node := r.j.Spec.NodeName
 	var phase stationv1alpha1.NetworkEnrollmentPhase
 	address, state := "", ""
-	if err := await(3*time.Minute, func() string {
+	if err := r.g.await(3*time.Minute, func() string {
 		return fmt.Sprintf("after 3 min the network enrollment is %q and the admission %q (see station-agent's log on the node)", phase, state)
 	}, func() (bool, error) {
 		enrollment, err := r.g.networkEnrollment(ctx, r.namespace, node)
@@ -71,12 +72,12 @@ func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	return fmt.Sprintf("Enrolled %s; admission Joined", address), nil
 }
 
-func (r *nodeJoinRun) gpu(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
-	facts := j.Status.Facts
+func (r *nodeJoinRun) gpu(ctx context.Context) (string, error) {
+	facts := r.j.Status.Facts
 	if len(facts.GPUs) == 0 {
 		return "", skipped("the precheck saw no NVIDIA GPU")
 	}
-	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
+	cluster, node := r.j.Spec.ClusterID, r.j.Spec.NodeName
 	addons := r.g.kubeClient.RlinfV1alpha1().Addons(cluster)
 	if _, err := addons.Get(ctx, "nvidia-gpu", metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("cluster %s has no nvidia-gpu addon: install it on the cluster, then retry", cluster)

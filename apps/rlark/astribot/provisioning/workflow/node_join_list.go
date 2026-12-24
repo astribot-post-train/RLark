@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -52,15 +53,9 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 			items = append(items, j)
 		}
 	}
-	running := func(j rlarkv1alpha1.NodeJoin) bool { return j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning }
+	runningFirst := map[rlarkv1alpha1.ClusterProvisionPhase]int{rlarkv1alpha1.ClusterProvisionRunning: -1}
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
-		switch {
-		case running(a) && !running(b):
-			return -1
-		case running(b) && !running(a):
-			return 1
-		}
-		return b.CreationTimestamp.Compare(a.CreationTimestamp.Time)
+		return cmp.Or(runningFirst[a.Status.Phase]-runningFirst[b.Status.Phase], b.CreationTimestamp.Compare(a.CreationTimestamp.Time))
 	})
 	return items, nil
 }

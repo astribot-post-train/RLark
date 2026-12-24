@@ -25,9 +25,6 @@ import (
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
 const codeMachineWithin = 2 * time.Hour
 
-// codeWait is how often the Gateway looks for the machine of a code.
-var codeWait = 10 * time.Second
-
 // HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
 // the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
 // answered once, with the line to run on the machine.
@@ -41,10 +38,6 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		return
 	}
 	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if refused := (*nodeadmission.Error)(nil); errors.As(err, &refused) {
-		c.JSON(refused.HTTPStatus(), gin.H{"error": refused.Error()})
-		return
-	}
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
@@ -93,35 +86,40 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 // awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
 // and once it is redeemed for codeMachineWithin. It stops when no code is open any more, or when neither a code nor the
 // management API has been there for an hour.
-func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	admissions := r.g.admissions(p.Name)
-	for lastCode := time.Now(); ; time.Sleep(codeWait) {
+func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
+	p := r.p
+	for lastCode := time.Now(); ; time.Sleep(2 * r.g.waitStep) {
 		secret, err := r.g.handedOver(ctx, p)
 		if err == nil {
-			return r.takeControlPlane(ctx, p, secret)
+			return r.takeControlPlane(ctx, secret)
 		}
 		var admission stationv1alpha1.NodeAdmission
 		if apierrors.IsNotFound(err) {
-			admission, err = typedobject.Get[stationv1alpha1.NodeAdmission](ctx, admissions, p.Spec.NodeName)
+			admission, err = typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(p.Name), p.Spec.NodeName)
 		}
-		if err != nil {
-			waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
-			if !apierrors.IsNotFound(err) {
-				waiting, late = "reading the code again: "+err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
+		if err == nil {
+			lastCode = time.Now()
+			progress, ended := codeProgress(&admission)
+			if ended != nil {
+				return "", ended
 			}
-			if time.Since(lastCode) > time.Hour {
-				return "", late
-			}
-			r.line(ctx, stageControlPlane, waiting)
+			r.line(ctx, stageControlPlane, progress)
 			continue
 		}
-		lastCode = time.Now()
-		waiting, err := codeProgress(&admission)
-		if err != nil {
-			return "", err
+		waiting, late := codeMissing(err)
+		if time.Since(lastCode) > time.Hour {
+			return "", late
 		}
 		r.line(ctx, stageControlPlane, waiting)
 	}
+}
+
+// codeMissing is what the wait for a code says while err is why none is read, and why it ends after an hour of that.
+func codeMissing(err error) (waiting string, late error) {
+	if apierrors.IsNotFound(err) {
+		return "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
+	}
+	return "reading the code again: " + err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
 }
 
 // codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.
@@ -141,13 +139,11 @@ func codeProgress(admission *stationv1alpha1.NodeAdmission) (string, error) {
 }
 
 // takeControlPlane records what the machine handed over, once its API is reached.
-func (r *provisionRun) takeControlPlane(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, secret *corev1.Secret,
-) (string, error) {
-	facts := &p.Status.Facts
+func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secret) (string, error) {
+	facts := &r.p.Status.Facts
 	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
 	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
-	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
+	if err := r.g.awaitAPI(ctx, facts.TunnelAddress); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("the machine of the code is the control plane; %s; the API answers at %s:6443 through the tunnel",

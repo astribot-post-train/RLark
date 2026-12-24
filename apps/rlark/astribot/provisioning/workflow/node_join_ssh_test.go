@@ -144,7 +144,7 @@ func relayGateway(via string) *Service {
 func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
 	labels := map[string]string{stationv1alpha1.MachineLabel: "candidate-1"}
 	annotations := map[string]string{nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm}
-	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
+	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}}
 }
 
 func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
@@ -215,7 +215,7 @@ func TestHandEnteredMachineSudoReadsItsOwnPassword(t *testing.T) {
 			_ = channel.Close()
 		}()
 		addr := listener.Addr().(*net.TCPAddr)
-		join := &rlarkv1alpha1.NodeJoin{Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "ops"}}}
+		join := &rlarkv1alpha1.NodeJoin{Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "ops"}}}}
 		connected, _, err := (&Service{provisionDial: provisioning.DialMachine}).dialJoinMachine(context.Background(), joinLoginOf(join), []byte("login-password"), []byte(given))
 		if err != nil {
 			t.Fatal(err)

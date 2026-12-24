@@ -13,6 +13,7 @@ import (
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
@@ -22,8 +23,7 @@ import (
 func (g *Service) startJoinTunnel(
 	ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin, document string,
 ) (string, error) {
-	host := joinHostOf(j)
-	out, err := machine.Run(ctx, host.script("claim_tunnel"), strings.NewReader(document), nil)
+	out, err := machine.Run(ctx, joinHostScript(j, "claim_tunnel"), strings.NewReader(document), nil)
 	if err == nil || !hasHostReason(out, "installation_artifacts") {
 		return out, err
 	}
@@ -31,21 +31,20 @@ func (g *Service) startJoinTunnel(
 	if err != nil {
 		return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
 	}
-	return machine.Run(ctx, host.script("start_takeover", inspected.variables()...), strings.NewReader(document), nil)
+	return machine.Run(ctx, joinHostScript(j, "start_takeover", inspected.variables()...), strings.NewReader(document), nil)
 }
 
 // clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
 // its Node absent; a host that no longer names this join is first taken over (authorizeTakeover).
 func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) error {
-	host := joinHostOf(j)
 	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
 	begun := context.WithoutCancel(ctx)
-	out, err := machine.Run(begun, host.script("clear_tunnel", "may_reset_worker", "no"), nil, nil)
+	out, err := machine.Run(begun, joinHostScript(j, "clear_tunnel", "may_reset_worker", "no"), nil, nil)
 	if err != nil && hasHostReason(out, "worker_credentials") {
 		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 			return err
 		}
-		out, err = machine.Run(begun, host.script("clear_tunnel", "may_reset_worker", "yes"), nil, nil)
+		out, err = machine.Run(begun, joinHostScript(j, "clear_tunnel", "may_reset_worker", "yes"), nil, nil)
 	}
 	if err == nil || !hasHostReason(out, "ownership_missing") {
 		return err
@@ -54,18 +53,13 @@ func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Mach
 	if err != nil {
 		return err
 	}
-	_, err = machine.Run(begun, host.script("clear_takeover", append(inspected.variables(), "may_reset_worker", "no")...), nil, nil)
+	_, err = machine.Run(begun, joinHostScript(j, "clear_takeover", append(inspected.variables(), "may_reset_worker", "no")...), nil, nil)
 	return err
 }
 
 // hasHostReason reads the embedded host script protocol independently of its diagnostics.
 func hasHostReason(output, reason string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == "reason="+reason {
-			return true
-		}
-	}
-	return false
+	return provisioning.OutputValues(output)["reason"] == reason
 }
 
 // authorizeTakeover serves a machine that joins again: a tunnel, and maybe a worker, are left on it, and the join-tunnel
@@ -80,7 +74,7 @@ func (g *Service) authorizeTakeover(
 	if j.Status.Facts.PublicKey == "" {
 		return takeoverInspection{}, errors.New("historical tunnel has no verified tunnel identity")
 	}
-	out, err := machine.Run(ctx, joinHostOf(j).script("inspect_takeover"), nil, nil)
+	out, err := machine.Run(ctx, joinHostScript(j, "inspect_takeover"), nil, nil)
 	if err != nil {
 		return takeoverInspection{}, err
 	}
@@ -145,8 +139,10 @@ func (g *Service) confirmNativeNodeAbsent(ctx context.Context, j *rlark.NodeJoin
 	}
 	// A proxy that does not reach the member answers 404 too, without the Node's name.
 	var status metav1.Status
-	if err := json.Unmarshal(body, &status); err != nil || status.Reason != metav1.StatusReasonNotFound ||
-		status.Details == nil || status.Details.Kind != "nodes" || status.Details.Name != j.Spec.NodeName {
+	unread := json.Unmarshal(body, &status)
+	missing := ptr.Deref(status.Details, metav1.StatusDetails{})
+	ofNode := missing.Kind == "nodes" && missing.Name == j.Spec.NodeName
+	if unread != nil || status.Reason != metav1.StatusReasonNotFound || !ofNode {
 		return errors.New("member API did not return a native Node NotFound status")
 	}
 	return nil

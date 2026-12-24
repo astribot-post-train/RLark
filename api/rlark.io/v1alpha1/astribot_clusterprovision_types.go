@@ -54,8 +54,8 @@ type ClusterProvisionSpec struct {
 	RequestedBy string `json:"requestedBy,omitempty"`
 }
 
-// ClusterProvisionMachine is the SSH address and account of the first machine.
-type ClusterProvisionMachine struct {
+// SSHMachine is the SSH address and account of a machine.
+type SSHMachine struct {
 	// Address is the machine's address as the management plane reaches it.
 	// +kubebuilder:validation:MinLength=1
 	Address string `json:"address"`
@@ -63,6 +63,12 @@ type ClusterProvisionMachine struct {
 	Port int32 `json:"port,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	User string `json:"user"`
+}
+
+// ClusterProvisionMachine is the first machine, as it is logged in to and as
+// other sites dial it.
+type ClusterProvisionMachine struct {
+	SSHMachine `json:",inline"`
 	// TunnelEndpoint is the IPv4 ip:port other sites dial for the machine's
 	// tunnel, and the machine listens on its port: Address, port 51820, for a
 	// machine with an address of its own; the address and port its cloud
@@ -72,21 +78,29 @@ type ClusterProvisionMachine struct {
 	TunnelEndpoint string `json:"tunnelEndpoint"`
 }
 
-// ClusterProvisionFacts are what the stages found and chose; later stages,
-// and a retry, go on from them.
-type ClusterProvisionFacts struct {
-	NodeName       string                `json:"nodeName,omitempty"`
+// MachineFacts are what was read of a machine: by its precheck, and once it
+// was sent the installer.
+type MachineFacts struct {
 	OS             string                `json:"os,omitempty"`
 	Kernel         string                `json:"kernel,omitempty"`
 	GPUs           []ClusterProvisionGPU `json:"gpus,omitempty"`
 	DiskFree       string                `json:"diskFree,omitempty"`
 	PrivateAddress string                `json:"privateAddress,omitempty"`
-	Routes         []string              `json:"routes,omitempty"`
-	CacheVolume    bool                  `json:"cacheVolume,omitempty"`
-	BundleSHA256   string                `json:"bundleSHA256,omitempty"`
+	// BundleSHA256 is the sha256 of the installer the machine holds.
+	BundleSHA256 string `json:"bundleSHA256,omitempty"`
+	// PublicKey is the machine's tunnel key, made on the machine.
+	PublicKey string `json:"publicKey,omitempty"`
+}
+
+// ClusterProvisionFacts are what the stages found and chose; later stages,
+// and a retry, go on from them.
+type ClusterProvisionFacts struct {
+	MachineFacts `json:",inline"`
+	NodeName     string   `json:"nodeName,omitempty"`
+	Routes       []string `json:"routes,omitempty"`
+	CacheVolume  bool     `json:"cacheVolume,omitempty"`
 	// RegistryCA is the CA of the site registry the machine's installer trusts (PEM).
 	RegistryCA       string `json:"registryCA,omitempty"`
-	PublicKey        string `json:"publicKey,omitempty"`
 	TunnelAddress    string `json:"tunnelAddress,omitempty"`
 	ControlPlaneName string `json:"controlPlaneName,omitempty"`
 	PodSubnet        string `json:"podSubnet,omitempty"`
@@ -112,16 +126,22 @@ type ClusterProvisionStage struct {
 	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 }
 
-// ClusterProvisionStatus is how the making went, stage by stage.
-type ClusterProvisionStatus struct {
+// StagedRunStatus is how the making of a cluster, or a NodeJoin, went, stage by
+// stage.
+type StagedRunStatus struct {
 	Phase ClusterProvisionPhase `json:"phase,omitempty"`
-	// Stage is the stage running, or the one the making stopped at.
+	// Stage is the stage running, or the one the run stopped at.
 	Stage string `json:"stage,omitempty"`
 	// HostKey is the SHA256 fingerprint the machine showed the first time;
 	// every later connection must show the same.
 	HostKey string                  `json:"hostKey,omitempty"`
-	Facts   ClusterProvisionFacts   `json:"facts,omitempty"`
 	Stages  []ClusterProvisionStage `json:"stages,omitempty"`
+}
+
+// ClusterProvisionStatus is how the making went, stage by stage.
+type ClusterProvisionStatus struct {
+	StagedRunStatus `json:",inline"`
+	Facts           ClusterProvisionFacts `json:"facts,omitempty"`
 }
 
 // ClusterProvision is the making of a cluster from a machine: the record the

@@ -153,17 +153,22 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		FetchPodLogs:                  g.fetchPodLogs,
 		DistributeJobSecret:           g.distributeJobSecret,
 	}, workflow.HTTP{
-		RespondError:              respondError,
-		RespondKubeError:          respondKubeError,
-		DecodeOneJSON:             decodeOneJSON,
-		Actor:                     func(c *gin.Context) string { return c.GetString(authSubjectKey) },
-		StationNamespace:          g.stationNamespace,
-		CodeInvalidRequestBody:    CodeInvalidRequestBody,
-		CodeInvalidRequest:        CodeInvalidRequest,
-		CodeResourceConflict:      CodeResourceConflict,
-		CodeResourceAlreadyExists: CodeResourceAlreadyExists,
-		CodeNotConfigured:         CodeNotConfigured,
+		RespondError:     respondProvisioningError,
+		RespondKubeError: respondKubeError,
+		BindJSON:         bindJSON,
+		DecodeOneJSON:    decodeOneJSON,
+		Actor:            func(c *gin.Context) string { return c.GetString(authSubjectKey) },
+		StationNamespace: g.stationNamespace,
 	})
+}
+
+func respondProvisioningError(c *gin.Context, status int, kind workflow.ErrorKind, message string) {
+	respondError(c, status, [...]string{
+		workflow.Conflict:       CodeResourceConflict,
+		workflow.AlreadyExists:  CodeResourceAlreadyExists,
+		workflow.InvalidRequest: CodeInvalidRequest,
+		workflow.NotConfigured:  CodeNotConfigured,
+	}[kind], message)
 }
 
 // startAstribot is Run's part once init is done, before the HTTP server starts.

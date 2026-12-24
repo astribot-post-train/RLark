@@ -36,19 +36,22 @@ func changeObject[T any](
 	return err
 }
 
-// changeAccount makes user, when the request that retries record gives one, the account its machine is logged in to with
-// from now on.
-func changeAccount[T any](
-	ctx context.Context, record T, account *string, user string, update func(context.Context, T, metav1.UpdateOptions) (T, error),
+// resume goes on with the stopped run of record, which what names, from its stage. user, when the request gives one, is
+// the account its machine is logged in to with from now on; account is nil for a machine that joins by a code.
+func resume[T any](
+	ctx context.Context, run *stagedRun, what, stage string,
+	record T, account *string, user string, update func(context.Context, T, metav1.UpdateOptions) (T, error),
 ) (T, error) {
-	user = strings.TrimSpace(user)
-	if user == "" || user == *account {
-		return record, nil
+	if user = strings.TrimSpace(user); account != nil && user != "" && user != *account {
+		*account = user
+		var err error
+		if record, err = update(ctx, record, metav1.UpdateOptions{}); err != nil {
+			run.discard()
+			return record, fmt.Errorf("change the machine's account: %w", err)
+		}
 	}
-	*account = user
-	written, err := update(ctx, record, metav1.UpdateOptions{})
-	if err != nil {
-		return record, fmt.Errorf("change the machine's account: %w", err)
+	if !run.start(ctx, stage) {
+		return record, conflict(what + " is running")
 	}
-	return written, nil
+	return record, nil
 }

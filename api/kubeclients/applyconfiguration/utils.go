@@ -91,6 +91,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &rlarkiov1alpha1.JobTaskStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("JobTaskTemplate"):
 		return &rlarkiov1alpha1.JobTaskTemplateApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("MachineFacts"):
+		return &rlarkiov1alpha1.MachineFactsApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("MaintenanceWindow"):
 		return &rlarkiov1alpha1.MaintenanceWindowApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("Node"):
@@ -149,6 +151,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &rlarkiov1alpha1.PullProgressApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("RolloutPolicy"):
 		return &rlarkiov1alpha1.RolloutPolicyApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("SSHMachine"):
+		return &rlarkiov1alpha1.SSHMachineApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("StagedRunStatus"):
+		return &rlarkiov1alpha1.StagedRunStatusApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("Task"):
 		return &rlarkiov1alpha1.TaskApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("TaskDrainRequest"):

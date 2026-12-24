@@ -1,11 +1,11 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -24,10 +24,8 @@ type createClusterProvisionRequest struct {
 	// Type is the new cluster's type, gpu or robot (the Cluster's label rlark.io/cluster-type).
 	Type string `json:"type"`
 	// Cluster is the new cluster's name; empty, rlark-<site>-<type>.
-	Cluster  string `json:"cluster"`
-	Address  string `json:"address"`
-	Port     int32  `json:"port"`
-	User     string `json:"user"`
+	Cluster string `json:"cluster"`
+	rlarkv1alpha1.SSHMachine
 	Password string `json:"password"`
 	// NodeName, instead of an address and a login, is the node of a machine that joins by a code
 	// (POST /cluster-provisions/:name/code): one RLark reaches over no SSH, as one on the Internet.
@@ -36,11 +34,23 @@ type createClusterProvisionRequest struct {
 	TunnelEndpoint string `json:"tunnel_endpoint"`
 }
 
-// retryClusterProvisionRequest goes on from the stage a making stopped at. User, when given, is the account to log in
-// to the machine with from now on (the one given first was refused).
-type retryClusterProvisionRequest struct {
-	Password string `json:"password"`
-	User     string `json:"user"`
+// fillIn trims what was typed and gives what was left out its default.
+func (req *createClusterProvisionRequest) fillIn() {
+	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
+		*field = strings.TrimSpace(*field)
+	}
+	req.Cluster = cmp.Or(req.Cluster, apis.RLarkAgentNamespacePrefix+req.Site+"-"+req.Type)
+	req.Port = cmp.Or(req.Port, 22)
+	req.TunnelEndpoint = provisioning.TunnelEndpoint(req.TunnelEndpoint, req.Address)
+}
+
+// clusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
+// to log in to the machine with from now on (the one given first was refused); MachineGone (clear) says the machine is
+// not there to be put back (reinstalled, returned), and only RLark's own records go.
+type clusterProvisionRequest struct {
+	Password    string `json:"password"`
+	User        string `json:"user"`
+	MachineGone bool   `json:"machine_gone"`
 }
 
 func (g *Service) HandleListClusterProvisions(c *gin.Context) {
@@ -52,14 +62,8 @@ func (g *Service) HandleListClusterProvisions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": list.Items})
 }
 
-// provisionOf reads the making the request names; when it is not read, the request is answered and found is false.
-func (g *Service) provisionOf(c *gin.Context) (p *rlarkv1alpha1.ClusterProvision, found bool) {
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
-		return nil, false
-	}
-	return p, true
+func (g *Service) provisionOf(c *gin.Context) (*rlarkv1alpha1.ClusterProvision, bool) {
+	return readNamed(g, c, "cluster provision", g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get)
 }
 
 func (g *Service) HandleGetClusterProvision(c *gin.Context) {
@@ -72,24 +76,12 @@ func (g *Service) HandleGetClusterProvision(c *gin.Context) {
 
 func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	var req createClusterProvisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
+	if !g.http.BindJSON(c, &req) {
 		return
 	}
-	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
-		*field = strings.TrimSpace(*field)
-	}
-	if req.Cluster == "" {
-		req.Cluster = apis.RLarkAgentNamespacePrefix + req.Site + "-" + req.Type
-	}
-	if req.Port == 0 {
-		req.Port = 22
-	}
-	if req.TunnelEndpoint == "" {
-		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
-	}
+	req.fillIn()
 	if problem := clusterProvisionRequestProblem(req); problem != "" {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, problem)
+		g.http.RespondError(c, http.StatusBadRequest, InvalidRequest, problem)
 		return
 	}
 	p, err := g.createProvision(c.Request.Context(), req, g.http.Actor(c))
@@ -117,7 +109,7 @@ func (g *Service) createProvision(
 	if created, err = client.UpdateStatus(ctx, created, metav1.UpdateOptions{}); err != nil {
 		return nil, fmt.Errorf("write the cluster provision's status: %w", err)
 	}
-	g.newProvisionRun(created.Name, []byte(req.Password)).start(ctx, first)
+	g.newProvisionRun(created.Name, req.Password).start(ctx, first)
 	return created, nil
 }
 
@@ -126,17 +118,15 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 	p := &rlarkv1alpha1.ClusterProvision{
 		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: actor},
-		Status:     newProvisionStatus(),
+		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)},
 	}
 	if req.NodeName == "" {
-		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{
-			Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint,
-		}
+		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: req.SSHMachine, TunnelEndpoint: req.TunnelEndpoint}
 		return p, provisionStages[0]
 	}
 	// The machine that joins by a code checks itself and brings its installer (the code's line).
 	for _, stage := range []string{stagePrecheck, stageBundle} {
-		setStage(p.Status.Stages, &p.Status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
+		setStage(&p.Status.StagedRunStatus, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
 			"done by the line of the code on the machine", "")
 	}
 	p.Status.Facts.NodeName = req.NodeName
@@ -147,10 +137,10 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 // or the SiteNetwork.
 func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionRequest) error {
 	exists := func(message string) error {
-		return &refusal{http.StatusConflict, g.http.CodeResourceAlreadyExists, message}
+		return &refusal{status: http.StatusConflict, kind: AlreadyExists, message: message}
 	}
 	unavailable := func(err error) error {
-		return &refusal{http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error()}
+		return &refusal{status: http.StatusServiceUnavailable, kind: NotConfigured, message: err.Error()}
 	}
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
 	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
@@ -179,14 +169,11 @@ func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionR
 	if req.NodeName == "" {
 		return nil
 	}
-	taken, err := g.nodeNameTaken(ctx, req.NodeName)
-	if err != nil {
-		return err
+	_, taken, err := g.nodeNameTaken(ctx, req.NodeName)
+	if err == nil && taken != "" {
+		return exists("a node named " + req.NodeName + " is already " + taken)
 	}
-	if taken != nil {
-		return exists("a node named " + req.NodeName + " is already " + taken.String())
-	}
-	return nil
+	return err
 }
 
 // clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.
@@ -218,41 +205,28 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 }
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
-	var req retryClusterProvisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
+	var req clusterProvisionRequest
+	if !g.http.BindJSON(c, &req) {
 		return
 	}
 	p, found := g.provisionOf(c)
 	if !found {
 		return
 	}
-	if err := retryRefusal("the making of "+p.Name, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
+	what := "the making of " + p.Name
+	if err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
-	p, err := g.resumeProvision(c.Request.Context(), p, req)
+	var account *string
+	if p.Spec.Machine != nil {
+		account = &p.Spec.Machine.User
+	}
+	p, err := resume(c.Request.Context(), g.newProvisionRun(p.Name, req.Password).stagedRun, what, p.Status.Stage,
+		p, account, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
-}
-
-// resumeProvision goes on with a stopped making from its stage, logging in as the request's user from now on when it
-// gives one.
-func (g *Service) resumeProvision(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest,
-) (*rlarkv1alpha1.ClusterProvision, error) {
-	if p.Spec.Machine != nil {
-		update := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update
-		var err error
-		if p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, update); err != nil {
-			return nil, err
-		}
-	}
-	if !g.newProvisionRun(p.Name, []byte(req.Password)).start(ctx, p.Status.Stage) {
-		return nil, conflict("the making of " + p.Name + " is running")
-	}
-	return p, nil
 }

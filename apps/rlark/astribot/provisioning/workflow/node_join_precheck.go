@@ -9,24 +9,24 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
 
-func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) precheck(ctx context.Context) (string, error) {
+	j := r.j
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
 	read, readback, err := provisioning.ReadMachine(ctx, machine, joinDiskFloor)
 	facts := &j.Status.Facts
-	facts.OS, facts.Kernel, facts.GPUs = read.OS, read.Kernel, read.GPUs
-	facts.DiskFree, facts.PrivateAddress = read.DiskFree, read.PrivateAddress
-	facts.BundleSHA256, facts.PublicKey = read.BundleSHA256, read.PublicKey
-	login := fmt.Sprintf("%s, host key %s; node %s", joinLoginOf(j), j.Status.HostKey, j.Spec.NodeName)
+	facts.MachineFacts = read.MachineFacts
+	recorded := joinLoginOf(j)
+	login := fmt.Sprintf("%s, host key %s; node %s", recorded, recorded.HostKey, j.Spec.NodeName)
 	if err != nil {
 		return login + "; " + readback, err
 	}
 	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
-	if taken, err := r.g.nodeNameTaken(ctx, node); err != nil {
+	if holder, taken, err := r.g.nodeNameTaken(ctx, node); err != nil {
 		return login, err
-	} else if taken != nil && taken.cluster != cluster {
+	} else if taken != "" && holder != cluster {
 		return login, fmt.Errorf("a node named %s is already %s: choose another node name", node, taken)
 	}
 	want, err := r.g.stationBootstrap.BundleDigest(ctx)
@@ -41,7 +41,7 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 		bundle = fmt.Sprintf("installer sha %s… (Station API's is %s…)",
 			provisioning.ShortDigest(facts.BundleSHA256), provisioning.ShortDigest(want))
 	}
-	route, err := r.joinRoute(ctx, machine, j)
+	route, err := r.joinRoute(ctx, machine)
 	if err != nil {
 		return login + "; " + route, err
 	}
@@ -50,7 +50,8 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 
 // joinRoute finds how the machine reaches Station API, and records it in the join's facts: through its own tunnel
 // already up (declared with the key it has), directly, or through a tunnel the join is to build.
-func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin) (string, error) {
+func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machine) (string, error) {
+	j := r.j
 	network, err := r.g.siteNetwork(ctx)
 	if err != nil {
 		return "", err

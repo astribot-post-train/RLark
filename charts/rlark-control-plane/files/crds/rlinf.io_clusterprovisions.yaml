@@ -115,6 +115,8 @@ spec:
                   and a retry, go on from them.
                 properties:
                   bundleSHA256:
+                    description: BundleSHA256 is the sha256 of the installer the machine
+                      holds.
                     type: string
                   cacheVolume:
                     type: boolean
@@ -148,6 +150,8 @@ spec:
                   privateAddress:
                     type: string
                   publicKey:
+                    description: PublicKey is the machine's tunnel key, made on the
+                      machine.
                     type: string
                   registryCA:
                     description: RegistryCA is the CA of the site registry the machine's
@@ -178,7 +182,7 @@ spec:
                 - Failed
                 type: string
               stage:
-                description: Stage is the stage running, or the one the making stopped
+                description: Stage is the stage running, or the one the run stopped
                   at.
                 type: string
               stages:

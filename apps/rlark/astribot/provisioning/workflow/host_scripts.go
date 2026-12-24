@@ -45,21 +45,13 @@ func (i takeoverInspection) variables() []string {
 	return []string{"inspected_worker", i.worker, "inspected_marker", i.markerDigest, "inspected_document", i.documentDigest}
 }
 
-// joinHost is the machine's side of a join: whose the host is when a function of join-host.sh has claimed it.
-type joinHost struct {
-	owner types.UID
-	// identity is "<cluster>/<node>".
-	identity string
-}
+func joinIdentity(j *rlarkv1alpha1.NodeJoin) string { return j.Spec.ClusterID + "/" + j.Spec.NodeName }
 
-func joinHostOf(j *rlarkv1alpha1.NodeJoin) joinHost {
-	return joinHost{owner: j.UID, identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
-}
-
-// script calls a function of join-host.sh with the shell variables it takes, names and values in turn.
-func (h joinHost) script(function string, variables ...string) string {
+// joinHostScript calls a function of join-host.sh for the join, with the shell variables it takes, names and values in
+// turn.
+func joinHostScript(j *rlarkv1alpha1.NodeJoin, function string, variables ...string) string {
 	return "set -eu\n" + sshlogin.Assign("bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker,
-		"owner", string(h.owner), "join_identity", h.identity) +
+		"owner", string(j.UID), "join_identity", joinIdentity(j)) +
 		sshlogin.Assign(variables...) + hostClaimFunctions + joinHostFunctions + function + "\n"
 }
 

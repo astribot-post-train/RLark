@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,65 +15,53 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) precheck(ctx context.Context) (string, error) {
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
 	}
 	facts, readback, err := provisioning.ReadMachine(ctx, machine, provisioning.DiskFloor)
-	p.Status.Facts = facts
+	r.p.Status.Facts = facts
 	if err != nil {
 		return readback, err
 	}
 	if len(validation.IsDNS1123Label(facts.NodeName)) > 0 {
 		return readback, fmt.Errorf("the machine's hostname %q is not a node name (lower-case letters, digits and -)", facts.NodeName)
 	}
-	if taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
+	if _, taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
 		return readback, err
-	} else if taken != nil {
+	} else if taken != "" {
 		return readback, fmt.Errorf("a node named %s is already %s: rename the machine (hostnamectl set-hostname) and retry", facts.NodeName, taken)
 	}
 	return readback, nil
 }
 
-// nodeNameHolder is what holds a node's name: a node of cluster, or the SiteNetwork's declaration for it.
-type nodeNameHolder struct {
-	cluster  string
-	declared bool
-}
-
-func (h nodeNameHolder) String() string {
-	if h.declared {
-		return "declared in the SiteNetwork for " + h.cluster
-	}
-	return "a node of " + h.cluster
-}
-
-// nodeNameTaken is what holds the node name already, or nil.
-func (g *Service) nodeNameTaken(ctx context.Context, name string) (*nodeNameHolder, error) {
+// nodeNameTaken is the cluster that holds the node name already, by a node or a declaration in the SiteNetwork, and how it
+// does; both are empty for a free name.
+func (g *Service) nodeNameTaken(ctx context.Context, name string) (cluster, how string, err error) {
 	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
+		return "", "", fmt.Errorf("list nodes: %w", err)
 	}
 	for _, node := range nodes.Items {
 		if node.Name == name {
-			return &nodeNameHolder{cluster: node.Namespace}, nil
+			return node.Namespace, "a node of " + node.Namespace, nil
 		}
 	}
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.NodeName == name {
-			return &nodeNameHolder{cluster: node.ClusterID, declared: true}, nil
+			return node.ClusterID, "declared in the SiteNetwork for " + node.ClusterID, nil
 		}
 	}
-	return nil, nil
+	return "", "", nil
 }
 
-func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	facts := &p.Status.Facts
+func (r *provisionRun) bundle(ctx context.Context) (string, error) {
+	facts := &r.p.Status.Facts
 	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{
 		SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey, RegistryCA: facts.RegistryCA,
 	})
@@ -82,9 +69,10 @@ func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	return readback, err
 }
 
-func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
+	p := r.p
 	if p.Spec.Machine == nil {
-		return r.awaitCodeMachine(ctx, p)
+		return r.awaitCodeMachine(ctx)
 	}
 	machine, err := r.needMachine(ctx)
 	if err != nil {
@@ -103,14 +91,15 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
-	tunnel, err := r.awaitTunnel(ctx, stageControlPlane, tunnelWait{
-		machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint,
-		facts: &rlarkv1alpha1.NodeJoinFacts{},
-	})
+	wait := tunnelWait{
+		run: r.stagedRun, stage: stageControlPlane, self: p.Name + "/" + facts.NodeName, document: document,
+		endpoint: p.Spec.Machine.TunnelEndpoint,
+	}
+	tunnel, err := wait.await(ctx)
 	if err != nil {
 		return tunnel, err
 	}
-	out, err := r.installControlPlane(ctx, machine, p, document)
+	out, err := r.installControlPlane(ctx, machine, document)
 	if err != nil {
 		return tunnel, err
 	}
@@ -120,7 +109,7 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	}
 	// The management plane reaches the API through the tunnel: the first handshake shows the hub's UDP port is open.
 	readback := fmt.Sprintf("%s; node %s Ready; %s", tunnel, facts.NodeName, provisioning.LastLine(out, "Done"))
-	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
+	if err := r.g.awaitAPI(ctx, facts.TunnelAddress); err != nil {
 		return readback, fmt.Errorf("%w (does UDP %s reach the machine?)", err, p.Spec.Machine.TunnelEndpoint)
 	}
 	return readback + "; the API answers at " + facts.TunnelAddress + ":6443 through the tunnel", nil
@@ -128,9 +117,8 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 
 // installControlPlane runs the installer on the machine, bound to this making before it starts and with the UID of the
 // cluster it made recorded after, so that a clear knows both for its own.
-func (r *provisionRun) installControlPlane(
-	ctx context.Context, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision, document string,
-) (string, error) {
+func (r *provisionRun) installControlPlane(ctx context.Context, machine provisioning.Machine, document string) (string, error) {
+	p := r.p
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return "", fmt.Errorf("bind the installer to this making: %w", err)
 	}
@@ -144,26 +132,33 @@ func (r *provisionRun) installControlPlane(
 	return out, err
 }
 
-// reachAPI waits until the management plane reaches a new control plane's API at its tunnel address.
-var reachAPI = func(ctx context.Context, tunnelAddress string) error {
+// awaitAPI waits until the management plane reaches a new control plane's API at its tunnel address.
+func (g *Service) awaitAPI(ctx context.Context, tunnelAddress string) error {
 	address := net.JoinHostPort(tunnelAddress, "6443")
-	var dialErr error
-	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
-		var connection net.Conn
-		if connection, dialErr = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address); dialErr == nil {
-			return connection.Close()
-		}
+	late := func() string {
+		return "the management plane does not reach the API at " + address + " through the tunnel"
 	}
-	return fmt.Errorf("the management plane does not reach the API at %s through the tunnel: %w", address, dialErr)
+	return g.await(2*time.Minute, late, func() (bool, error) {
+		err := g.apiDial(ctx, address)
+		return err == nil, err
+	})
+}
+
+func dialAPI(ctx context.Context, address string) error {
+	connection, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	return connection.Close()
 }
 
 // needAdmin reads the cluster's administrator credential from the machine, once in a run, into memory only. The
 // API is reached at the control plane's tunnel address, by the name its certificate holds.
-func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (*rest.Config, error) {
+func (r *provisionRun) needAdmin(ctx context.Context) (*rest.Config, error) {
 	if r.admin != nil {
 		return r.admin, nil
 	}
-	kubeconfig, err := r.adminConf(ctx, p)
+	kubeconfig, err := r.adminConf(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the cluster's admin.conf: %w", err)
 	}
@@ -171,16 +166,16 @@ func (r *provisionRun) needAdmin(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if err != nil {
 		return nil, fmt.Errorf("the cluster's admin.conf: %w", err)
 	}
-	config.Host = "https://" + net.JoinHostPort(p.Status.Facts.TunnelAddress, "6443")
-	config.ServerName = p.Status.Facts.ControlPlaneName
+	config.Host = "https://" + net.JoinHostPort(r.p.Status.Facts.TunnelAddress, "6443")
+	config.ServerName = r.p.Status.Facts.ControlPlaneName
 	r.admin = config
 	return config, nil
 }
 
 // adminConf reads the administrator's kubeconfig from the machine, or from what a machine that joined by a code handed over.
-func (r *provisionRun) adminConf(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) ([]byte, error) {
-	if p.Spec.Machine == nil {
-		secret, err := r.g.handedOver(ctx, p)
+func (r *provisionRun) adminConf(ctx context.Context) ([]byte, error) {
+	if r.p.Spec.Machine == nil {
+		secret, err := r.g.handedOver(ctx, r.p)
 		if err != nil {
 			return nil, err
 		}
