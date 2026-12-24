@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ func (r MemberRobot) read(ctx context.Context) (*corev1.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if node.Name != r.Name || node.UID == "" || !operableS1U(node) {
+	if !operableS1U(node) {
 		return nil, ErrTarget
 	}
 	return node, nil
@@ -57,24 +58,32 @@ func operableS1U(node *corev1.Node) bool {
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
 }
 
-func (r MemberRobot) CurrentUID(ctx context.Context) (string, error) {
-	node, err := r.read(ctx)
-	if err != nil {
-		return "", err
+// intent is one request to the device, written as labels on its Node.
+type intent struct {
+	kind  string
+	value string
+	// capability is the label by which the device says it takes this kind of intent.
+	capability string
+}
+
+// commandIntent is what a journalled command, issued at that time, writes on its robot's Node.
+func commandIntent(command Command, issued time.Time) (intent, error) {
+	timed := command.Value + "." + strconv.FormatInt(issued.UnixMilli(), 10)
+	switch command.Kind {
+	case "power":
+		if command.Value == "off" || command.Value == "powered" || command.Value == "ready" {
+			return intent{"power", timed, stationControlReady}, nil
+		}
+	case "pose":
+		if command.Value == "stop" {
+			return intent{"pose", timed, stationControlReady}, nil
+		}
+	case "machine-restart":
+		if command.Value == "" {
+			return intent{"restart", restartToken(command.NodeUID, command.ID), stationRestartReady}, nil
+		}
 	}
-	return string(node.UID), nil
-}
-
-func (r MemberRobot) Power(ctx context.Context, uid, value string) error {
-	return r.write(ctx, uid, "power", value+"."+strconv.FormatInt(r.IssuedAt.UnixMilli(), 10), stationControlReady)
-}
-
-func (r MemberRobot) Pose(ctx context.Context, uid, action string) error {
-	return r.write(ctx, uid, "pose", action+"."+strconv.FormatInt(r.IssuedAt.UnixMilli(), 10), stationControlReady)
-}
-
-func (r MemberRobot) Restart(ctx context.Context, uid, requestID string) error {
-	return r.write(ctx, uid, "restart", restartToken(uid, requestID), stationRestartReady)
+	return intent{}, errors.New("unsupported station command")
 }
 
 func restartToken(uid, requestID string) string {
@@ -90,12 +99,12 @@ type patchOperation struct {
 
 // write puts one intent on the Node. Another writer of the Node (kubelet, the device's labels) between the read and
 // the patch fails the patch's resourceVersion test: the Node is read and the order checked again.
-func (r MemberRobot) write(ctx context.Context, uid, kind, value, capability string) error {
-	if r.IssuedAt.IsZero() || time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > deliveryWindow {
+func (r MemberRobot) write(ctx context.Context, uid string, next intent) error {
+	if time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > deliveryWindow {
 		return fmt.Errorf("operator intent expired or does not have a valid issuance time: %w", ErrNotSent)
 	}
 	err := retry.OnError(retry.DefaultRetry, patchRefused, func() error {
-		return r.writeOnce(ctx, uid, kind, value, capability)
+		return r.writeOnce(ctx, uid, next)
 	})
 	if patchRefused(err) {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
@@ -109,7 +118,7 @@ func patchRefused(err error) bool {
 	return apierrors.IsInvalid(err) || apierrors.IsConflict(err) || apierrors.IsForbidden(err)
 }
 
-func (r MemberRobot) writeOnce(ctx context.Context, uid, kind, value, capability string) error {
+func (r MemberRobot) writeOnce(ctx context.Context, uid string, next intent) error {
 	node, err := r.read(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
@@ -117,13 +126,13 @@ func (r MemberRobot) writeOnce(ctx context.Context, uid, kind, value, capability
 	if string(node.UID) != uid {
 		return ErrTarget
 	}
-	if node.Labels[capability] != uid {
+	if node.Labels[next.capability] != uid {
 		return fmt.Errorf("current device has not advertised the operator protocol: %w", ErrNotSent)
 	}
-	if unchanged, err := r.checkOrder(node.Labels, kind, uid, value); unchanged || err != nil {
+	if unchanged, err := checkOrder(node.Labels, uid, next); unchanged || err != nil {
 		return err
 	}
-	label := stationLabelPrefix + kind
+	label := stationLabelPrefix + next.kind
 	labelPointer := func(key string) string {
 		return "/metadata/labels/" + strings.ReplaceAll(key, "/", "~1")
 	}
@@ -131,9 +140,9 @@ func (r MemberRobot) writeOnce(ctx context.Context, uid, kind, value, capability
 		{"test", "/metadata/uid", uid},
 		{"test", "/metadata/resourceVersion", node.ResourceVersion},
 		{"add", labelPointer(label + "-uid"), uid},
-		{"add", labelPointer(label), value},
+		{"add", labelPointer(label), next.value},
 	}
-	if kind == "restart" {
+	if next.kind == "restart" {
 		operations = append(operations, patchOperation{
 			"add", labelPointer(label + "-expires"), strconv.FormatInt(r.IssuedAt.Add(2*time.Minute).Unix(), 10),
 		})
@@ -146,42 +155,45 @@ func (r MemberRobot) writeOnce(ctx context.Context, uid, kind, value, capability
 	return err
 }
 
-// checkOrder says whether value is on the Node already, or refuses it as older than (or racing) the intent written there.
-func (r MemberRobot) checkOrder(labels map[string]string, kind, uid, value string) (unchanged bool, err error) {
-	label := stationLabelPrefix + kind
+// checkOrder says whether the intent is on the Node already, or refuses it as older than (or racing) the one written there.
+func checkOrder(labels map[string]string, uid string, next intent) (unchanged bool, err error) {
+	label := stationLabelPrefix + next.kind
 	existing, ours := labels[label], labels[label+"-uid"] == uid
-	sameIntent := existing == value && ours
-	if kind == "restart" {
-		if sameIntent {
-			return true, nil
-		}
-		if existing == "" || !ours {
-			return false, nil
-		}
-		if labels[restartCompletedLabel] != existing && labels[restartExpiredLabel] != existing {
-			return false, ErrConflict
-		}
+	if existing == "" {
 		return false, nil
 	}
-	if existing == "" || existing == value {
-		return kind == "hold" && sameIntent, nil
+	if existing == next.value {
+		// A repeated restart or hold is not written again; a power or pose intent is.
+		return ours && (next.kind == "restart" || next.kind == "hold"), nil
 	}
-	_, at, _ := strings.Cut(existing, ".")
-	if kind == "hold" {
-		_, requested, _ := strings.Cut(value, ".")
-		oldRevision, _, _ := strings.Cut(at, ".")
-		newRevision, _, _ := strings.Cut(requested, ".")
-		old, oldErr := strconv.ParseInt(oldRevision, 10, 64)
-		next, nextErr := strconv.ParseInt(newRevision, 10, 64)
-		if nextErr != nil || oldErr == nil && next <= old {
+	switch next.kind {
+	case "restart":
+		reported := labels[restartCompletedLabel] == existing || labels[restartExpiredLabel] == existing
+		if ours && !reported {
 			return false, ErrConflict
 		}
-		return false, nil
-	}
-	ms, err := strconv.ParseInt(at, 10, 64)
-	issued := r.IssuedAt.UnixMilli()
-	if err == nil && (ms > issued || ms == issued && !strings.HasPrefix(value, "stop.")) {
-		return false, ErrConflict
+	case "hold":
+		if intentOrder(next.value) <= intentOrder(existing) {
+			return false, ErrConflict
+		}
+	default:
+		// A stop wins over another intent of the same millisecond.
+		written, issued := intentOrder(existing), intentOrder(next.value)
+		if written > issued || written == issued && !strings.HasPrefix(next.value, "stop.") {
+			return false, ErrConflict
+		}
 	}
 	return false, nil
+}
+
+// intentOrder is the part of a value that orders it, its second: the time of a power or pose intent
+// (value.time), the revision of a hold (id.revision.deadline). A value without one is older than any other.
+func intentOrder(value string) int64 {
+	_, rest, _ := strings.Cut(value, ".")
+	order, _, _ := strings.Cut(rest, ".")
+	number, err := strconv.ParseInt(order, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return number
 }

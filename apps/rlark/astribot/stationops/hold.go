@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -146,5 +146,6 @@ func (d Dispatcher) deliverHold(ctx context.Context, hold Hold) error {
 	}
 	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: hold.Name, IssuedAt: time.Now()}
 	// The device checks the deadline itself. Delayed delivery cannot renew it.
-	return robot.write(ctx, hold.NodeUID, "hold", hold.ID+"."+strconv.FormatInt(hold.Revision, 10)+"."+strconv.FormatInt(hold.Until, 10), stationHoldReady)
+	value := fmt.Sprintf("%s.%d.%d", hold.ID, hold.Revision, hold.Until)
+	return robot.write(ctx, hold.NodeUID, intent{"hold", value, stationHoldReady})
 }

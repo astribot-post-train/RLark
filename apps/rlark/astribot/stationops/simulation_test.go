@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,8 +12,13 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/iam"
 	ops "github.com/rlinf/rlark/apps/rlark/astribot/stationops"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 type sessionFixture struct {
@@ -36,24 +40,28 @@ func (targetFixture) Resolve(_ context.Context, target ops.Target) (string, erro
 	return "rlark-agent-member", nil
 }
 
-type deviceFixture struct {
-	uid   string
-	calls int
+type membersFixture map[string]kubernetes.Interface
+
+func (f membersFixture) MemberClient(_ context.Context, id string) (kubernetes.Interface, error) {
+	return f[id], nil
 }
 
-func (d *deviceFixture) CurrentUID(context.Context) (string, error) { return d.uid, nil }
-func (d *deviceFixture) Power(context.Context, string, string) error {
-	return errors.New("unexpected power action")
+// deviceFixture is the member cluster of one robot, and counts the intents written on its Node.
+type deviceFixture struct {
+	*kubefake.Clientset
+	intents int
 }
-func (d *deviceFixture) Pose(context.Context, string, string) error {
-	return errors.New("unexpected pose action")
-}
-func (d *deviceFixture) Restart(_ context.Context, uid, id string) error {
-	if uid != d.uid || id != "simulated-request" {
-		return ops.ErrTarget
-	}
-	d.calls++
-	return nil
+
+func newDevice(uid string) *deviceFixture {
+	device := &deviceFixture{Clientset: kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: "robot", UID: types.UID(uid), ResourceVersion: "1",
+		Labels: map[string]string{"rlark.io/robot-model": "s1u", "station.rlark.io/operator-restart": uid},
+	}})}
+	device.PrependReactor("patch", "nodes", func(ktesting.Action) (bool, runtime.Object, error) {
+		device.intents++
+		return false, nil, nil
+	})
+	return device
 }
 
 func TestStationOperatorThroughIAMGatewayAndSimulatedDevice(t *testing.T) {
@@ -111,21 +119,36 @@ func TestStationOperatorThroughIAMGatewayAndSimulatedDevice(t *testing.T) {
 	if err := json.Unmarshal([]byte(all.Items[0].Data["command.json"]), &command); err != nil {
 		t.Fatal(err)
 	}
-	robot := &deviceFixture{uid: "replacement"}
-	executor := ops.Executor{
-		ClusterID: "member", NodeName: "robot", Robot: robot,
-		Journal: ops.KubernetesExecutionJournal{Results: kube.CoreV1().ConfigMaps("simulated-results")},
+	// The fake API server does not date the record, and the dispatcher sends only a recent one.
+	record := all.Items[0].DeepCopy()
+	record.CreationTimestamp = metav1.Now()
+	if _, err := commands.Update(t.Context(), record, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	if state, err := executor.Execute(t.Context(), command); state != ops.ExecutionRefused || !errors.Is(err, ops.ErrTarget) || robot.calls != 0 {
-		t.Fatalf("replacement: state=%s error=%v calls=%d", state, err, robot.calls)
+	results := ops.KubernetesExecutionJournal{Results: kube.CoreV1().ConfigMaps("simulated-results")}
+	dispatch := func(device *deviceFixture) ops.ExecutionState {
+		t.Helper()
+		dispatcher := ops.Dispatcher{Commands: commands, Results: results, Targets: targetFixture{}, Writers: membersFixture{"member": device}}
+		if err := dispatcher.Once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		state, err := results.Lookup(t.Context(), command.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
 	}
-	robot.uid = "original"
-	for i := 0; i < 2; i++ {
-		if state, err := executor.Execute(t.Context(), command); state != ops.ExecutionSucceeded || err != nil {
-			t.Fatalf("original: state=%s error=%v", state, err)
+	replacement := newDevice("replacement")
+	if state := dispatch(replacement); state != ops.ExecutionPending || replacement.intents != 0 {
+		t.Fatalf("replacement: state=%s intents=%d", state, replacement.intents)
+	}
+	original := newDevice("original")
+	for range 2 {
+		if state := dispatch(original); state != ops.ExecutionSucceeded {
+			t.Fatalf("original: state=%s", state)
 		}
 	}
-	if robot.calls != 1 {
-		t.Fatalf("mock robot received %d restarts", robot.calls)
+	if original.intents != 1 {
+		t.Fatalf("the robot received %d restarts", original.intents)
 	}
 }

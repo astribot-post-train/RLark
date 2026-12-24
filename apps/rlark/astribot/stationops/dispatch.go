@@ -102,7 +102,7 @@ func (d Dispatcher) Sweep(ctx context.Context) error {
 	}
 }
 
-func (d Dispatcher) deliver(ctx context.Context, command Command, created time.Time) error {
+func (d Dispatcher) deliver(ctx context.Context, command Command, issued time.Time) error {
 	state, err := d.Results.Lookup(ctx, command.Request)
 	if err != nil || state != ExecutionPending {
 		return err
@@ -114,10 +114,6 @@ func (d Dispatcher) deliver(ctx context.Context, command Command, created time.T
 	if err != nil {
 		return err
 	}
-	executor := Executor{
-		ClusterID: command.ClusterID, NodeName: command.Name, Journal: d.Results,
-		Robot: MemberRobot{Nodes: member.CoreV1().Nodes(), Name: command.Name, IssuedAt: created},
-	}
-	_, err = executor.Execute(ctx, command)
-	return err
+	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: command.Name, IssuedAt: issued}
+	return execute(ctx, d.Results, robot, command)
 }

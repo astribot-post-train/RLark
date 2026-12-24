@@ -34,10 +34,10 @@ func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request)
 	return readExecution(result, request)
 }
 
-func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (ExecutionState, bool, error) {
+func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (bool, error) {
 	data, err := json.Marshal(request)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 	_, err = j.Results.Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -47,19 +47,13 @@ func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) 
 		Data: map[string]string{"request.json": string(data), stateKey: string(ExecutionExecuting)},
 	}, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		state, err := j.Lookup(ctx, request)
-		return state, false, err
+		_, err := j.Lookup(ctx, request)
+		return false, err
 	}
-	if err != nil {
-		return "", false, err
-	}
-	return ExecutionExecuting, true, nil
+	return err == nil, err
 }
 
 func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request, state ExecutionState) error {
-	if state != ExecutionSucceeded && state != ExecutionRefused {
-		return errors.New("invalid station execution finish")
-	}
 	result, err := j.Results.Get(ctx, executionName(request), metav1.GetOptions{})
 	if err != nil {
 		return err

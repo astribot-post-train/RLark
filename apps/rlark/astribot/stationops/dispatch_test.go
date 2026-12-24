@@ -131,7 +131,7 @@ func TestSweepDeletesOldCommandsWithTheirResults(t *testing.T) {
 	stored(t, management, old, time.Now().Add(-retention-time.Minute))
 	stored(t, management, recent, time.Now().Add(-time.Hour))
 	for _, command := range []Command{old, recent} {
-		if _, _, err := results.Claim(t.Context(), command.Request); err != nil {
+		if _, err := results.Claim(t.Context(), command.Request); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -156,18 +156,17 @@ func TestIntentSurvivesANodeChangeAndSaysWhenNothingWasSent(t *testing.T) {
 		refusals--
 		return true, nil, apierrors.NewGenericServerResponse(http.StatusUnprocessableEntity, "", schema.GroupResource{}, "", "testing value /metadata/resourceVersion failed", 0, false)
 	})
-	execute := func(id string) ExecutionState {
+	deliver := func(id string) ExecutionState {
 		t.Helper()
-		command := powerCommand("robot", id)
-		state, _ := Executor{ClusterID: "cluster-a", NodeName: "robot", Journal: executionsFixture(),
-			Robot: MemberRobot{Nodes: member.CoreV1().Nodes(), Name: "robot", IssuedAt: time.Now()}}.Execute(t.Context(), command)
-		return state
+		command, journal := powerCommand("robot", id), executionsFixture()
+		_ = execute(t.Context(), journal, MemberRobot{Nodes: member.CoreV1().Nodes(), Name: "robot", IssuedAt: time.Now()}, command)
+		return stateOf(t, journal, command)
 	}
-	if state := execute("raced"); state != ExecutionSucceeded {
+	if state := deliver("raced"); state != ExecutionSucceeded {
 		t.Fatalf("a Node changed between read and patch left the command %s", state)
 	}
 	refusals = 100
-	if state := execute("denied"); state != ExecutionRefused {
+	if state := deliver("denied"); state != ExecutionRefused {
 		t.Fatalf("a refused patch left the command %s", state)
 	}
 	node := robotNode("robot")
@@ -175,7 +174,7 @@ func TestIntentSurvivesANodeChangeAndSaysWhenNothingWasSent(t *testing.T) {
 	if err := member.Tracker().Update(corev1.SchemeGroupVersion.WithResource("nodes"), node, ""); err != nil {
 		t.Fatal(err)
 	}
-	if state := execute("unsupported"); state != ExecutionRefused {
+	if state := deliver("unsupported"); state != ExecutionRefused {
 		t.Fatalf("a device without the protocol left the command %s", state)
 	}
 }
