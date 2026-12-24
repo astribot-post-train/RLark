@@ -46,24 +46,19 @@ func deleteAsRead(
 	return client.IgnoreNotFound(remove(ctx, object.GetName(), asRead))
 }
 
-// resume goes on with the stopped run of record, which what names, from its stage. user, when the request gives one, is
-// the account its machine is logged in to with from now on; account is nil for a machine that joins by a code.
-func resume[T any](
-	ctx context.Context, run *stagedRun, what, stage string,
-	record T, account *string, user string, update func(context.Context, T, metav1.UpdateOptions) (T, error),
+// changeAccount makes user, when a request gives one, the account the machine of record is logged in to with from now on.
+func changeAccount[T any](
+	ctx context.Context, record T, account *string, user string, update func(context.Context, T, metav1.UpdateOptions) (T, error),
 ) (T, error) {
-	if user = strings.TrimSpace(user); account != nil && user != "" && user != *account {
-		*account = user
-		var err error
-		if record, err = update(ctx, record, metav1.UpdateOptions{}); err != nil {
-			run.discard()
-			return record, fmt.Errorf("change the machine's account: %w", err)
-		}
+	if user = strings.TrimSpace(user); user == "" || user == *account {
+		return record, nil
 	}
-	if !run.start(ctx, stage) {
-		return record, conflict(what + " is running")
+	*account = user
+	written, err := update(ctx, record, metav1.UpdateOptions{})
+	if err != nil {
+		return record, fmt.Errorf("change the machine's account: %w", err)
 	}
-	return record, nil
+	return written, nil
 }
 
 // setReceipt records on the object the UID of what the run made, once; one that is there already must be the same, or

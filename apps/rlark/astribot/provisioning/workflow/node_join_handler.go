@@ -131,24 +131,27 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if !found {
 		return
 	}
-	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-		g.http.RespondError(c, http.StatusConflict, Conflict, "the SSH join is being cleared; retry cleanup")
-		return
-	}
 	what := "the join of " + j.Spec.NodeName
-	if err := retryRefusal(what, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
-		g.respondJoinError(c, err)
+	refused := retryRefusal(what, j.Status.Phase, j.Status.Stage, joinStages)
+	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+		refused = conflict("the SSH join is being cleared; retry cleanup")
+	}
+	if refused != nil {
+		g.respondJoinError(c, refused)
 		return
 	}
 	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
 	if err != nil {
 		return
 	}
-	run := g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword)
-	j, err = resume(c.Request.Context(), run.stagedRun, what, j.Status.Stage,
-		j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	ctx := c.Request.Context()
+	j, err = changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
 	if err != nil {
 		g.respondJoinError(c, err)
+		return
+	}
+	if !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
+		g.respondJoinError(c, conflict(what+" is running"))
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": j})
