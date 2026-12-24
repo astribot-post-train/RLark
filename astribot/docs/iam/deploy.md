@@ -6,7 +6,7 @@ Astribot IAM (`astribot-iam`) is the identity layer of the RLark console: human 
 
 Since 2026-11-25 the console's nginx (`astribot/release/rlark-ui.nginx.conf`) asks IAM's `/internal/admit` for page requests and `/internal/authorize` for requests matched by its `/api/` location. People sign in at `/login`: The prefixed login also keeps same-origin Fleet destinations under `/fleet/`. Fleet applies its own site permissions after login.
 
-Host `192.168.60.173` is the office console. On that host only, `/fleet` redirects to `/fleet/`, the Fleet overview. `/fleet/` pages, API calls, and WebSockets are proxied to the site Fleet Dashboard at `http://fleet-dashboard.rlark.internal:33334`, keeping the browser Host, Origin, and Cookie, and dropping client `Authorization`, `X-Fleet-Run-Identifier`, `X-Fleet-Run-Secret`, `X-Fleet-Public-Proxy`, `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, `X-Forwarded-Proto`, `X-Forwarded-Server`, and `X-Real-IP`. Nginx allows the proxy when `GET /api/iam/session` accepts the RLark cookie; Fleet then authorizes the call. `/fleet/login` redirects to `/login?next=` only for a local `/fleet` path, and keeps that path's query. Any other host, an adjacent path such as `/fleet-extra`, or an external `next` is not proxied. The public prefix and the public Fleet proxy are unchanged.
+Host `192.168.60.173` is the office console. On that host only, `/fleet` redirects to `/fleet/`, the Fleet overview. `/fleet/` pages, API calls, and WebSockets are proxied to the site Fleet Dashboard at `http://fleet-dashboard.rlark.internal:33334`, keeping the browser Host, Origin, and Cookie, and dropping client `Authorization`, `X-Fleet-Run-Identifier`, `X-Fleet-Run-Secret`, `X-Fleet-Public-Proxy`, `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Prefix`, `X-Forwarded-Proto`, `X-Forwarded-Server`, and `X-Real-IP`. Nginx allows the proxy when `GET /api/iam/session` accepts the RLark cookie; Fleet then authorizes the call. `/fleet/login` redirects to `/login` with its query as it came (`next=/fleet/` without one), and the sign-in page returns only to paths of its own origin. Any other host or an adjacent path such as `/fleet-extra` is not proxied. The public prefix and the public Fleet proxy are unchanged.
 
 - `/login` is a static page in the console image (`apps/rlark-ui/src/astribot/sign-in/`). On desktop, the **Sign in** form sits beside the product name and robot illustration in a centered panel. On narrow screens, the product panel sits above the form. Use **Show** or **Hide** to check the password. A failed attempt shows a localized message and enables **Sign in** again. A page asked for without a session is answered `302 /login?next=<address>`. After signing in from the home page (`/` or `/overview`) or directly at `/login`, administrators land at `/admin` and operators and viewers at `/`. These roles retain the deep links they can open. `next` is read as the rest of the query, so it has to be the last parameter. Opening `/login` leaves the current session in place. Successful sign-in replaces the previous session in that browser. Before navigating, the page verifies that the cookie resolves to the account that just signed in.
 - The console image built by `astribot/release/rlark-ui.Dockerfile` sets `VITE_IAM_PORTAL=1`, which turns on the portal guard (`apps/rlark-ui/src/astribot/iam/portal.ts`). The guard:
@@ -93,26 +93,20 @@ Set `RLARK_MANAGEMENT_NAMESPACE` to the namespace used by the Gateway's `--kube-
 
 ## First deployment
 
-Before applying a release that records workload submitters, run `sudo env R=/home/cailiang/.local/share/rlark-runtime astribot/release/iam-provision.sh --submission-keys-only` on the management host. This step is safe to repeat and reuses the existing key pair. Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
+Back up `${R}/iam/submission-private.pem` (mode 0600) with the IAM upstream credentials. The Gateway mounts only `submission-public.pem`.
 
 For Job and Workflow creation, IAM signs a short-lived assertion with the user ID and username. The Gateway verifies its signature, expiry, route, and service account, then records `rlark.io/submitted-by` and `rlark.io/submitter-id`. Gateway writes preserve these annotations on edits. During a mixed-version rollout, a request from a shared account without an assertion can still submit jobs, with no human attribution. Roll Gateway, the controller manager, IAM, and the console together, then verify that two different users and a Workflow-generated job have the expected submitters.
 
-1. Ship a normal release (`astribot/release/build.sh` + `rlarkctl release apply`). The apply console stage starts `astribot-iam` and then `rlark-ui`; first startup creates the tables (`astribot_iam_users/sessions/audit/schema_migrations`, guarded by an advisory lock) and bootstraps the two default accounts.
-2. Provision the upstream service accounts on the management machine as root (the script writes the token hashes directly to management-namespace Secrets without using native login; rerun with `--rotate-upstream-tokens` to rotate):
+1. Before the first release, provision the submission key pair and the upstream service accounts on the management machine as root: the Gateway does not start without `submission-public.pem`, and IAM reads its token file at start. The script writes the token hashes directly to management-namespace Secrets without using native login. It is safe to repeat and keeps the existing keys and tokens; rerun with `--rotate-upstream-tokens` to rotate the tokens, then restart IAM:
 
    ```bash
    sudo env R=/home/cailiang/.local/share/rlark-runtime \
      astribot/release/iam-provision.sh
    ```
 
-3. Restart IAM once so it reads the token file, together with the console (nginx resolves the address at startup):
+2. Ship a normal release (`astribot/release/build.sh` + `rlarkctl release apply`). The apply console stage starts `astribot-iam` and then `rlark-ui`; first startup creates the tables (`astribot_iam_users/sessions/audit/schema_migrations`, guarded by an advisory lock) and bootstraps the two default accounts.
 
-   ```bash
-   sudo docker compose -p rlark -f /var/lib/rlark/rlark.compose.yaml \
-     --env-file /var/lib/rlark/control-plane.env up -d --no-deps astribot-iam rlark-ui
-   ```
-
-4. Verify from the management machine: a page without a session is sent to the portal, and signing in answers.
+3. Verify from the management machine: a page without a session is sent to the portal, and signing in answers.
 
    ```bash
    curl -s -o /dev/null -D - http://127.0.0.1/ | grep -iE '^(HTTP|location)'   # 302, Location: /login?next=/

@@ -20,6 +20,7 @@ const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/$
 const iamSubrequest = await snippet("iam-subrequest");
 const iamLocations = await snippet("iam-locations");
 const pageGate = await snippet("page-gate");
+const pageBase = await snippet("page-base");
 const signInPage = await snippet("sign-in-page");
 const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
@@ -203,10 +204,8 @@ test("a request without a session is redirected to the portal, carrying its addr
 });
 
 test("the console shell is always confirmed with the server", () => {
-  assert.match(
-    nginx,
-    /location = \/index\.html \{\s+include snippets\/page-gate\.conf;\s+(?:#[^\n]*\n\s+)?add_header Cache-Control "private, no-store" always;/,
-  );
+  assert.match(nginx, /location = \/index\.html \{\s+include snippets\/page-gate\.conf;\s+include snippets\/page-base\.conf;/);
+  assert.match(pageBase, /^add_header Cache-Control "private, no-store" always;$/m);
 });
 
 test("page and API authorization use separate internal IAM endpoints", () => {
