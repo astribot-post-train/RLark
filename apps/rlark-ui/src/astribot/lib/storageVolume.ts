@@ -1,18 +1,32 @@
 import type { CRDVolume } from "../../crdModels";
+import type { MountType } from "../../data";
 import { bilingual } from "../i18n.js";
 
 /** The CSI driver name with which a volume names an RLark storage. */
 export const STORAGE_DRIVER = "storage.rlark.io";
 
-type StorageMount = {
-  objectStorage: string;
+/** How a mount uses the storage it names: the mount profile ("" is the storage's own default) and read-only. */
+export interface MountAccess {
   profile: string;
   readOnly: boolean;
-};
+}
+
+export const defaultMountAccess: MountAccess = { profile: "", readOnly: false };
+
+/** One mount of a role, as the Job forms edit it. */
+export interface JobMount extends MountAccess {
+  type: MountType;
+  objectStorage: string;
+  mountPath: string;
+  hostPath: string;
+  rawVolume?: CRDVolume;
+}
+
+export type MountField = Exclude<keyof JobMount, "rawVolume">;
 
 // A storage mount names the storage; RLark resolves it to the StorageClass or
 // node directory of the cluster the Task runs in.
-export function storageVolume(name: string, mount: StorageMount) {
+export function storageVolume(name: string, mount: MountAccess & { objectStorage: string }) {
   return {
     name,
     csi: {
@@ -43,7 +57,7 @@ export function storageMount(
 
 // A storage mount's profile and access, as a Job's settings list them.
 export function storageMountLabel(
-  mount: { profile: string; readOnly: boolean },
+  mount: MountAccess,
   zh: boolean,
 ) {
   const t = bilingual(zh);

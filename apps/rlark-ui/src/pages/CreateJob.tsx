@@ -73,6 +73,7 @@ import { imageReferenceHasWhitespace } from "../utils/imageReference";
 import { RoleNameInput } from "../components/create";
 import { RegistryImagePicker } from "../astribot/components/RegistryImagePicker";
 import { StorageMountOptions } from "../astribot/components/StorageMountOptions";
+import { defaultMountAccess, type MountField } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { CodeEditorField } from "../components/CodeEditor";
 import { TagEditor } from "../components/TagEditor";
@@ -841,7 +842,7 @@ export function CreateJobModal({
   const updateRRMount = (
     role: string,
     i: number,
-    field: "objectStorage" | "mountPath" | "type" | "hostPath" | "profile" | "readOnly",
+    field: MountField,
     v: string | boolean,
   ) => {
     setRoleResources((prev) => {
@@ -861,8 +862,7 @@ export function CreateJobModal({
           objectStorage: "",
           mountPath: "",
           hostPath: "",
-          profile: "",
-          readOnly: false,
+          ...defaultMountAccess,
         },
       ];
       return { ...prev, [role]: { ...rr, mounts: newMounts } };
@@ -1794,13 +1794,9 @@ export function CreateJobModal({
                                 {mount.type === "storage" && (
                                   <StorageMountOptions
                                     zh={zh}
-                                    profile={mount.profile}
-                                    readOnly={mount.readOnly}
-                                    onProfile={(value) =>
-                                      updateRRMount(role, index, "profile", value)
-                                    }
-                                    onReadOnly={(value) =>
-                                      updateRRMount(role, index, "readOnly", value)
+                                    mount={mount}
+                                    onChange={(field, value) =>
+                                      updateRRMount(role, index, field, value)
                                     }
                                   />
                                 )}

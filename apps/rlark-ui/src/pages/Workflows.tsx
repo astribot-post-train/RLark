@@ -1,4 +1,5 @@
 import { StorageMountOptions } from "../astribot/components/StorageMountOptions";
+import { defaultMountAccess, type MountField } from "../astribot/lib/storageVolume";
 import {
   useEffect,
   useLayoutEffect,
@@ -1294,7 +1295,7 @@ export function CreateWorkflowModal({
   const updateRRMount = (
     role: string,
     index: number,
-    field: "objectStorage" | "mountPath" | "type" | "hostPath" | "profile" | "readOnly",
+    field: MountField,
     value: string | boolean,
   ) => {
     if (!activeJob) return;
@@ -1322,8 +1323,7 @@ export function CreateWorkflowModal({
         objectStorage: "",
         mountPath: "",
         hostPath: "",
-        profile: "",
-        readOnly: false,
+        ...defaultMountAccess,
       },
     ];
     updateJob(activeJob.id, {
@@ -1383,8 +1383,7 @@ export function CreateWorkflowModal({
           objectStorage: "",
           mountPath: "/mnt/dataset",
           hostPath: "/host/dataset",
-          profile: "",
-          readOnly: false,
+          ...defaultMountAccess,
         },
       ],
     };
@@ -2116,13 +2115,9 @@ export function CreateWorkflowModal({
                               {mount.type === "storage" && (
                                 <StorageMountOptions
                                   zh={zh}
-                                  profile={mount.profile}
-                                  readOnly={mount.readOnly}
-                                  onProfile={(value) =>
-                                    updateRRMount(role, index, "profile", value)
-                                  }
-                                  onReadOnly={(value) =>
-                                    updateRRMount(role, index, "readOnly", value)
+                                  mount={mount}
+                                  onChange={(field, value) =>
+                                    updateRRMount(role, index, field, value)
                                   }
                                 />
                               )}

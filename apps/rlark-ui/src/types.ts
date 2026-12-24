@@ -1,6 +1,6 @@
 import type { Activity, LayoutDashboard } from "lucide-react";
-import type { JobType, MountType, PullProgressEntry } from "./data";
-import type { CRDVolume } from "./crdModels";
+import type { JobType, PullProgressEntry } from "./data";
+import type { JobMount } from "./astribot/lib/storageVolume";
 
 export type Page =
   | "overview"
@@ -116,15 +116,7 @@ export interface RoleResource {
   image: string;
   prepareScript: string;
   envs: Array<{ key: string; value: string }>;
-  mounts: Array<{
-    type: MountType;
-    objectStorage: string;
-    mountPath: string;
-    hostPath: string;
-    profile: string;
-    readOnly: boolean;
-    rawVolume?: CRDVolume;
-  }>;
+  mounts: JobMount[];
   advanced?: {
     sharedMemorySize?: string;
   };
