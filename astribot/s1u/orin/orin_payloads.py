@@ -120,14 +120,13 @@ def patch_cameras(orin, key):
 
 
 def switch(orin, key, name, running, allowed):
-    """The declared version of ``name`` installed on the Orin beside the ``running`` one, and switched to where
-    ``allowed``: (the steps taken, the version running now, whether the switch waits). One that does not unpack or
-    install leaves the version before in place and running."""
+    """The declared version of ``name`` installed beside the ``running`` one, and switched to where ``allowed`` and
+    installed: (the steps taken, the version running now, whether the switch waits)."""
     version, archive = orin.payloads[name]
     if running == version:
         return [], version, False
     directory = "~/rl/%s.%s" % (name, version)
-    placed = orin.login.ssh(key, "rm -rf {0} && mkdir -p {0} && tar -xz -C {0}".format(directory), archive)
+    placed = orin.login.ssh(key, script("unpack_payload.sh", "%s.%s" % (name, version)), archive)
     if placed.returncode:
         return [placed], running, False
     installed = orin.login.sudo(key, "%s/install" % directory)
@@ -155,6 +154,5 @@ def parse_health(said):
 
 def drop(login, key, name):
     """The steps that take a payload off the Orin: its own removal, then its files."""
-    install = "~%s/rl/%s/install" % (login.user, name)
-    return [login.sudo(key, "sh -c '[ ! -x {0} ] || {0} remove'".format(install)),
+    return [login.sudo(key, script("remove_payload.sh", login.user, name)),
             login.ssh(key, "cd ~/rl && rm -rf {0} {0}.????????????????".format(name))]

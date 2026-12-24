@@ -1029,6 +1029,24 @@ def test_a_payload_the_return_stopped_is_started_again_on_its_version(tmp_path):
     assert (tmp_path / "calls").read_text().split() == ["restart", "status", "status"]
 
 
+def test_a_payload_is_unpacked_anew_and_removed_by_its_own_install_script(tmp_path):
+    left = tmp_path / "rl/bridge.1/left-by-one-cut-short"
+    left.parent.mkdir(parents=True)
+    left.touch()
+    _, archive = orin.orin_payloads.payload(ORIN / "remote", {})
+    unpack = orin.orin_ssh.script("unpack_payload.sh", "bridge.1")
+    home = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run(["sh", "-c", unpack], input=archive, check=True, env=home)
+    assert not left.exists() and (tmp_path / "rl/bridge.1/VERSION").exists()
+    assert subprocess.run(["sh", "-c", unpack], input=b"cut short", capture_output=True, env=home).returncode
+    remove = orin.orin_ssh.script("remove_payload.sh", "astribot", "bridge.1")
+    assert as_root(tmp_path, remove).returncode == 0  # never unpacked whole: nothing to run
+    (tmp_path / "rl/bridge.1/install").write_text("#!/bin/sh\necho \"$1\"; exit 3\n")
+    (tmp_path / "rl/bridge.1/install").chmod(0o755)
+    removed = as_root(tmp_path, remove)
+    assert (removed.stdout, removed.returncode) == ("remove\n", 3)
+
+
 def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_longer_declared(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch, {"quest-bridge": {"install": "#!/bin/sh\n"}})
     version = robot.payloads["quest-bridge"][0]
@@ -1051,7 +1069,7 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
     # The payload no longer declared goes, by its own removal first; the list on the Orin is the Addon's.
-    assert "sudo sh -c '[ ! -x ~astribot/rl/old-thing/install ] || ~astribot/rl/old-thing/install remove'" in sent
+    assert "sudo " + orin.orin_ssh.script("remove_payload.sh", "astribot", "old-thing") in sent
     assert sent[-1] == "mkdir -p ~/rl && echo quest-bridge > ~/rl/.rlark-payloads"
     # The tuner's word: switched to.
     (tmp_path / "rollout").write_text("allowed\n")
@@ -1219,7 +1237,7 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     (tmp_path / "in-use").mkdir()  # a Run that uses the robot is no reason to wait (user 12-10)
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
     assert robot.reconcile()["label"] == "removed"
-    assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
+    assert "sudo " + orin.orin_ssh.script("remove_payload.sh", "astribot", "quest-bridge") in sent
     # The vendor's camera files back, and its driver started on them.
     assert sent.index("sh -s cameras 192.168.0.11 192.168.0.10") == sent.index("python3 - restore") + 1
     assert sent[-1] == "sh -s Documents/system_setup.sh ' rlark-operator:'"  # take_back.sh, which ends the login, last
