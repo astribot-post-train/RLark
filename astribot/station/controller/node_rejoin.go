@@ -19,7 +19,7 @@ import (
 const rejoinRequestPrefix = "rejoin-"
 
 func isRejoin(op *stationv1alpha1.NodeOperation) bool {
-	return op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, rejoinRequestPrefix)
+	return op.Spec.Action == stationv1alpha1.NodeOperationJoin && strings.HasPrefix(op.Spec.RequestID, rejoinRequestPrefix)
 }
 
 var (

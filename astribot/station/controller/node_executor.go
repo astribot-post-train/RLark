@@ -92,7 +92,7 @@ var ErrNodeStageUnavailable = errors.New("node operation stage is not implemente
 func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (done bool, nodeUID string, err error) {
 	switch stage {
 	case stagePreflight:
-		if op.Spec.Action == "Join" {
+		if op.Spec.Action == stationv1alpha1.NodeOperationJoin {
 			return e.Installer.Execute(ctx, op, stage)
 		}
 		done, err = e.removalPreflight(ctx, op)
@@ -169,7 +169,7 @@ func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.N
 	if err := e.PeerCleaner.Check(ctx, op); err != nil {
 		return false, fmt.Errorf("verify removal prerequisites: %w", err)
 	}
-	if !nodeReady(node) || op.Spec.Action == "Return" {
+	if !nodeReady(node) || op.Spec.Action == stationv1alpha1.NodeOperationReturn {
 		return ForceDrainWorker(ctx, member, node.Name, node.UID)
 	}
 	return DrainWorker(ctx, member, node.Name, node.UID)
@@ -307,7 +307,7 @@ func (e *NodeLifecycleExecutor) listedNode(ctx context.Context, op *stationv1alp
 	// making again from a read of it before it went (its status is written
 	// right after it): the robot's name is its own.
 	nativeUID := string(listed.Status.KubernetesNodeUID)
-	echo := nativeUID == "" && op.Spec.Action == "Return"
+	echo := nativeUID == "" && op.Spec.Action == stationv1alpha1.NodeOperationReturn
 	if op.Spec.NodeUID != "" && nativeUID != op.Spec.NodeUID && !echo {
 		return nil, ErrNodeIdentityChanged
 	}

@@ -60,7 +60,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// administrator retries by asking for a new operation (a new request ID),
 	// which starts at Preflight and cannot race this one. Retrying here would
 	// let a second operation run concurrently.
-	if slices.Contains([]string{"Succeeded", "Failed", "Blocked"}, op.Status.Phase) {
+	if slices.Contains([]string{stationv1alpha1.NodeOperationSucceeded, stationv1alpha1.NodeOperationFailed, stationv1alpha1.NodeOperationBlocked}, op.Status.Phase) {
 		return reconcile.Result{}, nil
 	}
 	clusterID, err := r.Clusters.ClusterOfNamespace(ctx, op.Namespace)
@@ -91,7 +91,7 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	// A removal named by the node's name alone is of the Node its Preflight
 	// found, or, when it found none, of what RLark keeps of the name.
 	target := op.DeepCopy()
-	if target.Spec.Action != "Join" && target.Spec.NodeUID == "" {
+	if target.Spec.Action != stationv1alpha1.NodeOperationJoin && target.Spec.NodeUID == "" {
 		target.Spec.NodeUID = op.Status.NodeUID
 	}
 	done, uid, err := r.Executor.Execute(ctx, target, stage)
@@ -155,7 +155,7 @@ func (r *NodeOperationReconciler) verifiesAgain(op *stationv1alpha1.NodeOperatio
 // complete ends an operation whose stages are all done.
 func (r *NodeOperationReconciler) complete(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
 	updated := op.DeepCopy()
-	updated.Status.Phase = "Succeeded"
+	updated.Status.Phase = stationv1alpha1.NodeOperationSucceeded
 	updated.Status.ObservedGeneration = op.Generation
 	now := metav1.Now()
 	updated.Status.CompletedAt = &now
@@ -168,7 +168,7 @@ func (r *NodeOperationReconciler) complete(ctx context.Context, op *stationv1alp
 // block stops the operation at stage with why.
 func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string, failure error) error {
 	updated := op.DeepCopy()
-	updated.Status.Phase = "Blocked"
+	updated.Status.Phase = stationv1alpha1.NodeOperationBlocked
 	updated.Status.ObservedGeneration = op.Generation
 	reason, message := nodeOperationFailureCondition(stage, failure)
 	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{
@@ -184,11 +184,11 @@ func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1
 func (r *NodeOperationReconciler) recordStage(ctx context.Context, op, target *stationv1alpha1.NodeOperation, stage, uid string) error {
 	// A stage may write to the operation (Resume records what the robot said): its status goes on top of that.
 	updated := target.DeepCopy()
-	updated.Status.Phase = "Running"
+	updated.Status.Phase = stationv1alpha1.NodeOperationRunning
 	updated.Status.Stage = stage
 	updated.Status.ObservedGeneration = op.Generation
 	message := "Verified node operation stage " + stage
-	if target.Spec.Action == "Remove" && target.Spec.NodeUID == "" && uid == "" {
+	if target.Spec.Action == stationv1alpha1.NodeOperationRemove && target.Spec.NodeUID == "" && uid == "" {
 		message += ": the node is not in its cluster; what RLark keeps of " + op.Spec.NodeName + " is cleared"
 	}
 	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{

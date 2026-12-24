@@ -75,14 +75,14 @@ var stagesOfKind = map[operationKind][]string{
 // kindOf is empty for an action this program does not know.
 func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
 	switch op.Spec.Action {
-	case "Join":
+	case stationv1alpha1.NodeOperationJoin:
 		return kindOfJoin(op)
-	case "Return":
+	case stationv1alpha1.NodeOperationReturn:
 		if op.Annotations[robotOfflineOperation] != "" {
 			return kindOfflineReturn
 		}
 		return kindReturn
-	case "Remove":
+	case stationv1alpha1.NodeOperationRemove:
 		return kindRemove
 	}
 	return ""
