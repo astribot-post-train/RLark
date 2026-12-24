@@ -23,6 +23,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -419,7 +420,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	}
 	// The log of an earlier join goes first: what is followed is this one's.
 	if out, err := machine.Run(ctx, "rm -f "+sshJoinLog+" && systemd-run --unit="+sshJoinUnit+" --collect --quiet /bin/sh -c "+
-		nodessh.Quote(joinInstallCommand(j, issued.Command)), nil, nil); err != nil {
+		sshlogin.Quote(joinInstallCommand(j, issued.Command)), nil, nil); err != nil {
 		return fmt.Errorf("start the join on the machine (is one already running?): %s: %w", strings.TrimSpace(out), err)
 	}
 	return nil

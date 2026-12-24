@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -74,6 +75,9 @@ func dialMachine(ctx context.Context, target Target, auth []ssh.AuthMethod) (*ss
 
 var dialer = net.Dialer{Timeout: 10 * time.Second}
 
+// handshakeTimeout bounds a site relay's answer, and the SSH handshake.
+const handshakeTimeout = 20 * time.Second
+
 // passwordAuth answers the password, also to every keyboard-interactive question.
 func passwordAuth(password []byte) []ssh.AuthMethod {
 	return []ssh.AuthMethod{
@@ -90,9 +94,6 @@ func passwordAuth(password []byte) []ssh.AuthMethod {
 
 // login performs the SSH handshake over a connection that reaches the target.
 func login(ctx context.Context, conn net.Conn, target Target, auth []ssh.AuthMethod) (*ssh.Client, string, *Error) {
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopCancel()
-	setHandshakeDeadline(ctx, conn)
 	shown := ""
 	config := &ssh.ClientConfig{
 		User: target.User,
@@ -108,13 +109,11 @@ func login(ctx context.Context, conn net.Conn, target Target, auth []ssh.AuthMet
 			return nil
 		},
 	}
-	connection, channels, requests, err := ssh.NewClientConn(conn, target.endpoint(), config)
+	client, err := sshlogin.Handshake(ctx, conn, target.endpoint(), handshakeTimeout, config)
 	if err != nil {
-		conn.Close()
 		return nil, "", loginFailure(err, target, shown)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(connection, channels, requests), shown, nil
+	return client, shown, nil
 }
 
 var errHostKeyChanged = errors.New("the host key changed")
@@ -134,14 +133,6 @@ func loginFailure(err error, target Target, shown string) *Error {
 		return &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", endpoint, err)}
 	}
 	return &Error{SSHFailure, fmt.Errorf("SSH handshake with %s failed: %v", endpoint, err)}
-}
-
-func setHandshakeDeadline(ctx context.Context, conn net.Conn) {
-	deadline := time.Now().Add(20 * time.Second)
-	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
-		deadline = contextDeadline
-	}
-	_ = conn.SetDeadline(deadline)
 }
 
 func isNetworkFailure(err error) bool {

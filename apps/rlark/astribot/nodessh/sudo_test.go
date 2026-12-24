@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // What a command reads is the same whether or not sudo asks for the password.
@@ -17,7 +19,7 @@ func TestSudoStdinPastThePassword(t *testing.T) {
 				t.Fatal(err)
 			}
 			data := "first\n" + strings.Repeat("\x00\xff\n", 100000)
-			command := exec.Command("sh", "-c", Sudo("ops")+"sh -c "+Quote("cat"))
+			command := exec.Command("sh", "-c", Sudo("ops")+"sh -c "+sshlogin.Quote("cat"))
 			command.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
 			command.Stdin = SudoStdin("ops", SudoInput([]byte("secret")), strings.NewReader(data))
 			out, err := command.Output()

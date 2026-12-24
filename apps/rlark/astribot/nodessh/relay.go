@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -34,7 +35,7 @@ func DialRelay(ctx context.Context, relayEndpoint, token string, target Target, 
 	}
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopCancel()
-	setHandshakeDeadline(ctx, conn)
+	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	reader := bufio.NewReaderSize(conn, 1)
 	if failure := requestRelay(conn, reader, token, target); failure != nil {
 		_ = conn.Close()
@@ -48,7 +49,7 @@ func requestRelay(conn net.Conn, reader *bufio.Reader, token string, target Targ
 	if _, err := fmt.Fprintf(conn, "gateway %s %s\n", token, target.endpoint()); err != nil {
 		return &Error{Unreachable, fmt.Errorf("write site relay request: %v", err)}
 	}
-	// The handshake deadline bounds the read; the length only rejects garbage.
+	// The connection's deadline bounds the read; the length only rejects garbage.
 	line, err := reader.ReadString('\n')
 	switch {
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):

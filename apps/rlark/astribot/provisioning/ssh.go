@@ -9,6 +9,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -54,7 +55,7 @@ func DialMachineKey(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionM
 func AuthorizeLoginKey(ctx context.Context, machine Machine, key ssh.Signer) error {
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) + " rlark-login"
 	_, err := machine.Run(ctx, "install -d -m 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys && "+
-		"{ grep -qxF "+nodessh.Quote(line)+" /root/.ssh/authorized_keys || echo "+nodessh.Quote(line)+" >> /root/.ssh/authorized_keys; }", nil, nil)
+		"{ grep -qxF "+sshlogin.Quote(line)+" /root/.ssh/authorized_keys || echo "+sshlogin.Quote(line)+" >> /root/.ssh/authorized_keys; }", nil, nil)
 	return err
 }
 
@@ -89,7 +90,7 @@ func (m *provisionSSH) Run(ctx context.Context, script string, stdin io.Reader, 
 	input := nodessh.SudoInput(m.sudoPassword)
 	defer clear(input)
 	var out strings.Builder
-	err := nodessh.Follow(ctx, m.client, nodessh.Sudo(m.user)+"sh -c "+nodessh.Quote(script)+" 2>&1", nodessh.SudoStdin(m.user, input, stdin), func(text string) {
+	err := nodessh.Follow(ctx, m.client, nodessh.Sudo(m.user)+"sh -c "+sshlogin.Quote(script)+" 2>&1", nodessh.SudoStdin(m.user, input, stdin), func(text string) {
 		out.WriteString(text + "\n")
 		if line != nil {
 			line(text)

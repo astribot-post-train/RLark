@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // NodeSSHConfig is supplied from a short-lived operation credential, not status.
@@ -79,15 +81,11 @@ func RunNodeSudoStream(ctx context.Context, client *ssh.Client, command string, 
 		return nil, errors.New("sudo password contains unsupported characters")
 	}
 	if password == nil {
-		return RunNodeSSHStream(ctx, client, "sudo -n /bin/sh -c "+shellQuote(command), input)
+		return RunNodeSSHStream(ctx, client, "sudo -n /bin/sh -c "+sshlogin.Quote(command), input)
 	}
 	first := append(append([]byte(nil), password...), '\n')
 	defer clear(first)
-	return RunNodeSSHStream(ctx, client, "sudo -k -S -p '' /bin/sh -c "+shellQuote(command), io.MultiReader(bytes.NewReader(first), input))
-}
-
-func shellQuote(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+	return RunNodeSSHStream(ctx, client, "sudo -k -S -p '' /bin/sh -c "+sshlogin.Quote(command), io.MultiReader(bytes.NewReader(first), input))
 }
 
 // RunNodeSSHStream runs a command of trusted code without exposing remote
@@ -227,11 +225,6 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 		_ = conn.Close()
 		return nil, errors.New("SSH address, user and verified host fingerprint are required")
 	}
-	ctx, cancel := context.WithTimeout(ctx, nodeSSHTimeout)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	_ = conn.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	var mismatch *SSHHostKeyMismatchError
 	shown := false
 	pinHostKey := func(_ string, _ net.Addr, key ssh.PublicKey) error {
@@ -248,22 +241,14 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 		return nil
 	}
 	config := &ssh.ClientConfig{User: cfg.User, Auth: []ssh.AuthMethod{ssh.Password(string(cfg.Password))}, HostKeyAlgorithms: cfg.HostKeyAlgorithms, HostKeyCallback: pinHostKey}
-	transport, channels, requests, err := ssh.NewClientConn(conn, cfg.Address, config)
-	if err != nil {
-		stop()
-		_ = conn.Close()
-		switch {
-		case mismatch != nil:
-			return nil, mismatch
-		case shown && ctx.Err() == nil && strings.Contains(err.Error(), "unable to authenticate"):
-			return nil, ErrSSHCredentialRejected
-		}
-		return nil, fmt.Errorf("SSH handshake: %w", err)
+	client, err := sshlogin.Handshake(ctx, conn, cfg.Address, nodeSSHTimeout, config)
+	switch {
+	case err == nil:
+		return client, nil
+	case mismatch != nil:
+		return nil, mismatch
+	case shown && ctx.Err() == nil && strings.Contains(err.Error(), "unable to authenticate"):
+		return nil, ErrSSHCredentialRejected
 	}
-	if !stop() {
-		_ = transport.Close()
-		return nil, ctx.Err()
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(transport, channels, requests), nil
+	return nil, fmt.Errorf("SSH handshake: %w", err)
 }

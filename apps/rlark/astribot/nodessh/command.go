@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -41,7 +42,7 @@ func Sudo(user string) string {
 	if user == "root" {
 		return ""
 	}
-	return "sudo -S -p '' sh -c " + Quote(skipPassword) + " sh "
+	return "sudo -S -p '' sh -c " + sshlogin.Quote(skipPassword) + " sh "
 }
 
 // SudoInput is what sudo reads the password from; the caller clears it.
@@ -114,9 +115,4 @@ func Follow(ctx context.Context, client *ssh.Client, command string, stdin io.Re
 		return ctx.Err()
 	}
 	return err
-}
-
-// Quote is text as one word of the shell.
-func Quote(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
