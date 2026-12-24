@@ -108,7 +108,7 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 	if err != nil {
 		return NodeImageResult{}, err
 	}
-	if !ownsNodeDaemonSet(daemonSet, grant) {
+	if daemonSet.UID != grant.DaemonSetUID || !managedNodeDaemonSet(daemonSet) {
 		return NodeImageResult{}, nodeagent.ErrImageDeclarationChanged
 	}
 	result := NodeImageResult{ClusterUID: grant.ClusterUID, Before: grant.Before, Target: grant.Target, Phase: grant.Phase, Deployment: grant.Deployment}
@@ -116,7 +116,10 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 	case ReadNodeImage:
 		return result, nil
 	case ObserveNodeRollout:
-		result.Ready, err = observeAvailableNodeAgents(ctx, member, daemonSet, grant)
+		if grant.Phase == NodeImageApproved {
+			return result, nil
+		}
+		result.Ready, err = observeAvailableNodeAgents(ctx, member, daemonSet, declaredImage(grant))
 		return result, err
 	case ApplyNodeImage, RestoreNodeImage:
 		return result, b.change(ctx, cluster, grant, action)
@@ -141,34 +144,24 @@ func readNodeImageGrant(cluster *rlark.Cluster, childUID types.UID) (NodeImageGr
 	imageOnly := cluster.DeletionTimestamp == nil && cluster.Annotations[DriverAnnotation] == DriverImageOnly
 	parsed := json.Unmarshal([]byte(cluster.Annotations[NodeImageGrantAnnotation]), &grant) == nil
 	forChild := grant.ClusterUID == cluster.UID && childUID != "" && grant.ChildUID == childUID
-	complete := grant.DaemonSetUID != "" && grant.Before != "" && !grant.Expires.IsZero()
-	if !imageOnly || !parsed || !forChild || !complete {
+	if !imageOnly || !parsed || !forChild {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
-	for _, image := range []string{grant.Before, grant.Target, grant.ExecutorImage, grant.Deployment.Agent, grant.Deployment.Tools} {
-		if ValidatePinnedImage(image) != nil {
-			return NodeImageGrant{}, ErrNodeImageGrant
-		}
-	}
-	expected, ok := declaredImage(grant)
-	if !ok {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	if nodes := cluster.Spec.NodeAgents; nodes == nil || !nodes.Enabled || nodes.Image != expected {
+	if nodes := cluster.Spec.NodeAgents; nodes == nil || !nodes.Enabled || nodes.Image != declaredImage(grant) {
 		return NodeImageGrant{}, nodeagent.ErrImageDeclarationChanged
 	}
 	return grant, nil
 }
 
 // declaredImage is the node Agent image that a grant in this phase declares.
-func declaredImage(grant NodeImageGrant) (string, bool) {
+func declaredImage(grant NodeImageGrant) string {
 	switch grant.Phase {
 	case NodeImageApproved, NodeImageRolledBack:
-		return grant.Before, true
+		return grant.Before
 	case NodeImageApplied:
-		return grant.Target, true
+		return grant.Target
 	}
-	return "", false
+	return ""
 }
 
 func (b NodeImageBroker) change(ctx context.Context, cluster *rlark.Cluster, grant NodeImageGrant, action NodeImageAction) error {
@@ -200,8 +193,8 @@ func (b NodeImageBroker) storeGrant(ctx context.Context, cluster *rlark.Cluster,
 	return b.Management.Update(ctx, updated)
 }
 
-func ownsNodeDaemonSet(ds *appsv1.DaemonSet, grant NodeImageGrant) bool {
-	return ds.UID == grant.DaemonSetUID && ds.DeletionTimestamp == nil && ds.Labels[nodeagent.ManagedByLabel] == nodeagent.ManagedBy
+func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
+	return ds.DeletionTimestamp == nil && ds.Labels[nodeagent.ManagedByLabel] == nodeagent.ManagedBy
 }
 
 // VerifyManagedNodeCompletion checks persisted management and member evidence
@@ -222,5 +215,5 @@ func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, j
 	if !sameNodeAgent || !sameAttempt {
 		return false
 	}
-	return ownsNodeDaemonSet(ds, grant) && fullyAvailable(ds, grant)
+	return ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
 }

@@ -104,7 +104,8 @@ func (a *brokerNodeImages) CompareAndSet(ctx context.Context, snap NodeAgentTarg
 	default:
 		return ErrNodeImageGrant
 	}
-	// Check the current grant before asking the broker to spend it.
+	// The broker re-issues on read a grant that an operator removed. Its
+	// baseline must still be this attempt's before the write spends it.
 	state, err := a.call(ctx, ReadNodeImage)
 	if err != nil {
 		return err

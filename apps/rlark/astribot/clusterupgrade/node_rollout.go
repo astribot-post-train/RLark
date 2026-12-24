@@ -11,33 +11,28 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// rollingOut reports that the DaemonSet's controller works on the image a spent
-// grant declares, and which image that is.
-func rollingOut(ds *appsv1.DaemonSet, grant NodeImageGrant) (string, bool) {
-	image, known := declaredImage(grant)
-	spent := known && grant.Phase != NodeImageApproved
+// rollingOut reports that the DaemonSet's controller works on image.
+func rollingOut(ds *appsv1.DaemonSet, image string) bool {
 	observed := ds.Status.ObservedGeneration >= ds.Generation && ds.Status.DesiredNumberScheduled > 0 && ds.Status.NumberMisscheduled == 0
-	return image, spent && observed && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
+	return observed && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
 }
 
-// fullyAvailable reports a completed rollout of a spent grant's image.
-func fullyAvailable(ds *appsv1.DaemonSet, grant NodeImageGrant) bool {
-	_, rolling := rollingOut(ds, grant)
+// fullyAvailable reports a completed rollout of image.
+func fullyAvailable(ds *appsv1.DaemonSet, image string) bool {
 	status := ds.Status
-	return rolling && status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
+	return rollingOut(ds, image) && status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
 }
 
 func hasNodeAgentImage(containers []corev1.Container, image string) bool {
 	return slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == nodeagent.Name && c.Image == image })
 }
 
-// observeAvailableNodeAgents accepts a rollout that only offline nodes still miss.
-func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface, ds *appsv1.DaemonSet, grant NodeImageGrant) (bool, error) {
-	if fullyAvailable(ds, grant) {
+// observeAvailableNodeAgents accepts a rollout of image that only offline nodes still miss.
+func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface, ds *appsv1.DaemonSet, image string) (bool, error) {
+	if fullyAvailable(ds, image) {
 		return true, nil
 	}
-	image, rolling := rollingOut(ds, grant)
-	if !rolling {
+	if !rollingOut(ds, image) {
 		return false, nil
 	}
 	selector, err := metav1.LabelSelectorAsSelector(ds.Spec.Selector)

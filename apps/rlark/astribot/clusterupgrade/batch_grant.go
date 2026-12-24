@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -105,21 +104,17 @@ func (i BatchGrantIssuer) approvedChild(ctx context.Context, cluster *rlark.Clus
 }
 
 // managedBaseline returns the member's node Agent DaemonSet once it runs the
-// Cluster's digest-pinned baseline on every node.
+// Cluster's baseline on every node. The batch plan has required a pinned digest.
 func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *rlark.Cluster) (*appsv1.DaemonSet, error) {
-	if ValidatePinnedImage(cluster.Spec.NodeAgents.Image) != nil {
-		return nil, fmt.Errorf("node Agent baseline image must be pinned by digest")
-	}
 	ds, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
-	baseline := NodeImageGrant{DaemonSetUID: ds.UID, Phase: NodeImageApplied, Target: cluster.Spec.NodeAgents.Image}
-	ready, err := observeAvailableNodeAgents(ctx, member, ds, baseline)
+	ready, err := observeAvailableNodeAgents(ctx, member, ds, cluster.Spec.NodeAgents.Image)
 	if err != nil {
 		return nil, err
 	}
-	if !ownsNodeDaemonSet(ds, baseline) || !ready {
+	if !managedNodeDaemonSet(ds) || !ready {
 		return nil, ErrManagedBaseline
 	}
 	return ds, nil

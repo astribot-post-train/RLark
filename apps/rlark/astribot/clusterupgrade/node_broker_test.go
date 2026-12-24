@@ -269,14 +269,14 @@ func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {
 	online, offline := node("online", corev1.ConditionTrue), node("offline", corev1.ConditionUnknown)
 	updated, stale := pod("online", target, corev1.ConditionTrue), pod("offline", old, corev1.ConditionFalse)
 	member := fake.NewClientset(online, offline, updated, stale)
-	ok, err := observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err := observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.True(t, ok, "confirmed offline node can be deferred")
 
 	offline.Status.Conditions[0].Status = corev1.ConditionTrue
 	_, err = member.CoreV1().Nodes().UpdateStatus(ctx, offline, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.False(t, ok, "a returning node must run the target image")
 
@@ -288,11 +288,11 @@ func TestDegradedNodeRolloutRequiresReadyNodesAtIntendedImage(t *testing.T) {
 	offline.Status.Conditions[0].Status = corev1.ConditionFalse
 	_, err = member.CoreV1().Nodes().UpdateStatus(ctx, offline, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.True(t, ok, "rollback verifies the restored online node while the other is offline")
 	require.NoError(t, member.CoreV1().Pods(Namespace).Delete(ctx, stale.Name, metav1.DeleteOptions{}))
-	ok, err = observeAvailableNodeAgents(ctx, member, ds, grant)
+	ok, err = observeAvailableNodeAgents(ctx, member, ds, declaredImage(grant))
 	require.NoError(t, err)
 	require.False(t, ok, "missing Pods do not prove offline targets")
 }
