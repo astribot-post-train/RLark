@@ -19,8 +19,9 @@ func (s *site) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
 	for _, text := range s.Ranges {
 		prefix, err := netip.ParsePrefix(text)
 		address := prefix.Addr()
+		small := err == nil && address.Is4() && prefix.Bits() >= 22
 		local := address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
-		if err != nil || !address.Is4() || !local || prefix.Bits() < 22 {
+		if !small || !local {
 			return nil, fmt.Errorf("discovery range %q is not an IPv4 prefix of /22 or smaller", text)
 		}
 		all = append(all, prefix.Masked())
