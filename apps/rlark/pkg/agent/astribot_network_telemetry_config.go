@@ -2,20 +2,14 @@ package agent
 
 import (
 	"bytes"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
-	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
 )
 
 // maxProbes is how many diagnostic paths one node may be configured to probe.
@@ -135,41 +129,4 @@ func (c Config) telemetryRoute(source observability.NodeRef, target telemetryDes
 
 func (p telemetryProbe) valid() bool {
 	return len(validation.IsDNS1123Subdomain(p.Domain)) == 0 && len(validation.IsDNS1123Subdomain(p.Pod)) == 0
-}
-
-func (c Config) networkTelemetryClient(options networkTelemetryConfig) (*http.Client, error) {
-	certificate, err := tls.LoadX509KeyPair(options.Certificate, options.Key)
-	if err != nil {
-		return nil, fmt.Errorf("load independent network telemetry key pair: %w", err)
-	}
-	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
-	if err != nil {
-		return nil, fmt.Errorf("read network telemetry leaf certificate: %w", err)
-	}
-	meta, _ := cert.GetX509CertMeta(leaf)
-	if meta[apis.MetaCertRole] != observability.CertificateRole ||
-		meta[observability.CertMetaCluster] != options.Source.ClusterID ||
-		meta[observability.CertMetaNode] != options.Source.Name ||
-		meta[observability.CertMetaNodeUID] != options.Source.UID {
-		return nil, fmt.Errorf("network telemetry certificate must match the configured source instance")
-	}
-	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{certificate},
-		ServerName:   c.ClientConfig.ServerHostname, MinVersion: tls.VersionTLS12,
-	}
-	if c.ClientConfig.CAPath != "" {
-		pem, err := os.ReadFile(c.ClientConfig.CAPath)
-		if err != nil {
-			return nil, fmt.Errorf("read telemetry server trust roots: %w", err)
-		}
-		tlsConfig.RootCAs = x509.NewCertPool()
-		if !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("telemetry server trust roots contain no certificate")
-		}
-	}
-	return &http.Client{
-		Timeout:       3 * time.Second,
-		Transport:     &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: 30 * time.Second},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, nil
 }

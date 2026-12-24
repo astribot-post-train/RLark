@@ -1,14 +1,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
@@ -93,39 +89,4 @@ func (c Config) buildNetworkTelemetry() (*networkTelemetry, error) {
 		collector.ConfigureProbeOnly(route)
 	}
 	return &networkTelemetry{collector: collector, probes: paths.probes, client: client, endpoint: endpoint}, nil
-}
-
-// send posts one batch and returns how long to wait before the next when the server asks for it.
-func (t *networkTelemetry) send(ctx context.Context, batch observability.Batch) (time.Duration, error) {
-	body, err := json.Marshal(batch)
-	if err != nil {
-		return 0, fmt.Errorf("encode telemetry: %w", err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return 0, fmt.Errorf("build telemetry request: %w", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := t.client.Do(request)
-	if err != nil {
-		return 0, fmt.Errorf("send network telemetry: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	switch response.StatusCode {
-	case http.StatusNoContent:
-		return 0, nil
-	case http.StatusOK:
-		var receipt observability.BatchReceipt
-		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&receipt); err != nil {
-			return 0, fmt.Errorf("decode telemetry receipt: %w", err)
-		}
-		return 0, fmt.Errorf("%w: %d destinations' windows (%s)", observability.ErrBatchRejected,
-			len(receipt.RejectedWindows), observability.DestinationUnregistered)
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
-		return 0, fmt.Errorf("%w: HTTP %d", observability.ErrBatchRejected, response.StatusCode)
-	default:
-		seconds, _ := strconv.Atoi(response.Header.Get("Retry-After"))
-		return time.Duration(min(max(seconds, 0), 60)) * time.Second,
-			fmt.Errorf("network telemetry rejected: HTTP %d", response.StatusCode)
-	}
 }
