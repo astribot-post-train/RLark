@@ -76,7 +76,7 @@ images:
   registry-trust: registry.rlark.internal:5443/rlark/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
   registry-trust-kubectl: registry.rlark.internal:5443/rlark/kubectl@sha256:a179e6c6f0b87263426fe2a793412c422999d55ffb06d7bc069635468aba3324
   rlark-controller-manager: registry.rlark.internal:5443/rlark/agent@sha256:c5ca7a7611fc2568232f355add671c80fe008879e6098f3f674cbfebfe57bbd8
-  rlark-gateway: registry.rlark.internal:5443/rlark/agent@sha256:c5ca7a7611fc2568232f355add671c80fe008879e6098f3f674cbfebfe57bbd8
+  rlark-gateway: localhost:5555/rlark@sha256:f035b4737242714315a62b2cdece2ee1f22856d660671ac5ea3bbad02d1f1d6c
   rlark-server: registry.rlark.internal:5443/rlark/agent@sha256:c5ca7a7611fc2568232f355add671c80fe008879e6098f3f674cbfebfe57bbd8
   rlark-ui: registry.rlark.internal:5443/rlark/rlark-ui@sha256:cfcbedcfa44644c623a36aa3298d1d0b386068c0c491324d6dab3cfd27d5d2fe
   rlark-upgrade: registry.rlark.internal:5443/rlark/rlark-upgrade@sha256:5afbb2e343fd1db2d598a38f3c70803498494f53da1f5165709f040eb6338bec
@@ -85,7 +85,7 @@ images:
   site-registry-relay: registry.rlark.internal:5443/rlark/agent@sha256:073476a2f62ac55df00d76d8bb8fd4dc10df6ef1229b905f2a65dbacd079b71f
   station-agent: registry.rlark.internal:5443/rlark/station-agent@sha256:3543052972c8bbf2233eb0e012489fe54ffbb2d6033927db3174a37ccaaa1b70
   station-api: registry.rlark.internal:5443/rlark/agent@sha256:c5ca7a7611fc2568232f355add671c80fe008879e6098f3f674cbfebfe57bbd8
-  station-controller: registry.rlark.internal:5443/rlark/station-controller@sha256:4cf48dd000e7b7d086bc7b5fad45323f7234489615cbbeea2a9bbe981ff77dbd
+  station-controller: localhost:5555/station-controller@sha256:18e5176f086613c25b2190066c88e3c3a87d5c69889108f1074f7e101a1b3c5b
   station-wireguard: registry.rlark.internal:5443/rlark/station-wireguard@sha256:df7e18f1f0a308333fde3000177ae14e621698ed22c338c8c5938653bc54c138
   storage-relay: registry.rlark.internal:5443/rlark/storage-relay@sha256:c7ef1e246b07b3f00c65bc40e991e0d17b3573ade77f7e577d48a800920d9b18
   tools: registry.rlark.internal:5443/rlark/agent@sha256:18794643fc1884fc58890eaca06cd65803d88210f6eb47d1afab912d07659b75
