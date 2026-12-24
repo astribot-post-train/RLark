@@ -23,18 +23,14 @@ trust_hosts() {
 single_config_path() {
   old=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*:[^\"']*\)[\"'].*/\1/p" "$config" 2>/dev/null | head -n 1)
   if [ -z "$old" ] || ! grep -q "^ *use_local_image_pull *= *false" "$config"; then return 0; fi
-  stamp=$(date -u +%Y%m%dT%H%M%SZ)
   if [ "$ROBOT" = true ]; then
-    # A robot's runtime restarts only while no Station holds its device layer. That check does not exist yet,
-    # so the change waits here.
+    # Never restarted under the robot's device layer and Station: the node stays reported as deferred.
     note="$stamp: registry config_path '$old' needs '$certs'; deferred on a robot node"
     state="deferred $spec: containerd config_path waits for a robot restart window"
   else
-    backup=$config.registry-trust.$stamp
-    cp -p "$config" "$backup"
+    back_up_config registry-trust
     sed -i "s#^\( *config_path *= *[\"']\)$old#\1$certs#" "$config"
-    nsenter -t 1 -m -u -i -n -p -- systemctl restart "$runtime" ||
-      { cp -p "$backup" "$config"; echo "cannot restart $runtime; its config is restored"; exit 1; }
+    restart_runtime
     note="$stamp: registry config_path '$old' -> '$certs', $runtime restarted; was ${backup#/host}"
   fi
   echo "$note"
