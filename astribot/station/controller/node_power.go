@@ -45,7 +45,7 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	// One press of its own per removal: a robot wanted off before may have been started at the vendor's page since,
 	// and its power service lowers it again only on a new press.
 	by := "removal " + op.Name + " (" + op.Spec.RequestedBy + ")"
-	if stationv1alpha1.ParseRobotPowerRecord(wanted.Annotations[stationv1alpha1.RobotPowerSetAnnotation]).By == by {
+	if stationv1alpha1.ParseRobotDesiredRecord(wanted.Annotations[stationv1alpha1.RobotPowerSetAnnotation]).By == by {
 		return false, nil
 	}
 	off := stationv1alpha1.NewRobotPowerRequest("off", by, p.Now())

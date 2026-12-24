@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -92,12 +91,6 @@ func patchAt(resourceVersion string, metadata map[string]any) []byte {
 	metadata["resourceVersion"] = resourceVersion
 	patch, _ := json.Marshal(map[string]any{"metadata": metadata})
 	return patch
-}
-
-// desiredRecord is the annotation beside a robot's desired state: what it is, who set it and when.
-func desiredRecord(desired, by string, at time.Time) string {
-	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.UTC().Format(time.RFC3339)})
-	return string(record)
 }
 
 // fail answers a request that was not done: a refusal as it says, another error as the management API's.

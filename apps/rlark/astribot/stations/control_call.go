@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // RobotCallAnnotation marks a robot as manually called ("true").
@@ -122,6 +123,7 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want s
 				return nodeWrite{}, refused
 			}
 		}
-		return nodeWrite{metadata: setting.metadata(want, desiredRecord(want, actor, time.Now())), audit: []any{"desired", want}}, nil
+		record := stationv1alpha1.NewRobotDesiredRecord(want, actor, time.Now())
+		return nodeWrite{metadata: setting.metadata(want, record), audit: []any{"desired", want}}, nil
 	})
 }
