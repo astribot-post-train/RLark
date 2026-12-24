@@ -70,15 +70,18 @@ func (a *containerNetworkAdapter) routedConnection(conn net.Conn, target v1alpha
 	return &nodeservermetrics.RoutedConnection{Conn: conn, Route: a.routeTo(target)}
 }
 
+// reachedBy reports whether route still leads to target, and target has the addresses to dial.
+func (a *containerNetworkAdapter) reachedBy(target v1alpha1.DomainPodInfo, route observability.Route) bool {
+	current := a.routeTo(target)
+	samePlace := current.Node == route.Node && current.Namespace == route.Namespace
+	return samePlace && current.Transport == route.Transport && target.IP != "" && target.LocalIP != ""
+}
+
 // ProbeNetwork starts at the source Agent and shares the business dial and
 // destination proxy. It verifies the fixed workload still belongs to the route.
 func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) observability.ProbeResult {
 	domain, target, err := a.resolveNetworkTarget(domainID, pod)
-	if err != nil || target.Node != route.Node || target.GlobalNamespace != route.Namespace ||
-		net.ParseIP(target.IP) == nil || net.ParseIP(target.LocalIP) == nil {
-		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
-	}
-	if a.routeTo(target).Transport != route.Transport {
+	if err != nil || !a.reachedBy(target, route) {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
 	dial, err := a.containerDial(ctx, domain, target, domainID)
