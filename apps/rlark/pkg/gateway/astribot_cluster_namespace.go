@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -80,13 +79,7 @@ func (g *Gateway) machines() dynamic.ResourceInterface {
 
 func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refusal) {
 	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
-	if apierrors.IsNotFound(err) {
-		return "", refuse(http.StatusNotFound, CodeResourceNotFound, "Cluster not found")
-	}
-	if err != nil {
-		return "", refuseUnavailable("Cluster API request failed")
-	}
-	return cluster.Spec.AgentNamespace, nil
+	return cluster.Spec.AgentNamespace, refuseLookup(err, "Cluster not found", "Cluster API request failed")
 }
 
 // stationNamespace is agentNamespace for a handler: on failure it has answered.

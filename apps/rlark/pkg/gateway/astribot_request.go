@@ -39,6 +39,18 @@ func refuseUnavailable(message string) *refusal {
 	return refuse(http.StatusBadGateway, CodeUpstreamUnavailable, message)
 }
 
+// refuseLookup is why an object that was asked for by name is not there: 404 when there is none, 502 when it could not
+// be read, nil without an error.
+func refuseLookup(err error, missing, failed string) *refusal {
+	switch {
+	case err == nil:
+		return nil
+	case apierrors.IsNotFound(err):
+		return refuse(http.StatusNotFound, CodeResourceNotFound, missing)
+	}
+	return refuseUnavailable(failed)
+}
+
 // refuseKubeError is respondKubeError's answer.
 func refuseKubeError(message string, err error) *refusal {
 	status, code := kubeErrorStatus(err)

@@ -106,12 +106,8 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass, dynamic.ResourceInterface, bool) {
 	classes := g.stationClient.Resource(stationidentity.NodeClassGVR)
 	class, err := getTyped[stationv1alpha1.NodeClass](c.Request.Context(), classes, c.Param("name"))
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no such NodeClass")
-		return nil, nil, false
-	}
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
+	if refused := refuseLookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
+		respondRefusal(c, refused)
 		return nil, nil, false
 	}
 	return &class, classes, true

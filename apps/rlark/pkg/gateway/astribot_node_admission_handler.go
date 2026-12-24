@@ -10,7 +10,6 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -148,12 +147,8 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructu
 	}
 	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
 	admission, err := resource.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node admission not found")
-		return nil, nil, false
-	}
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
+	if refused := refuseLookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
+		respondRefusal(c, refused)
 		return nil, nil, false
 	}
 	return admission, resource, true

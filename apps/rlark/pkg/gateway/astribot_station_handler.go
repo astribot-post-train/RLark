@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
@@ -167,12 +166,8 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "site node not found")
-		return
-	}
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
+	if refused := refuseLookup(err, "site node not found", "Station API request failed"); refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	unstructured.RemoveNestedField(record.Object, "status", "config")
