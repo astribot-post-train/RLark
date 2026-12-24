@@ -53,9 +53,9 @@ func Parse(data []byte) (*Desired, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	// The schema bounds only the name's length. Refused here, a name the kernel
-	// does not take leaves the node on the document before, and its tunnel.
-	if c.Interface == "" || strings.ContainsAny(c.Interface, "/: \t\n") {
+	// The schema bounds the name's length alone. A document refused here leaves
+	// the node on the one before, and its tunnel up.
+	if c.Interface == "" || strings.ContainsAny(c.Interface, "/ \t\n") {
 		return nil, errors.New("invalid interface name")
 	}
 	// Station API puts the site's Secret into the document whatever it holds.
