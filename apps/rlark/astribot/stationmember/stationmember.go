@@ -7,30 +7,16 @@ package stationmember
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/wait"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/discovery/cached/memory"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/restmapper"
-	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -137,129 +123,11 @@ func installAgents(ctx context.Context, m *Member, r Registration) error {
 	return nil
 }
 
-// Member is a member cluster, reached as its administrator.
-type Member struct {
-	Config  *rest.Config
-	Client  kubernetes.Interface
-	Dynamic dynamic.Interface
-	mapper  *restmapper.DeferredDiscoveryRESTMapper
-}
-
-func New(config *rest.Config) (*Member, error) {
-	client, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	dyn, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	disco, err := discovery.NewDiscoveryClientForConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	return &Member{Config: config, Client: client, Dynamic: dyn, mapper: restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(disco))}, nil
-}
-
-// Apply applies every object of a manifest, as the Gateway's field manager.
-func (m *Member) Apply(ctx context.Context, manifest string) error {
-	decoder := utilyaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
-	for {
-		object := &unstructured.Unstructured{}
-		if err := decoder.Decode(&object.Object); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
-		if len(object.Object) == 0 {
-			continue
-		}
-		gvk := object.GroupVersionKind()
-		mapping, err := m.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
-		if err != nil {
-			return fmt.Errorf("%s %s: %w", gvk.Kind, object.GetName(), err)
-		}
-		resource := m.Dynamic.Resource(mapping.Resource)
-		var client dynamic.ResourceInterface = resource
-		if mapping.Scope.Name() == "namespace" {
-			client = resource.Namespace(object.GetNamespace())
-		}
-		data, err := json.Marshal(object.Object)
-		if err != nil {
-			return err
-		}
-		force := true
-		if _, err := client.Patch(ctx, object.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{FieldManager: "rlark-gateway", Force: &force}); err != nil {
-			return fmt.Errorf("%s %s: %w", gvk.Kind, object.GetName(), err)
-		}
-	}
-}
-
-// Token is the long-lived token of a ServiceAccount, by a Secret of its own.
-func (m *Member) Token(ctx context.Context, namespace, serviceAccount, secret string) (string, error) {
-	_, err := m.Client.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: namespace, Annotations: map[string]string{corev1.ServiceAccountNameKey: serviceAccount}},
-		Type:       corev1.SecretTypeServiceAccountToken,
-	}, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return "", fmt.Errorf("the token Secret %s/%s: %w", namespace, secret, err)
-	}
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
-		got, err := m.Client.CoreV1().Secrets(namespace).Get(ctx, secret, metav1.GetOptions{})
-		if err != nil {
-			return "", err
-		}
-		if token := got.Data[corev1.ServiceAccountTokenKey]; len(token) > 0 {
-			return string(token), nil
-		}
-	}
-	return "", fmt.Errorf("the token controller has not filled %s/%s in 1 min", namespace, secret)
-}
-
-// Kubeconfig is how the management plane reaches the member's API with a token: at the address the member is
-// reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's name), verified as
-// name, the name the API's certificate holds. station-controller keeps the address at what the names say.
-func (m *Member) Kubeconfig(name, token string) ([]byte, error) {
-	config := clientcmdapi.NewConfig()
-	config.Clusters["member"] = &clientcmdapi.Cluster{Server: m.Config.Host, CertificateAuthorityData: m.Config.CAData, TLSServerName: name}
-	config.AuthInfos["member"] = &clientcmdapi.AuthInfo{Token: token}
-	config.Contexts["member"] = &clientcmdapi.Context{Cluster: "member", AuthInfo: "member"}
-	config.CurrentContext = "member"
-	return clientcmd.Write(*config)
-}
-
-// DaemonSetReady waits until a DaemonSet runs its current Pods on every node it wants.
-func (m *Member) DaemonSetReady(ctx context.Context, namespace, name string, within time.Duration) (string, error) {
-	var found *appsv1.DaemonSet
-	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, within, true, func(ctx context.Context) (bool, error) {
-		ds, err := m.Client.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			found = nil
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		found = ds
-		s := ds.Status
-		return s.ObservedGeneration >= ds.Generation && s.DesiredNumberScheduled > 0 && s.NumberReady == s.DesiredNumberScheduled && s.UpdatedNumberScheduled == s.DesiredNumberScheduled, nil
-	})
-	switch {
-	case err != nil && (ctx.Err() != nil || !wait.Interrupted(err)):
-		return "", err
-	case found == nil:
-		return "", fmt.Errorf("DaemonSet %s/%s is not there after %s", namespace, name, within)
-	case err != nil:
-		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
-	}
-	return fmt.Sprintf("%s %d/%d", name, found.Status.NumberReady, found.Status.DesiredNumberScheduled), nil
-}
-
 // putCredential writes a member cluster's credential into kcp, in a namespace of such credentials, owned
 // by the cluster's provisioning when it has one.
 func putCredential(ctx context.Context, management kubernetes.Interface, owner types.UID, secret *corev1.Secret) error {
-	if _, err := management.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secret.Namespace}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secret.Namespace}}
+	if _, err := management.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
 	secrets := management.CoreV1().Secrets(secret.Namespace)
