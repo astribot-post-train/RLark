@@ -88,14 +88,14 @@ async function fetchFrame(port, path, role) {
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
   assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
   assert.match(operator, /allowWhep=\{false\}/);
-  assert.match(card, /if \(!admin\) return \{ published, cells: guestSnapshotCells\(published, zh, online\) \}/);
+  assert.match(card, /cells=\{guestSnapshotCells\(undefined, zh, tile\.online\)\}/);
   const online = (state, labels) => stationTileState({ spec: {}, status: { node: { state } } }, labels).online;
   assert.deepEqual([online("Bound"), online("Offline"), online("Bound", { "rlark.io/robot-holder": "vendor" })], [true, false, false]);
   // Neither page switches the wall's pictures off: they are on unless a caller says otherwise.
   assert.doesNotMatch(card, /mediaActive=/);
   assert.match(cameraWall, /mediaActive = true/);
-  assert.match(card, /allowWhep=\{Boolean\(admin\)\}/);
-  assert.match(card, /mediaClient=\{guest\?\.mediaClient\}/);
+  assert.match(card, /media=\{\{ allowWhep: true \}\}/);
+  assert.match(card, /media=\{\{ allowWhep: false, mediaClient, nodeUID \}\}/);
   assert.match(wall, /liveEnabled=\{liveEnabled\}/);
   assert.match(operator, /return fetch\(withWebBase\(path\)/);
 });

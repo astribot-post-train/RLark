@@ -1,12 +1,8 @@
 import type { ReactNode, RefObject } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import type { StationItem } from "../api";
-import type { CRDNode } from "../../types";
 import { NodeName, type NodeRef } from "../components/NodeName";
-import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import type { Machine } from "../lib/machine.js";
-import { vendorPageURL } from "../lib/nodeNetwork";
 import {
   robotMaintenanceLabel, robotMaintenanceState,
   robotSelfCheckFailures, robotSelfCheckLabel, robotSelfCheckState,
@@ -25,34 +21,38 @@ interface OverlayRobot {
   station: StationItem;
   siteNode?: SiteNode;
   labels?: Record<string, string>;
-  admin: boolean;
   zh: boolean;
+}
+
+// What a page adds to the overlay beyond the robot itself.
+export interface TileOverlayFacts {
+  siteNode?: SiteNode;
+  admission?: NodeAdmission;
+  vendorPage?: string;
+  holderSwitch?: ReactNode;
+  chooseDisabled?: boolean;
 }
 
 // The identity line and the tags over the top of a robot's main picture.
 export function StationTileOverlay({
-  node, tile, admission, versions, holderMachine, cameraMetrics, cameraVersion, measuredFps,
+  node, tile, admission, vendorPage, holderSwitch, versions, cameraMetrics, cameraVersion, measuredFps,
   chosen, chooseDisabled, expanded, onChoose, onToggle, ...robot
-}: OverlayRobot & {
+}: OverlayRobot & TileOverlayFacts & {
   node: NodeRef;
   tile: StationTileState;
-  admission?: NodeAdmission;
   versions: RobotVersions;
-  holderMachine?: Machine;
   // Both are written to directly as frames arrive, without a render.
   cameraMetrics: RefObject<HTMLSpanElement | null>;
   measuredFps: RefObject<HTMLSpanElement | null>;
   cameraVersion?: string;
   chosen: boolean;
-  chooseDisabled: boolean;
   expanded: boolean;
   onChoose: (checked: boolean) => void;
   onToggle: () => void;
 }) {
-  const { station, labels, admin, zh } = robot;
+  const { station, zh } = robot;
   const t = bilingual(zh);
-  const { name, namespace } = station.metadata;
-  const robotNode = { ...node, metadata: { ...node.metadata, namespace, labels } } as CRDNode;
+  const { name } = station.metadata;
   return (
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
@@ -74,7 +74,7 @@ export function StationTileOverlay({
             {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
           </div>
           <TileModelLine {...robot} />
-          {admin && <RobotHolderSwitch node={robotNode} machine={holderMachine} zh={zh} />}
+          {holderSwitch}
         </div>
         <small ref={measuredFps} className="station-tile-measured-fps" />
         <span className={`station-tile-phase status ${stationStatusClass(tile.phase)}`}>
@@ -83,7 +83,7 @@ export function StationTileOverlay({
         <DetailsButton station={station} expanded={expanded} zh={zh} onToggle={onToggle} />
       </div>
       <TileTags
-        {...robot} annotations={node.metadata.annotations} vendorPage={admin ? vendorPageURL(robotNode) : undefined}
+        {...robot} annotations={node.metadata.annotations} vendorPage={vendorPage}
         offline={tile.offline} admission={admission} versions={versions}
       />
     </div>

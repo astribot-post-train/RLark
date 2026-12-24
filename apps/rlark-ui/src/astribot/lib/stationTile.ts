@@ -41,3 +41,10 @@ export function actualPowerPill({ power, offline }: StationTileState, zh: boolea
     text: robotPowerShortLabel(power, zh) || t("未上报", "No report"),
   };
 }
+
+// Why a robot's card has neither live pictures nor controls that reach it; undefined when it has.
+export function tilePlaceholder({ held, offline }: StationTileState, zh: boolean): string | undefined {
+  const t = bilingual(zh);
+  if (held) return t("归厂商使用", "Held by its vendor");
+  return offline ? t("离线", "Offline") : undefined;
+}

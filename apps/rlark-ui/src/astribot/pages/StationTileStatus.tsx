@@ -61,7 +61,7 @@ function DockNote({ className, alert = false, title, children }: {
   return <small className={className} role={alert ? "alert" : "status"} title={title}>{children}</small>;
 }
 
-function PowerPills({ tile, zh }: { tile: StationTileState; zh: boolean }) {
+export function PowerPills({ tile, zh }: { tile: StationTileState; zh: boolean }) {
   const t = bilingual(zh);
   const { tone, text } = actualPowerPill(tile, zh);
   return (
@@ -110,7 +110,7 @@ function LocateCallButton({ commands, disabled, zh }: {
   );
 }
 
-function RestartNote({ restart, now, zh }: { restart: StationRestart; now?: number; zh: boolean }) {
+function RestartNote({ restart, now, zh }: { restart: StationRestart; now: number; zh: boolean }) {
   const { request, outstanding, observation } = restart;
   if (request) {
     const view = restartProgressText(request, zh, observation, now);
@@ -125,9 +125,17 @@ function RestartNote({ restart, now, zh }: { restart: StationRestart; now?: numb
   return <DockNote className={`station-tile-restart is-${outstanding.phase}`} title={view.title}>{view.text}</DockNote>;
 }
 
+export function TileStatusGroup({ zh, children }: { zh: boolean; children: ReactNode }) {
+  return (
+    <div className="station-tile-dock-status" role="group" aria-label={bilingual(zh)("运行状态", "Run state")}>
+      {children}
+    </div>
+  );
+}
+
 // What the robot is in, what it was asked to be in, and how far each request sent from here has come.
 export function StationTileStatus({
-  tile, poseRobot, annotations, desiredPose, commands, rejoin, restart, powerRequest, admin, now, zh,
+  tile, poseRobot, annotations, desiredPose, commands, rejoin, restart, powerRequest, now, zh,
 }: {
   tile: StationTileState;
   poseRobot: ControlledRobot;
@@ -137,23 +145,21 @@ export function StationTileStatus({
   rejoin?: RobotRejoinObservation;
   restart?: StationRestart;
   powerRequest?: RobotPowerRequest;
-  admin: boolean;
-  now?: number;
+  now: number;
   zh: boolean;
 }) {
-  const t = bilingual(zh);
   // A request whose window closed goes once the robot reaches the state after all.
   const reachedLate = powerRequest?.phase === "unconfirmed" && tile.power === powerRequest.desired;
   const requestView = powerRequest && !reachedLate ? powerRequestText(powerRequest, zh) : undefined;
   return (
-    <div className="station-tile-dock-status" role="group" aria-label={t("运行状态", "Run state")}>
+    <TileStatusGroup zh={zh}>
       <PowerPills tile={tile} zh={zh} />
       <HeadsetPill report={annotations?.["rlark.io/vr"]} zh={zh} />
-      {admin && !tile.held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      {!tile.held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
       {desiredPose && !desiredPose.home && (
         <DockNote className="station-tile-desired-pose" title={desiredPose.text}>{desiredPose.text}</DockNote>
       )}
-      {admin && <LocateCallButton commands={commands} disabled={!tile.online} zh={zh} />}
+      <LocateCallButton commands={commands} disabled={!tile.online} zh={zh} />
       {rejoin && (
         <DockNote className={`station-tile-rejoin-status is-${rejoin.phase}`} alert={rejoin.alert} title={rejoin.title}>
           {rejoin.text}
@@ -173,6 +179,6 @@ export function StationTileStatus({
           {commands.receipt}
         </DockNote>
       )}
-    </div>
+    </TileStatusGroup>
   );
 }

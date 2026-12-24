@@ -1,16 +1,11 @@
 import type { ReactNode } from "react";
-import { RobotPoseButton, RobotStopButton } from "../components/RobotControls";
-import { RobotRollCall } from "../components/RobotRollCall";
-import type { useRobotCommands } from "../components/useRobotCommands";
 import type { RobotPowerRequest } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
-import type { StationRestart } from "../lib/nodeRestart";
-import type { DesiredPoseView } from "../lib/robotPose";
 import {
   robotPowerActionWait, robotPowerActions, robotPowerCodes, robotPowerStateNote,
-  type ControlledRobot, type RobotPowerAction, type RobotPowerActionItem,
+  type RobotPowerAction, type RobotPowerActionItem,
 } from "../lib/robotPower.js";
-import type { StationTileState } from "../lib/stationTile";
+import { tilePlaceholder, type StationTileState } from "../lib/stationTile";
 import { vendorCodesLabel } from "../lib/vendorCodes";
 import { RobotPowerButton } from "./RobotPowerButton";
 
@@ -25,14 +20,14 @@ const actionGroups: { key: RobotPowerActionItem["group"]; label: [zh: string, en
   { key: "driver", label: ["驱动", "Driver"] },
 ];
 
-function PowerActions({ tile, placeholder, power, disabled, zh }: {
+function PowerActions({ tile, power, disabled, zh }: {
   tile: StationTileState;
-  placeholder?: string;
   power: StationPower;
   disabled: boolean;
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const placeholder = tilePlaceholder(tile, zh);
   return actionGroups.map((group) => (
     <div key={group.key} className={`station-tile-action-group is-${group.key}`} role="group" aria-label={t(...group.label)}>
       {robotPowerActions.filter((item) => item.group === group.key).map((item) => (
@@ -43,56 +38,6 @@ function PowerActions({ tile, placeholder, power, disabled, zh }: {
       ))}
     </div>
   ));
-}
-
-function DesiredHomeButton({ commands, desiredPose, disabled, zh }: {
-  commands: ReturnType<typeof useRobotCommands>;
-  desiredPose?: DesiredPoseView;
-  disabled: boolean;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  const { wantsHome } = commands;
-  const wantHome = t("期望回位", "Want home");
-  return (
-    <button
-      type="button" className={`station-tile-action${wantsHome ? " is-active" : ""}`}
-      aria-pressed={wantsHome} disabled={commands.homePending || disabled}
-      title={wantsHome
-        ? `${desiredPose?.text ?? ""}${t("。点击取消期望回位（允许任意姿势）", ". Click to allow any pose")}`
-        : t("点击设为期望回位：RLark 检测到未回位时自动回位", "Set desired pose to HOME: RLark automatically homes when idle and away")}
-      onClick={() => void commands.toggleHome()}
-    >
-      {wantsHome ? (desiredPose?.short ?? wantHome) : wantHome}
-    </button>
-  );
-}
-
-function RestartAction({ restart, blocked, powerPending, zh }: {
-  restart: StationRestart;
-  blocked: string;
-  powerPending: boolean;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  return (
-    <div
-      className={`station-tile-action-group is-restart${blocked ? " is-blocked" : ""}`}
-      role="group" aria-label={t("整机", "Machine")}
-    >
-      <button
-        type="button" className="station-tile-action is-restart"
-        disabled={powerPending || restart.pending || Boolean(blocked)}
-        title={blocked || t(
-          "写入一次性 Node 标签 rlark.io/restart-request：robot tuner 按节点配置、急停与故障条件执行一次（节点只差 kubelet 重启时只重启 kubelet），结果写进 rlark.io/restart-request-state",
-          "Writes the one-shot Node label rlark.io/restart-request: the robot tuner runs it once under its node-profile, emergency-stop and fault guards (only kubelet when that is all the node profile needs) and records the outcome in rlark.io/restart-request-state",
-        )}
-        onClick={restart.start}
-      >
-        {restart.pending ? t("提交中…", "Requesting…") : t("整机重启", "Restart")}
-      </button>
-    </div>
-  );
 }
 
 // The vendor's codes when they say why the driver is not up: a fault, or a driver that falls again each time.
@@ -126,56 +71,21 @@ function tileStateNote(
   ].filter(Boolean).join(t("；", "; "));
 }
 
-// The robot's buttons. placeholder says why none of them can reach it (its vendor holds it, or it is offline).
-export function StationTileActions({
-  tile, placeholder, poseRobot, uid, labels, annotations, desiredPose, commands, power, restart, admin, guestActions, zh,
-}: {
+// The robot's power and driver buttons, the page's own after them, and the line that explains them.
+export function StationTileActions({ tile, power, powerDisabled = false, labels, annotations, zh, children }: {
   tile: StationTileState;
-  placeholder?: string;
-  poseRobot: ControlledRobot;
-  uid: string;
+  power: StationPower;
+  powerDisabled?: boolean;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
-  desiredPose?: DesiredPoseView;
-  commands: ReturnType<typeof useRobotCommands>;
-  power: StationPower;
-  restart?: StationRestart;
-  admin: boolean;
-  guestActions?: ReactNode;
   zh: boolean;
+  children: ReactNode;
 }) {
-  const t = bilingual(zh);
-  const requestPhase = restart?.request?.phase;
-  const restartUnfinished = requestPhase !== undefined && requestPhase !== "done" && requestPhase !== "failed";
-  const restartBlocked = restart?.blocked || (restartUnfinished
-    ? t(
-        "这次重启还没有结束，等它结束或失败后再提交新的请求",
-        "This restart has not finished; wait for it to end or fail before asking again",
-      )
-    : "");
   const stateNote = tileStateNote(tile, labels, annotations, zh);
   return (
     <div className="station-tile-actions">
-      <PowerActions
-        tile={tile} placeholder={placeholder} power={power}
-        disabled={Boolean(restart?.pending) || restartUnfinished} zh={zh}
-      />
-      {admin && (
-        <div className="station-tile-action-group is-pose" role="group" aria-label={t("回位", "Home")}>
-          <DesiredHomeButton commands={commands} desiredPose={desiredPose} disabled={!tile.online} zh={zh} />
-          <RobotPoseButton robots={[poseRobot]} zh={zh} />
-          <RobotStopButton robots={[poseRobot]} zh={zh} disabled={tile.held} />
-          <RobotRollCall
-            key={uid} node={poseRobot.node} namespace={poseRobot.namespace}
-            uid={uid} number={labels?.["rlark.io/robot-id"]} powerNote={poseRobot.powerNote} zh={zh}
-            blocked={placeholder || restartBlocked || (tile.power !== "ready" ? t("驱动未就绪", "Driver not ready") : "")}
-          />
-        </div>
-      )}
-      {guestActions}
-      {admin && restart?.available && (
-        <RestartAction restart={restart} blocked={restartBlocked} powerPending={power.pending} zh={zh} />
-      )}
+      <PowerActions tile={tile} power={power} disabled={powerDisabled} zh={zh} />
+      {children}
       {stateNote && <small className="station-tile-action-note">{stateNote}</small>}
     </div>
   );

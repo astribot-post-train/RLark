@@ -30,6 +30,10 @@ const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const card = await readStationCard();
+const tileSource = async (...files) =>
+  (await Promise.all(files.map((file) => readFile(new URL(`../src/astribot/pages/${file}`, import.meta.url), "utf8")))).join("\n");
+const adminTile = await tileSource("AdminStationTile.tsx", "AdminTileActions.tsx");
+const guestTile = await tileSource("GuestStationTile.tsx", "StationTile.tsx", "StationTileActions.tsx");
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
 const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
@@ -200,11 +204,12 @@ test("guest and station-operator cannot see or call administrator operations", (
   assert.doesNotMatch(allow, /robot-call/);
   assert.doesNotMatch(allow, /robot-pose/);
   assert.match(card, /\{ admin: StationAdmin; guest\?: undefined \} \| \{ guest: StationGuest; admin\?: undefined \}/);
-  assert.match(card, /admin: Boolean\(admin\)/);
-  assert.match(card, /admin=\{Boolean\(admin\)\}/);
-  assert.match(card, /\{admin && \(?\s*<RobotHolderSwitch/);
-  assert.match(card, /\{admin && \(?\s*<div className="station-tile-action-group is-pose"/);
-  assert.match(card, /<RobotRollCall/);
+  assert.match(card, /return admin \? <AdminStationTile [^>]*admin=\{admin\} \/> : <GuestStationTile [^>]*guest=\{guest\} \/>/);
+  assert.match(adminTile, /holderSwitch: <RobotHolderSwitch/);
+  assert.match(adminTile, /<div className="station-tile-action-group is-pose"/);
+  assert.match(adminTile, /<RobotRollCall/);
+  // What the guest's tile is made of has none of them.
+  assert.doesNotMatch(guestTile, /RobotHolderSwitch|RobotRollCall|RobotPose|RobotStop|is-pose|LocateCall|useRobotCommands|vendorPageURL|Admin/);
   assert.match(guest, /<StationCard [\s\S]*?guest=\{\{/);
   assert.doesNotMatch(guest, /admin=\{/);
   assert.doesNotMatch(guest, /SiteNetworkSettingsPage|DiscoveryScan|RobotRollCall|robot-holder|site-network/);
