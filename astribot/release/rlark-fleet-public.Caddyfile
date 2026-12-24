@@ -75,14 +75,9 @@ https://36.103.180.169:51821 {
 		not method GET HEAD
 		not header Origin *
 	}
-	# The console's entries as the internal console has them, without the prefix.
-	@unprefixed_entry {
+	@entry {
 		method GET HEAD
-		path / /overview /admin /admin/ /login
-	}
-	@rlark_entry {
-		method GET HEAD
-		path /rlark /rlark/ /rlark/overview
+		path / /rlark /rlark/
 	}
 	@fleet_login {
 		method GET HEAD
@@ -100,8 +95,7 @@ https://36.103.180.169:51821 {
 		respond @foreign_api 403
 		respond @websocket_without_origin 403
 		respond @write_without_origin 403
-		redir @unprefixed_entry /rlark/ 302
-		redir @rlark_entry /rlark/admin/stations 302
+		redir @entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
 		handle @fleet {
 			reverse_proxy http://10.254.240.1:33334 {
