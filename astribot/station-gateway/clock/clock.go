@@ -21,17 +21,8 @@ import (
 )
 
 // The node's clock is held to the time service its site names (timeName),
-// else to the management plane's machine, and only by what already steers it:
-//   - an S1U its vendor holds (vendor phc2sys following a NIC's hardware
-//     clock): that hardware clock's rate, within limitPPM, never a jump;
-//   - an S1U where more than one phc2sys sets the system clock (contested):
-//     it saws by tens of ms, so nothing is measured, a vendor-held hardware
-//     clock runs at its own rate, and the time served here is unsynchronised;
-//   - an S1U RLark holds: nothing, its Addon's clock container steers it;
-//   - an S1U whose phc2sys does not run (yet): nothing, a time daemon given
-//     the server would contest the clock with phc2sys once that starts;
-//   - another machine near the time service: its time daemon is given it;
-//   - a machine further away: nothing, its own daemon is closer to public time.
+// else to the management plane's machine, and only by what already steers it
+// (regime).
 const (
 	timeName       = "time.rlark.internal"
 	managementName = "gateway.rlark.internal"
@@ -66,15 +57,25 @@ func timeServer(own string, names []tunneldoc.HostName) netip.Addr {
 	return address
 }
 
-// regime is what steers this machine's clock, as the comment at the top of the file lists them.
+// regime is what steers this machine's clock.
 type regime int
 
 const (
-	ofAddon        regime = iota // an S1U RLark holds
-	ofManyPhc2sys                // a vendor-held S1U whose clock is contested
-	ofVendor                     // a vendor-held S1U with one phc2sys
-	ofStoppedRobot               // an S1U without a phc2sys
-	ofDaemon                     // another machine
+	// An S1U RLark holds: its Addon's clock container steers it, nothing is done here.
+	ofAddon regime = iota
+	// A vendor-held S1U where more than one phc2sys sets the system clock,
+	// which saws by tens of ms: nothing is measured, the hardware clock runs
+	// at its own rate, and the time served here is unsynchronised.
+	ofManyPhc2sys
+	// A vendor-held S1U whose one phc2sys follows a NIC's hardware clock: that
+	// clock's rate is steered, within limitPPM, never a jump.
+	ofVendor
+	// An S1U whose phc2sys does not run (yet): nothing is done, a time daemon
+	// given the server would contest the clock with phc2sys once that starts.
+	ofStoppedRobot
+	// Another machine: near the time service its time daemon is given it;
+	// further away its own daemon is closer to public time.
+	ofDaemon
 )
 
 func regimeOf(device string, vendorHeld, contested, robot bool) regime {
@@ -118,25 +119,25 @@ func hold(latest func() *config.Desired, directory string, contested *atomic.Boo
 }
 
 func (k *keeper) round(server netip.Addr, device string, writers int) {
-	steeredBy := regimeOf(device, holder.Vendor(), writers > 1, holder.RestartOwner(k.directory) == holder.Robot)
-	if steeredBy != ofVendor {
-		k.endServo(device)
-	}
-	switch steeredBy {
+	switch regimeOf(device, holder.Vendor(), writers > 1, holder.RestartOwner(k.directory) == holder.Robot) {
 	case ofAddon:
+		k.servo = nil
 		k.say("the hardware clock is the robot's Addon's")
 	case ofManyPhc2sys:
+		k.servo = nil
 		if err := setRate(device, 0); err != nil {
 			k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
 			return
 		}
 		k.say(fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device))
 	case ofStoppedRobot:
+		k.leaveLearned()
 		k.near = 0
 		k.say("no phc2sys runs on this robot: its clock is left alone")
 	case ofVendor:
 		k.steer(device, server)
 	case ofDaemon:
+		k.leaveLearned()
 		k.guideDaemon(server)
 	}
 }
@@ -153,14 +154,13 @@ func (k *keeper) measure(server netip.Addr) (sntp.Sample, error) {
 	return sample, err
 }
 
-// endServo stops steering. A clock no phc2sys follows any longer (no device)
-// is left at its learned rate; one still followed is the Addon's to steer, or
-// contested and set to its own.
-func (k *keeper) endServo(device string) {
-	if k.servo != nil && device == "" {
-		if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
-			log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)
-		}
+// leaveLearned ends the steering of a clock no phc2sys follows any longer: it keeps its learned rate.
+func (k *keeper) leaveLearned() {
+	if k.servo == nil {
+		return
+	}
+	if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
+		log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)
 	}
 	k.servo = nil
 }

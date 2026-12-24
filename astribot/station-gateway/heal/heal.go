@@ -67,7 +67,7 @@ func New(path string, api *stationapi.Client, tunnel *wireguard.Interface, now t
 // the device is not there.
 func (h *Healer) Pass(d *config.Desired, current *wgtypes.Device, now time.Time) {
 	dialled := d.Dialled()
-	if len(dialled) == 0 || now.Sub(h.started) < wireguard.HandshakeAge {
+	if len(dialled) == 0 || now.Sub(h.started) < nodeapi.HandshakeAge {
 		return // a hub, or too soon after this program started to tell
 	}
 	hub := dialled[0].Endpoint.IP
@@ -119,7 +119,11 @@ func (h *Healer) perform(step repair, device, keepUplink string, now time.Time) 
 		}
 		h.record(now, string(step), result)
 	case stepWireguard:
-		h.record(now, string(step), h.tunnel.Remove(device))
+		result := device + " removed, made anew by this pass"
+		if err := h.tunnel.Remove(device); err != nil {
+			result = err.Error()
+		}
+		h.record(now, string(step), result)
 	case stepRestart:
 		if h.RestartOwner == "" {
 			h.record(now, unowned, "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
@@ -148,10 +152,7 @@ func peerTo(url string, d *config.Desired) (wgtypes.Key, bool) {
 	if err != nil || parsed.Hostname() == "" {
 		return wgtypes.Key{}, false
 	}
-	addresses, err := net.LookupIP(parsed.Hostname())
-	if err != nil {
-		return wgtypes.Key{}, false
-	}
+	addresses, _ := net.LookupIP(parsed.Hostname())
 	for _, p := range d.Peers {
 		for _, allowed := range p.AllowedIPs {
 			if slices.ContainsFunc(addresses, allowed.Contains) {

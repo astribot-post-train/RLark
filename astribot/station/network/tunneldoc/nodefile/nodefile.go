@@ -1,6 +1,5 @@
-// Package nodefile replaces files on a node that station-gateway and
-// station-agent write and other programs read: a reader sees the file before
-// or the file after, never a part of one.
+// Package nodefile replaces files that other programs, or this one after a
+// crash, read: they see the file before or the file after, never a part of one.
 package nodefile
 
 import (

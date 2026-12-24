@@ -35,10 +35,7 @@ func TestStatusOmitsSecretsAndShowsHandshake(t *testing.T) {
 	if strings.Contains(out.String(), private.String()) || strings.Contains(out.String(), peer.String()) {
 		t.Fatal("status leaked a secret")
 	}
-	var result struct {
-		Interface string       `json:"interface"`
-		Peers     []peerStatus `json:"peers"`
-	}
+	var result nodeapi.TunnelStatus
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}

@@ -43,12 +43,7 @@ type NetworkReconciler struct {
 	Now     func() time.Time
 }
 
-const (
-	linkInterval = 30 * time.Second
-	// A session that is alive has a handshake at most two minutes old; a
-	// Leaf whose handshakes fail gives up the old session after three.
-	linkHandshakeAge = 3 * time.Minute
-)
+const linkInterval = 30 * time.Second
 
 func (r *NetworkReconciler) SetupWithManager(mgr manager.Manager) error {
 	whole := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {

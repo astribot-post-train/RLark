@@ -65,31 +65,39 @@ func answer(conn *net.UDPConn, contested *atomic.Bool) {
 // serve keeps the time served on the node's tunnel address as the document has
 // it, every 30 s.
 func serve(latest func() *config.Desired, contested *atomic.Bool) {
-	var conn *net.UDPConn
+	service := timeService{contested: contested}
 	var said statelog.Last
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
 		if d := latest(); d != nil {
 			at = net.JoinHostPort(d.Address.IP.String(), strconv.Itoa(ntpPort))
 		}
-		if conn != nil && conn.LocalAddr().String() == at {
-			continue
-		}
-		if conn != nil {
-			_ = conn.Close()
-			conn = nil
-		}
-		state := "no tunnel address yet"
-		if at != "" {
-			address, _ := net.ResolveUDPAddr("udp", at)
-			opened, err := net.ListenUDP("udp", address)
-			if err != nil {
-				state = "not serving the time at " + at + ": " + err.Error()
-			} else {
-				conn, state = opened, "serving the time at "+at
-				go answer(opened, contested)
-			}
-		}
-		said.Say("", state)
+		said.Say("", service.follow(at))
 	}
+}
+
+type timeService struct {
+	contested *atomic.Bool
+	conn      *net.UDPConn // nil while there is no address, or it could not listen
+}
+
+// follow serves the time at the address, nowhere for "", and says how that is.
+func (s *timeService) follow(at string) string {
+	if s.conn != nil && s.conn.LocalAddr().String() != at {
+		_ = s.conn.Close()
+		s.conn = nil
+	}
+	if at == "" {
+		return "no tunnel address yet"
+	}
+	if s.conn == nil {
+		address, _ := net.ResolveUDPAddr("udp", at)
+		conn, err := net.ListenUDP("udp", address)
+		if err != nil {
+			return "not serving the time at " + at + ": " + err.Error()
+		}
+		s.conn = conn
+		go answer(conn, s.contested)
+	}
+	return "serving the time at " + at
 }

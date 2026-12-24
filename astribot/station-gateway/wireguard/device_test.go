@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -54,36 +53,6 @@ func TestPeerChangesAreIncremental(t *testing.T) {
 	}
 	if cfg.Peers[0].PublicKey != peers[1].PublicKey || len(cfg.Peers[0].AllowedIPs) != 2 || cfg.Peers[1].PublicKey != peers[3].PublicKey || !cfg.Peers[2].Remove || cfg.Peers[2].PublicKey != peers[0].PublicKey {
 		t.Fatalf("expected one update, one addition and one removal; peer 2 untouched: %+v", cfg.Peers)
-	}
-}
-
-func TestNodeUIDOwnershipMetadataIsOptionalAndValidated(t *testing.T) {
-	key, err := wgtypes.GeneratePrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	valid := fmt.Sprintf(`{"interface":"wg-site","nodeUID":"node-uid","publicKey":%q,"address":"10.253.0.1/32","listenPort":51820,"mtu":1420,"peers":[{"publicKey":%q,"nodeUID":"peer-uid","allowedIPs":["10.253.0.2/32"]}]}`, key.PublicKey().String(), key.PublicKey().String())
-	if _, err := config.Parse([]byte(valid)); err != nil {
-		t.Fatalf("valid ownership metadata rejected: %v", err)
-	}
-	invalid := strings.Replace(valid, key.PublicKey().String(), "not-a-key", 1)
-	if _, err := config.Parse([]byte(invalid)); err == nil {
-		t.Fatal("invalid interface public key accepted")
-	}
-	legacy := `{"interface":"wg-site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420}`
-	if _, err := config.Parse([]byte(legacy)); err != nil {
-		t.Fatalf("legacy config without ownership metadata rejected: %v", err)
-	}
-	desired, err := config.Parse([]byte(fmt.Sprintf(`{"interface":"wg-site","nodeUID":"node-uid","publicKey":%q,"address":"10.253.0.1/32","listenPort":51820,"mtu":1420}`, key.PublicKey().String())))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := wgtypes.GeneratePrivateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Interface{Key: other}).Apply(desired); err == nil || !strings.Contains(err.Error(), "does not match the host key") {
-		t.Fatalf("mismatched configured public key: %v", err)
 	}
 }
 

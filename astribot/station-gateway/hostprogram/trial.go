@@ -4,9 +4,10 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"maps"
+	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,19 +19,18 @@ import (
 // program's path with one of these after it:
 //
 //	begin     the program before is kept (.previous), this one is on .trial
-//	judge     it stays: .trial, .interrupted and .trial-of-an-earlier-boot go
+//	judge     it stays: .trial and .interrupted go
 //	          it does not: .rejected, the one before comes back, .trial goes
 //	takeBack  .trial is of another version: the one before comes back, .trial goes
-//	guard     .trial is of an earlier boot: the one before comes back, .trial
-//	          becomes .trial-of-an-earlier-boot; .interrupted the first time,
-//	          .rejected the second
+//	guard     .trial is of an earlier boot: the one before comes back, then
+//	          .interrupted the first time, .rejected the second, .trial goes
 const (
 	trialMark       = ".trial" // the digest on trial and the boot it began in
-	trialOverMark   = ".trial-of-an-earlier-boot"
 	previousProgram = ".previous"
 	interruptedMark = ".interrupted" // the digest of the trial a restart cut short
 	rejectedMark    = ".rejected"    // the digest that is not tried again
 	failureMark     = ".failure"     // why the last pass failed
+	guardScript     = ".trial-guard.sh"
 )
 
 // trialMarks is what the marks say.
@@ -57,34 +57,41 @@ func (k *Keeper) readMarks() trialMarks {
 	return marks
 }
 
-// trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
-// earlier boot gives way to the program before it. The first trial a restart
-// cuts short is tried again (interrupted), the second is the version's last
-// (rejected). This boot's trials are the keeper's.
-//
+// markFailure keeps what the last pass could not do beside the program, for
+// the pod's readiness and for whoever looks at the machine.
+func (k *Keeper) markFailure(failure error) {
+	if failure == nil {
+		os.Remove(k.target + failureMark)
+		return
+	}
+	log.Printf("keep %s: %v", k.name, failure)
+	if err := os.WriteFile(k.target+failureMark, []byte(failure.Error()+"\n"), 0644); err != nil {
+		log.Printf("keep %s: %v", k.name, err)
+	}
+}
+
 //go:embed trial-guard.sh
 var trialGuard string
 
-// guard writes the drop-in with the script on one line, as a container node
-// reads it: each of its lines is a command of its own, with no single quote
-// and no comment. systemd's "$$" is a "$".
+// guard lays the script beside the program, before the unit's drop-in that
+// runs it: a start whose script is not there would fail. A container node
+// reads the drop-in line by line, so its command stays on one.
 func (k *Keeper) guard() error {
-	script := strings.NewReplacer("PROGRAM", k.name, "\n", "; ", "$", "$$").Replace(strings.TrimSpace(trialGuard))
+	if _, err := nodefile.Store(k.target+guardScript, []byte(trialGuard), 0755); err != nil {
+		return err
+	}
 	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n" +
-		"[Service]\nExecStartPre=/bin/sh -c '" + script + "'\n"
+		"[Service]\nExecStartPre=/bin/sh " + k.name + guardScript + " " + k.name + "\n"
 	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
 
-// takeBack ends the trial of another version: the program before it is the known one.
-func (k *Keeper) takeBack() (string, error) {
+// takeBack ends the trial on the machine: the program before it is the known one.
+func (k *Keeper) takeBack() error {
 	if err := k.replaceProgram(k.target + previousProgram); err != nil {
-		return "", err
+		return fmt.Errorf("the program before it could not be put back: %w", err)
 	}
-	if err := os.Remove(k.target + trialMark); err != nil {
-		return "", err
-	}
-	return "took back an unfinished trial", nil
+	return os.Remove(k.target + trialMark)
 }
 
 // judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
@@ -93,16 +100,12 @@ func (k *Keeper) judge(own string) (string, error) {
 		if err := os.WriteFile(k.target+rejectedMark, []byte(own+"\n"), 0644); err != nil {
 			return "", err
 		}
-		if err := k.replaceProgram(k.target + previousProgram); err != nil {
-			return "", fmt.Errorf("%s, and the program before it could not be put back: %w", reason, err)
-		}
-		if err := os.Remove(k.target + trialMark); err != nil {
-			return "", err
+		if err := k.takeBack(); err != nil {
+			return "", fmt.Errorf("%s, and %w", reason, err)
 		}
 		return "rejected", errors.New(reason + ": the program before it is back")
 	}
 	os.Remove(k.target + interruptedMark)
-	os.Remove(k.target + trialOverMark)
 	return "replaced", os.Remove(k.target + trialMark)
 }
 
@@ -114,13 +117,13 @@ func (k *Keeper) begin(own string) (bool, error) {
 	if err := k.guard(); err != nil {
 		return false, err
 	}
-	processes, err := k.running()
+	service, err := k.running()
 	if err != nil {
 		return false, err
 	}
 	observed, err := os.Stat(k.observation)
 	reconciling := err == nil && k.now().Sub(observed.ModTime()) < time.Minute
-	judged := len(processes) > 0 && reconciling
+	judged := len(service.current)+len(service.outdated) > 0 && reconciling
 	if err := copyProgram(k.target, k.target+previousProgram); err != nil {
 		return false, err
 	}
@@ -140,13 +143,12 @@ func (k *Keeper) begin(own string) (bool, error) {
 // and returns why there is none.
 func (k *Keeper) awaitTrial() string {
 	started, seen := k.now(), time.Time{}
-	var serving map[int]bool // the processes of the new file, unchanged since seen
+	var serving []int // the processes of the new file, unchanged since seen
 	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)
-		processes, _ := k.running()
-		maps.DeleteFunc(processes, func(_ int, current bool) bool { return !current })
-		if len(processes) != 1 || !maps.Equal(processes, serving) {
-			serving, seen = processes, k.now()
+		service, _ := k.running()
+		if len(service.current) != 1 || !slices.Equal(service.current, serving) {
+			serving, seen = service.current, k.now()
 			continue
 		}
 		observed, err := os.Stat(k.observation)

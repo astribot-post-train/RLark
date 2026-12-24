@@ -8,6 +8,7 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -100,7 +101,7 @@ func seenLink(
 	stale := link
 	stale.LatestHandshake, stale.ReceivedBytes, stale.ObservedAt = seen.LatestHandshake, seen.ReceivedBytes, &reported
 	switch {
-	case seen.LatestHandshake != nil && now.Sub(seen.LatestHandshake.Time) < linkHandshakeAge:
+	case seen.LatestHandshake != nil && now.Sub(seen.LatestHandshake.Time) < nodeapi.HandshakeAge:
 		link.State = stationv1alpha1.NetworkLinkConnected
 		return link
 	case previous.ObservedAt == nil || seen.ReceivedBytes < previous.ReceivedBytes:

@@ -87,7 +87,7 @@ func (c *Client) reportLink(path string, sent []byte) ([]byte, string) {
 func (c *Client) KeepNode(computed, linkPath string) {
 	var reported []byte
 	forgotten := time.Now()
-	const notAsking = FileName + " is gone: not asking"
+	const notAsking = nodeapi.PointerFile + " is gone: not asking"
 	document, record := statelog.Last(notAsking), statelog.Last("")
 	for ; ; time.Sleep(30 * time.Second) {
 		document.Say("own document: ", cmp.Or(c.takeDocument(computed), notAsking))

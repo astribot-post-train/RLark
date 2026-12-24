@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/propagation"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 // tunnelAnswerWithin is how long Station API may stay silent through a tunnel whose peers have shaken hands.
@@ -159,12 +160,7 @@ func (w *tunnelWait) look(ctx context.Context, address string, enrolled *keyinde
 
 // handshakesOf reads station-gateway's status: when each peer, by its key, last shook hands.
 func handshakesOf(status string) map[string]time.Time {
-	var parsed struct {
-		Peers []struct {
-			PublicKey     string     `json:"publicKey"`
-			LastHandshake *time.Time `json:"lastHandshake"`
-		} `json:"peers"`
-	}
+	var parsed nodeapi.TunnelStatus
 	_ = json.Unmarshal([]byte(status), &parsed)
 	handshakes := map[string]time.Time{}
 	for _, peer := range parsed.Peers {

@@ -61,11 +61,9 @@ type scanTarget struct {
 func (s *site) scanTargets(networks []netip.Prefix, own []netip.Addr) []scanTarget {
 	ports := slices.Clone(s.Ports)
 	if s.IncludeUnclassified {
-		for _, port := range s.sshPorts() {
-			if !slices.Contains(ports, port) {
-				ports = append(ports, port)
-			}
-		}
+		ports = append(ports, s.sshPorts()...)
+		slices.Sort(ports)
+		ports = slices.Compact(ports)
 	}
 	var targets []scanTarget
 	for _, address := range addresses(networks) {

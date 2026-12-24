@@ -36,14 +36,24 @@ func (p *KeyProof) SetKeyProof(proof KeyProof) { *p = proof }
 
 // Challenge is the answer to a request that does not prove its key.
 type Challenge struct {
-	Challenge string `json:"challenge"`
-	ServerKey string `json:"server_key"`
+	Challenge []byte `json:"challenge"`
+	ServerKey []byte `json:"server_key"`
 }
 
 // Document is the node's tunnel document (tunneldoc.NodeConfig) and the sha256 of it.
 type Document struct {
 	Config     json.RawMessage `json:"config"`
 	ConfigHash string          `json:"config_hash"`
+}
+
+// PointerFile, beside the tunnel service's configuration, holds a Pointer: the
+// installer lays it on a new machine, the keeper on every machine its pod runs on.
+const PointerFile = "station-api.json"
+
+// Pointer is Station API's address and the file beside this one with its CA.
+type Pointer struct {
+	URL string `json:"url"`
+	CA  string `json:"ca"`
 }
 
 // KeyWindow is how long a new node's key takes to reach its peers.
@@ -53,6 +63,11 @@ type Document struct {
 // station-gateway applies the document it has every 10 s. Twice each, so that
 // one missed round is not a failure.
 const KeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
+
+// HandshakeAge is how long after its last handshake a peer still counts as
+// answering: a live session's is at most two minutes old, and a node whose
+// handshakes fail gives up the old session after three.
+const HandshakeAge = 3 * time.Minute
 
 // MaxLinkActions is how many of its last actions a Link keeps.
 const MaxLinkActions = 10
@@ -112,6 +127,12 @@ type PropagationAnswer[State any] struct {
 	Failure string `json:"failure,omitempty"`
 }
 
+// GatewayIdentity is the file station-gateway publishes its public key in, for
+// station-agent to enroll.
+type GatewayIdentity struct {
+	PublicKey string `json:"publicKey"`
+}
+
 // GatewayObservation is the file station-gateway leaves for station-agent to
 // report: what it sees of the interface, and what program it is.
 type GatewayObservation struct {
@@ -155,6 +176,21 @@ type WireguardTraffic struct {
 	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
 	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
 	SentBytes       int64      `json:"sentBytes,omitempty"`
+}
+
+// TunnelStatus is what station-gateway --status prints; a node's join and
+// control-plane-preflight.sh read it.
+type TunnelStatus struct {
+	Interface string       `json:"interface"`
+	PublicKey string       `json:"publicKey"`
+	Peers     []PeerStatus `json:"peers"`
+}
+
+type PeerStatus struct {
+	PublicKey     string     `json:"publicKey"`
+	LastHandshake *time.Time `json:"lastHandshake"`
+	ReceiveBytes  int64      `json:"receiveBytes"`
+	TransmitBytes int64      `json:"transmitBytes"`
 }
 
 // MaxHosts is how many hosts one report of a discovery scan holds.

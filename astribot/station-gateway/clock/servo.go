@@ -29,9 +29,8 @@ const servoFile = "clock-servo.json"
 // readServo returns the servo as the directory keeps it, one that has learned nothing where it keeps none.
 func readServo(directory string) *servo {
 	s := &servo{}
-	if data, err := os.ReadFile(filepath.Join(directory, servoFile)); err == nil {
-		_ = json.Unmarshal(data, s)
-	}
+	data, _ := os.ReadFile(filepath.Join(directory, servoFile))
+	_ = json.Unmarshal(data, s)
 	return s
 }
 

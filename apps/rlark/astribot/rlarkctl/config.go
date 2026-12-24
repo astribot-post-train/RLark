@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // config is what rlarkctl login stores: where the console or the Gateway is and the token it takes there. The file is
@@ -65,16 +68,7 @@ func (c config) save() error {
 	if err != nil {
 		return err
 	}
-	// CreateTemp makes the file 0600, whatever the umask.
-	temporary, err := os.CreateTemp(filepath.Dir(file), ".config-*")
-	if err != nil {
-		return err
-	}
-	_, err = temporary.Write(data)
-	if err = errors.Join(err, temporary.Close()); err != nil {
-		return errors.Join(err, os.Remove(temporary.Name()))
-	}
-	return os.Rename(temporary.Name(), file)
+	return nodefile.Replace(file, bytes.NewReader(data), 0o600)
 }
 
 // target is where the commands go, by --url and --token-file, then RLARKCTL_URL and RLARKCTL_TOKEN, then the config.

@@ -58,25 +58,12 @@ func PublishObservation(path string, d *config.Desired, now time.Time, program s
 	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }
 
-// peerStatus differs from nodeapi.WireguardPeer on purpose: its field names are the
-// --status contract that station bootstrap (control-plane-preflight.sh) and the
-// provisioning node-join workflow read.
-type peerStatus struct {
-	PublicKey     string     `json:"publicKey"`
-	LastHandshake *time.Time `json:"lastHandshake"`
-	ReceiveBytes  int64      `json:"receiveBytes"`
-	TransmitBytes int64      `json:"transmitBytes"`
-}
-
 // WriteStatus deliberately projects only non-secret operational fields.
 func WriteStatus(w io.Writer, device *wgtypes.Device) error {
-	peers := make([]peerStatus, 0, len(device.Peers))
+	peers := make([]nodeapi.PeerStatus, 0, len(device.Peers))
 	for _, p := range observedPeers(device) {
-		peers = append(peers, peerStatus{p.PublicKey, p.LatestHandshake, p.ReceivedBytes, p.SentBytes})
+		peers = append(peers, nodeapi.PeerStatus{PublicKey: p.PublicKey, LastHandshake: p.LatestHandshake,
+			ReceiveBytes: p.ReceivedBytes, TransmitBytes: p.SentBytes})
 	}
-	return json.NewEncoder(w).Encode(struct {
-		Interface string       `json:"interface"`
-		PublicKey string       `json:"publicKey"`
-		Peers     []peerStatus `json:"peers"`
-	}{device.Name, device.PublicKey.String(), peers})
+	return json.NewEncoder(w).Encode(nodeapi.TunnelStatus{Interface: device.Name, PublicKey: device.PublicKey.String(), Peers: peers})
 }

@@ -80,8 +80,9 @@ type Discovery struct {
 	HostKeys            []string `json:"hostKeys"`
 	IncludeUnclassified bool     `json:"includeUnclassified"`
 	// IntervalSeconds is read by no gateway: a scan runs when it is asked for.
-	// It is still written because a release stops when a document it did not
-	// mean to change has another hash (its documents-unchanged check).
+	// It stays because hubs keep documents that carry it and a gateway refuses a
+	// field it does not know, and because a release stops when a document it did
+	// not mean to change has another hash (its documents-unchanged check).
 	IntervalSeconds int   `json:"intervalSeconds"`
 	Ports           []int `json:"ports"`
 	// Ranges are the IPv4 prefixes to look in besides the networks the hub

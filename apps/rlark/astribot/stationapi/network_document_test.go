@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -202,6 +203,16 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	enrolled, err := enroller.Enroll(context.Background(), stationidentity.Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, stationidentity.NetworkEnrollmentRequest{PublicKey: node.public()}, "")
 	if err != nil || !bytes.Equal(enrolled.Config, answer.Config) || enrolled.ConfigHash != answer.ConfigHash {
 		t.Fatalf("the agent's document: %+v, %v", enrolled, err)
+	}
+
+	// A Secret that holds no valid token leaves the Hub its document without one.
+	_ = unstructured.SetNestedField(secret.Object, base64.StdEncoding.EncodeToString([]byte("too short")), "data", "token")
+	if _, err := client.Resource(corev1.SchemeGroupVersion.WithResource("secrets")).Namespace("default").Update(context.Background(), secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status, answer = node.ask(api, challenge.Challenge, node.prove(challenge))
+	if status != http.StatusOK || len(answer.Config) == 0 || bytes.Contains(answer.Config, []byte("relayToken")) {
+		t.Fatalf("document response %d %s", status, answer.Config)
 	}
 }
 

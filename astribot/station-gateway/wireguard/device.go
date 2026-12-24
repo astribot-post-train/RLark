@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station-gateway/config"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -52,7 +53,7 @@ func deviceConfig(d *config.Desired, key wgtypes.Key, current *wgtypes.Device) (
 	}
 	for _, want := range d.Peers {
 		got, ok := existing[want.PublicKey]
-		endpointMoved := want.Endpoint != nil && (got.Endpoint == nil || want.Endpoint.String() != got.Endpoint.String())
+		endpointMoved := want.Endpoint != nil && want.Endpoint.String() != got.Endpoint.String()
 		keepaliveChanged := *want.PersistentKeepaliveInterval != got.PersistentKeepaliveInterval
 		prefixesChanged := prefixesOf(want.AllowedIPs) != prefixesOf(got.AllowedIPs)
 		if !ok || endpointMoved || keepaliveChanged || prefixesChanged {
@@ -79,12 +80,10 @@ type redial struct {
 const (
 	redialFirst   = 30 * time.Second
 	redialLongest = 16 * time.Minute
-	// HandshakeAge is how long after its last handshake a peer still counts as answering.
-	HandshakeAge = 3 * time.Minute
 )
 
 func Answers(p wgtypes.Peer, now time.Time) bool {
-	return now.Sub(p.LastHandshakeTime) <= HandshakeAge
+	return now.Sub(p.LastHandshakeTime) <= nodeapi.HandshakeAge
 }
 
 func (r *redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) bool {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -50,8 +51,6 @@ func Key(path string) (wgtypes.Key, error) {
 // Publish lets the agent container enroll the public key. The file
 // holds nothing secret.
 func Publish(path string, key wgtypes.Key) error {
-	content, _ := json.Marshal(struct {
-		PublicKey string `json:"publicKey"`
-	}{key.PublicKey().String()})
+	content, _ := json.Marshal(nodeapi.GatewayIdentity{PublicKey: key.PublicKey().String()})
 	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }

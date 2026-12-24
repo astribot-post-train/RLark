@@ -67,9 +67,6 @@ func ownInterface(d *config.Desired) (netlink.Link, error) {
 // Apply reconciles the kernel with d, and removes the routes it installed on
 // its own interface that d no longer lists.
 func (i *Interface) Apply(d *config.Desired) error {
-	if d.PublicKey != (wgtypes.Key{}) && d.PublicKey != i.Key.PublicKey() {
-		return errors.New("configured interface public key does not match the host key")
-	}
 	link, err := ownInterface(d)
 	if err != nil {
 		return err
@@ -97,22 +94,22 @@ func (i *Interface) Apply(d *config.Desired) error {
 	return routes.ReplaceInTunnel(link, d.Routes, existing, stale)
 }
 
-// Remove removes the WireGuard device this program made and says what came of
-// it; the Apply that follows makes it anew, and dials afresh.
-func (i *Interface) Remove(name string) string {
+// Remove removes the WireGuard device this program made; the Apply that follows
+// makes it anew, and dials afresh.
+func (i *Interface) Remove(name string) error {
 	l, err := netlink.LinkByName(name)
 	var notFound netlink.LinkNotFoundError
 	switch {
 	case errors.As(err, &notFound):
-		return "no device to make anew"
+		return errors.New("no device to make anew")
 	case err != nil:
-		return err.Error()
+		return err
 	case !owned(l):
-		return fmt.Sprintf("%s is not this program's", name)
+		return fmt.Errorf("%s is not this program's", name)
 	}
 	if err := netlink.LinkDel(l); err != nil {
-		return err.Error()
+		return err
 	}
 	i.redial = redial{}
-	return name + " removed, made anew by this pass"
+	return nil
 }

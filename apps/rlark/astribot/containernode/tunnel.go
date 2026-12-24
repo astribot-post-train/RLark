@@ -27,7 +27,7 @@ func (m *machine) runTunnel(ctx context.Context) error {
 		}
 		gateway := exec.CommandContext(ctx, program, "--config", "/etc/rlark/station/bootstrap.json",
 			"--computed-config", "/run/station-network/config.json", "--identity-file", "/run/station-observation/identity.json",
-			"--observation-file", "/run/station-observation/wireguard.json", "--prune-routes", "--hosts-file", "/etc/hosts",
+			"--observation-file", "/run/station-observation/wireguard.json", "--hosts-file", "/etc/hosts",
 			"--resolv-file", "/etc/rlark/station/resolv.conf")
 		gateway.Stdout, gateway.Stderr = os.Stderr, os.Stderr
 		// Marked like a container, so a restarted agent kills a gateway an
