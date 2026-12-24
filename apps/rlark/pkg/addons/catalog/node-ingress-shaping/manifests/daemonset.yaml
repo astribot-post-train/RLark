@@ -23,10 +23,7 @@ spec:
       hostPID: true
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
-      tolerations:
-        - operator: Exists
+      @shared chosen-nodes.yaml
       # Long enough to take the shaping off before the container is killed.
       terminationGracePeriodSeconds: 30
       containers:

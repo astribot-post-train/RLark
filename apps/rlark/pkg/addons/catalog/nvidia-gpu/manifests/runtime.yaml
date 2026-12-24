@@ -16,10 +16,7 @@ spec:
     spec:
       hostPID: true
       priorityClassName: system-node-critical
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
-      tolerations:
-        - operator: Exists
+      @shared chosen-nodes.yaml
       terminationGracePeriodSeconds: 1
       initContainers:
         - name: install

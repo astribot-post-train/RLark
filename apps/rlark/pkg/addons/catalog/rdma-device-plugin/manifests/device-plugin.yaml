@@ -33,10 +33,7 @@ spec:
       # The plugin looks each NIC's interface up by name, in the host's network.
       hostNetwork: true
       priorityClassName: system-node-critical
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
-      tolerations:
-        - operator: Exists
+      @shared chosen-nodes.yaml
       initContainers:
         # The plugin passes over a NIC that has no umad device, and a RoCE host does not load ib_umad by itself.
         - name: ib-umad

@@ -38,10 +38,7 @@ spec:
         - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
       priorityClassName: system-node-critical
       serviceAccountName: s1u-robot
-      {{- if .Values.imagePullSecret }}
-      imagePullSecrets:
-        - name: {{ .Values.imagePullSecret }}
-      {{- end }}
+      @shared image-pull-secret.yaml
       hostPID: true
       hostNetwork: true
       # The Station's Run gets its time to leave: its Ray node and launcher 15 s each, then what is left of them.

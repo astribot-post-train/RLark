@@ -27,14 +27,8 @@ spec:
       hostPID: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
-      {{- if .Values.imagePullSecret }}
-      imagePullSecrets:
-        - name: {{ .Values.imagePullSecret }}
-      {{- end }}
+      @shared chosen-node.yaml
+      @shared image-pull-secret.yaml
       # Its send to the next hop in flight ends with the process; the package stays on the volume.
       terminationGracePeriodSeconds: 30
       initContainers:

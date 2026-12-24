@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os"
+	"path"
 	"reflect"
 	"testing"
 
@@ -112,9 +112,10 @@ func TestRcloneNodesFollowASelectorThatReadsAsABoolean(t *testing.T) {
 	}
 }
 
-// Item.Render repeats the official embeddedAddon.Render (parameter defaults, template data and functions). Every
-// built-in item must come out of both the same (the bytes, or the error of a value a template cannot take), so a change
-// official RLark makes to its own shows here. The official one knows no @shared lines: they are filled in after it.
+// Item.Render repeats the official embeddedAddon.Render (parameter defaults, template data and functions). The
+// manifests of every built-in item must come out of both the same (the bytes, or the error of a value a template cannot
+// take), so a change official RLark makes to its own shows here. The official one knows no @shared lines: both are given
+// the manifests as the files have them.
 func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 	for name, item := range Catalog.builtIn {
 		values := map[string]string{}
@@ -123,15 +124,17 @@ func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 				values[p.Name] = "value"
 			}
 		}
-		official, _ := Registry.Get(name)
-		want, wantErr := official.Render(values, "rlark-system", name, "uid")
-		for i := range want {
-			var err error
-			if want[i].Raw, err = withShared(want[i].Raw, os.DirFS("astribot_shared")); err != nil {
+		asWritten := &Item{meta: item.meta}
+		for _, manifest := range item.templates {
+			raw, err := manifestsFS.ReadFile(path.Join("catalog", name, "manifests", manifest.name))
+			if err != nil {
 				t.Fatal(err)
 			}
+			asWritten.templates = append(asWritten.templates, manifestTemplate{name: manifest.name, raw: raw})
 		}
-		got, err := item.Render(values, "rlark-system", name, "uid")
+		official, _ := Registry.Get(name)
+		want, wantErr := official.Render(values, "rlark-system", name, "uid")
+		got, err := asWritten.Render(values, "rlark-system", name, "uid")
 		if fmt.Sprint(err) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s renders differently from the official registry: official %v, item %v", name, wantErr, err)
 		}

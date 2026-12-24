@@ -27,14 +27,8 @@ spec:
       hostPID: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false
-      nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
-      {{- if .Values.imagePullSecret }}
-      imagePullSecrets:
-        - name: {{ .Values.imagePullSecret }}
-      {{- end }}
+      @shared chosen-node.yaml
+      @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       initContainers:
         # A logical volume, not a file on the root disk as the other node volumes are: what people put here must not
