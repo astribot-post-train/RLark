@@ -146,14 +146,12 @@ def main():
     def event(reason, message, kind):
         kube.event("s1u-cameras", reason, message, kind)
 
-    def body_state():  # observed once ROS is there
-        return None
-
+    body_state = []  # the body observer's snapshot reader, once ROS is there
     recovery = Recovery(cameras, lambda: restart_camera_driver(call), os.environ["S1U_CAMERA_DIRECTORY"], event)
     # The port first: with the robot's master down the cameras are absent, the service is not missing.
     source_key = os.environ.get("S1U_CAMERA_SOURCE_KEY", "")
     server = ThreadingHTTPServer((address, PORT), handler(
-        cameras, recovery, body_state=lambda: body_state(), source_lease=source_lease(cameras, node, source_key),
+        cameras, recovery, body_state=lambda: body_state[0]() if body_state else None, source_lease=source_lease(cameras, node, source_key),
         source_key=source_key))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -167,7 +165,7 @@ def main():
     vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.restarted_at)
     try:
         capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
-        body_state = body_observer.subscribe(rospy, capabilities, body, metadata["uid"])
+        body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
     except (OSError, ValueError, KeyError) as error:
         print("Read-only body state unavailable: %s" % error, flush=True)
     threading.Event().wait()
