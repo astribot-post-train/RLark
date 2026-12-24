@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/rlinf/rlark/apps/rlark/astribot/serviceaccount"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	corev1 "k8s.io/api/core/v1"
@@ -73,16 +74,11 @@ func TestLoginCanBeDisabledWithoutAffectingServiceAccountAuthentication(t *testi
 	gin.SetMode(gin.TestMode)
 	key := []byte("01234567890123456789012345678901")
 	g := &Gateway{config: Config{AstribotConfig: AstribotConfig{DisableNativeLogin: true}, KubeClientConfig: configs.KubernetesClientConfig{Namespace: "test"}}, rawClient: fake.NewSimpleClientset(&corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "rlark-service-account-fleet", Namespace: "test", Labels: map[string]string{serviceAccountLabel: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-service-account-fleet", Namespace: "test", Labels: map[string]string{serviceaccount.Label: "true"}},
 		Data:       map[string][]byte{"name": []byte("fleet"), "role": []byte("user"), "tenant-ids": []byte("default")},
 	}), jwtSigningKey: key}
-	token, digest := newServiceAccountToken("fleet")
-	secret, err := g.rawClient.CoreV1().Secrets("test").Get(t.Context(), serviceAccountSecretName("fleet"), metav1.GetOptions{})
+	issued, err := g.serviceAccounts().Rotate(t.Context(), "admin", "fleet")
 	if err != nil {
-		t.Fatal(err)
-	}
-	secret.Data["token-sha256"] = []byte(digest)
-	if _, err := g.rawClient.CoreV1().Secrets("test").Update(t.Context(), secret, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	router := gin.New()
@@ -95,7 +91,7 @@ func TestLoginCanBeDisabledWithoutAffectingServiceAccountAuthentication(t *testi
 		t.Fatalf("disabled login response = %d, headers=%v, body=%s", response.Code, response.Header(), response.Body.String())
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/protected", nil)
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Authorization", "Bearer "+issued.Token)
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
