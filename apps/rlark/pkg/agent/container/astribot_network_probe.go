@@ -63,46 +63,60 @@ func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, po
 }
 
 func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) observability.ProbeResult {
-	setupCtx, cancelSetup := context.WithTimeout(ctx, observability.ProbeSetupTimeout)
-	defer cancelSetup()
 	start := time.Now()
-	conn, err := dial(setupCtx)
-	if err != nil {
-		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
+	conn, failure := openProbe(ctx, dial, ip)
+	if failure != "" {
+		return observability.ProbeResult{Outcome: failure}
 	}
 	defer func() { _ = conn.Close() }()
-	stopSetup := context.AfterFunc(setupCtx, func() { _ = conn.Close() })
-	defer stopSetup()
+	connected := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, observability.ProbeTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := observability.ExchangeProbe(conn); err != nil {
+		return observability.ProbeResult{Outcome: probeExchangeOutcome(ctx, err)}
+	}
+	return observability.ProbeResult{
+		Outcome: observability.ProbeSucceeded, Connect: connected.Sub(start), RTT: time.Since(connected),
+	}
+}
+
+// openProbe dials the destination sidecar and has it reach the echo workload, within the setup timeout. A failure
+// leaves no connection open.
+func openProbe(ctx context.Context, dial utils.Dial, ip string) (conn net.Conn, failure observability.ProbeOutcome) {
+	ctx, cancel := context.WithTimeout(ctx, observability.ProbeSetupTimeout)
+	defer cancel()
+	conn, err := dial(ctx)
+	if err != nil {
+		return nil, observability.ProbeDialFailed
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer func() {
+		stop()
+		if failure != "" {
+			_ = conn.Close()
+		}
+	}()
 	targetURL := url.URL{
 		Scheme: "tcp", Host: net.JoinHostPort(ip, observability.ProbePort),
 		RawQuery: observability.ProbeReadyQuery + "=1",
 	}
 	if _, err := io.WriteString(conn, targetURL.String()+"\n"); err != nil {
-		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
+		return conn, observability.ProbeDialFailed
 	}
 	ready, err := observability.ReadProbeReady(conn)
-	setupInTime := stopSetup() && setupCtx.Err() == nil
-	if err != nil || !setupInTime {
+	inTime := stop() && ctx.Err() == nil
+	if err != nil || !inTime {
 		// Without a verified readiness frame in time (a sidecar that ignores the
 		// query, a slow path) the application exchange has not started.
-		return observability.ProbeResult{Outcome: observability.ProbeUnconfirmed}
+		return conn, observability.ProbeUnconfirmed
 	}
-	cancelSetup()
 	if !ready {
 		// The route reached the destination sidecar; only the echo workload is down.
-		return observability.ProbeResult{Outcome: observability.ProbeTargetUnavailable}
+		return conn, observability.ProbeTargetUnavailable
 	}
-	connected := time.Now()
-	exchangeCtx, cancelExchange := context.WithTimeout(ctx, observability.ProbeTimeout)
-	defer cancelExchange()
-	stopExchange := context.AfterFunc(exchangeCtx, func() { _ = conn.Close() })
-	defer stopExchange()
-	if err := observability.ExchangeProbe(conn); err != nil {
-		return observability.ProbeResult{Outcome: probeExchangeOutcome(exchangeCtx, err)}
-	}
-	return observability.ProbeResult{
-		Outcome: observability.ProbeSucceeded, Connect: connected.Sub(start), RTT: time.Since(connected),
-	}
+	return conn, ""
 }
 
 func probeExchangeOutcome(ctx context.Context, err error) observability.ProbeOutcome {
