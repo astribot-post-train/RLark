@@ -58,14 +58,6 @@ func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured
 	return result
 }
 
-// discoveryScanRejected is a scan request refused for the state of the site.
-type discoveryScanRejected struct {
-	status        int
-	code, message string
-}
-
-func (r discoveryScanRejected) Error() string { return r.message }
-
 // discoveryScanHubs are the enrolled Hubs of the site that have received its discovery settings.
 func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UID {
 	var uids []types.UID
@@ -104,8 +96,8 @@ func (g *Gateway) handleDiscoveryScan(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	result, created, err := g.discoveryScan(ctx, site, request.ID)
-	if rejected, ok := err.(discoveryScanRejected); ok {
-		respondError(c, rejected.status, rejected.code, rejected.message)
+	if refused, ok := err.(*refusal); ok {
+		respondRefusal(c, refused)
 		return
 	}
 	if err != nil {
@@ -137,7 +129,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		}
 		index := slices.IndexFunc(network.Spec.Sites, func(entry stationv1alpha1.SiteNetworkSite) bool { return entry.Name == site })
 		if index < 0 {
-			return discoveryScanRejected{http.StatusNotFound, CodeResourceNotFound, "site not found"}
+			return &refusal{http.StatusNotFound, CodeResourceNotFound, "site not found"}
 		}
 		scan, err := stationidentity.DiscoveryScanFor(rawNetwork, site)
 		if err != nil || scan.ID == "" && !start {
@@ -155,15 +147,9 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 				return nil
 			}
 		}
-		if discovery := network.Spec.Sites[index].Discovery; discovery == nil || !discovery.Enabled {
-			return discoveryScanRejected{http.StatusConflict, CodeResourceConflict, "save discovery settings for this site before scanning"}
-		}
-		if network.Status.ObservedGeneration < network.Generation {
-			return discoveryScanRejected{http.StatusConflict, CodeResourceConflict, "discovery settings are still being applied"}
-		}
-		scan = stationidentity.DiscoveryScan{ID: startID, StartedAt: now, Hubs: discoveryScanHubs(hubs.Items, site)}
-		if len(scan.Hubs) == 0 {
-			return discoveryScanRejected{http.StatusConflict, CodeResourceConflict, "no enrolled Hub has received discovery settings for this site"}
+		scan, err = newDiscoveryScan(&network, network.Spec.Sites[index], hubs.Items, startID, now)
+		if err != nil {
+			return err
 		}
 		if err := stationidentity.StoreDiscoveryScan(rawNetwork, site, scan); err != nil {
 			return err
@@ -177,4 +163,18 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		return nil
 	})
 	return result, created, err
+}
+
+// newDiscoveryScan is a scan of the site by its enrolled Hubs, refused until the site's saved settings are applied.
+func newDiscoveryScan(network *stationv1alpha1.SiteNetwork, site stationv1alpha1.SiteNetworkSite, hubs []unstructured.Unstructured, id string, now time.Time) (stationidentity.DiscoveryScan, error) {
+	scan := stationidentity.DiscoveryScan{ID: id, StartedAt: now, Hubs: discoveryScanHubs(hubs, site.Name)}
+	switch {
+	case site.Discovery == nil || !site.Discovery.Enabled:
+		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "save discovery settings for this site before scanning"}
+	case network.Status.ObservedGeneration < network.Generation:
+		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "discovery settings are still being applied"}
+	case len(scan.Hubs) == 0:
+		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "no enrolled Hub has received discovery settings for this site"}
+	}
+	return scan, nil
 }

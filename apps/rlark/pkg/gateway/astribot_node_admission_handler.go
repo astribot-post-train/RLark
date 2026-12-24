@@ -2,9 +2,6 @@ package gateway
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -20,31 +17,7 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-const (
-	maxNodeAdmissionRequestBytes = 16 * 1024
-)
-
-// decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing,
-// when emptyAllowed). On failure it has answered.
-func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-	decoder.DisallowUnknownFields()
-	err := decoder.Decode(into)
-	if err == io.EOF && emptyAllowed {
-		return true
-	}
-	var trailing any
-	if err != nil || decoder.Decode(&trailing) != io.EOF {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "the request must be one JSON object of the documented fields")
-		return false
-	}
-	return true
-}
-
-// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
-func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
-}
+const maxNodeAdmissionRequestBytes = 16 * 1024
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
 // every admission of a cluster, newest code first.
@@ -81,28 +54,33 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	})
 	_, hasLimit := c.GetQuery("limit")
 	_, hasContinue := c.GetQuery("continue")
-	if hasLimit || hasContinue {
-		options, ok := pageOptions(c, 200)
-		if !ok {
-			return
-		}
-		offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
-		if err != nil || offset < 0 {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
-			return
-		}
-		start := min(offset, len(items))
-		end := min(start+int(options.Limit), len(items))
-		next := ""
-		if end < len(items) {
-			next = strconv.Itoa(end)
-		}
+	if !hasLimit && !hasContinue {
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
+		c.JSON(http.StatusOK, gin.H{"items": items})
 		return
 	}
+	respondAdmissionPage(c, items)
+}
+
+// respondAdmissionPage answers the page the request asks for; its continue is the offset of the next one.
+func respondAdmissionPage(c *gin.Context, items []stationidentity.Admission) {
+	options, ok := pageOptions(c, 200)
+	if !ok {
+		return
+	}
+	offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
+	if err != nil || offset < 0 {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
+		return
+	}
+	start := min(offset, len(items))
+	end := min(start+int(options.Limit), len(items))
+	next := ""
+	if end < len(items) {
+		next = strconv.Itoa(end)
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items})
+	c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
 }
 
 func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.NodeJoin {

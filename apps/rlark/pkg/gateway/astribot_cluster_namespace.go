@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
 // A Cluster's nodes and site records live in its agent namespace (spec.agentNamespace). The CRD requires it and
@@ -51,6 +52,11 @@ func listTyped[T any](ctx context.Context, resource dynamic.ResourceInterface, o
 		return nil, err
 	}
 	return listFromUnstructured[T](list.Items)
+}
+
+// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
+func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
 }
 
 // registeredClusters is every Cluster.
