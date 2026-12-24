@@ -190,8 +190,7 @@ function SiteWorkbench({ data, network, zh, navigate }: {
       <NetworkDiagnostics
         {...shared}
         data={data}
-        selectedSite={site.name}
-        selectedSiteData={site}
+        site={site}
         contextOpen={contextOpen}
         insights={insights}
         onToggleContext={setContextOpen}

@@ -9,8 +9,7 @@ import type { useSiteInsights } from "./useSiteInsights";
 
 export function NetworkDiagnostics({
   data,
-  selectedSite,
-  selectedSiteData,
+  site,
   siteHubs,
   clusterTitle,
   generationPending,
@@ -24,8 +23,7 @@ export function NetworkDiagnostics({
   onNavigateStations,
 }: {
   data: SiteNetworkView;
-  selectedSite: string;
-  selectedSiteData?: SiteNetworkSite;
+  site: SiteNetworkSite;
   siteHubs: SiteNetworkMember[];
   clusterTitle: (id: string) => string;
   generationPending: boolean;
@@ -52,7 +50,7 @@ export function NetworkDiagnostics({
       <div className="site-network-diagnostic-body">
         <PublicRelays zh={zh} disabled={readOnly} />
         <SiteContextPanel
-          site={selectedSiteData}
+          site={site}
           hubs={siteHubs}
           nodeClasses={data.nodeClasses}
           clusterTitle={clusterTitle}
@@ -64,7 +62,7 @@ export function NetworkDiagnostics({
         <ScanActivityPanel
           sites={data.sites}
           insights={insights}
-          selectedSite={selectedSite}
+          selectedSite={site.name}
           zh={zh}
           onSelectSite={onSelectSite}
           onRefresh={onRefresh}
