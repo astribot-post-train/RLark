@@ -80,11 +80,7 @@ func (o *options) storageDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			out := path.Base(args[1])
-			if len(args) == 3 {
-				out = args[2]
-			}
-			return c.downloadFile(cmd, args[0], args[1], out)
+			return c.downloadFile(cmd, args[0], args[1], thirdArgument(args, path.Base(args[1])))
 		}),
 	}
 }

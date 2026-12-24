@@ -27,6 +27,14 @@ func readRaw(cmd *cobra.Command, data, file string) ([]byte, error) {
 	return readFile(cmd, file)
 }
 
+// thirdArgument is the last argument of a command that takes two or three.
+func thirdArgument(args []string, otherwise string) string {
+	if len(args) == 3 {
+		return args[2]
+	}
+	return otherwise
+}
+
 func readBody(cmd *cobra.Command, data, file string) (object, error) {
 	if data == "" && file == "" {
 		if cmd.Flags().Changed("data") || cmd.Flags().Changed("file") {
