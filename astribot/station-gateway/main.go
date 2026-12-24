@@ -70,14 +70,7 @@ func main() {
 	case *status:
 		printStatus(from)
 	case *check:
-		configured, err := from.Read()
-		if err == nil {
-			err = report.CheckReady(configured.Data, report.ReadinessPath, time.Now())
-		}
-		if err != nil {
-			log.Printf("not ready: %v", err)
-			os.Exit(1)
-		}
+		checkReady(from)
 	default:
 		remove(*observationPath, "interface observation", log.Fatalf)
 		remove(report.ReadinessPath, "readiness", log.Fatalf)
@@ -93,6 +86,16 @@ func loadKey(path string) wgtypes.Key {
 		log.Fatalf("load identity: %v", err)
 	}
 	return key
+}
+
+func checkReady(from config.Sources) {
+	configured, err := from.Read()
+	if err == nil {
+		err = report.CheckReady(configured.Data, report.ReadinessPath, time.Now())
+	}
+	if err != nil {
+		log.Fatalf("not ready: %v", err)
+	}
 }
 
 func printStatus(from config.Sources) {

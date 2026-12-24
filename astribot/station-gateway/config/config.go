@@ -68,8 +68,12 @@ func Parse(data []byte) (*Desired, error) {
 	if d.Address, err = netlink.ParseAddr(c.Address); err != nil {
 		return nil, fmt.Errorf("address: %w", err)
 	}
-	if d.Peers, err = peerConfigs(c.Peers); err != nil {
-		return nil, err
+	for _, p := range c.Peers {
+		peer, err := peerConfig(p)
+		if err != nil {
+			return nil, err
+		}
+		d.Peers = append(d.Peers, peer)
 	}
 	if d.Routes, err = parseRoutes(c.Routes); err != nil {
 		return nil, err
@@ -81,18 +85,6 @@ func Parse(data []byte) (*Desired, error) {
 		return nil, err
 	}
 	return d, nil
-}
-
-func peerConfigs(peers []tunneldoc.Peer) ([]wgtypes.PeerConfig, error) {
-	var configs []wgtypes.PeerConfig
-	for _, p := range peers {
-		config, err := peerConfig(p)
-		if err != nil {
-			return nil, err
-		}
-		configs = append(configs, config)
-	}
-	return configs, nil
 }
 
 func peerConfig(p tunneldoc.Peer) (wgtypes.PeerConfig, error) {

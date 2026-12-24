@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -36,9 +37,9 @@ func parseUplinks(declared []tunneldoc.UplinkRoute) ([]Uplink, error) {
 	var uplinks []Uplink
 	for _, route := range declared {
 		// The computation adds /32 to a dialled endpoint's address, which the schema lets be an IPv6 one.
-		ip, dst, err := net.ParseCIDR(route.Destination)
+		_, dst, err := net.ParseCIDR(route.Destination)
 		gateway := net.ParseIP(route.Gateway).To4()
-		if err != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || gateway == nil {
+		if err != nil || !bytes.Equal(dst.Mask, net.CIDRMask(32, 32)) || gateway == nil {
 			return nil, errors.New("uplink route requires an IPv4 /32 destination and gateway")
 		}
 		uplinks = append(uplinks, Uplink{dst, gateway})
