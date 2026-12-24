@@ -2,8 +2,9 @@ import { CheckCircle2, Circle, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { bilingual } from "../i18n";
 import {
-  durationLabel, removalFailureMessage, removalOutcome, removalStageLabel, removalStages, removalStuckState,
+  durationLabel, removalFailureMessage, removalStageLabel, removalStages, removalStuckState,
 } from "../lib/nodeRemoval";
+import { entryOutcome, type RemovalOutcome } from "./removalEntries";
 import type { RemovalEntry } from "./removalProgressContext";
 
 export function RemovalStageStepper({
@@ -37,7 +38,7 @@ export function RemovalOperationDrawer({ entry, onClose, onRetry, onDismiss, zh 
 }) {
   const t = bilingual(zh);
   const operation = entry.operation;
-  const outcome = operation ? removalOutcome(operation) : "active";
+  const outcome = entryOutcome(entry);
   return (
     <>
       <div className="removal-drawer-scrim" onClick={onClose} />
@@ -70,7 +71,7 @@ export function RemovalOperationDrawer({ entry, onClose, onRetry, onDismiss, zh 
 // The stage it is at, whether it is stuck there or why it stopped, and what the server recorded on the way.
 function RemovalOperationDetails({ operation, outcome, zh }: {
   operation?: NodeOperation;
-  outcome: ReturnType<typeof removalOutcome>;
+  outcome: RemovalOutcome;
   zh: boolean;
 }) {
   const t = bilingual(zh);

@@ -21,16 +21,19 @@ async function mountProvider({ pages, removeNode }) {
       removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()),
     },
   };
-  const mounted = mountHook("components/RemovalProgress.tsx", {
+  const globals = { window: browser.window, sessionStorage: browser.sessionStorage, document: { hidden: false } };
+  const shared = {
     "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
     "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
     "../lib/randomUUID": { randomUUID },
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },
-  }, (module) => module.RemovalProgressProvider({ zh: false, children: null }), {
-    window: browser.window, sessionStorage: browser.sessionStorage, document: { hidden: false },
-  });
+  };
+  shared["./removalEntries"] = loadModule("components/removalEntries.ts", shared, globals);
+  const mounted = mountHook("components/RemovalProgress.tsx", (react) => ({
+    ...shared, "./useRemovalStore": loadModule("components/useRemovalStore.ts", { react, ...shared }, globals),
+  }), (module) => module.RemovalProgressProvider({ zh: false, children: null }), globals);
   const progress = () => mounted.current.props.value;
   progress().registerClusters(["cluster"]);
   await settled();

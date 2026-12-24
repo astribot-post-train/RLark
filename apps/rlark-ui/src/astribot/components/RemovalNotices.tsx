@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, CircleX, LoaderCircle, X } from "lucide-react";
 import { bilingual } from "../i18n";
-import { durationLabel, removalIsActive, removalStageProgress, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { durationLabel, removalStageProgress, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { entryOutcome } from "./removalEntries";
 import { RemovalStageStepper } from "./RemovalOperationDrawer";
 import type { RemovalEntry, RemovalNotification } from "./removalProgressContext";
 
@@ -41,7 +42,7 @@ export function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
   const t = bilingual(zh);
   const { operation, nodeName } = entry;
   const { stage, currentLabel, completedLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
-  const failed = operation !== undefined && !removalIsActive(operation);
+  const failed = entryOutcome(entry) !== "active";
   return (
     <section className={`removal-task-card${collapsed ? " is-collapsed" : ""}`} aria-label={t("节点删除任务", "Node removal task")}>
       <header>
