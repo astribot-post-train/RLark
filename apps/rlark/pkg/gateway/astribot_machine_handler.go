@@ -2,254 +2,65 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"sort"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // machineNamespace is where the Machines are: with the SiteNetwork.
 const machineNamespace = identity.StationNamespace
 
-func respondMachineLookupError(c *gin.Context, err error) {
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, "MACHINE_NOT_FOUND", "machine not found")
+func (g *Gateway) machineRequests() machinerequest.Service {
+	return machinerequest.Service{
+		Machines: g.machines(), NodeClasses: g.nodeClasses(), RobotModels: g.stationClient.Resource(stations.RobotModelsResource),
+		Operations: g.nodeOperations, Admissions: g.nodeAdmissions, NodeJoins: g.kubeClient.RlinfV1alpha1().NodeJoins(),
+		AgentNamespace: g.agentNamespace,
+	}
+}
+
+// handleRejoinMachine answers POST /api/v1/station/machines/:name/rejoin with the rejoin's NodeOperation.
+func (g *Gateway) handleRejoinMachine(c *gin.Context) {
+	var request machinerequest.RejoinRequest
+	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
 		return
 	}
-	respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
+	operation, refused := g.machineRequests().Rejoin(c.Request.Context(), c.Param("name"), request, c.GetString(authSubjectKey))
+	if refused != nil {
+		respondRefusal(c, refused)
+		return
+	}
+	c.Header("Location", nodeOperationPath(operation.GetName(), request.ClusterID))
+	c.JSON(http.StatusAccepted, gin.H{"data": safeNodeOperation(operation)})
 }
 
-// machineDecision is what a rule makes of a Machine as it was last read: the change of its spec to write, nil for none,
-// or why there is none, and what else the rule found for its caller.
-type machineDecision[T any] struct {
-	machine *stationv1alpha1.Machine
-	change  map[string]any
-	refused *refusal
-	found   T
-}
-
-// changeMachineSpec writes the change the rule decides on, as long as nothing of the Machine changed since it was
-// judged. Discovery and the Machine's reconciler write its status all the time, so a write that met only that is judged
-// once more; a changed spec is another asker's. The error is why a change was not written; the decision then has the
-// Machine as it is now.
-func changeMachineSpec[T any](
-	ctx context.Context, machines dynamic.ResourceInterface, machine *stationv1alpha1.Machine,
-	judge func(*stationv1alpha1.Machine) machineDecision[T],
-) (machineDecision[T], error) {
-	for retried := false; ; retried = true {
-		decision := judge(machine)
-		decision.machine = machine
-		if decision.refused != nil || decision.change == nil {
-			return decision, nil
-		}
-		patch, _ := json.Marshal(map[string]any{
-			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": decision.change,
-		})
-		_, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
-		if patchErr == nil {
-			return decision, nil
-		}
-		latest, readErr := typedobject.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
-		if readErr != nil {
-			return decision, patchErr
-		}
-		onlyStatusMoved := apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
-		decision.machine = &latest
-		if retried || !onlyStatusMoved {
-			return decision, patchErr
-		}
-		machine = &latest
-	}
-}
-
-// machineJoins are the NodeOperations and NodeJoins that join Machines, by the
-// Machine: it keeps those of its earlier requests too.
-func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	ofMachines := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel}
-	joins, err := typedobject.List[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), ofMachines)
-	if err != nil {
-		return nil, err
-	}
-	joinOf := map[string][]*stations.MachineJoin{}
-	for i := range joins {
-		op := &joins[i]
-		machineName := op.Labels[stationv1alpha1.MachineLabel]
-		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
-			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineRequestAnnotation],
-			Phase: op.Status.Phase, Stage: op.Status.Stage, Action: op.Spec.Action, Holder: op.Spec.Holder,
-		})
-	}
-	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	for i := range nodeJoins.Items {
-		join := &nodeJoins.Items[i]
-		machineName := join.Labels[stationv1alpha1.MachineLabel]
-		if machineName == "" {
-			continue
-		}
-		joinOf[machineName] = append(joinOf[machineName], stations.MachineJoinFromNodeJoin(join))
-	}
-	return joinOf, nil
-}
-
-// handleForgetMachine answers DELETE /api/v1/station/machines/:name: RLark
-// forgets a machine that is not a node and whose join is not under way (one
-// gone for good, or one to admit afresh), with its joins: a Machine found anew
-// counts its generations from 1, and a join left of the same name would read
-// as its own, already spent.
+// handleForgetMachine answers DELETE /api/v1/station/machines/:name.
 func (g *Gateway) handleForgetMachine(c *gin.Context) {
-	ctx := c.Request.Context()
-	machines := g.machines()
-	machine, err := machines.Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		respondMachineLookupError(c, err)
-		return
-	}
-	joinOf, err := g.machineJoins(ctx)
-	if err != nil {
-		respondRefusal(c, errNodeOperationLookup)
-		return
-	}
-	view := stations.MachineView(machine, joinOf, nil)
-	if view.Phase == "Joined" || view.Joining {
-		respondError(c, http.StatusConflict, "MACHINE_IN_USE",
-			"the machine is a node or its join is under way: remove the node or let the join stop first")
-		return
-	}
-	operations, nodeJoins, refused := g.deleteMachineJoins(ctx, machine.GetName())
-	if refused != nil {
-		respondRefusal(c, refused)
-		return
-	}
-	asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(machine.GetUID()))}
-	err = machines.Delete(ctx, machine.GetName(), asRead)
-	if refused := refuseDelete(err, "MACHINE_DELETE_FAILED", "machine delete failed"); refused != nil {
-		respondRefusal(c, refused)
-		return
-	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey),
-		"machine", machine.GetName(), "phase", view.Phase, "problem", view.Problem, "operations", operations, "nodeJoins", nodeJoins)
-	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
+	respondMachineChanged(c, g.machineRequests().Forget)
 }
 
-// deleteMachineJoins deletes the NodeOperations and NodeJoins that joined the Machine and counts them.
-func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (operations, nodeJoins int, refused *refusal) {
-	selector := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel + "=" + machineName}
-	operationList, err := g.nodeOperations("").List(ctx, selector)
-	if err != nil {
-		return 0, 0, errNodeOperationLookup
-	}
-	for _, operation := range operationList.Items {
-		err := g.nodeOperations(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{})
-		if refused := refuseDelete(err, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed"); refused != nil {
-			return 0, 0, refused
-		}
-	}
-	joinClient := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	joinList, err := joinClient.List(ctx, selector)
-	if err != nil {
-		return 0, 0, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
-	}
-	for _, join := range joinList.Items {
-		err := joinClient.Delete(ctx, join.Name, metav1.DeleteOptions{})
-		if refused := refuseDelete(err, "NODE_JOIN_DELETE_FAILED", "node join delete failed"); refused != nil {
-			return 0, 0, refused
-		}
-	}
-	return len(operationList.Items), len(joinList.Items), nil
-}
-
-// handleWithdrawMachineJoin answers POST /api/v1/station/machines/:name/withdraw: a join or change of hands that
-// stopped is taken back. The request goes first, so the stopped NodeOperation cannot start again; then the operation.
-// A machine that is a node stays one, held as its NodeAdmission says; another is a found machine to admit again.
+// handleWithdrawMachineJoin answers POST /api/v1/station/machines/:name/withdraw.
 func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
-	ctx := c.Request.Context()
-	found, err := typedobject.Get[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
-	if err != nil {
-		respondMachineLookupError(c, err)
-		return
-	}
-	withdrawal, err := changeMachineSpec(ctx, g.machines(), &found,
-		func(machine *stationv1alpha1.Machine) machineDecision[*stationv1alpha1.NodeOperation] {
-			operation, refused := g.stoppedMachineJoin(ctx, machine)
-			return machineDecision[*stationv1alpha1.NodeOperation]{change: map[string]any{"admit": nil}, refused: refused, found: operation}
-		})
-	if withdrawal.refused != nil {
-		respondRefusal(c, withdrawal.refused)
-		return
-	}
-	if err != nil {
-		respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
-		return
-	}
-	g.finishWithdrawal(c, withdrawal.machine, withdrawal.found)
+	respondMachineChanged(c, g.machineRequests().Withdraw)
 }
 
-// stoppedMachineJoin is the stopped NodeOperation the Machine's status names, nil once that is gone. A join that did
-// not stop, or that is not withdrawn here, is refused.
-func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alpha1.Machine) (*stationv1alpha1.NodeOperation, *refusal) {
-	if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
-		return nil, refuse(http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
+func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name, actor string) *refuse.Refusal) {
+	name := c.Param("name")
+	if refused := change(c.Request.Context(), name, c.GetString(authSubjectKey)); refused != nil {
+		respondRefusal(c, refused)
+		return
 	}
-	// Then status.operation names a NodeJoin, whose own clear also takes the admission back. Once that NodeJoin is gone
-	// (its node was removed), only a withdrawal still can.
-	if machine.Status.NodeJoin != nil {
-		_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
-		if err == nil {
-			return nil, refuse(http.StatusConflict, "MACHINE_JOINS_OVER_SSH",
-				"the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
-		}
-		if !apierrors.IsNotFound(err) {
-			return nil, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
-		}
-	}
-	namespace, refused := g.agentNamespace(ctx, machine.Status.ClusterID)
-	if refused != nil {
-		return nil, refused
-	}
-	operation, err := typedobject.Get[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), machine.Status.Operation)
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errNodeOperationLookup
-	}
-	if operation.Status.Phase != "Blocked" && operation.Status.Phase != "Failed" {
-		return nil, refuse(http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
-	}
-	return &operation, nil
-}
-
-// finishWithdrawal deletes the stopped operation of a Machine whose request is taken back.
-func (g *Gateway) finishWithdrawal(c *gin.Context, machine *stationv1alpha1.Machine, operation *stationv1alpha1.NodeOperation) {
-	ctx := c.Request.Context()
-	if operation != nil {
-		asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(operation.UID))}
-		err := g.nodeOperations(operation.Namespace).Delete(ctx, operation.Name, asRead)
-		if refused := refuseDelete(err, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed"); refused != nil {
-			respondRefusal(c, refused)
-			return
-		}
-	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey),
-		"machine", machine.Name, "operation", machine.Status.Operation)
-	c.JSON(http.StatusOK, gin.H{"name": machine.Name})
+	c.JSON(http.StatusOK, gin.H{"name": name})
 }
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=: the
@@ -276,7 +87,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		}
 		classes[nc.Name] = class
 	}
-	joins, err := g.machineJoins(ctx)
+	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeOperation request failed")
 		return
@@ -328,15 +139,13 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	if _, err := g.stationNamespace(c, request.ClusterID); err != nil {
 		return
 	}
-	joins, err := g.machineJoins(ctx)
+	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeOperation request failed")
 		return
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,
-		g.machines(),
-		g.nodeClasses(),
-		g.stationClient.Resource(stations.RobotModelsResource),
+		g.machines(), g.nodeClasses(), g.stationClient.Resource(stations.RobotModelsResource),
 		c.GetString(authSubjectKey), time.Now())
 	c.JSON(http.StatusOK, gin.H{"machines": answers})
 }

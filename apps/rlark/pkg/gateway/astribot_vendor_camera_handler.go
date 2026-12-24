@@ -36,7 +36,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", robot.Namespace, robot.Name) {
 		return
 	}
-	machine, refused := g.joinedMachine(ctx, robot.Name, robot.Namespace)
+	machine, refused := g.machineRequests().JoinedAs(ctx, robot.Name, robot.Namespace)
 	if refused != nil {
 		respondRefusal(c, refused)
 		return

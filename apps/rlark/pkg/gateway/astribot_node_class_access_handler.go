@@ -14,9 +14,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -101,19 +101,18 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 }
 
 // existingNodeClass is the NodeClass the request names. On failure it has answered.
-func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass, dynamic.ResourceInterface, bool) {
-	classes := g.nodeClasses()
-	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), classes, c.Param("name"))
-	if refused := refuseLookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
+func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass, bool) {
+	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), c.Param("name"))
+	if refused := refuse.Lookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
 		respondRefusal(c, refused)
-		return nil, nil, false
+		return nil, false
 	}
-	return &class, classes, true
+	return &class, true
 }
 
 // handleGetNodeClassAccess answers GET /api/v1/station/node-classes/{name}/access.
 func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
-	class, _, ok := g.existingNodeClass(c)
+	class, ok := g.existingNodeClass(c)
 	if !ok {
 		return
 	}
@@ -145,7 +144,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	class, classes, ok := g.existingNodeClass(c)
+	class, ok := g.existingNodeClass(c)
 	if !ok {
 		return
 	}
@@ -162,7 +161,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	set, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
 	patch["metadata"] = map[string]any{"annotations": map[string]any{nodeClassPasswordsSetAnnotation: string(set)}}
 	body, _ := json.Marshal(patch)
-	patched, err := classes.Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{})
+	patched, err := g.nodeClasses().Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{})
 	if err != nil {
 		log.FromContext(ctx).Error(err, "record who entered the passwords of a NodeClass", "class", name)
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
@@ -205,19 +204,19 @@ func nodePasswordWrites(
 
 // storeNodeClassPasswords writes the values into the job secrets that exist, by secret and key, leaving their other
 // values as they are.
-func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) *refusal {
+func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) *refuse.Refusal {
 	for secret, values := range writes {
 		err := g.changeJobSecret(ctx, secret, func(stored *jobSecretRequest) bool {
 			maps.Copy(stored.Data, values)
 			return true
 		})
 		if apierrors.IsNotFound(err) {
-			return refuseConflict("secret " + secret + ", which the NodeClass names, does not exist; " +
+			return refuse.Conflict("secret " + secret + ", which the NodeClass names, does not exist; " +
 				"create it with the entry device's password first")
 		}
 		if err != nil {
 			log.FromContext(ctx).Error(err, "write the passwords of a NodeClass", "class", class, "secret", secret)
-			return refuseUnavailable("secret request failed")
+			return refuse.Unavailable("secret request failed")
 		}
 		log.FromContext(ctx).WithName("audit").Info("node class access", "action", "set", "actor", actor, "class", class, "secret", secret,
 			"keys", strings.Join(slices.Collect(maps.Keys(values)), ","))

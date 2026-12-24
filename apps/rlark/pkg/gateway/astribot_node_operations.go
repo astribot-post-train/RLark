@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -68,7 +69,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		if err != nil && !apierrors.IsNotFound(err) {
 			log.FromContext(ctx).Error(err, "delete the node's join record", "cluster", request.ClusterID, "node", request.NodeName)
 		}
-		c.Header("Location", "/api/v1/station/node-operations/"+name+"?cluster_id="+request.ClusterID)
+		c.Header("Location", nodeOperationPath(name, request.ClusterID))
 	}
 	c.JSON(http.StatusAccepted, safeNodeOperation(operation))
 }
@@ -77,7 +78,7 @@ func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
 	if len(validation.IsDNS1123Subdomain(r.ClusterID)) != 0 || len(validation.IsDNS1123Subdomain(r.RequestID)) != 0 {
 		return fmt.Errorf("cluster_id and request_id must be DNS subdomains")
 	}
-	if r.Action != "Remove" {
+	if r.Action != stationv1alpha1.NodeOperationRemove {
 		return fmt.Errorf("unsupported node operation action: only Remove is asked for here")
 	}
 	if len(validation.IsDNS1123Subdomain(r.NodeName)) != 0 {
@@ -90,59 +91,39 @@ func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
 }
 
 // removalRefusal is why the node is not removed now, by the operation of this name; nil when it may be.
-func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, request nodeOperationCreateRequest) *refusal {
+func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, request nodeOperationCreateRequest) *refuse.Refusal {
 	if request.NodeUID == "" {
 		record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), request.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
-			return refuseUnavailable("Station API request failed")
+			return refuse.Unavailable("Station API request failed")
 		}
 		if err == nil && stations.HasNodeUIDConflict(&record) {
-			return refuseConflict("the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
+			return refuse.Conflict("the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
 		}
 	}
 	if request.RecordOnly {
 		_, err := g.rlarkNodes(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
 		if err == nil {
-			return refuseConflict("the node is in the cluster: only the record of a name without a node is cleared here")
+			return refuse.Conflict("the node is in the cluster: only the record of a name without a node is cleared here")
 		}
 		if !apierrors.IsNotFound(err) {
-			return refuseUnavailable("Station API request failed")
+			return refuse.Unavailable("Station API request failed")
 		}
 	}
 	// One removal at a time per node: a second operation while one is still
 	// pending or running would power, drain, reset, and delete concurrently.
 	// A terminal failure may be retried with a new request ID.
-	removals, err := g.activeNodeOperations(ctx, namespace, request.NodeName, "Remove")
+	removals, err := g.machineRequests().ActiveOperations(ctx, namespace, request.NodeName, stationv1alpha1.NodeOperationRemove)
 	if err != nil {
-		return refuseUnavailable("node operations could not be listed")
+		return refuse.Unavailable("node operations could not be listed")
 	}
 	for _, other := range removals {
 		if other != name {
-			return refuse(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS",
+			return refuse.New(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS",
 				fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other))
 		}
 	}
 	return nil
-}
-
-// activeNodeOperations names the node's operations of the action that have not ended.
-func (g *Gateway) activeNodeOperations(ctx context.Context, namespace, nodeName, action string) ([]string, error) {
-	operations, err := typedobject.List[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	var active []string
-	for i := range operations {
-		op := &operations[i]
-		if op.Spec.Action == action && op.Spec.NodeName == nodeName && !nodeOperationEnded(op.Status.Phase) {
-			active = append(active, op.Name)
-		}
-	}
-	return active, nil
-}
-
-func nodeOperationEnded(phase string) bool {
-	return phase == "Succeeded" || phase == "Failed" || phase == "Blocked"
 }
 
 // createRemoval asks station-controller for the removal, which logs in nowhere: the node is reset from inside its
@@ -150,7 +131,7 @@ func nodeOperationEnded(phase string) bool {
 // name that has none (a join that never finished). The same request made again is answered with its operation.
 func (g *Gateway) createRemoval(
 	ctx context.Context, namespace, name string, request nodeOperationCreateRequest, actor string,
-) (operation *unstructured.Unstructured, replayed bool, refused *refusal) {
+) (operation *unstructured.Unstructured, replayed bool, refused *refuse.Refusal) {
 	spec, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(&stationv1alpha1.NodeOperationSpec{
 		RequestID: request.RequestID, Action: request.Action, ClusterID: request.ClusterID,
 		NodeName: request.NodeName, NodeUID: request.NodeUID, RequestedBy: actor,
@@ -166,21 +147,27 @@ func (g *Gateway) createRemoval(
 		return created, false, nil
 	}
 	if !apierrors.IsAlreadyExists(err) {
-		return nil, false, refuseUnavailable("node operation could not be created")
+		return nil, false, refuse.Unavailable("node operation could not be created")
 	}
 	existing, err := operations.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return nil, false, refuseUnavailable("node operation lookup failed")
+		return nil, false, refuse.Unavailable("node operation lookup failed")
 	}
 	if !apiequality.Semantic.DeepEqual(existing.Object["spec"], any(spec)) {
-		return nil, false, refuseConflict("request ID is already used for a different operation")
+		return nil, false, refuse.Conflict("request ID is already used for a different operation")
 	}
 	return existing, true, nil
 }
 
+func nodeOperationPath(name, clusterID string) string {
+	return "/api/v1/station/node-operations/" + name + "?cluster_id=" + clusterID
+}
+
 func safeNodeOperation(op *unstructured.Unstructured) map[string]any {
-	metadata := map[string]any{
-		"name": op.GetName(), "namespace": op.GetNamespace(), "uid": op.GetUID(), "creationTimestamp": op.GetCreationTimestamp(),
+	metadata := map[string]any{"name": op.GetName(), "namespace": op.GetNamespace()}
+	// A rejoin is answered before station-controller has made its operation.
+	if op.GetUID() != "" {
+		metadata["uid"], metadata["creationTimestamp"] = op.GetUID(), op.GetCreationTimestamp()
 	}
 	// What a removal's PowerOff stage found (station-controller, RobotPowerOff).
 	if note := op.GetAnnotations()[stationv1alpha1.PowerOffAnnotation]; note != "" {
@@ -198,7 +185,7 @@ func (g *Gateway) handleGetNodeOperation(c *gin.Context) {
 		return
 	}
 	op, err := g.nodeOperations(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if refused := refuseLookup(err, "node operation not found", "node operation lookup failed"); refused != nil {
+	if refused := refuse.Lookup(err, "node operation not found", "node operation lookup failed"); refused != nil {
 		respondRefusal(c, refused)
 		return
 	}

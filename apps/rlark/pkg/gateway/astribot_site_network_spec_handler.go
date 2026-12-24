@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -37,20 +38,20 @@ func siteNetworkListsOf(network *unstructured.Unstructured) gin.H {
 }
 
 // replaceIn puts each list given in the place of the spec's and names them.
-func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (changed []string, refused *refusal) {
+func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (changed []string, refused *refuse.Refusal) {
 	for list, data := range map[string]json.RawMessage{"nodes": lists.Nodes, "names": lists.Names, "sites": lists.Sites} {
 		if data == nil {
 			continue
 		}
 		var entries []any
 		if err := utiljson.Unmarshal(data, &entries); err != nil || entries == nil {
-			return nil, refuseInvalid(list + " must be a list")
+			return nil, refuse.Invalid(list + " must be a list")
 		}
 		_ = unstructured.SetNestedSlice(network.Object, entries, "spec", list)
 		changed = append(changed, list)
 	}
 	if len(changed) == 0 {
-		return nil, refuseInvalid("give nodes, names or sites")
+		return nil, refuse.Invalid("give nodes, names or sites")
 	}
 	return changed, nil
 }

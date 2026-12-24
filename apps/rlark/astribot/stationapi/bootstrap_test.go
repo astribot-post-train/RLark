@@ -523,7 +523,7 @@ func TestRetiredAdmissionCannotBeRedeemedOrReissued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (nodeadmission.Service{Client: client}).Reissue(t.Context(), "admin", &retired, time.Hour); err == nil || err.HTTPStatus() != http.StatusConflict {
+	if _, err := (nodeadmission.Service{Client: client}).Reissue(t.Context(), "admin", &retired, time.Hour); err == nil || err.Status != http.StatusConflict {
 		t.Fatalf("retired reissue: %v", err)
 	}
 }

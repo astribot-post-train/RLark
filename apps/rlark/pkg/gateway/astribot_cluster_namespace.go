@@ -10,6 +10,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 )
@@ -67,9 +68,9 @@ func (g *Gateway) nodeClasses() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.NodeClassGVR)
 }
 
-func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refusal) {
+func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refuse.Refusal) {
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), clusterID)
-	return cluster.Spec.AgentNamespace, refuseLookup(err, "Cluster not found", "Cluster API request failed")
+	return cluster.Spec.AgentNamespace, refuse.Lookup(err, "Cluster not found", "Cluster API request failed")
 }
 
 // stationNamespace is agentNamespace for a handler: on failure it has answered.

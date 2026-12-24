@@ -112,7 +112,18 @@ const (
 	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
 	NodeOperationBlocked   = "Blocked"
 	NodeOperationSucceeded = "Succeeded"
+	NodeOperationFailed    = "Failed"
 )
+
+// NodeOperationStopped is whether an operation of the phase ended without having succeeded.
+func NodeOperationStopped(phase string) bool {
+	return phase == NodeOperationFailed || phase == NodeOperationBlocked
+}
+
+// NodeOperationEnded is whether an operation of the phase is not taken further.
+func NodeOperationEnded(phase string) bool {
+	return phase == NodeOperationSucceeded || NodeOperationStopped(phase)
+}
 
 type NodeOperationStatus struct {
 	// +kubebuilder:validation:Enum=Pending;Running;Blocked;Succeeded;Failed

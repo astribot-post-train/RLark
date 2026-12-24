@@ -1,0 +1,50 @@
+// Package refuse says why a request is not carried out. The rules return it, so they are read without the HTTP around
+// them, and the handlers answer it in their own envelope.
+package refuse
+
+import (
+	"net/http"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// Refusal has a code only where it says more than the status, and a KubeReason only when the Kubernetes API refused.
+type Refusal struct {
+	Status                    int
+	Code, Message, KubeReason string
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
+func New(status int, code, message string) *Refusal {
+	return &Refusal{Status: status, Code: code, Message: message}
+}
+
+// Invalid is a request nothing can be done with as it is written.
+func Invalid(message string) *Refusal { return New(http.StatusBadRequest, "", message) }
+
+// Conflict is a request the objects as they are now do not allow.
+func Conflict(message string) *Refusal { return New(http.StatusConflict, "", message) }
+
+// Unavailable is a failure of what the request needs asked.
+func Unavailable(message string) *Refusal { return New(http.StatusBadGateway, "", message) }
+
+// Lookup is why an object that was asked for by name is not there: 404 when there is none, 502 when it could not be
+// read, nil without an error.
+func Lookup(err error, missing, failed string) *Refusal {
+	switch {
+	case err == nil:
+		return nil
+	case apierrors.IsNotFound(err):
+		return New(http.StatusNotFound, "", missing)
+	}
+	return Unavailable(failed)
+}
+
+// Delete is why an object was not deleted; nil when it was, or was gone already.
+func Delete(err error, code, message string) *Refusal {
+	if err == nil || apierrors.IsNotFound(err) {
+		return nil
+	}
+	return New(http.StatusBadGateway, code, message)
+}

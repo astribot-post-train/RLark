@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -97,17 +98,17 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 // readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
 func (g *Gateway) readBodySnapshot(
 	ctx context.Context, read stations.MemberReader, agentID, name, uid, body string,
-) (*stationBodySnapshot, *refusal) {
+) (*stationBodySnapshot, *refuse.Refusal) {
 	pod, err := read.InstalledRobotAddonPod(ctx, agentID, name)
 	if err != nil {
-		return nil, refuseUnavailable("Body observer is unavailable")
+		return nil, refuse.Unavailable("Body observer is unavailable")
 	}
 	if pod == "" {
 		return nil, nil
 	}
 	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath), nil)
 	if err != nil {
-		return nil, refuseUnavailable("Body observer is unavailable")
+		return nil, refuse.Unavailable("Body observer is unavailable")
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
@@ -117,7 +118,7 @@ func (g *Gateway) readBodySnapshot(
 	answered := response.StatusCode == http.StatusOK &&
 		json.NewDecoder(io.LimitReader(response.Body, stations.BodySnapshotLimit)).Decode(&snapshot) == nil
 	if !answered || !snapshot.Is(uid) || snapshot.Body != body {
-		return nil, refuseUnavailable("Body observer returned an unavailable or mismatched snapshot")
+		return nil, refuse.Unavailable("Body observer returned an unavailable or mismatched snapshot")
 	}
 	return &snapshot, nil
 }

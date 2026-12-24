@@ -199,5 +199,5 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if err == nil && stored.Data[robotSSHKeysKey] == want.Data[robotSSHKeysKey] && slices.Equal(stored.Clusters, want.Clusters) {
 		return nil
 	}
-	return putJobSecret(ctx, g.rawClient, g.managementNamespace(), "rlark:ssh-keys", want, true)
+	return g.putJobSecret(ctx, "rlark:ssh-keys", want)
 }

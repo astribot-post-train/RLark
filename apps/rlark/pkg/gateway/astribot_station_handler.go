@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -165,7 +166,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if refused := refuseLookup(err, "site node not found", "Station API request failed"); refused != nil {
+	if refused := refuse.Lookup(err, "site node not found", "Station API request failed"); refused != nil {
 		respondRefusal(c, refused)
 		return
 	}

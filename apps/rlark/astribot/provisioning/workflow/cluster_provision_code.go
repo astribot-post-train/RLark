@@ -13,6 +13,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -40,8 +41,8 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		return
 	}
 	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if refused := (*nodeadmission.Error)(nil); errors.As(err, &refused) {
-		c.JSON(refused.HTTPStatus(), gin.H{"error": refused.Error()})
+	if refused := (*refuse.Refusal)(nil); errors.As(err, &refused) {
+		c.JSON(refused.Status, gin.H{"error": refused.Error()})
 		return
 	}
 	if err != nil {

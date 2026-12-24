@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -61,17 +62,17 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 }
 
 // stationInUse refuses to delete the record of a node that is in its cluster; nil when the record may go.
-func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *refusal {
+func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *refuse.Refusal {
 	phase := stations.EnrollmentPhase(record)
 	if record.Spec.Retired || phase == "Conflict" {
 		return nil
 	}
 	_, err := g.rlarkNodes(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
-		return refuseUnavailable("Station API request failed")
+		return refuse.Unavailable("Station API request failed")
 	}
 	if err == nil || phase == "Bound" {
-		return refuseConflict("the node is in the cluster: remove it first")
+		return refuse.Conflict("the node is in the cluster: remove it first")
 	}
 	return nil
 }

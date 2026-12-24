@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
@@ -153,10 +154,10 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 	}
 	answer := gin.H{"success": true, "name": account.Name, "token": token}
 	if account.DeliverSecret != "" {
-		err = putJobSecret(ctx, g.rawClient, g.managementNamespace(), subject, jobSecretRequest{
+		err = g.putJobSecret(ctx, subject, jobSecretRequest{
 			Name: account.DeliverSecret, Description: "token of service account " + account.Name, Clusters: account.DeliverClusters,
 			Data: map[string]string{"token": token, "service-account": account.Name},
-		}, true)
+		})
 		if err != nil {
 			log.FromContext(ctx).Error(err, "deliver the token of a service account", "name", account.Name, "secret", account.DeliverSecret)
 			answer["delivery_error"] = err.Error()
@@ -218,17 +219,17 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 }
 
 // tokenDeliveryRefusal is why a new account's token cannot be delivered as asked; nil when it can.
-func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelivery) *refusal {
+func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelivery) *refuse.Refusal {
 	declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{
 		Name: deliver.SecretName, Clusters: deliver.Clusters, Data: map[string]string{"token": "x"},
 	})
 	if err != nil {
-		return refuseInvalid("deliver: " + err.Error())
+		return refuse.Invalid("deliver: " + err.Error())
 	}
 	// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
 	_, err = g.managementSecrets().Get(ctx, declaration.Name, metav1.GetOptions{})
 	if err == nil {
-		return refuse(http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
+		return refuse.New(http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
 	}
 	if !errors.IsNotFound(err) {
 		return refuseKubeError(fmt.Sprintf("read the secret to deliver as: %v", err), err)

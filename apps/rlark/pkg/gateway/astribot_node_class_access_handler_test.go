@@ -38,8 +38,8 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	if status, body := nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"x86-secret"}`); status != 409 {
 		t.Fatalf("a password for a secret that does not exist: %d %s", status, body)
 	}
-	if err := putJobSecret(ctx, g.rawClient, "management", "bob", jobSecretRequest{Name: "orin-access", Description: "the Orins", Clusters: []string{"robots"},
-		Data: map[string]string{"password": "orin-secret", "ssh_key": "a key"}}, false); err != nil {
+	if err := g.putJobSecret(ctx, "bob", jobSecretRequest{Name: "orin-access", Description: "the Orins", Clusters: []string{"robots"},
+		Data: map[string]string{"password": "orin-secret", "ssh_key": "a key"}}); err != nil {
 		t.Fatal(err)
 	}
 

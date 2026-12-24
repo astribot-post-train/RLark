@@ -1,67 +1,42 @@
 package gateway
 
 import (
+	"cmp"
+	"errors"
 	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// refusal is why a request is not carried out, as the handler answers it. The rules return it, so they are read without
-// the HTTP around them.
-type refusal struct {
-	status                int
-	code, message, reason string
+// refusalCodes are the codes of the refusals whose status says it all.
+var refusalCodes = map[int]string{
+	http.StatusBadRequest: CodeInvalidRequest,
+	http.StatusNotFound:   CodeResourceNotFound,
+	http.StatusConflict:   CodeResourceConflict,
+	http.StatusBadGateway: CodeUpstreamUnavailable,
 }
 
-func (r *refusal) Error() string { return r.message }
-
-func respondRefusal(c *gin.Context, refused *refusal) {
-	respondErrorFull(c, refused.status, refused.code, refused.reason, refused.message, nil)
+func respondRefusal(c *gin.Context, refused *refuse.Refusal) {
+	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.KubeReason, refused.Message, nil)
 }
 
-func refuse(status int, code, message string) *refusal {
-	return &refusal{status: status, code: code, message: message}
-}
-
-func refuseInvalid(message string) *refusal {
-	return refuse(http.StatusBadRequest, CodeInvalidRequest, message)
-}
-
-func refuseConflict(message string) *refusal {
-	return refuse(http.StatusConflict, CodeResourceConflict, message)
-}
-
-func refuseUnavailable(message string) *refusal {
-	return refuse(http.StatusBadGateway, CodeUpstreamUnavailable, message)
-}
-
-// refuseLookup is why an object that was asked for by name is not there: 404 when there is none, 502 when it could not
-// be read, nil without an error.
-func refuseLookup(err error, missing, failed string) *refusal {
-	switch {
-	case err == nil:
-		return nil
-	case apierrors.IsNotFound(err):
-		return refuse(http.StatusNotFound, CodeResourceNotFound, missing)
+// respondFailure answers a refusal as it says, and any other error as the management API's, with the message.
+func respondFailure(c *gin.Context, message string, err error) {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		respondRefusal(c, refused)
+		return
 	}
-	return refuseUnavailable(failed)
-}
-
-// refuseDelete is why an object was not deleted; nil when it was, or was gone already.
-func refuseDelete(err error, code, message string) *refusal {
-	if err == nil || apierrors.IsNotFound(err) {
-		return nil
-	}
-	return refuse(http.StatusBadGateway, code, message)
+	respondKubeError(c, message, err)
 }
 
 // refuseKubeError is respondKubeError's answer.
-func refuseKubeError(message string, err error) *refusal {
+func refuseKubeError(message string, err error) *refuse.Refusal {
 	status, code := kubeErrorStatus(err)
-	return &refusal{status: status, code: code, message: message, reason: string(apierrors.ReasonForError(err))}
+	return &refuse.Refusal{Status: status, Code: code, Message: message, KubeReason: string(apierrors.ReasonForError(err))}
 }
 
 // bindJSON reads a request body whose unknown fields are ignored. On failure it has answered.

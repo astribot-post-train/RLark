@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
@@ -102,7 +101,7 @@ func (req jobSecretRequest) declared() (storedJobSecret, error) {
 func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secret, error) {
 	declared, err := req.declared()
 	if err != nil {
-		return nil, &jobSecretInvalid{err}
+		return nil, refuse.Invalid(err.Error())
 	}
 	labels := map[string]string{jobSecretLabel: "true"}
 	apply := distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
@@ -133,33 +132,37 @@ func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secr
 	}, nil
 }
 
-// putJobSecret creates the declaration or, with replace, writes over the one of the same name.
-func putJobSecret(
-	ctx context.Context, client kubernetes.Interface, namespace, subject string, req jobSecretRequest, replace bool,
-) error {
-	secret, err := buildJobSecretReplication(namespace, req)
+// createJobSecretDeclaration refuses a name that is taken.
+func (g *Gateway) createJobSecretDeclaration(ctx context.Context, subject string, req jobSecretRequest) error {
+	declaration, err := buildJobSecretReplication(g.managementNamespace(), req)
 	if err != nil {
 		return err
 	}
-	secrets := client.CoreV1().Secrets(namespace)
-	if replace {
-		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
-		if err == nil {
-			return replaceJobSecret(ctx, client, current, secret)
-		}
-		if !errors.IsNotFound(err) {
-			return err
-		}
-	}
-	tenant.SetIdentity(secret, tenant.DefaultID, subject)
-	_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
+	tenant.SetIdentity(declaration, tenant.DefaultID, subject)
+	_, err = g.managementSecrets().Create(ctx, declaration, metav1.CreateOptions{})
 	return err
 }
 
-// replaceJobSecret gives the declaration that was read the data of the new one: a change of it since is a Conflict.
-func replaceJobSecret(ctx context.Context, client kubernetes.Interface, current, declaration *v1.Secret) error {
+// putJobSecret writes over the declaration of the name or creates it.
+func (g *Gateway) putJobSecret(ctx context.Context, subject string, req jobSecretRequest) error {
+	current, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(strings.TrimSpace(req.Name)), metav1.GetOptions{})
+	if errors.IsNotFound(err) {
+		return g.createJobSecretDeclaration(ctx, subject, req)
+	}
+	if err != nil {
+		return err
+	}
+	return g.replaceJobSecret(ctx, current, req)
+}
+
+// replaceJobSecret gives the declaration that was read the data of the request: a change of it since is a Conflict.
+func (g *Gateway) replaceJobSecret(ctx context.Context, current *v1.Secret, req jobSecretRequest) error {
+	declaration, err := buildJobSecretReplication(current.Namespace, req)
+	if err != nil {
+		return err
+	}
 	current.Data = declaration.Data
-	_, err := client.CoreV1().Secrets(current.Namespace).Update(ctx, current, metav1.UpdateOptions{})
+	_, err = g.managementSecrets().Update(ctx, current, metav1.UpdateOptions{})
 	return err
 }
 
@@ -168,18 +171,14 @@ func (g *Gateway) managementSecrets() corev1client.SecretInterface {
 	return g.rawClient.CoreV1().Secrets(g.managementNamespace())
 }
 
-type jobSecretInvalid struct{ error }
-
-func (g *Gateway) respondJobSecretError(c *gin.Context, err error) {
-	switch invalid := (*jobSecretInvalid)(nil); {
-	case stderrors.As(err, &invalid):
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
+func respondJobSecretError(c *gin.Context, err error) {
+	switch {
 	case errors.IsAlreadyExists(err):
 		respondError(c, http.StatusConflict, CodeInvalidRequest, "a secret of this name exists")
 	case errors.IsNotFound(err):
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "secret not found")
 	default:
-		respondKubeError(c, fmt.Sprintf("job secret: %v", err), err)
+		respondFailure(c, fmt.Sprintf("job secret: %v", err), err)
 	}
 }
 
@@ -188,8 +187,8 @@ func (g *Gateway) createJobSecret(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	if err := putJobSecret(c.Request.Context(), g.rawClient, g.managementNamespace(), c.GetString(authSubjectKey), req, false); err != nil {
-		g.respondJobSecretError(c, err)
+	if err := g.createJobSecretDeclaration(c.Request.Context(), c.GetString(authSubjectKey), req); err != nil {
+		respondJobSecretError(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"success": true, "name": strings.TrimSpace(req.Name)})
@@ -207,7 +206,7 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 	ctx := c.Request.Context()
 	current, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(req.Name), metav1.GetOptions{})
 	if err != nil {
-		g.respondJobSecretError(c, err)
+		respondJobSecretError(c, err)
 		return
 	}
 	if len(req.Data) == 0 {
@@ -219,12 +218,8 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 		req.Data = stored.Data
 		req.Description = cmp.Or(req.Description, stored.Description)
 	}
-	declaration, err := buildJobSecretReplication(current.Namespace, req)
-	if err == nil {
-		err = replaceJobSecret(ctx, g.rawClient, current, declaration)
-	}
-	if err != nil {
-		g.respondJobSecretError(c, err)
+	if err := g.replaceJobSecret(ctx, current, req); err != nil {
+		respondJobSecretError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "name": req.Name})
@@ -255,7 +250,7 @@ func (g *Gateway) listJobSecrets(c *gin.Context) {
 func (g *Gateway) deleteJobSecret(c *gin.Context) {
 	declaration := jobSecretReplicationName(c.Param("name"))
 	if err := g.managementSecrets().Delete(c.Request.Context(), declaration, metav1.DeleteOptions{}); err != nil {
-		g.respondJobSecretError(c, err)
+		respondJobSecretError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -296,11 +291,7 @@ func (g *Gateway) changeJobSecret(ctx context.Context, name string, change func(
 		if err != nil || !change(&stored) {
 			return err
 		}
-		declaration, err := buildJobSecretReplication(current.Namespace, stored)
-		if err != nil {
-			return err
-		}
-		return replaceJobSecret(ctx, g.rawClient, current, declaration)
+		return g.replaceJobSecret(ctx, current, stored)
 	})
 }
 

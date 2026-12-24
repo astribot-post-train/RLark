@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -54,7 +55,7 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 }
 
 // nodeDisplayNameUsed refuses a display name that another Node of any cluster shows.
-func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, displayName string) *refusal {
+func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, displayName string) *refuse.Refusal {
 	nodes, err := g.accessors["nodes"].list(ctx, metav1.NamespaceAll, metav1.ListOptions{})
 	if err != nil {
 		return refuseKubeError(err.Error(), err)
@@ -66,7 +67,7 @@ func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, disp
 		}
 	}
 	if err := displayNameFree(displayName, others); err != nil {
-		return refuseConflict(err.Error())
+		return refuse.Conflict(err.Error())
 	}
 	return nil
 }

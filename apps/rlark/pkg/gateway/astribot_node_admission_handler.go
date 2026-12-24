@@ -9,6 +9,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,7 +81,7 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	}
 	issued, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
 	if refused != nil {
-		respondAdmissionError(c, refused)
+		respondRefusal(c, refused)
 		return
 	}
 	status := http.StatusOK
@@ -93,15 +94,6 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 
 func (g *Gateway) admissionService() nodeadmission.Service {
 	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
-}
-
-func respondAdmissionError(c *gin.Context, refused *nodeadmission.Error) {
-	code := map[nodeadmission.Refusal]string{
-		nodeadmission.Invalid:     CodeInvalidRequest,
-		nodeadmission.Conflict:    CodeResourceConflict,
-		nodeadmission.Unavailable: CodeUpstreamUnavailable,
-	}[refused.Refusal]
-	respondError(c, refused.HTTPStatus(), code, refused.Error())
 }
 
 // handleReissueNodeAdmission answers POST /api/v1/station/node-admissions/:name/reissue:
@@ -122,7 +114,7 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	}
 	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, ttl)
 	if refused != nil {
-		respondAdmissionError(c, refused)
+		respondRefusal(c, refused)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -140,7 +132,7 @@ func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	}
 	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission)
 	if refused != nil {
-		respondAdmissionError(c, refused)
+		respondRefusal(c, refused)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"admission": view})
@@ -152,7 +144,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 		return nil, false
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
-	if refused := refuseLookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
+	if refused := refuse.Lookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
 		respondRefusal(c, refused)
 		return nil, false
 	}
