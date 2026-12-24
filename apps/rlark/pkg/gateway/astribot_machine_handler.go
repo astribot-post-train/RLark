@@ -72,8 +72,8 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 		op := &joins[i]
 		machineName := op.Labels[stationv1alpha1.MachineLabel]
 		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
-			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineGenerationAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
-			Action: op.Spec.Action, Holder: op.Spec.Holder,
+			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineGenerationAnnotation],
+			Phase: op.Status.Phase, Stage: op.Status.Stage, Action: op.Spec.Action, Holder: op.Spec.Holder,
 		})
 	}
 	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})
@@ -119,9 +119,10 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 		respondRefusal(c, refused)
 		return
 	}
-	uid := machine.GetUID()
-	if err := machines.Delete(ctx, machine.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
-		respondError(c, http.StatusBadGateway, "MACHINE_DELETE_FAILED", "machine delete failed")
+	asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(machine.GetUID()))}
+	err = machines.Delete(ctx, machine.GetName(), asRead)
+	if refused := refuseDelete(err, "MACHINE_DELETE_FAILED", "machine delete failed"); refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(),
@@ -137,8 +138,9 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 		return 0, 0, errNodeOperationLookup
 	}
 	for _, operation := range operationList.Items {
-		if err := g.nodeOperations(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return 0, 0, refuse(http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
+		err := g.nodeOperations(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{})
+		if refused := refuseDelete(err, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed"); refused != nil {
+			return 0, 0, refused
 		}
 	}
 	joinClient := g.kubeClient.RlinfV1alpha1().NodeJoins()
@@ -147,8 +149,9 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 		return 0, 0, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
 	}
 	for _, join := range joinList.Items {
-		if err := joinClient.Delete(ctx, join.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return 0, 0, refuse(http.StatusBadGateway, "NODE_JOIN_DELETE_FAILED", "node join delete failed")
+		err := joinClient.Delete(ctx, join.Name, metav1.DeleteOptions{})
+		if refused := refuseDelete(err, "NODE_JOIN_DELETE_FAILED", "node join delete failed"); refused != nil {
+			return 0, 0, refused
 		}
 	}
 	return len(operationList.Items), len(joinList.Items), nil
@@ -218,9 +221,10 @@ func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alph
 func (g *Gateway) finishWithdrawal(c *gin.Context, machine *stationv1alpha1.Machine, operation *stationv1alpha1.NodeOperation) {
 	ctx := c.Request.Context()
 	if operation != nil {
-		operations := g.nodeOperations(operation.Namespace)
-		if err := operations.Delete(ctx, operation.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &operation.UID}}); err != nil && !apierrors.IsNotFound(err) {
-			respondError(c, http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
+		asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(operation.UID))}
+		err := g.nodeOperations(operation.Namespace).Delete(ctx, operation.Name, asRead)
+		if refused := refuseDelete(err, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed"); refused != nil {
+			respondRefusal(c, refused)
 			return
 		}
 	}
@@ -247,11 +251,9 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	for i := range typedClasses {
 		nc := &typedClasses[i]
 		class := machineClass(nc)
-		if access, hasAccess, accessErr := g.nodeClassAccessOf(ctx, nc); accessErr != nil {
+		if class.Access, err = g.nodeClassAccessOf(ctx, nc); err != nil {
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass access status request failed")
 			return
-		} else if hasAccess {
-			class.Access = &access
 		}
 		classes[nc.Name] = class
 	}
@@ -275,7 +277,8 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
 	kind, model := nc.Identity()
 	class := stations.MachineClass{
-		Kind: string(kind), Model: nc.Spec.Model, RobotModel: model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil,
+		Kind: string(kind), Model: nc.Spec.Model, RobotModel: model,
+		Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil,
 	}
 	if nc.Spec.Discovery != nil {
 		class.HostKeyFingerprints = nc.Spec.Discovery.HostKeyFingerprints

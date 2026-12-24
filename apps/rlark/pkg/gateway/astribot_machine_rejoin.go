@@ -76,7 +76,9 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 
 // requestRejoin writes the request on the robot's Machine once it may rejoin. A request that is there already is left
 // as it is.
-func (g *Gateway) requestRejoin(ctx context.Context, request machineRejoinRequest, namespace string, machine *stationv1alpha1.Machine, actor string) (machineRejoin, *refusal) {
+func (g *Gateway) requestRejoin(
+	ctx context.Context, request machineRejoinRequest, namespace string, machine *stationv1alpha1.Machine, actor string,
+) (machineRejoin, *refusal) {
 	var rejoin machineRejoin
 	latest, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
 		rejoin = newMachineRejoin(request, namespace, *machine)
@@ -161,10 +163,6 @@ func (g *Gateway) previousRejoin(ctx context.Context, rejoin machineRejoin) (rej
 	return rejoinStopped, nil
 }
 
-func nodeOperationEnded(phase string) bool {
-	return phase == "Succeeded" || phase == "Failed" || phase == "Blocked"
-}
-
 // rejoinIdentityMatches checks the robot against its NodeAdmission, its Robot NodeClass and a registered model it is
 // observed as, and that no Join of the node is under way.
 func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoin) *refusal {
@@ -193,10 +191,17 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if !observedAsRobot(rejoin.machine.Status, classModel) {
 		return refuse(http.StatusConflict, "ROBOT_IDENTITY_MISMATCH", "observed Robot identity does not match the registered model")
 	}
-	if access := class.Spec.Access; access == nil || access.Entry == (stationv1alpha1.NodeClassEntry{}) || access.Node == (stationv1alpha1.NodeClassHost{}) {
+	if class.Spec.Access == nil {
 		return refuse(http.StatusConflict, "NODE_CLASS_CREDENTIALS_UNAVAILABLE", "NodeClass access configuration is incomplete")
 	}
-	return g.noActiveJoin(ctx, rejoin)
+	joins, err := g.activeNodeOperations(ctx, rejoin.namespace, rejoin.nodeName, "Join")
+	if err != nil {
+		return errNodeOperationLookup
+	}
+	if len(joins) > 0 {
+		return refuse(http.StatusConflict, "JOIN_IN_PROGRESS", "the node already has an active Join operation")
+	}
+	return nil
 }
 
 // rejoinAdmission is the NodeAdmission the robot joined under.
@@ -222,20 +227,6 @@ func observedAsRobot(status stationv1alpha1.MachineStatus, model string) bool {
 	observed := ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
 	return (observed.Model == "" || observed.Model == model) &&
 		(observed.Category == "" || observed.Category == "Robot") && status.IdentityVerified != "False"
-}
-
-func (g *Gateway) noActiveJoin(ctx context.Context, rejoin machineRejoin) *refusal {
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(rejoin.namespace), metav1.ListOptions{})
-	if err != nil {
-		return errNodeOperationLookup
-	}
-	for i := range operations {
-		op := &operations[i]
-		if op.Spec.Action == "Join" && op.Spec.NodeName == rejoin.nodeName && !nodeOperationEnded(op.Status.Phase) {
-			return refuse(http.StatusConflict, "JOIN_IN_PROGRESS", "the node already has an active Join operation")
-		}
-	}
-	return nil
 }
 
 // rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does.

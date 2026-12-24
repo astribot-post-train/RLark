@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -26,6 +27,19 @@ var displayNameMu sync.Mutex
 // errDisplayNameUsed is a display name another object already shows, as its
 // display name or as its metadata.name.
 var errDisplayNameUsed = errors.New("display name already used")
+
+// shownNames are what an object is shown by, and id is what it is called in a refusal.
+type shownNames struct{ id, name, displayName string }
+
+// displayNameFree refuses a display name that one of the others has as its display name or its name.
+func displayNameFree(displayName string, others []shownNames) error {
+	for _, other := range others {
+		if other.name == displayName || other.displayName == displayName {
+			return fmt.Errorf("%w by %s", errDisplayNameUsed, other.id)
+		}
+	}
+	return nil
+}
 
 // validateDisplayName binds {displayName} and answers 400 for a name the CRD
 // would refuse. The name is trimmed; an empty one clears the display name.

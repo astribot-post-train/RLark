@@ -61,26 +61,24 @@ func (g *Gateway) jobSecretValues(ctx context.Context, name string) (map[string]
 	return stored.Data, err
 }
 
-// nodeClassAccessOf reads which passwords of a class are there. ok is false
-// for a class that declares no access.
-func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (access stations.MachineClassAccess, ok bool, err error) {
+// nodeClassAccessOf reads which passwords of a class are there, nil for a class
+// that declares no access.
+func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (*stations.MachineClassAccess, error) {
 	if class.Spec.Access == nil {
-		return access, false, nil
+		return nil, nil
 	}
 	entry, node := class.Spec.Access.Entry.Password, class.Spec.Access.Node.Password
 	sudo := ptr.Deref(class.Spec.Access.Node.SudoPassword, stationv1alpha1.SecretValue{})
-	if entry.Secret == "" {
-		access.Entry.Key = entry.Key
-		return access, false, nil
-	}
 	values := map[string]map[string]string{}
 	for _, secret := range []string{entry.Secret, node.Secret, sudo.Secret} {
 		if _, read := values[secret]; read || secret == "" {
 			continue
 		}
-		if values[secret], err = g.jobSecretValues(ctx, secret); err != nil {
-			return access, false, err
+		stored, err := g.jobSecretValues(ctx, secret)
+		if err != nil {
+			return nil, err
 		}
+		values[secret] = stored
 	}
 	password := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
 		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: values[ref.Secret][ref.Key] != ""}
@@ -94,11 +92,11 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 		}
 		return read
 	}
-	access.Entry, access.Node = password(entry), enteredHere(node)
+	access := &stations.MachineClassAccess{Entry: password(entry), Node: enteredHere(node)}
 	if sudo.Secret != "" {
 		access.Sudo = ptr.To(enteredHere(sudo))
 	}
-	return access, true, nil
+	return access, nil
 }
 
 // existingNodeClass is the NodeClass the request names. On failure it has answered.
@@ -118,13 +116,13 @@ func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
 	if !ok {
 		return
 	}
-	access, declared, err := g.nodeClassAccessOf(c.Request.Context(), class)
+	access, err := g.nodeClassAccessOf(c.Request.Context(), class)
 	if err != nil {
 		log.FromContext(c.Request.Context()).Error(err, "read the passwords of a NodeClass", "class", class.Name)
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "secret request failed")
 		return
 	}
-	if !declared {
+	if access == nil {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
 		return
 	}
@@ -150,7 +148,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if class.Spec.Access == nil || class.Spec.Access.Node.Password.Secret == "" {
+	if class.Spec.Access == nil {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
 		return
 	}
@@ -174,7 +172,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return
 	}
-	access, _, err := g.nodeClassAccessOf(ctx, &updated)
+	access, err := g.nodeClassAccessOf(ctx, &updated)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "secret request failed")
 		return

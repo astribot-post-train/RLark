@@ -44,8 +44,8 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	}
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"displayName": value}})
 	result, err := nodes.patch(ctx, namespace, name, patch)
-	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", c.GetString(authSubjectKey), "namespace", namespace, "node", name,
-		"was", existing.(*rlarkv1alpha1.Node).Spec.DisplayName, "now", displayName, "set", err == nil)
+	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", c.GetString(authSubjectKey),
+		"namespace", namespace, "node", name, "was", existing.(*rlarkv1alpha1.Node).Spec.DisplayName, "now", displayName, "set", err == nil)
 	if err != nil {
 		respondCreateError(c, err)
 		return
@@ -53,17 +53,20 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// nodeDisplayNameUsed refuses a display name that another Node has as its display name or its name.
+// nodeDisplayNameUsed refuses a display name that another Node of any cluster shows.
 func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, displayName string) *refusal {
 	nodes, err := g.accessors["nodes"].list(ctx, metav1.NamespaceAll, metav1.ListOptions{})
 	if err != nil {
 		return refuseKubeError(err.Error(), err)
 	}
+	var others []shownNames
 	for _, other := range nodes.(*rlarkv1alpha1.NodeList).Items {
-		sameNode := other.Namespace == namespace && other.Name == name
-		if !sameNode && (other.Name == displayName || other.Spec.DisplayName == displayName) {
-			return refuseConflict(errDisplayNameUsed.Error() + " by " + other.Namespace + "/" + other.Name)
+		if other.Namespace != namespace || other.Name != name {
+			others = append(others, shownNames{id: other.Namespace + "/" + other.Name, name: other.Name, displayName: other.Spec.DisplayName})
 		}
+	}
+	if err := displayNameFree(displayName, others); err != nil {
+		return refuseConflict(err.Error())
 	}
 	return nil
 }

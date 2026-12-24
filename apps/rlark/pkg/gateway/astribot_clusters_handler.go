@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -59,7 +60,9 @@ func (g *Gateway) setClusterNodeAgents(c *gin.Context) {
 		return
 	}
 	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
-		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: *request.Enabled, Image: request.Image, NodeSelector: request.NodeSelector, Rollout: request.Rollout}
+		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{
+			Enabled: *request.Enabled, Image: request.Image, NodeSelector: request.NodeSelector, Rollout: request.Rollout,
+		}
 		return nil
 	})
 }
@@ -77,19 +80,31 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	g.setClusterField(c, "cluster display name", displayName, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
 		was := cluster.Spec.DisplayName
 		if displayName != "" {
-			clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(c.Request.Context(), metav1.ListOptions{})
+			others, err := g.otherClusterNames(c.Request.Context(), cluster.Name)
 			if err != nil {
 				return was, err
 			}
-			for _, other := range clusters.Items {
-				if other.Name != cluster.Name && (other.Name == displayName || strings.TrimSpace(other.Spec.DisplayName) == displayName) {
-					return was, fmt.Errorf("%w by %s", errDisplayNameUsed, other.Name)
-				}
+			if err := displayNameFree(displayName, others); err != nil {
+				return was, err
 			}
 		}
 		cluster.Spec.DisplayName = displayName
 		return was, nil
 	})
+}
+
+func (g *Gateway) otherClusterNames(ctx context.Context, clusterID string) ([]shownNames, error) {
+	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var others []shownNames
+	for _, other := range clusters.Items {
+		if other.Name != clusterID {
+			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: strings.TrimSpace(other.Spec.DisplayName)})
+		}
+	}
+	return others, nil
 }
 
 // setClusterField updates the Cluster with set, which answers the field's value before, and audits the change.

@@ -13,7 +13,6 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -49,13 +48,12 @@ func (g *Gateway) handleListStations(c *gin.Context) {
 // stationScope is the NetworkEnrollments of the request's cluster_id, or of every cluster without one. On failure it
 // has answered.
 func (g *Gateway) stationScope(c *gin.Context) (dynamic.ResourceInterface, bool) {
-	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR)
 	clusterID := c.Query("cluster_id")
 	if clusterID == "" {
-		return resource, true
+		return g.enrollments(""), true
 	}
 	namespace, err := g.stationNamespace(c, clusterID)
-	return resource.Namespace(namespace), err == nil
+	return g.enrollments(namespace), err == nil
 }
 
 // stationRecords is every record of the request's scope with its Node's metadata, and the clusters' names by

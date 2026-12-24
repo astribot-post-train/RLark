@@ -51,6 +51,14 @@ func refuseLookup(err error, missing, failed string) *refusal {
 	return refuseUnavailable(failed)
 }
 
+// refuseDelete is why an object was not deleted; nil when it was, or was gone already.
+func refuseDelete(err error, code, message string) *refusal {
+	if err == nil || apierrors.IsNotFound(err) {
+		return nil
+	}
+	return refuse(http.StatusBadGateway, code, message)
+}
+
 // refuseKubeError is respondKubeError's answer.
 func refuseKubeError(message string, err error) *refusal {
 	status, code := kubeErrorStatus(err)

@@ -110,25 +110,45 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 	// One removal at a time per node: a second operation while one is still
 	// pending or running would power, drain, reset, and delete concurrently.
 	// A terminal failure may be retried with a new request ID.
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
+	removals, err := g.activeNodeOperations(ctx, namespace, request.NodeName, "Remove")
 	if err != nil {
 		return refuseUnavailable("node operations could not be listed")
 	}
-	for i := range operations {
-		other := &operations[i]
-		removesNode := other.Spec.Action == "Remove" && other.Spec.NodeName == request.NodeName
-		if other.Name != name && removesNode && !nodeOperationEnded(other.Status.Phase) {
+	for _, other := range removals {
+		if other != name {
 			return refuse(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS",
-				fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other.Name))
+				fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other))
 		}
 	}
 	return nil
 }
 
+// activeNodeOperations names the node's operations of the action that have not ended.
+func (g *Gateway) activeNodeOperations(ctx context.Context, namespace, nodeName, action string) ([]string, error) {
+	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var active []string
+	for i := range operations {
+		op := &operations[i]
+		if op.Spec.Action == action && op.Spec.NodeName == nodeName && !nodeOperationEnded(op.Status.Phase) {
+			active = append(active, op.Name)
+		}
+	}
+	return active, nil
+}
+
+func nodeOperationEnded(phase string) bool {
+	return phase == "Succeeded" || phase == "Failed" || phase == "Blocked"
+}
+
 // createRemoval asks station-controller for the removal, which logs in nowhere: the node is reset from inside its
 // cluster. Without a UID it is of whatever is under the name: the Node its cluster has then, or what RLark keeps of a
 // name that has none (a join that never finished). The same request made again is answered with its operation.
-func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, request nodeOperationCreateRequest, actor string) (operation *unstructured.Unstructured, replayed bool, refused *refusal) {
+func (g *Gateway) createRemoval(
+	ctx context.Context, namespace, name string, request nodeOperationCreateRequest, actor string,
+) (operation *unstructured.Unstructured, replayed bool, refused *refusal) {
 	spec, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(&stationv1alpha1.NodeOperationSpec{
 		RequestID: request.RequestID, Action: request.Action, ClusterID: request.ClusterID,
 		NodeName: request.NodeName, NodeUID: request.NodeUID, RequestedBy: actor,
@@ -157,12 +177,17 @@ func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, req
 }
 
 func safeNodeOperation(op *unstructured.Unstructured) map[string]any {
-	metadata := map[string]any{"name": op.GetName(), "namespace": op.GetNamespace(), "uid": op.GetUID(), "creationTimestamp": op.GetCreationTimestamp()}
+	metadata := map[string]any{
+		"name": op.GetName(), "namespace": op.GetNamespace(), "uid": op.GetUID(), "creationTimestamp": op.GetCreationTimestamp(),
+	}
 	// What a removal's PowerOff stage found (station-controller, RobotPowerOff).
 	if note := op.GetAnnotations()[stationv1alpha1.PowerOffAnnotation]; note != "" {
 		metadata["annotations"] = map[string]string{stationv1alpha1.PowerOffAnnotation: note}
 	}
-	return map[string]any{"apiVersion": op.GetAPIVersion(), "kind": op.GetKind(), "metadata": metadata, "spec": op.Object["spec"], "status": op.Object["status"]}
+	return map[string]any{
+		"apiVersion": op.GetAPIVersion(), "kind": op.GetKind(), "metadata": metadata,
+		"spec": op.Object["spec"], "status": op.Object["status"],
+	}
 }
 
 func (g *Gateway) handleGetNodeOperation(c *gin.Context) {

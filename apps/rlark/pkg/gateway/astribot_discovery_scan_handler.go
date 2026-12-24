@@ -177,7 +177,7 @@ func (g *Gateway) lastSiteScan(ctx context.Context, name string) (siteScan, erro
 }
 
 func (g *Gateway) enrolledNodes(ctx context.Context) ([]unstructured.Unstructured, error) {
-	list, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).List(ctx, metav1.ListOptions{})
+	list, err := g.enrollments("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
