@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
@@ -165,18 +165,15 @@ function JoinHeader({ zh, onBack, onScanSettings }: { zh: boolean; onBack: () =>
   );
 }
 
-function showJoinOperations() {
-  document.querySelector(".join-rail")?.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
 // The chosen method's panel. Each is keyed by the cluster: choosing another one starts it afresh.
-function JoinPanel({ destination, choices, initialSSH, reissued, zh }: {
+function JoinPanel({ destination, choices, initialSSH, reissued, zh, onViewProgress }: {
   destination: ReturnType<typeof useJoinDestination>;
   choices: ReturnType<typeof useJoinChoices>;
   // The SSH join the page was opened for; choices has the one opened from the lists since.
   initialSSH?: string;
   reissued?: IssuedNodeAdmission;
   zh: boolean;
+  onViewProgress: () => void;
 }) {
   const t = bilingual(zh);
   const { clusterID, clusterName, siteNetwork, site, scanEnabled } = destination;
@@ -198,7 +195,7 @@ function JoinPanel({ destination, choices, initialSSH, reissued, zh }: {
       scanDisabledReason={siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet")}
       ticked={choices.ticked}
       setTicked={choices.setTicked}
-      onViewProgress={showJoinOperations}
+      onViewProgress={onViewProgress}
       onUseMethod={choices.setMethod}
       onOpenSSHJoin={choices.openSSHRecord}
     />
@@ -257,6 +254,7 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
   const { clusterID, error } = destination;
   const choices = useJoinChoices(destination, reissued, sshJoin);
   const { method, setMethod } = choices;
+  const rail = useRef<HTMLElement>(null);
   return (
     <div className="page-content resource-page create-cluster-page astribot-form-page join-node-page">
       <JoinHeader zh={zh} onBack={onBack} onScanSettings={onScanSettings} />
@@ -278,10 +276,11 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
               initialSSH={sshJoin?.clusterID === clusterID ? sshJoin.name : undefined}
               reissued={choices.railReissued ?? (reissued?.admission.cluster_id === clusterID ? reissued : undefined)}
               zh={zh}
+              onViewProgress={() => rail.current!.scrollIntoView({ behavior: "smooth", block: "start" })}
             />
           </section>
         </main>
-        <aside className="join-rail-wrap">
+        <aside ref={rail} className="join-rail-wrap">
           <JoinOperationRail
             key={clusterID}
             zh={zh}
