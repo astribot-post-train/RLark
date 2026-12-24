@@ -133,13 +133,18 @@ func (x *discoveryIndex) indexMachines(machines []v1alpha1.Machine) {
 		if entry.MAC != "" {
 			continue
 		}
-		fingerprint := entry.HostKeyFingerprint
-		if fingerprint != "" && x.classOf[fingerprint] == "" && (x.byHostKey[fingerprint] == "" || joined) {
-			x.byHostKey[fingerprint] = machine.Name
+		factoryKey := x.classOf[entry.HostKeyFingerprint] != ""
+		if !factoryKey {
+			indexMachine(x.byHostKey, entry.HostKeyFingerprint, machine.Name, joined)
 		}
-		if entry.Address != "" && (x.byRoutedAddress[entry.Address] == "" || joined) {
-			x.byRoutedAddress[entry.Address] = machine.Name
-		}
+		indexMachine(x.byRoutedAddress, entry.Address, machine.Name, joined)
+	}
+}
+
+// indexMachine names the machine of a key, if it has one: the first one found, or else a joined one.
+func indexMachine(names map[string]string, key, name string, joined bool) {
+	if key != "" && (names[key] == "" || joined) {
+		names[key] = name
 	}
 }
 

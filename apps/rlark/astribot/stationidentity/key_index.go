@@ -2,6 +2,7 @@ package stationidentity
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,13 +38,12 @@ func (x *keyCache[V]) Lookup(ctx context.Context, keys ...string) (map[string]V,
 	now := x.Now()
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	lacksOne := slices.ContainsFunc(keys, func(key string) bool {
+		_, found := x.byKey[key]
+		return !found
+	})
 	age := now.Sub(x.listed)
-	for _, key := range keys {
-		if _, found := x.byKey[key]; !found && age > 5*time.Second {
-			age = time.Minute
-		}
-	}
-	if age > 30*time.Second {
+	if age > 30*time.Second || lacksOne && age > 5*time.Second {
 		byKey, err := x.list(ctx)
 		if err != nil {
 			return nil, err
