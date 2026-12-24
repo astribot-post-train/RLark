@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
+import { pageOf } from "../../lib/paging";
 import {
   buildStationOverview,
   stationNodeRoutes,
@@ -99,13 +100,13 @@ function RouteFiltersBar({
 }
 
 function DestinationPager({
-  currentPage,
-  lastPage,
+  page,
+  pages,
   zh,
   onPage,
 }: {
-  currentPage: number;
-  lastPage: number;
+  page: number;
+  pages: number;
   zh: boolean;
   onPage: (page: number) => void;
 }) {
@@ -115,19 +116,19 @@ function DestinationPager({
       <button
         type="button"
         className="netobs-btn"
-        disabled={!currentPage}
-        onClick={() => onPage(currentPage - 1)}
+        disabled={page <= 1}
+        onClick={() => onPage(page - 1)}
       >
         {t("上一页", "Previous")}
       </button>
       <span>
-        {currentPage + 1} / {lastPage + 1}
+        {page} / {pages}
       </span>
       <button
         type="button"
         className="netobs-btn"
-        disabled={currentPage >= lastPage}
-        onClick={() => onPage(currentPage + 1)}
+        disabled={page >= pages}
+        onClick={() => onPage(page + 1)}
       >
         {t("下一页", "Next")}
       </button>
@@ -136,22 +137,18 @@ function DestinationPager({
 }
 
 function DestinationList({
-  visible,
+  shown,
   selected,
   labels,
   loading,
-  currentPage,
-  lastPage,
   zh,
   onPick,
   onPage,
 }: {
-  visible: StationNodeRoute[];
+  shown: ReturnType<typeof pageOf<StationNodeRoute>>;
   selected?: StationNodeRoute;
   labels: ClusterLabels;
   loading: boolean;
-  currentPage: number;
-  lastPage: number;
   zh: boolean;
   onPick: (id: string) => void;
   onPage: (page: number) => void;
@@ -166,7 +163,7 @@ function DestinationList({
         <strong>{t("目标节点", "Destinations")}</strong>
         <small>HTTP RTT</small>
       </header>
-      {visible.map(({ target, probe: path }) => (
+      {shown.items.map(({ target, probe: path }) => (
         <button
           type="button"
           key={target.id}
@@ -180,13 +177,13 @@ function DestinationList({
           <ProbeReading path={path} zh={zh} />
         </button>
       ))}
-      {!visible.length && (
+      {!shown.items.length && (
         <p className="station-empty-row" role="status">
           {emptyText}
         </p>
       )}
-      {lastPage > 0 && (
-        <DestinationPager currentPage={currentPage} lastPage={lastPage} zh={zh} onPage={onPage} />
+      {shown.pages > 1 && (
+        <DestinationPager page={shown.page} pages={shown.pages} zh={zh} onPage={onPage} />
       )}
     </section>
   );
@@ -244,9 +241,7 @@ function useDestinations(matching: StationNodeRoute[], entry: StationNodeSelecti
     matching[0];
 
   // A map drill-down may select a pair beyond the first page of the peer list.
-  const selectedPage = selected ? Math.floor(matching.indexOf(selected) / pageSize) : 0;
-  const lastPage = Math.max(0, Math.ceil(matching.length / pageSize) - 1);
-  const currentPage = Math.min(page ?? selectedPage, lastPage);
+  const selectedPage = selected ? Math.floor(matching.indexOf(selected) / pageSize) + 1 : 1;
 
   const pick = (id: string) => {
     setTargetID(id);
@@ -254,14 +249,12 @@ function useDestinations(matching: StationNodeRoute[], entry: StationNodeSelecti
   };
   return {
     selected,
-    visible: matching.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
-    currentPage,
-    lastPage,
+    shown: pageOf(matching, pageSize, page ?? selectedPage),
     setPage,
     pick,
     reset: () => {
       pick("");
-      setPage(0);
+      setPage(1);
     },
     reversed,
     toggleReverse: () => setReversed(!reversed),
@@ -305,12 +298,10 @@ export function StationOverview({
       <RouteFiltersBar filters={filters} labels={labels} zh={zh} onChange={changeFilters} />
       <div className="station-node-workspace">
         <DestinationList
-          visible={destinations.visible}
+          shown={destinations.shown}
           selected={selected}
           labels={labels}
           loading={loading}
-          currentPage={destinations.currentPage}
-          lastPage={destinations.lastPage}
           zh={zh}
           onPick={destinations.pick}
           onPage={destinations.setPage}

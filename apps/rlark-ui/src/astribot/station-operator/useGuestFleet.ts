@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
+import { pageOf } from "../lib/paging";
 import { stationPhase } from "../lib/stationDisplay";
 import {
   extractStationMeta,
@@ -12,7 +13,6 @@ import {
   type StationFleetMeta,
   type SummaryFilter,
 } from "../lib/stationFleet";
-import { pageOf } from "../lib/stationFleetView";
 import { keyOf } from "../lib/stationKeys";
 import { computeFleetSummary } from "../lib/stationSummary";
 import { asFleet, type GuestStation, type RobotStation } from "./client";

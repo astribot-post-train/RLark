@@ -4,9 +4,9 @@ import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
 import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../lib/cameraWallLayout";
+import { pageOf } from "../lib/paging";
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
-import { pageOf } from "../lib/stationFleetView";
 import { keyOf } from "../lib/stationKeys";
 import { CameraWall } from "./CameraWall";
 // The alert badge on a tile is the table's.

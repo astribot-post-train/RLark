@@ -2,6 +2,7 @@ import type { ClusterSummary, CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import { WALL_PAGE_SIZE } from "./cameraWallLayout.js";
 import { nodeLabel } from "./displayName.js";
+import { pageOf } from "./paging.js";
 import { controlledRobot, isRobotNode, type ControlledRobot } from "./robotPower.js";
 import { stationPhase } from "./stationDisplay.js";
 import {
@@ -161,13 +162,6 @@ export function heldRobotsOf(
   return [...byKey.values()].filter(
     (robot) => isRobotNode(robot.labels) && !retired.has(robot.key),
   );
-}
-
-// The page asked for, or the last one when the list has become shorter.
-export function pageOf<T>(items: T[], pageSize: number, wantedPage: number) {
-  const pages = Math.max(1, Math.ceil(items.length / pageSize));
-  const page = Math.min(wantedPage, pages);
-  return { pages, page, items: items.slice((page - 1) * pageSize, page * pageSize) };
 }
 
 // The cards on their page and the robots of the camera wall: those put on it, or else every one the filters show.

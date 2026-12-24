@@ -10,6 +10,7 @@ import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeClass from "../../dist/test/astribot/lib/nodeClass.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
+import * as paging from "../../dist/test/astribot/lib/paging.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
@@ -517,7 +518,7 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
     "../components/ErrorNotice": errorNotice,
     "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
-    "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
+    "../lib/paging": paging, "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
   let refreshKey = 0;

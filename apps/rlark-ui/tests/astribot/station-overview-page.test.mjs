@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as i18n from "../../dist/test/astribot/i18n.js";
+import * as paging from "../../dist/test/astribot/lib/paging.js";
 import * as stationOverview from "../../dist/test/astribot/lib/stationOverview.js";
 import { findAll, hookRuntime, jsxRuntime, loadPage, withParts } from "./hooks.mjs";
 
@@ -12,7 +13,7 @@ const labels = { cluster: (id) => id, site: (id) => id };
 function openOverview(entry) {
   const { react, render } = hookRuntime();
   const { StationOverview } = loadPage("network-observability/StationOverview.tsx", {
-    react, "react/jsx-runtime": jsxRuntime, "../../i18n": i18n, "../../lib/stationOverview": stationOverview,
+    react, "react/jsx-runtime": jsxRuntime, "../../i18n": i18n, "../../lib/paging": paging, "../../lib/stationOverview": stationOverview,
     "../../components/OptionSelect": loadPage("../components/OptionSelect.tsx", { "react/jsx-runtime": jsxRuntime }),
   });
   const page = () => render(() => withParts(StationOverview({ data, labels, entry, zh: false })));

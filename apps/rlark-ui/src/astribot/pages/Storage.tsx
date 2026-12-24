@@ -15,6 +15,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { useAction } from "../components/useAction";
 import { isZh, storageCopy } from "../i18n";
+import { pageOf } from "../lib/paging";
 import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
 import { StorageClassCreatePage } from "./StorageClassCreatePage";
@@ -289,17 +290,16 @@ function useStorageListing(classes: StorageClass[], zh: boolean) {
   const matching = classes
     .filter((sc) => matchesStorage(sc, search, providerFilter))
     .sort((a, b) => a.name.localeCompare(b.name, zh ? "zh-CN" : "en", { numeric: true }));
-  const totalPages = Math.max(1, Math.ceil(matching.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
+  const shown = pageOf(matching, pageSize, page);
   return {
     search,
     setSearch,
     providers,
     providerFilter,
     setProviderFilter,
-    rows: matching.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    rows: shown.items,
     pagination: {
-      page: currentPage,
+      page: shown.page,
       pageSize,
       total: matching.length,
       onPageChange: setPage,
