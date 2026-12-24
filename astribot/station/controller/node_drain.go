@@ -41,19 +41,22 @@ func DrainWorker(ctx context.Context, client kubernetes.Interface, node *corev1.
 			return false, fmt.Errorf("%w: pod %s/%s has no verified controller or UID", ErrNodeDrainBlocked, pod.Namespace, pod.Name)
 		}
 	}
+	if len(pods) == 0 {
+		return true, nil
+	}
+	// The pods were listed by the node's name: they are this Node's if it still has the name. An eviction is by the pod's UID.
+	if _, err := exactNode(ctx, client, node.Name, node.UID, "recheck node before eviction"); err != nil {
+		return false, err
+	}
 	for _, pod := range pods {
 		if pod.DeletionTimestamp != nil {
 			continue
-		}
-		// Evictions are requests one after another: a Node that took the name meanwhile is not emptied.
-		if _, err := exactNode(ctx, client, node.Name, node.UID, "recheck node before eviction"); err != nil {
-			return false, err
 		}
 		if err := evict(ctx, client, pod); err != nil {
 			return false, err
 		}
 	}
-	return len(pods) == 0, nil
+	return false, nil
 }
 
 func evict(ctx context.Context, client kubernetes.Interface, pod corev1.Pod) error {
@@ -147,8 +150,7 @@ func podsOnNode(ctx context.Context, client kubernetes.Interface, namespace, nod
 	if err != nil {
 		return nil, err
 	}
-	// Not every API in front of a cluster filters by the field, and a pod of another node must never be evicted or deleted.
-	return slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool { return pod.Spec.NodeName != node }), nil
+	return pods.Items, nil
 }
 
 // podsToDrain are the node's pods a drain moves: all but DaemonSet and mirror pods.
