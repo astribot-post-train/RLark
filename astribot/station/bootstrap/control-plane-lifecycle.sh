@@ -112,7 +112,7 @@ undo() {
   hosts_name "" ""
   stamp "the control plane is removed"
   if [ -d "$OLD" ]; then
-    restore_old_cluster
+    restore_old_cluster "$OLD"
     old_node=$(node_name)
     cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $old_node in 2 min:"
     retry 60 2 "$cordoned kubectl uncordon $old_node there" old uncordon "$old_node"

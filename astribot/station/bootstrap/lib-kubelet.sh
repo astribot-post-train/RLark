@@ -63,8 +63,7 @@ CONF
   echo SystemVerification
 }
 
-# kubelet_unit: the kubelet of the bundle as a service that reads drop-ins
-# from KUBELET_CONF_D.
+# kubelet_unit: the bundle's kubelet as a service that reads drop-ins from KUBELET_CONF_D.
 kubelet_unit() {
   install -d /etc/systemd/system/kubelet.service.d
   kubelet_settings

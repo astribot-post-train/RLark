@@ -15,15 +15,15 @@ etcdctl() {
   etcdctl_by "kubectl --kubeconfig /etc/kubernetes/admin.conf" "$etcd_node" --endpoints https://127.0.0.1:2379 "$@"
 }
 
-# etcd_restore IMAGE SNAPSHOT NAME CLUSTER PEER_URLS: /var/lib/etcd made from the
+# etcd_restore SOCKET IMAGE SNAPSHOT NAME CLUSTER PEER_URLS: /var/lib/etcd made from the
 # file SNAPSHOT by the etcdutl of IMAGE, with the runtime at SOCKET. The revision
 # is raised past anything a client has seen: a kubelet that holds a later resource
 # version than the snapshot's would otherwise wait for it for ever.
 etcd_restore() {
-  "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io run --rm \
+  "$(ctr_of "$1")" -a "$1" -n k8s.io run --rm \
     --mount "type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw" \
-    --mount "type=bind,src=$(dirname "$2"),dst=/from,options=rbind:ro" \
-    "$1" rlark-etcd-restore etcdutl snapshot restore "/from/$(basename "$2")" --data-dir /var/lib/etcd \
+    --mount "type=bind,src=$(dirname "$3"),dst=/from,options=rbind:ro" \
+    "$2" rlark-etcd-restore etcdutl snapshot restore "/from/$(basename "$3")" --data-dir /var/lib/etcd \
     --bump-revision 1000000000 --mark-compacted \
-    --name "$3" --initial-cluster "$4" --initial-advertise-peer-urls "$5"
+    --name "$4" --initial-cluster "$5" --initial-advertise-peer-urls "$6"
 }

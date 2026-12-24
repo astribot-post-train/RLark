@@ -88,7 +88,7 @@ take_over_snapshot() {
   tar -xpf "$1/pki.tar" -C $K
   rm -rf /var/lib/etcd
   logged "$S/etcd-restore.log" "etcd restore from $snapshot" \
-    etcd_restore "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" \
+    etcd_restore "$SOCKET" "$(kubeadm config images list --kubernetes-version "$VERSION" 2>/dev/null | grep '/etcd:')" \
     "$snapshot" "$NODE_NAME" "$NODE_NAME=https://$ADDRESS:2380" "https://$ADDRESS:2380"
   basename "$snapshot" > "$S/from-snapshot"
   touch "$S/restart-network"

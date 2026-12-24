@@ -31,7 +31,6 @@ SOCKET=$OWN_SOCKET
 # (name, tunnel address, labels) is not among them.
 SETTINGS="worker api=$JOIN_API_SERVER interface=$TUNNEL_INTERFACE"
 API_HOST=${JOIN_API_SERVER%:*}
-OLD=$B/old-cluster
 KUBELET_CONF=/etc/kubernetes/kubelet.conf
 
 # not_a_control_plane WHY...: a cluster's control plane does not leave it.
@@ -71,7 +70,7 @@ leave_old_cluster() {
   # While the machine is still a node of its cluster: a kernel without the
   # modules is no reason to leave it.
   kernel
-  keep_old_cluster
+  keep_old_cluster "$B/old-cluster"
   # Before the reset: it stops the kubelet, and one that fails half-way leaves no node.
   trap back_to_old_cluster EXIT
   kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset.log
@@ -85,7 +84,7 @@ back_to_old_cluster() {
   echo "$(date +%T) the move failed; back to the old cluster" >&2
   # In a subshell: a reset that fails is reported, and the old cluster comes back all the same.
   (kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset-back.log "kubeadm reset of the failed join") || true
-  restore_old_cluster
+  restore_old_cluster "$B/old-cluster"
   echo "$(date +%T) the old kubelet is started with its old identity; what failed is in $B/install.log" >&2
   exit $code
 }
@@ -134,8 +133,8 @@ install_runtime() {
     kernel
     own_runtime
   fi
-  registry
-  import_images "$B"/images
+  registry "$SOCKET"
+  import_images "$SOCKET" "$B/images"
   stamp "container runtime ready, $(ls "$B"/images/*.tar | wc -l) image archives imported"
 }
 

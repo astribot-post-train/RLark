@@ -37,7 +37,7 @@ roll_back_control_plane() {
   manifest=$1/etc-kubernetes/manifests/etcd.yaml
   flag() { sed -n "s/^ *- --$1=//p" "$manifest"; }
   logged "$aside/etcd-restore.log" "etcd restore; the data directory of $from is $aside/etcd" \
-    etcd_restore "$(sed -n 's/^ *image: //p' "$manifest")" "$1/etcd-snapshot.db" \
+    etcd_restore "$SOCKET" "$(sed -n 's/^ *image: //p' "$manifest")" "$1/etcd-snapshot.db" \
     "$(flag name)" "$(flag initial-cluster)" "$(flag initial-advertise-peer-urls)"
   stamp "etcd holds the snapshot taken before the upgrade from $KUBE_VERSION"
   cp -a /etc/kubernetes "$aside/etc-kubernetes"

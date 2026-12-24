@@ -59,10 +59,10 @@ install_runtime() {
     SOCKET=$OWN_SOCKET
     echo "$SOCKET" > "$S/socket"
   fi
-  registry
+  registry "$SOCKET"
   [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ] || return 0
-  import_images "$B/images"
-  import_images "$B/images/control-plane"
+  import_images "$SOCKET" "$B/images"
+  import_images "$SOCKET" "$B/images/control-plane"
   cat "$B/tag" > "$S/images"
   changed=images
   stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $SOCKET"

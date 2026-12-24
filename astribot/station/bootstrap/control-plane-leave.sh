@@ -1,22 +1,23 @@
 #!/bin/sh
 # control-plane.sh: the machine leaves the cluster it is a node of. Sourced by control-plane.sh.
 
-# drain_from_old_cluster: the node cordoned, and its pods asked to go. A kubelet
+# drain_from_old_cluster NODE: NODE, this machine, cordoned, and its pods asked to go. A kubelet
 # may evict the pods of its own node. DaemonSet and static pods end with the node;
 # a pod that will not leave in two minutes does too.
 drain_from_old_cluster() {
-  old cordon "$node" >/dev/null
-  old_pods | while read -r namespace pod kind; do
+  old cordon "$1" >/dev/null
+  old_pods "$1" | while read -r namespace pod kind; do
     old create --raw "/api/v1/namespaces/$namespace/pods/$pod/eviction" -f - >/dev/null 2>&1 <<EVICTION || true
 {"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"$pod","namespace":"$namespace"}}
 EVICTION
   done
-  drained() { [ -z "$(old_pods)" ]; }
-  wait_for 60 2 drained || true
-  stamp "$node is cordoned and drained in its cluster; $(old_pods | grep -c . || true) pods would not leave"
+  drained() { [ -z "$(old_pods "$1")" ]; }
+  wait_for 60 2 drained "$1" || true
+  stamp "$1 is cordoned and drained in its cluster; $(old_pods "$1" | grep -c . || true) pods would not leave"
 }
+# old_pods NODE: the pods on NODE that go elsewhere when it leaves.
 old_pods() {
-  old get pods -A --field-selector "spec.nodeName=$node" \
+  old get pods -A --field-selector "spec.nodeName=$1" \
     -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.metadata.ownerReferences[0].kind}{"\n"}{end}' |
     grep -v -E ' (DaemonSet|Node)$' || true
 }
@@ -31,14 +32,14 @@ prepare_to_leave() {
     # its pods are in the snapshot. What is this node's own in its kubelet
     # configuration is in its drop-ins, which stay.
     : > "$S/kubelet-overrides.yaml"
-    keep_old_cluster
+    keep_old_cluster "$OLD"
     touch "$S/took-over"
   else
     # What this node's kubelet configuration has that its cluster's does not
     # (swap handling, a CPU policy) is the machine's own and goes along.
     own_kubelet_settings old "$S/old-cluster-kubelet.yaml" "$S/kubelet-overrides.yaml"
-    drain_from_old_cluster
-    keep_old_cluster
+    drain_from_old_cluster "$node"
+    keep_old_cluster "$OLD"
   fi
   touch "$S/leaving"
 }

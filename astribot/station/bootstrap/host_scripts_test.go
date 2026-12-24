@@ -361,7 +361,7 @@ func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h.write("var/lib/rlark/bootstrap/certs.d/registry/ca.crt", "")
 	h.write("etc/hosts", "")
 	h.command("containerd", `echo "      config_path = '`+h.path("certs.d")+`:`+h.path("docker")+`'"`)
-	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
+	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; registry /run/c.sock`)
 	if err != nil || !h.exists("certs.d/registry/ca.crt") {
 		t.Fatalf("the CA is not in the first directory: %v\n%s", err, output)
 	}

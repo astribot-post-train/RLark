@@ -55,8 +55,8 @@ phase_images() {
   # The control plane's images on every node: CoreDNS, which the control
   # plane's upgrade replaces, may be placed on any of them, and a node may
   # reach no registry that has it (a robot).
-  import_images "$B/images"
-  import_images "$B/images/control-plane"
+  import_images "$SOCKET" "$B/images"
+  import_images "$SOCKET" "$B/images/control-plane"
   stamp "images of $KUBE_VERSION imported and pinned"
 }
 
