@@ -235,7 +235,7 @@ def say_state(power, state):
     kube.replace(str(STATE_FILE), state)
     errors = power.monitor.state()["errors"]
     codes = " (codes %s)" % ",".join(errors) if errors else ""
-    print("%s state %s%s" % (time.strftime("%F %T"), state, codes), flush=True)
+    kube.say("state %s%s" % (state, codes))
 
 
 def tell(told):

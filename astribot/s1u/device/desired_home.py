@@ -2,6 +2,7 @@
 there, idle and ready, and otherwise says where it is and why. Every time is this machine's monotonic clock."""
 import time
 
+import kube
 from vendor_control import Feed
 
 # The desired pose is looked at every POSE_CHECK_SECONDS, every POSE_AWAY_SECONDS while home is wanted and the robot is
@@ -63,7 +64,7 @@ class DesiredHome:
             refused, at_home = self.hear()
         if refused.split(":")[0] in RELEASES:
             self.released, self.state, self.waiting = refused, "released", refused
-            print("%s home: released, %s" % (time.strftime("%F %T"), refused), flush=True)
+            kube.say("home: released, %s" % refused)
         elif refused:
             self.state, self.waiting = "waiting", refused
         elif at_home:

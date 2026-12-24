@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import host
+import kube
 from desired_state import DESIRED
 from monitor import HEALTH_SECONDS, refusal, unusable
 
@@ -119,7 +120,7 @@ class Convergence:
             fell_on = "; last error codes %s" % ",".join(last_errors) if last_errors else ""
             return "%s asked for; again %d s after it if it does not take%s" % (action, self.up.pause / 2, fell_on)
         was = self.power.monitor.summary()
-        print("%s %s: the desired state is %s and the robot is %s" % (time.strftime("%F %T"), action, target, was), flush=True)
+        kube.say("%s: the desired state is %s and the robot is %s" % (action, target, was))
         if self.converged:  # it was as desired and fell from it: a recovery, for people to read
             self.recovered = (self.recovered + [dict(at=time.time(), action=action, was=was)])[-5:]
         self.power.send(action)
@@ -143,7 +144,7 @@ class Convergence:
         if action == self.down and now < self.down_again_at:
             return "%s: asked for" % action
         why = "maintenance: %s" % lease["why"] if self.leased else "the desired state is %s" % target
-        print("%s %s: %s" % (time.strftime("%F %T"), action, why), flush=True)
+        kube.say("%s: %s" % (action, why))
         self.power.send(action)
         self.up, self.down, self.down_again_at = StepUp(), action, now + DOWN_RETRY_SECONDS
         return ""
@@ -185,6 +186,6 @@ class Convergence:
         """The driver says nothing any more and its process lives on: the vendor starts no second one."""
         if self.down == "driver_off" and now < self.down_again_at:
             return
-        print("%s driver_off: the driver's process %d hangs" % (time.strftime("%F %T"), process), flush=True)
+        kube.say("driver_off: the driver's process %d hangs" % process)
         self.down, self.down_again_at = "driver_off", now + DOWN_RETRY_SECONDS
         self.power.send("driver_off")

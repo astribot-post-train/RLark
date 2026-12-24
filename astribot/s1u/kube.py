@@ -1,5 +1,5 @@
 """What the s1u-robot containers share: the API server with the Pod's service account, the station operator's commands on
-the Node, and the node profile.
+the Node, the node profile and the log's timed lines.
 Standard library only (Python 3.8: the image's /usr/bin/python3 and ROS noetic's)."""
 import json
 import os
@@ -73,10 +73,15 @@ def issued(metadata, kind):
     return labels.get(key, "") if uid and labels.get(key + "-uid") == uid else ""
 
 
+def say(message):
+    """``message`` in the container's log with the time."""
+    print("%s %s" % (time.strftime("%F %T"), message), flush=True)
+
+
 def event(component, reason, message, kind="Normal"):
     """An Event on this robot's Node and its log line; one the API server does not take is only logged."""
     node = os.environ["NODE_NAME"]
-    print("%s %s: %s" % (time.strftime("%F %T"), reason, message), flush=True)
+    say("%s: %s" % (reason, message))
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         request("POST", "/api/v1/namespaces/default/events", dict(

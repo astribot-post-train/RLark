@@ -66,15 +66,14 @@ class Restart:
                             error="", at=time.time())
             self.started = (self.started + [asked])[-RESTART_HISTORY:]
             self.save()
-        print("%s restart %s (%s) for %s" % (time.strftime("%F %T"), request["id"], request["level"], request["holder"]),
-              flush=True)
+        kube.say("restart %s (%s) for %s" % (request["id"], request["level"], request["holder"]))
         threading.Thread(target=self.run, args=(host.maintenance(), sleep), daemon=True).start()
 
     def phase(self, name, error=""):
         self.now = dict(self.now, phase=name, error=error, at=time.time())
         self.save()
         if error:
-            print("%s restart %s failed: %s" % (time.strftime("%F %T"), self.now["id"], error), flush=True)
+            kube.say("restart %s failed: %s" % (self.now["id"], error))
 
     def refusal(self, lease):
         """Why the restart asked for is not run, or ""."""

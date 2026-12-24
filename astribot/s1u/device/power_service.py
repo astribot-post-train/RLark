@@ -85,8 +85,7 @@ def press_pose(pose, body, user):
     else:
         return 400, dict(detail="action must be check, start (with the check's before) or stop")
     if action != "check" or status != 200:
-        print("%s pose %s by %s: %s %s" % (time.strftime("%F %T"), action, user, status,
-                                           answer.get("reason") or answer.get("detail") or ""), flush=True)
+        kube.say("pose %s by %s: %s %s" % (action, user, status, answer.get("reason") or answer.get("detail") or ""))
     return status, answer
 
 
@@ -97,9 +96,8 @@ def press_power(power, body, user):
         return 400, dict(detail="unsupported action")
     status, answer = power.act(action)
     # Every press and what became of it; who pressed is RLark's record (the header it sets).
-    print("%s %s reason=%r by %s: %s %s" % (
-        time.strftime("%F %T"), action, body.get("reason") or "", user, status,
-        answer.get("reason") or answer.get("detail") or "sent"), flush=True)
+    kube.say("%s reason=%r by %s: %s %s" % (action, body.get("reason") or "", user, status,
+                                            answer.get("reason") or answer.get("detail") or "sent"))
     return status, answer
 
 
@@ -177,7 +175,7 @@ def watch_driver(power, process):
         ended.poll()
         os.close(descriptor)
         power.monitor.ended()
-        print("%s the driver's process %d ended" % (time.strftime("%F %T"), found), flush=True)
+        kube.say("the driver's process %d ended" % found)
 
 
 def serve(path, requests):

@@ -59,8 +59,8 @@ def publish(said, published, patch):
     except OSError as error:
         print("the Node is not written: %s" % error, flush=True)
         return published
-    print("%s cameras %s (%s)" % (time.strftime("%F %T"), said["state"], ", ".join(
-        "%s %s" % (view, camera["state"]) for view, camera in said["cameras"].items())), flush=True)
+    kube.say("cameras %s (%s)" % (said["state"], ", ".join(
+        "%s %s" % (view, camera["state"]) for view, camera in said["cameras"].items())))
     return key
 
 

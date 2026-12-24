@@ -6,6 +6,7 @@ import threading
 import time
 
 import host
+import kube
 from desired_home import DesiredHome
 from monitor import reports
 from vendor_control import Feed, tell_vendor
@@ -192,8 +193,7 @@ class Pose:
         if moving:
             self.stop(why)
             if not (self.decided.wait(2.5) and self.rest.wait(1.0)):
-                print("%s the home movement is not known to have stopped before %s" % (time.strftime("%F %T"), why),
-                      flush=True)
+                kube.say("the home movement is not known to have stopped before %s" % why)
 
     def terminate(self):
         """The process ends: a movement is stopped as by the button (settle), which is waited for."""
@@ -207,7 +207,7 @@ class Pose:
             tell_vendor(self.address, dict(msg_id=message, data=data), 1.0)
             return True
         except Exception as error:
-            print("%s %s failed: %s" % (time.strftime("%F %T"), message, error), flush=True)
+            kube.say("%s failed: %s" % (message, error))
             return False
 
     def tell(self, phase, reason):
@@ -215,7 +215,7 @@ class Pose:
         if self.movement.hold.request:
             self.hold_report = dict(self.report, request_id=self.movement.hold.request)
         self.power.changed.set()
-        print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
+        kube.say("home: %s %s" % (phase, reason))
 
     def serve(self):
         """Whatever moved when this process started is stopped, then one movement after another, the pose looked at

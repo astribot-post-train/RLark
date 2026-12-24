@@ -171,8 +171,7 @@ class Power:
         until = time.monotonic() + host.RELEASE_SECONDS
         while host.DEVICE_MARK in host.marks():
             if time.monotonic() >= until:
-                print("%s the Run's session was not released within %d s: going on" % (
-                    time.strftime("%F %T"), host.RELEASE_SECONDS), flush=True)
+                kube.say("the Run's session was not released within %d s: going on" % host.RELEASE_SECONDS)
                 return
             sleep(0.1)
 
