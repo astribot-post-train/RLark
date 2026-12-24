@@ -163,17 +163,22 @@ func (e *NodeLifecycleExecutor) removalPreflight(ctx context.Context, op *statio
 // drain takes the node's pods off it, by eviction where a kubelet confirms one:
 // none does on a node that no longer reports, or on a returned robot's, which has stopped (Park).
 func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	if err := e.PeerCleaner.Check(ctx, op); err != nil {
+		return false, fmt.Errorf("verify removal prerequisites: %w", err)
+	}
+	// Read last: this very Node is cordoned and emptied.
 	member, node, err := memberNode(ctx, e.Members, op, "node before drain")
 	if err != nil {
 		return false, err
 	}
-	if err := e.PeerCleaner.Check(ctx, op); err != nil {
-		return false, fmt.Errorf("verify removal prerequisites: %w", err)
+	// Preflight refused one too, some passes ago: here the label is of the Node that is drained now.
+	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
+		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
 	}
 	if !nodeReady(node) || op.Spec.Action == stationv1alpha1.NodeOperationReturn {
-		return ForceDrainWorker(ctx, member, node.Name, node.UID)
+		return ForceDrainWorker(ctx, member, node)
 	}
-	return DrainWorker(ctx, member, node.Name, node.UID)
+	return DrainWorker(ctx, member, node)
 }
 
 // verifyNode is done when the joined Node is Ready. A robot taken over by its

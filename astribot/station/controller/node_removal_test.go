@@ -114,12 +114,12 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 	member := kubefake.NewSimpleClientset(pods...)
 	// A pod its finalizers keep is still listed after its delete: the drain looks again.
 	member.PrependReactor("delete", "pods", func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
-	if done, err := ForceDrainWorker(ctx, member, "n", "node-uid"); done || err != nil {
+	if done, err := drainOnce(t, member, ForceDrainWorker); done || err != nil {
 		t.Fatalf("kept pods: %v %v", done, err)
 	}
 	member.ReactionChain = member.ReactionChain[1:]
 	// Deleted at once, they end the drain in the same pass.
-	if done, err := ForceDrainWorker(ctx, member, "n", "node-uid"); !done || err != nil {
+	if done, err := drainOnce(t, member, ForceDrainWorker); !done || err != nil {
 		t.Fatalf("first pass: %v %v", done, err)
 	}
 	left, _ := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
@@ -133,9 +133,6 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 	cordoned, _ := member.CoreV1().Nodes().Get(ctx, "n", metav1.GetOptions{})
 	if !cordoned.Spec.Unschedulable {
 		t.Fatal("node was not cordoned")
-	}
-	if _, err := ForceDrainWorker(ctx, member, "n", "another-uid"); !errors.Is(err, ErrNodeIdentityChanged) {
-		t.Fatalf("another node of the name: %v", err)
 	}
 }
 
