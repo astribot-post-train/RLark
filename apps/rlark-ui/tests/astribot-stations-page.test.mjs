@@ -31,6 +31,7 @@ const operator = (await Promise.all([
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/CameraStrip.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
   readStationCard(),
@@ -395,7 +396,7 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);
-  assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
+  assert.match(card, /label\.textContent = snapshots \? bilingual\(zh\)\("抽帧", "Snapshots"\) : ""/);
   assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
   assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
   assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeSnapshotsLabel\(measuredFps\.current, refusal, zh\)/);

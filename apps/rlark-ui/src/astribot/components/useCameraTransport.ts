@@ -5,16 +5,6 @@ import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../li
 import { useCameraClock } from "./useCameraClock";
 import { useStationWhep } from "./useStationWhep";
 
-export function usePageForeground() {
-  const [foreground, setForeground] = useState(!document.hidden);
-  useEffect(() => {
-    const visibility = () => setForeground(!document.hidden);
-    document.addEventListener("visibilitychange", visibility);
-    return () => document.removeEventListener("visibilitychange", visibility);
-  }, []);
-  return foreground;
-}
-
 // How one camera reaches the page: WHEP where the build enables it, else MJPEG once the scheduler grants a slot, with
 // still frames while neither plays. With WHEP on, MJPEG starts only after a technical failure.
 export function useCameraTransport(
@@ -62,11 +52,12 @@ export function useCameraTransport(
     enabled: whepOn && whepWanted,
   });
 
-  const whepQueued =
-    whepOn && showing && !whepGranted && whepPhase !== "mjpeg" && !whepRetryBlocked(whepPhase);
+  const whepQueued = showing && !whepGranted && whepPhase !== "mjpeg" && !whepRetryBlocked(whepPhase);
+  // Waits for its own slot, or was told to wait by the Gateway's limit: still frames either way.
+  const whepWaiting = whepOn && (whepQueued || whepPhase === "rate-limited");
   const plan = cameraTransportPlan({
     whepEnabled: whepOn,
-    phase: whepQueued ? "rate-limited" : whepPhase,
+    phase: whepWaiting ? "rate-limited" : whepPhase,
     mjpegGranted: liveGranted,
   });
   const requestMjpeg = mjpegWanted && (!whepOn || plan.requestMjpeg);
@@ -86,7 +77,7 @@ export function useCameraTransport(
   return {
     whepOn,
     whepPhase,
-    whepQueued,
+    whepWaiting,
     whepPlaying: whepGranted && whepPhase === "playing",
     // Still frames stand in for WHEP; without WHEP each surface decides when it needs one.
     whepNeedsStill: whepOn && plan.requestSnapshot,

@@ -5,8 +5,9 @@ import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../li
 import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../lib/cameraWallLayout";
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
-import { CameraWall } from "./CameraWall";
+import { pageOf } from "../lib/stationFleetView";
 import { keyOf } from "../lib/stationKeys";
+import { CameraWall } from "./CameraWall";
 // The alert badge on a tile is the table's.
 import "./StationsTableView.css";
 
@@ -107,9 +108,8 @@ export function CameraWallView({
 }) {
   const t = bilingual(tile.zh);
   const wallRef = useRef<HTMLElement>(null);
-  const pageCount = Math.max(1, Math.ceil(items.length / WALL_PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const fit = useWallFit(wallRef, items.length, currentPage);
+  const shown = pageOf(items, WALL_PAGE_SIZE, page);
+  const fit = useWallFit(wallRef, items.length, shown.page);
   // Every cell streams; the page sets the other views' maximum.
   useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE), []);
 
@@ -122,7 +122,7 @@ export function CameraWallView({
     >
       {items.length ? (
         <div className="stations-wall-grid" style={fit && { width: fit.gridW }}>
-          {items.slice((currentPage - 1) * WALL_PAGE_SIZE, currentPage * WALL_PAGE_SIZE).map((item) => {
+          {shown.items.map((item) => {
             const key = keyOf(item);
             return <WallTile key={key} item={item} meta={metaByKey.get(key)!} {...tile} />;
           })}
