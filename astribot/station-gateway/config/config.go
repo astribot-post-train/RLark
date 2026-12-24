@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,7 +40,7 @@ type peer struct {
 // Desired is the document in the types it is applied in.
 type Desired struct {
 	Interface  string
-	PublicKey  string // the interface's, "" when the document does not say
+	PublicKey  wgtypes.Key // the interface's, zero when the document does not say
 	ListenPort int
 	MTU        int
 	Address    *netlink.Addr
@@ -81,9 +82,14 @@ func Parse(data []byte) (*Desired, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	d := &Desired{Interface: c.Interface, PublicKey: c.PublicKey, ListenPort: c.ListenPort, MTU: c.MTU,
+	d := &Desired{Interface: c.Interface, ListenPort: c.ListenPort, MTU: c.MTU,
 		Names: c.Names, DNS: c.DNS, Discovery: c.Discovery}
 	var err error
+	if c.PublicKey != "" {
+		if d.PublicKey, err = wgtypes.ParseKey(c.PublicKey); err != nil {
+			return nil, errors.New("invalid interface public key")
+		}
+	}
 	if d.Address, err = netlink.ParseAddr(c.Address); err != nil {
 		return nil, fmt.Errorf("address: %w", err)
 	}
@@ -132,12 +138,6 @@ func (c *document) validate() error {
 	// Station API puts the site's Secret into the document whatever it holds.
 	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
 		return errors.New("invalid discovery relay token")
-	}
-	if c.PublicKey != "" {
-		// Base64 decoding passes over line ends, which wireguard.Apply's comparison does not.
-		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil || strings.ContainsAny(c.PublicKey, "\r\n") {
-			return errors.New("invalid interface public key")
-		}
 	}
 	for _, name := range c.Names {
 		if net.ParseIP(name.Address) == nil || name.Name == "" || strings.ContainsAny(name.Name, " \t\n#") {
@@ -224,36 +224,31 @@ type Sources struct {
 	passedOver statelog.Last
 }
 
-// Read returns the first document that exists and parses, and its origin.
+// Read returns the first document that exists and parses, and its origin. A
+// source without a path does not exist.
 func (s *Sources) Read() ([]byte, *Desired, string, error) {
 	var firstErr error
 	candidates := []struct{ origin, path string }{
 		{"computed", s.Computed}, {"last-applied", s.LastApplied}, {"static", s.Static},
 	}
 	for _, candidate := range candidates {
-		if candidate.path == "" {
-			continue
-		}
 		data, err := os.ReadFile(candidate.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		d, err := Parse(data)
 		if err == nil {
-			var d *Desired
-			if d, err = Parse(data); err == nil {
-				return data, d, candidate.origin, nil
-			}
-			// A document this program cannot read is passed over for the
-			// next source, and said once: the node then runs on an older
-			// document than the one it was given.
-			s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+			return data, d, candidate.origin, nil
 		}
-		if firstErr == nil {
-			firstErr = err
-		}
+		// A document this program cannot read is passed over for the
+		// next source, and said once: the node then runs on an older
+		// document than the one it was given.
+		s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+		firstErr = cmp.Or(firstErr, err)
 	}
-	if firstErr == nil {
-		firstErr = errors.New("no configuration is available yet")
-	}
-	return nil, nil, "", firstErr
+	return nil, nil, "", cmp.Or(firstErr, errors.New("no configuration is available yet"))
 }
