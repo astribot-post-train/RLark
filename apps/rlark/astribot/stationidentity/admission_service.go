@@ -37,6 +37,8 @@ func refuseAdmission(status int, message string) *AdmissionError {
 	return &AdmissionError{Status: status, err: errors.New(message)}
 }
 
+var errAdmissionRetired = refuseAdmission(http.StatusConflict, "the admission is being retired")
+
 // Issue writes the admission of a machine in the cluster's namespace and
 // makes its code and its command: what the code tab and the SSH tab both do,
 // and what any part of the Gateway that joins a machine calls.
@@ -60,31 +62,36 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if request.Public {
 		join.privateKey = newJoinKey(&spec)
 	}
-	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(namespace)
-	existing, err := resource.Get(ctx, request.NodeName, metav1.GetOptions{})
-	var written *unstructured.Unstructured
-	status := http.StatusOK
-	switch {
-	case apierrors.IsNotFound(err):
-		status = http.StatusCreated
-		written, err = resource.Create(ctx, untyped(&v1alpha1.NodeAdmission{
-			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NodeAdmission"},
-			ObjectMeta: metav1.ObjectMeta{Name: request.NodeName, Namespace: namespace, Annotations: marks}, Spec: spec,
-		}), metav1.CreateOptions{})
-	case err == nil:
-		if retiring(existing) {
-			return IssuedAdmission{}, 0, refuseAdmission(http.StatusConflict, "the admission is being retired")
-		}
-		admission := typed[v1alpha1.NodeAdmission](existing.Object)
-		admission.Spec = spec
-		dropJoinMarks(admission, marks)
-		written, err = resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
-	}
-	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
+	written, status, refused := svc.declareAdmission(ctx, namespace, request.NodeName, spec, marks)
+	if refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
 	issued, refused := svc.issuedNodeAdmission(ctx, "issue", written, join)
 	return issued, status, refused
+}
+
+// declareAdmission creates the admission of the node (201), or replaces what the one it has declares (200).
+func (svc AdmissionService) declareAdmission(ctx context.Context, namespace, nodeName string, spec v1alpha1.NodeAdmissionSpec, marks map[string]string) (*unstructured.Unstructured, int, *AdmissionError) {
+	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(namespace)
+	existing, err := resource.Get(ctx, nodeName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		created, err := resource.Create(ctx, untyped(&v1alpha1.NodeAdmission{
+			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NodeAdmission"},
+			ObjectMeta: metav1.ObjectMeta{Name: nodeName, Namespace: namespace, Annotations: marks}, Spec: spec,
+		}), metav1.CreateOptions{})
+		return created, http.StatusCreated, nodeAdmissionWriteError(ctx, err)
+	}
+	if err != nil {
+		return nil, 0, nodeAdmissionWriteError(ctx, err)
+	}
+	if retiring(existing) {
+		return nil, 0, errAdmissionRetired
+	}
+	admission := typed[v1alpha1.NodeAdmission](existing.Object)
+	admission.Spec = spec
+	dropJoinMarks(admission, marks)
+	updated, err := resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
+	return updated, http.StatusOK, nodeAdmissionWriteError(ctx, err)
 }
 
 // issuedSpec is the spec of the admission a request declares, with its new code.
@@ -111,7 +118,7 @@ func issuedSpec(request *IssueAdmissionRequest, actor, codeHash string, ttl time
 // Reissue replaces the code on a fetched admission, preserving its declared machine.
 func (svc AdmissionService) Reissue(ctx context.Context, actor string, object *unstructured.Unstructured, resource dynamic.ResourceInterface, ttl time.Duration) (IssuedAdmission, *AdmissionError) {
 	if retiring(object) {
-		return IssuedAdmission{}, refuseAdmission(http.StatusConflict, "the admission is being retired")
+		return IssuedAdmission{}, errAdmissionRetired
 	}
 	join, refused := svc.newJoinCode(ctx)
 	if refused != nil {
