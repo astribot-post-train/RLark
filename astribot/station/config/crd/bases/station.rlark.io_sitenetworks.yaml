@@ -80,6 +80,7 @@ spec:
               interface:
                 default: st-wg0
                 maxLength: 15
+                minLength: 1
                 type: string
               keepaliveSeconds:
                 default: 25
