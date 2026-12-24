@@ -17,21 +17,17 @@ done
 # What the watchdog of the kubelet phase works with on the node.
 WATCH=/var/lib/rlark/kube-upgrade
 
-# find_node: what every phase works on: the directory of the node's kubelet (BIN), its
-# runtime (SOCKET), its version ($from), where what an upgrade replaces is kept ($keep)
-# and its name ($node), which upgrade-cluster.sh gives.
-find_node() {
-  BIN=$(dirname "$(kubelet_binary)")
-  [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
-  SOCKET=$(kubelet_socket)
-  [ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
-  from=$(kubelet_version "$BIN/kubelet")
-  keep=/var/backups/rlark-kube-upgrade/$from
-  node=${NODE_NAME:-$(node_name)}
-  # kubectl and kubeadm are the node's own where it has them; a node joined by
-  # the installer has the kubelet alone, and uses the bundle's.
-  export PATH="$BIN:$PATH:$B/bin"
-}
+# What every phase works on: the directory of the node's kubelet, its runtime, its version, where what an upgrade
+# replaces is kept, and its name, which upgrade-cluster.sh gives.
+BIN=$(dirname "$(kubelet_binary)")
+[ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
+SOCKET=$(kubelet_socket)
+[ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
+from=$(kubelet_version "$BIN/kubelet")
+keep=/var/backups/rlark-kube-upgrade/$from
+node=${NODE_NAME:-$(node_name)}
+# The node's own kubeadm and kubectl, or the bundle's on a node that was made without them beside its kubelet.
+export PATH="$BIN:$PATH:$B/bin"
 
 # refuse_swap: a kubelet checks for swap only when it starts: where swap was turned on under a running one, no kubelet
 # starts again, the old one included. Asked with the images, before the cluster's control plane is upgraded, and again
@@ -55,7 +51,6 @@ phase_images() {
   stamp "images of $KUBE_VERSION imported and pinned"
 }
 
-find_node
 [ "$PHASE" = rollback ] || install -d "$keep"
 case $PHASE in
 images) phase_images ;;
