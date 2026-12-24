@@ -1865,6 +1865,11 @@ def test_a_returned_robot_keeps_its_components_and_a_robot_in_use_is_not_returne
     (tmp_path / "run/s1u/claim").unlink()
     tree = tmp_path / "cgroup/systemd/kubepods.slice/pod1"
     tree.mkdir(parents=True)
+    # A container that outlives its kill (no such pid can be) stops the return before the runtime ends.
+    (tree / "cgroup.procs").write_text("4194305\n")
+    assert "有容器停不掉：4194305" in handover(tmp_path, "release.sh")
+    assert (tmp_path / "systemctl").read_text() == "disable --quiet --now kubelet\n"
+    (tmp_path / "systemctl").unlink()
     (tree / "cgroup.procs").write_text("")
     assert handover(tmp_path, "release.sh") == "busy=\n"
     assert not (tmp_path / "cgroup/cpuset/kubepods.slice").exists(), "the vendor's shield wants every CPU"
