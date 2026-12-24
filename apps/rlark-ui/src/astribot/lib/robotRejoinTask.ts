@@ -136,23 +136,29 @@ export function rejoinObservation(
   return { phase: "submitting", text, title: text, alert: false };
 }
 
-// The task for this cluster and node only. The one the page waits for (track) wins while it still runs; otherwise the
-// newest non-terminal rejoin, then the newest terminal one that is still worth showing: one that succeeded says nothing
-// about a robot that is offline again, unless this page waits for one. Another node's operation is never selected.
+// The rejoin that runs: the one the page waits for, else the newest.
+function runningRejoin(rejoins: NodeOperation[], track: RobotRejoinTrack | undefined): NodeOperation | undefined {
+  const running = rejoins.filter((operation) => !isOperationTerminal(operation.status?.phase));
+  return running.find((operation) => operation.metadata.name === track?.operationName) ?? newestOperation(running);
+}
+
+// The newest that ended, any the page waits for. Otherwise one of the last day that did not succeed: a success says
+// nothing about a robot that is offline again.
+function endedRejoin(ended: NodeOperation[], track: RobotRejoinTrack | undefined, now: number) {
+  if (track) return newestOperation(ended);
+  const newest = newestOperation(ended.filter((operation) => now - operationCreatedAt(operation) < DAY_MS));
+  return newest?.status?.phase === "Succeeded" ? undefined : newest;
+}
+
+// The rejoin the card of this cluster's node shows; another node's operation is never selected.
 export function pickRejoinOperation(
   operations: NodeOperation[],
   { clusterID, nodeName }: RejoinRobot,
   track: RobotRejoinTrack | undefined,
   now: number,
 ): NodeOperation | undefined {
-  const running = (operation: NodeOperation) => !isOperationTerminal(operation.status?.phase);
-  const mine = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
-  const active = mine.filter(running);
-  const named = active.find((operation) => operation.metadata.name === track?.operationName);
-  if (named) return named;
-  if (active.length) return newestOperation(active);
-  const ended = newestOperation(mine.filter((operation) => track || now - operationCreatedAt(operation) < DAY_MS));
-  return ended?.status?.phase === "Succeeded" && !track ? undefined : ended;
+  const rejoins = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
+  return runningRejoin(rejoins, track) ?? endedRejoin(rejoins, track, now);
 }
 
 // Its join succeeded once, or its latest one stopped and may be asked for again.
