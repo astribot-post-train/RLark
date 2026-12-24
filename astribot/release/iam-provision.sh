@@ -10,8 +10,7 @@ signing_key=$iam_dir/submission-private.pem
 verification_key=$iam_dir/submission-public.pem
 
 umask 077 # every file made here, the credentials among them, is its owner's alone
-mkdir -p "$iam_dir"
-chmod 700 "$iam_dir"
+install -d -m 700 "$iam_dir"
 exec 8>"$iam_dir/.upstream-tokens.lock"
 flock 8
 work_dir=$(mktemp -d "$iam_dir/.provision.XXXXXX")
