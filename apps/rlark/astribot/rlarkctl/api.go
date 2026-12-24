@@ -102,11 +102,10 @@ func requestBody(cmd *cobra.Command, data, file, contentType string) (io.Reader,
 	if data == "" && file == "" {
 		return nil, nil
 	}
-	read := func() ([]byte, error) { return readRaw(cmd, data, file) }
+	raw, err := readRaw(cmd, data, file)
 	if path, ok := strings.CutPrefix(data, "@"); ok {
-		read = func() ([]byte, error) { return readFile(cmd, path) }
+		raw, err = readFile(cmd, path)
 	}
-	raw, err := read()
 	if err == nil && contentType == "application/json" {
 		raw, err = yaml.YAMLToJSON(raw)
 	}

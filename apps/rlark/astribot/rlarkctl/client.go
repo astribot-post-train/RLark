@@ -139,10 +139,7 @@ func read[T any](ctx context.Context, c *client, address string) (T, error) {
 // typed reads a decoded answer, or rows of one, as T.
 func typed[T any](value any) (T, error) {
 	var object T
-	data, err := json.Marshal(value)
-	if err != nil {
-		return object, err
-	}
+	data, _ := json.Marshal(value) // it was JSON
 	return object, json.Unmarshal(data, &object)
 }
 

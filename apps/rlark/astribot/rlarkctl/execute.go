@@ -92,7 +92,7 @@ func (in *invocation) perform(args []string) error {
 		return err
 	}
 	if op.body.own != nil {
-		if field := disagreement(op.body.own(requests[0].args), in.given); field != "" {
+		if field := conflictingField(op.body.own(requests[0].args), in.given); field != "" {
 			return fmt.Errorf("the body's %s is not what the command says", field)
 		}
 	}

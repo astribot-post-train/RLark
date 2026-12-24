@@ -75,21 +75,20 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 	return body, nil
 }
 
-// disagreement is a field that the command itself sends and to which body gives another value: the object asked about
-// would not be the one acted on.
-func disagreement(own, body object) string {
+// conflictingField is the path of a field that the command itself sends and to which body gives another value; "" when
+// there is none. With one, the object acted on would not be the one asked about.
+func conflictingField(own, body object) string {
 	for key, value := range own {
 		given, isGiven := body[key]
-		if !isGiven {
-			continue
-		}
 		inner, isObject := value.(object)
 		givenInner, givenObject := given.(object)
-		if isObject && givenObject {
-			if field := disagreement(inner, givenInner); field != "" {
+		switch {
+		case !isGiven:
+		case isObject && givenObject:
+			if field := conflictingField(inner, givenInner); field != "" {
 				return key + "." + field
 			}
-		} else if isObject || given != value {
+		case isObject, given != value:
 			return key
 		}
 	}

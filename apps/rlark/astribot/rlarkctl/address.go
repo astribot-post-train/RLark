@@ -30,8 +30,8 @@ func escapeSegments(path string) string {
 	return strings.Join(segments, "/")
 }
 
-// withQuery keeps the slashes of the values: the console's sign-in service refuses an address with %2F anywhere in it,
-// and one that ends with a slash.
+// withQuery adds the values as the address's query. The console's sign-in service refuses an address that has %2F in it
+// or ends with a slash, so slashes stay unescaped and an & follows a last one.
 func withQuery(address string, values url.Values) string {
 	encoded := strings.ReplaceAll(values.Encode(), "%2F", "/")
 	if encoded == "" {
