@@ -24,8 +24,10 @@ get() { # url file; retried=1 when the first request did not return it
 blobs() { # file
   tr -d '\n' < "$1" | sed 's/"subject": *{[^}]*}//g' |
     grep -o '"digest": *"sha256:[0-9a-f]\{64\}"\|"size": *[0-9]*' |
-    sed 's/"digest": *"\(.*\)"/digest \1/; s/"size": *\([0-9]*\)/size \1/' | paste -d' ' - - |
-    awk '$1 == "digest" { print $2, $4 } $1 == "size" { print $4, $2 }'
+    awk -F '[": ]+' '
+      $2 == "digest" { digest = $3 ":" $4 }
+      $2 == "size" { size = $3 }
+      NR % 2 == 0 { print digest, size }'
 }
 
 fetch() { # repo digest: the manifest and every blob below it; adds the blobs retried or slower than local to $slow
