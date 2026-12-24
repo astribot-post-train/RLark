@@ -38,7 +38,10 @@ func join() {
 	granted := redeem(client, server, code, publicKey)
 	log.Printf("admitted as %s in %s, tunnel address %s", granted.NodeName, granted.ClusterID, granted.TunnelAddress)
 
-	tunnel := tunnelInterface(granted.Config)
+	var tunnel tunneldoc.NodeConfig
+	if err := json.Unmarshal(granted.Config, &tunnel); err != nil {
+		log.Fatalf("the tunnel configuration: %v", err)
+	}
 	storeDocument(server, ca, granted.Config)
 	settings := append(os.Environ(),
 		"PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -53,7 +56,7 @@ func join() {
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
-	settings = append(settings, workerSettings(granted, tunnel)...)
+	settings = append(settings, workerSettings(granted, tunnel.Interface)...)
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
 		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"},
@@ -83,16 +86,6 @@ func workerSettings(granted nodeapi.RedeemAnswer, tunnel string) []string {
 		"NODE_LABELS=" + granted.Labels,
 		"NODE_TAINTS=" + granted.Taints,
 	}
-}
-
-// tunnelInterface is the interface a tunnel configuration names; one that names
-// none, or no peer, ends the run.
-func tunnelInterface(config json.RawMessage) string {
-	var tunnel tunneldoc.NodeConfig
-	if err := json.Unmarshal(config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
-		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
-	}
-	return tunnel.Interface
 }
 
 // storeDocument leaves on the machine the document it was admitted with, before
