@@ -7,7 +7,7 @@ import { iamText, type IAMMessage } from "./i18n";
 // heading, its filters, the stat strip and the keyboard of the dialog and the drawer.
 
 export const dateLabel = (value: string | null, zh: boolean) =>
-  value && !Number.isNaN(Date.parse(value))
+  value
     ? new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
     : "—";
 
@@ -16,7 +16,7 @@ export const initials = (name: string) =>
 
 export const eventLabels: Record<string, IAMMessage> = {
   login: "login",
-  logout: "logout",
+  logout: "signOut",
   create: "createUser",
   edit: "edit",
   reset: "reset",

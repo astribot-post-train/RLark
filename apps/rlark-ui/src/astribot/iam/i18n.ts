@@ -213,14 +213,12 @@ const messages = {
   ],
   showPassword: ["显示密码", "Show password"],
   hidePassword: ["隐藏密码", "Hide password"],
-  logout: ["退出登录", "Sign out"],
   count: ["位用户", "users"],
   eventCountSuffix: ["条记录", "events"],
   loginExpired: [
     "登录状态已失效，请重新登录。",
     "Your session has expired. Sign in again.",
   ],
-  requestFailed: ["请求失败，请稍后重试。", "The request failed. Try again."],
   invalidLoginResponse: [
     "登录服务返回了无效响应。",
     "The sign-in service returned an invalid response.",

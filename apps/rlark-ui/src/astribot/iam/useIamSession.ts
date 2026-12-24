@@ -4,7 +4,7 @@ import { userFromDto, type AuditEvent, type IAMSessionView, type IAMUser } from 
 import { iamClient } from "./client";
 import { iamText as text } from "./i18n";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
-import { endServerSession, useLoginForm, useNativeSignOutGuard } from "./useStandaloneSignIn";
+import { endServerSession, useLoginForm, useAccountMenuSignOut } from "./useStandaloneSignIn";
 
 async function fetchAccount(user: IAMUser) {
   const admin = user.role === "admin";
@@ -59,41 +59,17 @@ function useAccountData() {
   };
 }
 
-// Who is signed in, how the page learns it and how it ends.
-export function useIamSession(
-  zh: boolean,
-  { onSignedIn, onSignedOut }: { onSignedIn: (user: IAMUser) => void; onSignedOut: () => void },
-) {
-  const { enter, ...account } = useAccountData();
-  const [apiLoading, setApiLoading] = useState(false);
+interface SessionCheck {
+  enter: (user: IAMUser, isCurrent: () => boolean) => Promise<void>;
+  handleApiError: (error: unknown) => void;
+  setApiLoading: (loading: boolean) => void;
+  setApiError: (error: string) => void;
+}
+
+// Reads who is signed in when the page opens and again on a retry.
+function useSessionCheck({ enter, handleApiError, setApiLoading, setApiError }: SessionCheck) {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [sessionAttempt, setSessionAttempt] = useState(0);
-  const [apiError, setApiError] = useState("");
-
-  const login = useLoginForm(zh, async (user) => {
-    onSignedIn(user);
-    await enter(user).catch(handleApiError);
-  });
-
-  const forgetSession = () => {
-    clearAuthSession();
-    account.setCurrentUserId(null);
-    account.setCurrentSessionId(null);
-  };
-
-  const handleApiError = (error: unknown) => {
-    if (!(error instanceof ApiError && error.status === 401)) {
-      setApiError((error as Error).message);
-      return;
-    }
-    if (iamPortalEnabled()) {
-      void returnToPortal(addressPath(window.location));
-      return;
-    }
-    const hadSession = Boolean(sessionStorage.getItem(AUTH_TOKEN_KEY));
-    forgetSession();
-    if (hadSession) login.setError(text(zh, "loginExpired"));
-  };
 
   const retrySession = () => {
     setApiError("");
@@ -124,6 +100,47 @@ export function useIamSession(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionAttempt]);
 
+  return { sessionChecked, retrySession };
+}
+
+export type IamSession = ReturnType<typeof useIamSession>;
+
+// Who is signed in, how the page learns it and how it ends.
+export function useIamSession(
+  zh: boolean,
+  { onSignedIn, onSignedOut }: { onSignedIn: (user: IAMUser) => void; onSignedOut: () => void },
+) {
+  const { enter, ...account } = useAccountData();
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  const login = useLoginForm(zh, async (user) => {
+    onSignedIn(user);
+    await enter(user).catch(handleApiError);
+  });
+
+  const forgetSession = () => {
+    clearAuthSession();
+    account.setCurrentUserId(null);
+    account.setCurrentSessionId(null);
+  };
+
+  const handleApiError = (error: unknown) => {
+    if (!(error instanceof ApiError && error.status === 401)) {
+      setApiError((error as Error).message);
+      return;
+    }
+    if (iamPortalEnabled()) {
+      void returnToPortal(addressPath(window.location));
+      return;
+    }
+    const hadSession = Boolean(sessionStorage.getItem(AUTH_TOKEN_KEY));
+    forgetSession();
+    if (hadSession) login.setError(text(zh, "loginExpired"));
+  };
+
+  const { sessionChecked, retrySession } = useSessionCheck({ enter, handleApiError, setApiLoading, setApiError });
+
   const signOut = async () => {
     if (iamPortalEnabled()) {
       await signOutOfConsole(addressPath(window.location));
@@ -138,7 +155,7 @@ export function useIamSession(
     onSignedOut();
     setApiLoading(false);
   };
-  useNativeSignOutGuard(signOut);
+  useAccountMenuSignOut(signOut);
 
   return {
     ...account,
@@ -150,6 +167,7 @@ export function useIamSession(
     apiError,
     setApiError,
     handleApiError,
+    forgetSession,
     retrySession,
     signOut,
   };
