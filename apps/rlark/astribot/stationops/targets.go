@@ -114,7 +114,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	for _, cluster := range clusters {
 		namespace := cluster.Spec.AgentNamespace
 		active := namespace != "" && !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil
-		if active && scope.Allows(cluster.Name, string(cluster.UID)) && stationidentity.OwnsNamespaceAlone(clusters, cluster.Name, namespace) {
+		if active && scope.Allows(cluster.Name, string(cluster.UID)) && rlarkv1alpha1.OwnsNamespaceAlone(clusters, cluster.Name, namespace) {
 			name := cmp.Or(cluster.Spec.DisplayName, cluster.Name)
 			result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 		}

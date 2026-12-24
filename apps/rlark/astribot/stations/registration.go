@@ -62,7 +62,7 @@ func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespac
 	if err != nil {
 		return "", err
 	}
-	if !stationidentity.OwnsNamespaceAlone(clusters, clusterID, namespace) {
+	if !rlarkv1alpha1.OwnsNamespaceAlone(clusters, clusterID, namespace) {
 		return "", refuse.Conflict("Cluster namespace ownership could not be verified")
 	}
 	return agentID, nil
