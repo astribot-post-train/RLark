@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 type (
@@ -35,12 +36,12 @@ func refusedOutcome(refused *refuse.Refusal) robotOutcome {
 type RobotRoutes struct {
 	NodeStore
 	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
-	TenantScope         func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
-	Actor               func(*gin.Context) string
-	RespondRefusal      func(*gin.Context, *refuse.Refusal)
-	ValidateRobot       func(context.Context, *rlarkv1alpha1.Node, string) error
-	ValidateMemberRobot func(context.Context, string, string, string) error
-	ForwardPose         func(context.Context, string, string, string, []byte) (*http.Response, error)
+	TenantScope  func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
+	Actor        func(*gin.Context) string
+	RespondError func(*gin.Context, error)
+	// ValidateRobot refuses a Node that is not the robot of that Node UID, on the management plane and in its cluster.
+	ValidateRobot func(context.Context, *rlarkv1alpha1.Node, string) error
+	ForwardPose   func(context.Context, string, string, string, []byte) (*http.Response, error)
 }
 
 // Register mounts the robots' routes with the caller's shared operator middleware.
@@ -78,28 +79,46 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 // robotNode reads a robot's Node, or says why the caller may not act on it.
 func (r RobotRoutes) robotNode(ctx context.Context, caller robotCaller, robot robotRef) (*rlarkv1alpha1.Node, *refuse.Refusal) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
-	if apierrors.IsNotFound(err) || err == nil && caller.allows != nil && !caller.allows(node) {
-		return nil, refuse.New(http.StatusNotFound, "", "not_found")
-	}
 	if err != nil {
-		return nil, kubeFailure(err)
+		return nil, nodeFailure(err)
 	}
-	return node, nil
+	return node, caller.denied(node)
+}
+
+var noSuchRobot = refuse.New(http.StatusNotFound, "", "not_found")
+
+// denied refuses a Node that is not the caller's as one that is not there.
+func (caller robotCaller) denied(node *rlarkv1alpha1.Node) *refuse.Refusal {
+	if caller.allows != nil && !caller.allows(node) {
+		return noSuchRobot
+	}
+	return nil
+}
+
+// nodeFailure is why a robot's Node was not read or written.
+func nodeFailure(err error) *refuse.Refusal {
+	if apierrors.IsNotFound(err) {
+		return noSuchRobot
+	}
+	return kubeFailure(err)
 }
 
 // undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.
 func undriven(node *rlarkv1alpha1.Node) *refuse.Refusal {
-	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
+	if stationv1alpha1.VendorHolds(node.Labels) {
 		return refuse.New(http.StatusConflict, refuse.InvalidRequest, "held_by_vendor")
 	}
-	if _, found := node.Labels[RobotPowerStateLabel]; !found {
+	if _, found := node.Labels[stationv1alpha1.RobotPowerStateLabel]; !found {
 		return refuse.New(http.StatusConflict, refuse.InvalidRequest, "no_power_service")
 	}
 	return nil
 }
 
-// kubeFailure is a Kubernetes API's error with the status it answered, or 502 when none came.
+// kubeFailure is a refusal as it is, or a Kubernetes API's error with the status it answered, 502 when none came.
 func kubeFailure(err error) *refuse.Refusal {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		return refused
+	}
 	var answered apierrors.APIStatus
 	if errors.As(err, &answered) {
 		return refuse.New(int(answered.Status().Code), "", err.Error())

@@ -35,12 +35,10 @@ func TestRobotOperatorAPI(t *testing.T) {
 	const resources = "/api/v1/rlinf.io/v1alpha1"
 	read := []string{
 		"/api/v1/clusters",
-		"/api/v1/site-nodes",
 		"/api/v1/station/stations?cluster_id=east",
 		"/api/v1/station/stations/r1/body-state?cluster_id=east&node_uid=instance",
 		"/api/v1/station/summary",
 		resources + "/nodes",
-		resources + "/nodes/r1",
 		resources + "/nodes/r1/cameras",
 		resources + "/nodes/r1/cameras/front",
 		resources + "/nodes/r1/cameras/front/stream",
@@ -71,6 +69,7 @@ func TestRobotOperatorAPI(t *testing.T) {
 		{http.MethodGet, "/api/v1/users"},
 		{http.MethodGet, "/api/iam/users"},
 		{http.MethodGet, "/api/v1/clusters/east"},
+		{http.MethodGet, "/api/v1/site-nodes"},
 		{http.MethodGet, "/api/v1/station/stations/r1"},
 		{http.MethodGet, "/api/v1/station/node-events"},
 		{http.MethodGet, "/api/v1/station/node-operations"},
@@ -78,6 +77,7 @@ func TestRobotOperatorAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/station/node-admissions"},
 		{http.MethodDelete, "/api/v1/station/stations/r1"},
 		{http.MethodGet, resources + "/jobs"},
+		{http.MethodGet, resources + "/nodes/r1"},
 		{http.MethodPatch, resources + "/nodes/r1"},
 		{http.MethodPost, resources + "/nodes/r1/robot-restart"},
 		{http.MethodPut, resources + "/nodes/r1/robot-holder"},

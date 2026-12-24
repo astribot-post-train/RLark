@@ -40,7 +40,8 @@ changes, so a rotation needs no restart.`,
 			if err != nil {
 				return err
 			}
-			return p.issue(cmd.Context())
+			_, err = p.give(cmd.Context(), "token", Issue)
+			return err
 		},
 	})
 	var grace time.Duration
@@ -94,34 +95,31 @@ type plane struct {
 	store      Store
 }
 
-// issue gives every component its credential, a token already issued kept.
-func (p *plane) issue(ctx context.Context) error {
-	for _, c := range p.components {
-		cred, err := Issue(ctx, p.kcp, c, p.server, p.ca)
+// issuer is Issue or Rotate.
+type issuer func(ctx context.Context, kcp kubernetes.Interface, c Component, server string, ca []byte) (*Credential, error)
+
+// give stores a credential of every component, which it calls by what, and returns their token Secrets.
+func (p *plane) give(ctx context.Context, what string, credentialOf issuer) ([]string, error) {
+	secrets := make([]string, len(p.components))
+	for i, c := range p.components {
+		cred, err := credentialOf(ctx, p.kcp, c, p.server, p.ca)
 		if err == nil {
 			err = p.store.Put(ctx, c, cred)
 		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", c.Name, err)
+			return nil, fmt.Errorf("%s: %w", c.Name, err)
 		}
-		fmt.Printf("%s: token %s, in %s\n", c.Name, cred.Secret, p.store.Where(c))
+		fmt.Printf("%s: %s %s, in %s\n", c.Name, what, cred.Secret, p.store.Where(c))
+		secrets[i] = cred.Secret
 	}
-	return nil
+	return secrets, nil
 }
 
 // rotate gives every component a new token first; the old ones are retired together, once, after the grace period.
 func (p *plane) rotate(ctx context.Context, grace time.Duration) error {
-	current := make([]string, len(p.components))
-	for i, c := range p.components {
-		cred, err := Rotate(ctx, p.kcp, c, p.server, p.ca)
-		if err == nil {
-			err = p.store.Put(ctx, c, cred)
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", c.Name, err)
-		}
-		fmt.Printf("%s: new token %s, in %s\n", c.Name, cred.Secret, p.store.Where(c))
-		current[i] = cred.Secret
+	current, err := p.give(ctx, "new token", Rotate)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("the old tokens are retired in %s\n", grace)
 	select {

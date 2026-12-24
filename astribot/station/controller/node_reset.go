@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -57,7 +58,7 @@ func (e *NodeLifecycleExecutor) reset(ctx context.Context, op *stationv1alpha1.N
 		return false, fmt.Errorf("the reset could not be started on the node: %s %s", pod.Status.Reason, pod.Status.Message)
 	}
 	// A pod left Pending on such a node must not hold the operation Running forever.
-	if !nodeReady(node) {
+	if !rlarkv1alpha1.KubernetesNodeReady(node) {
 		return true, nil
 	}
 	// A container node has no host to reset. It reports until the hubs have dropped its tunnel, and a Node

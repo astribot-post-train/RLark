@@ -12,20 +12,14 @@ import (
 
 const roleRobotOperator Role = authorization.RobotOperatorRole
 
-// ConfigureStationOperator enables role admission with a dedicated signing
-// key. Configure the service before constructing its HTTP handler.
-func (s *Server) ConfigureStationOperator(key ed25519.PrivateKey) error {
+// ConfigureStationOperator enables role admission with a dedicated signing key, for one IAM user ID only when canary
+// names it. Configure the service before constructing its HTTP handler.
+func (s *Server) ConfigureStationOperator(key ed25519.PrivateKey, canary string) error {
 	if key.Equal(s.submissionKey) {
 		return errors.New("a separate valid station operator signing key is required")
 	}
-	s.stationKey = key
+	s.stationKey, s.stationCanary = key, canary
 	return nil
-}
-
-// RestrictStationOperator limits an enabled deployment to one IAM user ID.
-// Configure it before the server accepts HTTP requests.
-func (s *Server) RestrictStationOperator(userID string) {
-	s.stationCanary = userID
 }
 
 func (s *Server) admitsStationOperator(user User) bool {

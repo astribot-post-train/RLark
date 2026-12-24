@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
@@ -91,6 +91,11 @@ type receipt struct {
 	Created bool   `json:"created"`
 }
 
+// newReceipt is the request's receipt before it is settled.
+func newReceipt(request Request) receipt {
+	return receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
+}
+
 // settle writes the outcome of the request into its receipt. An error that is no conflict leaves it unavailable.
 func (r *receipt) settle(created bool, err error) {
 	switch {
@@ -110,10 +115,10 @@ func (h CommandRoutes) Register(mux *http.ServeMux) {
 
 func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Desired string     `json:"desired"`
-		Robots  []*Request `json:"robots"`
+		Desired string    `json:"desired"`
+		Robots  []Request `json:"robots"`
 	}
-	if !decode(w, r, &input) || !slices.Contains(desiredPowers, input.Desired) {
+	if !decode(w, r, &input) || !stationv1alpha1.IsRobotPower(input.Desired) {
 		http.Error(w, "invalid power request", http.StatusBadRequest)
 		return
 	}
@@ -122,8 +127,8 @@ func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 
 func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Action string     `json:"action"`
-		Robots []*Request `json:"robots"`
+		Action string    `json:"action"`
+		Robots []Request `json:"robots"`
 	}
 	if !decode(w, r, &input) {
 		http.Error(w, "invalid pose request", http.StatusBadRequest)
@@ -139,12 +144,12 @@ func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdAction, robots []*Request) {
-	if len(robots) != 1 || robots[0] == nil || !robots[0].valid() || len(robots[0].ID) > 32 {
+func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdAction, robots []Request) {
+	if len(robots) != 1 || !robots[0].valid() || len(robots[0].ID) > 32 {
 		http.Error(w, "one valid robot and hold ID required", http.StatusBadRequest)
 		return
 	}
-	result := receipt{Request: *robots[0], Status: http.StatusServiceUnavailable}
+	result := newReceipt(robots[0])
 	result.settle(action == holdBegin, h.updateHold(r.Context(), result.Request, action))
 	httpjson.Write(w, result.Status, result)
 }
@@ -167,13 +172,13 @@ func (h CommandRoutes) updateHold(ctx context.Context, request Request, action h
 	return h.Holds.Update(ctx, request, actor, action, now)
 }
 
-func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind commandKind, value string, requests []*Request) {
+func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind commandKind, value string, requests []Request) {
 	if len(requests) == 0 || len(requests) > 100 {
 		http.Error(w, "expected between one and 100 robot targets", http.StatusBadRequest)
 		return
 	}
 	for _, request := range requests {
-		if request == nil || !request.valid() {
+		if !request.valid() {
 			http.Error(w, "invalid robot target or request ID", http.StatusBadRequest)
 			return
 		}
@@ -185,8 +190,9 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind comman
 	group.SetLimit(batchConcurrency)
 	for i, request := range requests {
 		group.Go(func() error {
-			command := Command{Request: *request, Kind: kind, Value: value, Actor: actorOf(ctx)}
-			results[i] = h.submit(ctx, h.Journal, command, "")
+			command := Command{Request: request, Kind: kind, Value: value, Actor: actorOf(ctx)}
+			results[i] = newReceipt(request)
+			results[i].settle(h.submit(ctx, command))
 			return nil
 		})
 	}
@@ -207,7 +213,8 @@ func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	command := Command{Request: request, Kind: kindRestart, Actor: actorOf(r.Context())}
-	result := h.submit(r.Context(), h.Restarts, command, namespace)
+	result := newReceipt(request)
+	result.settle(h.submitRestart(r.Context(), command, namespace))
 	httpjson.Write(w, result.Status, result)
 }
 
@@ -218,23 +225,24 @@ func (request Request) valid() bool {
 		len(validation.IsDNS1123Label(request.ID)) == 0
 }
 
-// submit is the receipt of a command that was to be journalled for a robot.
-func (h CommandRoutes) submit(ctx context.Context, journal Journal, command Command, namespace string) receipt {
-	result := receipt{Request: command.Request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
-	result.settle(h.record(ctx, journal, command, namespace))
-	return result
+// submit journals a command for the robot, once its target is verified.
+func (h CommandRoutes) submit(ctx context.Context, command Command) (created bool, err error) {
+	if _, err := h.Targets.Resolve(ctx, command.Target); err != nil {
+		return false, err
+	}
+	return h.Journal.Submit(ctx, command, time.Now().UTC())
 }
 
-// record journals a command for a robot, whose agent namespace must be the given one when there is one.
-func (h CommandRoutes) record(ctx context.Context, journal Journal, command Command, namespace string) (created bool, err error) {
+// submitRestart is submit for a restart, whose robot must also be of the agent namespace the request names.
+func (h CommandRoutes) submitRestart(ctx context.Context, command Command, namespace string) (created bool, err error) {
 	owner, err := h.Targets.Resolve(ctx, command.Target)
 	if err != nil {
 		return false, err
 	}
-	if namespace != "" && namespace != owner {
+	if owner != namespace {
 		return false, ErrTarget
 	}
-	return journal.Submit(ctx, command, time.Now().UTC())
+	return h.Restarts.Submit(ctx, command, time.Now().UTC())
 }
 
 func decode(w http.ResponseWriter, r *http.Request, input any) bool {

@@ -16,16 +16,14 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
-// CameraRoutes reads a robot through its model Addon's Pod: the cameras and the Station container's log.
+// CameraRoutes reads a robot's cameras through its model Addon's Pod.
 type CameraRoutes struct {
 	MemberNodes
 	// AdmitStream holds a place for one live stream, or answers the request itself and says no.
 	AdmitStream func(*gin.Context) (release func(), ok bool)
 }
 
-// Register mounts camera routes and applies the operator guard to station logs.
-func (r CameraRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
-	nodes.GET("/:name/station-logs", requireOperator, r.stationLogs)
+func (r CameraRoutes) Register(nodes gin.IRouter) {
 	nodes.GET("/:name/cameras", r.cameras)
 	nodes.GET("/:name/cameras/:camera", r.cameras)
 	nodes.GET("/:name/cameras/:camera/stream", r.cameraStream)
@@ -61,7 +59,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	if !ok {
 		return
 	}
-	agent, ok := r.robotCluster(c)
+	agent, ok := r.RobotCluster(c)
 	if !ok {
 		return
 	}
@@ -72,7 +70,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
@@ -100,7 +98,7 @@ func (r CameraRoutes) cameraStream(c *gin.Context) {
 		return
 	}
 	defer release()
-	agent, ok := r.robotCluster(c)
+	agent, ok := r.RobotCluster(c)
 	if !ok {
 		return
 	}
@@ -132,7 +130,7 @@ func (r CameraRoutes) streamOverWebSocket(c *gin.Context, agent, path string) {
 func (r CameraRoutes) cameraPath(c *gin.Context, stream bool) (string, bool) {
 	path, ok := RobotCameraPath(c.Param("camera"), stream)
 	if !ok {
-		r.RespondRefusal(c, refuse.New(http.StatusNotFound, "", "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
+		r.RespondError(c, refuse.New(http.StatusNotFound, "", "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
 			"/cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", ")))
 	}
 	return path, ok

@@ -42,18 +42,18 @@ func (s *Server) Handler() http.Handler {
 		httpjson.Write(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/iam/login", answered(s.handleLogin))
-	mux.HandleFunc("POST /api/iam/logout", answered(s.handleLogout))
-	mux.HandleFunc("GET /api/iam/me", answered(s.handleMe))
-	mux.HandleFunc("GET /api/iam/session", answered(s.handleSession))
-	mux.HandleFunc("POST /api/iam/password", answered(s.handlePassword))
-	mux.HandleFunc("GET /api/iam/sessions", answered(s.handleSessions))
-	mux.HandleFunc("POST /api/iam/sessions/revoke-others", answered(s.handleRevokeOthers))
-	mux.HandleFunc("GET /api/iam/users", answered(s.handleListUsers))
-	mux.HandleFunc("POST /api/iam/users", answered(s.handleCreateUser))
-	mux.HandleFunc("PUT /api/iam/users/{id}", answered(s.handleUpdateUser))
-	mux.HandleFunc("DELETE /api/iam/users/{id}", answered(s.handleDeleteUser))
-	mux.HandleFunc("POST /api/iam/users/{id}/reset-password", answered(s.handleResetPassword))
-	mux.HandleFunc("GET /api/iam/audit", answered(s.handleAudit))
+	mux.HandleFunc("POST /api/iam/logout", s.signedIn(true, s.handleLogout))
+	mux.HandleFunc("GET /api/iam/me", s.signedIn(false, s.handleMe))
+	mux.HandleFunc("GET /api/iam/session", s.signedIn(false, s.handleSession))
+	mux.HandleFunc("POST /api/iam/password", s.signedIn(true, s.handlePassword))
+	mux.HandleFunc("GET /api/iam/sessions", s.signedIn(false, s.handleSessions))
+	mux.HandleFunc("POST /api/iam/sessions/revoke-others", s.signedIn(true, s.handleRevokeOthers))
+	mux.HandleFunc("GET /api/iam/users", s.adminOnly(s.handleListUsers))
+	mux.HandleFunc("POST /api/iam/users", s.adminOnly(s.handleCreateUser))
+	mux.HandleFunc("PUT /api/iam/users/{id}", s.onUser(s.handleUpdateUser))
+	mux.HandleFunc("DELETE /api/iam/users/{id}", s.onUser(s.handleDeleteUser))
+	mux.HandleFunc("POST /api/iam/users/{id}/reset-password", s.onUser(s.handleResetPassword))
+	mux.HandleFunc("GET /api/iam/audit", s.adminOnly(s.handleAudit))
 	mux.HandleFunc("GET /internal/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, false) })
 	mux.HandleFunc("GET /internal/admit", func(w http.ResponseWriter, r *http.Request) { s.handleAdmit(w, r, false) })
 	mux.HandleFunc("GET /internal/admin/authorize", func(w http.ResponseWriter, r *http.Request) { s.handleAuthorize(w, r, true) })
@@ -89,20 +89,50 @@ func (s *Server) authenticate(r *http.Request, requireBearer bool) (authContext,
 	return authContext{user: user, session: session, token: token}, err
 }
 
-// requireAdmin authenticates an administrator's call, and records who was denied.
-func (s *Server) requireAdmin(r *http.Request) (authContext, error) {
-	a, err := s.authenticate(r, true)
-	if err == errUnauthorized {
-		s.audit(r, anonymous, "authorization", r.URL.Path, auditDenied, nil)
-	}
-	if err != nil {
-		return a, err
-	}
-	if a.user.Role != RoleAdmin {
-		s.audit(r, a.user, "authorization", r.URL.Path, auditDenied, nil)
-		return a, errForbidden
-	}
-	return a, nil
+// sessionCall is a console call of the session in authContext.
+type sessionCall func(http.ResponseWriter, *http.Request, authContext) error
+
+// signedIn serves a call to whoever is signed in; with requireBearer the session's cookie alone is not enough.
+func (s *Server) signedIn(requireBearer bool, call sessionCall) http.HandlerFunc {
+	return answered(func(w http.ResponseWriter, r *http.Request) error {
+		a, err := s.authenticate(r, requireBearer)
+		if err != nil {
+			return err
+		}
+		return call(w, r, a)
+	})
+}
+
+// adminOnly serves a call to administrators, and records who was denied.
+func (s *Server) adminOnly(call sessionCall) http.HandlerFunc {
+	return answered(func(w http.ResponseWriter, r *http.Request) error {
+		a, err := s.authenticate(r, true)
+		if err == errUnauthorized {
+			s.audit(r, anonymous, "authorization", r.URL.Path, auditDenied, nil)
+		}
+		if err != nil {
+			return err
+		}
+		if a.user.Role != RoleAdmin {
+			s.audit(r, a.user, "authorization", r.URL.Path, auditDenied, nil)
+			return errForbidden
+		}
+		return call(w, r, a)
+	})
+}
+
+// onUser serves an administrator's call about the user the path names.
+func (s *Server) onUser(call func(http.ResponseWriter, *http.Request, authContext, User) error) http.HandlerFunc {
+	return s.adminOnly(func(w http.ResponseWriter, r *http.Request, a authContext) error {
+		target, err := s.store.GetUser(r.Context(), r.PathValue("id"))
+		if errors.Is(err, ErrNotFound) {
+			return &refusal{http.StatusNotFound, "user not found"}
+		}
+		if err != nil {
+			return err
+		}
+		return call(w, r, a, target)
+	})
 }
 
 // The results an audit event records.

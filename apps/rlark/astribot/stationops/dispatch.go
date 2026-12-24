@@ -10,7 +10,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/tools/pager"
 )
 
 // Dispatcher reads immutable commands from the management journal. It uses a
@@ -21,7 +23,7 @@ import (
 // answer does not hold the others' commands past the delivery window.
 type Dispatcher struct {
 	Commands coreclient.ConfigMapInterface
-	Results  ExecutionJournal
+	Results  KubernetesExecutionJournal
 	Targets  TargetResolver
 	Writers  MemberClients
 }
@@ -33,23 +35,36 @@ const deliveryConcurrency = 16
 const retention = 24 * time.Hour
 
 func (d Dispatcher) Once(ctx context.Context) error {
-	var group errgroup.Group
-	group.SetLimit(deliveryConcurrency)
-	defer func() { _ = group.Wait() }()
-	return eachRecord(ctx, d.Commands, commandSelector, func(record *corev1.ConfigMap) error {
+	return deliverEach(ctx, d.Commands, commandSelector, 8*time.Second, func(record *corev1.ConfigMap) func(context.Context) {
 		command, issued, ok := deliverable(record)
 		if !ok {
 			return nil
 		}
-		group.Go(func() error {
-			step, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			if err := d.deliver(step, command, issued); err != nil && !errors.Is(err, ErrTarget) {
+		return func(ctx context.Context) {
+			if err := d.deliver(ctx, command, issued); err != nil && !errors.Is(err, ErrTarget) {
 				slog.Warn("station intent delivery deferred", "request_id", command.ID,
 					"cluster_id", command.ClusterID, "node", command.Name, "error", err)
 			}
-			return nil
-		})
+		}
+	})
+}
+
+// deliverEach delivers what the selected records ask for, each within its own time. delivery is nil for a record with
+// nothing to deliver.
+func deliverEach(ctx context.Context, records coreclient.ConfigMapInterface, selector string, within time.Duration,
+	delivery func(*corev1.ConfigMap) func(context.Context)) error {
+	var group errgroup.Group
+	group.SetLimit(deliveryConcurrency)
+	defer func() { _ = group.Wait() }()
+	return eachRecord(ctx, records, selector, func(record *corev1.ConfigMap) error {
+		if deliver := delivery(record); deliver != nil {
+			group.Go(func() error {
+				ctx, cancel := context.WithTimeout(ctx, within)
+				defer cancel()
+				deliver(ctx)
+				return nil
+			})
+		}
 		return nil
 	})
 }
@@ -73,21 +88,12 @@ func (d Dispatcher) Sweep(ctx context.Context) error {
 
 // eachRecord visits the ConfigMaps a selector names, page by page, until visit fails.
 func eachRecord(ctx context.Context, records coreclient.ConfigMapInterface, selector string, visit func(*corev1.ConfigMap) error) error {
-	options := metav1.ListOptions{Limit: 250, LabelSelector: selector}
-	for {
-		list, err := records.List(ctx, options)
-		if err != nil {
-			return err
-		}
-		for i := range list.Items {
-			if err := visit(&list.Items[i]); err != nil {
-				return err
-			}
-		}
-		if options.Continue = list.Continue; options.Continue == "" {
-			return nil
-		}
-	}
+	pages := pager.New(func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+		return records.List(ctx, options)
+	})
+	return pages.EachListItem(ctx, metav1.ListOptions{LabelSelector: selector}, func(record runtime.Object) error {
+		return visit(record.(*corev1.ConfigMap))
+	})
 }
 
 // deliverable reads a command record, and says whether the command may still be sent. The gateway wrote it under another
@@ -99,7 +105,7 @@ func deliverable(record *corev1.ConfigMap) (command Command, issued time.Time, o
 	}
 	command, issued, ok = readCommand(record)
 	complete := command.Actor != "" && command.Request.valid() && record.Name == commandName(command.Request)
-	timely := issued.Sub(created).Abs() <= 5*time.Second
+	timely := issued.Sub(created).Abs() <= clockTolerance
 	return command, issued, ok && complete && timely && command.Kind != kindHold
 }
 

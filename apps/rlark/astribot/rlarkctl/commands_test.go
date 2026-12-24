@@ -312,7 +312,7 @@ func TestBodies(t *testing.T) {
 	want(t, strings.Join(f.sent(), "\n"), strings.Join([]string{
 		`PATCH ` + node1 + `?namespace=agent-a {"metadata":{"annotations":{"rlark.io/city":"shenzhen","rlark.io/gpu-model":null}}}`,
 		`PATCH ` + crds + `jobs/j {"spec":{"tags":[{"key":"team","values":["a","b"]},{"key":"kind","values":["test"]}]}}`,
-		`POST /api/v1/station/machines/admit {"cluster_id":"a","machine_type":"Robot","machines":[{"name":"m1","number":336},{"name":"m2"}]}`,
+		`POST /api/v1/station/machines/admit {"cluster_id":"a","machines":[{"name":"m1","number":336},{"name":"m2"}]}`,
 		`POST ` + crds + `domains {"apiVersion":"rlinf.io/v1alpha1","kind":"Domain","metadata":{"name":"d"},"spec":{"cidr":"10.244.0.0/16"}}`,
 		`POST /api/v1/image-registries {"clusterSelection":{"clusters":["a","b"],"mode":"Selected"},"name":"r","password":"secret","registry":"host:5000"}`,
 		`DELETE ` + crds + `tasks/t?namespace=agent-a`,

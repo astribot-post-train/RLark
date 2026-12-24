@@ -2,8 +2,8 @@ package stationops
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -16,29 +16,24 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-// readMember reads the station's cluster with the client the station was verified by.
-func (s Station) readMember(ctx context.Context, _, path string) (*http.Response, error) {
-	var status int
-	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
-	if status == 0 {
-		return nil, err
+// readObject reads the station's cluster with the client the station was verified by (a stations.ObjectReader).
+func (s Station) readObject(ctx context.Context, path string, object any) (status int, err error) {
+	raw, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
+	if err != nil {
+		return status, err
 	}
-	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	return status, json.Unmarshal(raw, object)
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
-	station, stream, err := h.media(r, stations.BodySnapshotPath, false)
-	if err != nil {
-		respondLookup(w, err)
-		return
-	}
-	defer stream.Close()
-	snapshot, ok := stations.ReadBodySnapshot(stream, station.NodeUID)
-	if !ok {
-		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
-		return
-	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": snapshot})
+	h.media(w, r, stations.BodySnapshotPath, false, func(station Station, stream io.Reader) {
+		snapshot, ok := stations.ReadBodySnapshot(stream, station.NodeUID)
+		if !ok {
+			http.Error(w, "body observation does not match this node", http.StatusBadGateway)
+			return
+		}
+		httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": snapshot})
+	})
 }
 
 func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
@@ -47,23 +42,19 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, stream, err := h.media(r, path, false)
-	if err != nil {
-		respondLookup(w, err)
-		return
-	}
-	defer stream.Close()
-	raw, err := io.ReadAll(io.LimitReader(stream, (8<<20)+1))
-	if err != nil || len(raw) > 8<<20 {
-		http.Error(w, "camera reply unavailable", http.StatusBadGateway)
-		return
-	}
-	contentType := "image/jpeg"
-	if r.PathValue("view") == "" {
-		contentType = "application/json"
-	}
-	w.Header().Set("Content-Type", contentType)
-	_, _ = w.Write(raw)
+	h.media(w, r, path, false, func(_ Station, stream io.Reader) {
+		raw, err := io.ReadAll(io.LimitReader(stream, (8<<20)+1))
+		if err != nil || len(raw) > 8<<20 {
+			http.Error(w, "camera reply unavailable", http.StatusBadGateway)
+			return
+		}
+		contentType := "image/jpeg"
+		if r.PathValue("view") == "" {
+			contentType = "application/json"
+		}
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write(raw)
+	})
 }
 
 func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
@@ -72,15 +63,11 @@ func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, stream, err := h.media(r, path, true)
-	if err != nil {
-		respondLookup(w, err)
-		return
-	}
-	defer stream.Close()
-	if err := relayCameraFrames(w, stream); err != nil {
-		http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
-	}
+	h.media(w, r, path, true, func(_ Station, stream io.Reader) {
+		if err := relayCameraFrames(w, stream); err != nil {
+			http.Error(w, "camera did not provide a JPEG stream", http.StatusBadGateway)
+		}
+	})
 }
 
 // relayCameraFrames relays the JPEG parts of the S1U camera protocol. It returns an error only when not one frame was
@@ -114,24 +101,31 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	}
 }
 
-// media opens what the robot's camera service answers at path. A connection is bounded, a stream's
+// media has serve answer with what the robot's camera service answers at path. A connection is bounded, a stream's
 // too: opening the next one checks the session and the Node's identity again.
-func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station Station, stream io.ReadCloser, err error) {
+func (h ReadRoutes) media(w http.ResponseWriter, r *http.Request, path string, streaming bool, serve func(Station, io.Reader)) {
 	timeout := 5 * time.Second
 	if streaming {
 		timeout = 12 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer func() {
-		if err != nil {
-			cancel()
-		}
-	}()
-	station, err = h.lookup(r.WithContext(ctx))
+	defer cancel()
+	station, stream, err := h.openMedia(r.WithContext(ctx), path, streaming)
+	if err != nil {
+		respondLookup(w, err)
+		return
+	}
+	defer stream.Close()
+	serve(station, stream)
+}
+
+func (h ReadRoutes) openMedia(r *http.Request, path string, streaming bool) (Station, io.ReadCloser, error) {
+	ctx := r.Context()
+	station, err := h.lookup(r)
 	if err != nil {
 		return Station{}, nil, err
 	}
-	pod, err := stations.MemberReader(station.readMember).InstalledRobotAddonPod(ctx, station.ClusterID, station.Name)
+	pod, err := stations.InstalledRobotAddonPod(ctx, station.readObject, station.Name)
 	if err != nil {
 		return Station{}, nil, err
 	}
@@ -144,19 +138,6 @@ func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station
 	if streaming {
 		request.Param("fps", "3")
 	}
-	body, err := request.Stream(ctx)
-	if err != nil {
-		return Station{}, nil, err
-	}
-	return station, cancelStream{ReadCloser: body, cancel: cancel}, nil
-}
-
-type cancelStream struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (s cancelStream) Close() error {
-	defer s.cancel()
-	return s.ReadCloser.Close()
+	stream, err := request.Stream(ctx)
+	return station, stream, err
 }

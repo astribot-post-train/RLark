@@ -45,7 +45,7 @@ func (counts *enrollmentCounts) add(record *stationv1alpha1.NetworkEnrollment) {
 	if AlertSeverity(record) > 0 {
 		counts.Alerts++
 	}
-	if labels[RobotPowerStateLabel] == "ready" {
+	if labels[stationv1alpha1.RobotPowerStateLabel] == "ready" {
 		counts.DriverReady++
 	}
 	if cameraFault(record.Annotations) {

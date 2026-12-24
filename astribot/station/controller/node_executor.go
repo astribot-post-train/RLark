@@ -133,7 +133,7 @@ func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.N
 	if err != nil {
 		return false, err
 	}
-	if !nodeReady(node) || op.Spec.Action == stationv1alpha1.NodeOperationReturn {
+	if !rlarkv1alpha1.KubernetesNodeReady(node) || op.Spec.Action == stationv1alpha1.NodeOperationReturn {
 		return ForceDrainWorker(ctx, member, node)
 	}
 	return DrainWorker(ctx, member, node)
@@ -153,7 +153,7 @@ func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alp
 	if !mayBeInstance(node, op.Status.NodeUID) {
 		return false, "", ErrNodeIdentityChanged
 	}
-	return nodeReady(node), string(node.UID), nil
+	return rlarkv1alpha1.KubernetesNodeReady(node), string(node.UID), nil
 }
 
 // verifyRLark is done when RLark has the joined Node, that very instance, as Ready.

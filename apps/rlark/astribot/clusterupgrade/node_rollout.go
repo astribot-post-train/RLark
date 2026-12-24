@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -71,7 +72,7 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 		if node == nil || node.DeletionTimestamp != nil {
 			return false
 		}
-		readiness := rollout.NodeReadiness(node)
+		readiness := rlarkv1alpha1.KubernetesNodeReadiness(node)
 		if readiness == corev1.ConditionFalse || readiness == corev1.ConditionUnknown {
 			continue
 		}

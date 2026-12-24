@@ -83,16 +83,7 @@ func (m *Member) Apply(ctx context.Context, manifest string) error {
 
 // Token is the long-lived token of a ServiceAccount, by a Secret of its own.
 func (m *Member) Token(ctx context.Context, namespace, serviceAccount, secret string) (string, error) {
-	_, err := m.Client.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: secret, Namespace: namespace, Annotations: map[string]string{corev1.ServiceAccountNameKey: serviceAccount},
-		},
-		Type: corev1.SecretTypeServiceAccountToken,
-	}, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return "", fmt.Errorf("the token Secret %s/%s: %w", namespace, secret, err)
-	}
-	filled, err := identity.WaitToken(ctx, m.Client, namespace, secret)
+	filled, err := identity.TokenSecret(ctx, m.Client, serviceAccount, metav1.ObjectMeta{Name: secret, Namespace: namespace})
 	if err != nil {
 		return "", err
 	}
@@ -132,7 +123,8 @@ func (m *Member) DaemonSetReady(ctx context.Context, namespace, name string, wit
 	case found == nil:
 		return "", fmt.Errorf("DaemonSet %s/%s is not there after %s", namespace, name, within)
 	case err != nil:
-		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name, found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
+		return "", fmt.Errorf("DaemonSet %s/%s is %d/%d ready after %s", namespace, name,
+			found.Status.NumberReady, found.Status.DesiredNumberScheduled, within)
 	}
 	return fmt.Sprintf("%s %d/%d", name, found.Status.NumberReady, found.Status.DesiredNumberScheduled), nil
 }

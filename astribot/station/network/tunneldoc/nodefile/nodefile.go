@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Store makes the file at path hold content, and says whether it was
@@ -24,12 +25,32 @@ func Store(path string, content []byte, mode os.FileMode) (bool, error) {
 // container of station-gateway's keeper limits (a machine of many cores and
 // processes has little room left under them).
 func Replace(path string, content io.Reader, mode os.FileMode) error {
+	return replace(path, content, func(f *os.File) error { return f.Chmod(mode) })
+}
+
+// Rewrite is Replace for a file whose readers were let read the first one:
+// written again, it keeps its mode and owner.
+func Rewrite(path string, content io.Reader, firstMode os.FileMode) error {
+	old, err := os.Stat(path)
+	if err != nil {
+		return Replace(path, content, firstMode)
+	}
+	owner := old.Sys().(*syscall.Stat_t)
+	return replace(path, content, func(f *os.File) error {
+		if err := f.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+			return err
+		}
+		return f.Chmod(old.Mode().Perm())
+	})
+}
+
+func replace(path string, content io.Reader, admit func(*os.File) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".station-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = f.Chmod(mode); err == nil {
+	if err = admit(f); err == nil {
 		_, err = io.Copy(f, content)
 	}
 	if closeErr := f.Close(); err == nil {

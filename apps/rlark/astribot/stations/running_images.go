@@ -12,9 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/dynamic"
-
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // ObservationRoutes is assembled by the Gateway after applying admin middleware.
@@ -22,8 +19,9 @@ type ObservationRoutes struct {
 	StationClient    dynamic.Interface
 	ClusterNamespace func(*gin.Context) (string, string, bool)
 	ReadMember       MemberReader
-	RespondRefusal   func(*gin.Context, *refuse.Refusal)
-	RespondKubeError func(*gin.Context, string, error)
+	RespondError     func(*gin.Context, error)
+	// RespondFailure is RespondError with a message for an error that is no refusal.
+	RespondFailure func(*gin.Context, string, error)
 }
 
 func (r ObservationRoutes) Register(admin *gin.RouterGroup) {
@@ -45,27 +43,24 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
-	upstreamError := func(err error) {
-		log.FromContext(ctx).Error(err, "Cannot read station running images", "cluster", c.Query("cluster_id"), "node", name)
-		r.RespondRefusal(c, refuse.Unavailable("Running container images are unavailable"))
-	}
-	agentID, ok := r.ResolveStation(c, name, uid, upstreamError)
+	const unavailable = "Running container images are unavailable"
+	agentID, ok := r.ResolveStation(c, name, uid, unavailable)
 	if !ok {
 		return
 	}
 	// A Pod names its node without a UID: the Node is checked on both sides of the read, so that a name used again
 	// meanwhile cannot mix two instances.
 	if _, err := r.ReadMember.StationNode(ctx, agentID, name, uid); err != nil {
-		r.Refuse(c, err, upstreamError)
+		r.Fail(c, unavailable, err)
 		return
 	}
 	images, err := r.nodeImages(ctx, agentID, name)
 	if err != nil {
-		upstreamError(err)
+		r.Fail(c, unavailable, err)
 		return
 	}
 	if _, err := r.ReadMember.StationNode(ctx, agentID, name, uid); err != nil {
-		r.Refuse(c, err, upstreamError)
+		r.Fail(c, unavailable, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -78,7 +73,7 @@ func (r ObservationRoutes) nodeImages(ctx context.Context, agentID, name string)
 	images := []stationRunningImage{}
 	for {
 		var page corev1.PodList
-		if _, err := r.ReadMember.readObject(ctx, agentID, "/api/v1/pods?"+query.Encode(), noReadLimit, &page); err != nil {
+		if _, err := r.ReadMember.Of(agentID)(ctx, "/api/v1/pods?"+query.Encode(), &page); err != nil {
 			return nil, err
 		}
 		for _, pod := range page.Items {

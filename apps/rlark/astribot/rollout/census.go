@@ -85,7 +85,7 @@ func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods 
 			if node, err = u.nodeOf(ctx, pod, c.nodes); err != nil {
 				return podCensus{}, err
 			}
-			if node == nil || !NodeReady(node) {
+			if node == nil || !rlarkv1alpha1.KubernetesNodeReady(node) {
 				continue
 			}
 			c.readyNodes++

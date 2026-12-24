@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -19,7 +20,7 @@ func TestRobotRestartIsTheClaimHoldersAndLeavesTheDesiredPower(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "s1u-01-x86", Namespace: "robots", ResourceVersion: "7",
-		Labels:      map[string]string{"rlark.io/robot-id": "s1u_01", stations.RobotClaimLabel: "run_a", stations.RobotPowerLabel: "ready.1"},
+		Labels:      map[string]string{"rlark.io/robot-id": "s1u_01", stations.RobotClaimLabel: "run_a", stationv1alpha1.RobotPowerLabel: "ready.1"},
 		Annotations: map[string]string{stations.RobotClaimSetAnnotation: `{"holder":"run_a","by":"service-account:fleet-runner"}`},
 	}}
 	var patches []string
@@ -75,8 +76,8 @@ func TestRobotRestartIsTheClaimHoldersAndLeavesTheDesiredPower(t *testing.T) {
 		restart != (stations.RobotRestart{ID: "20", Level: "power", Holder: "run_a", By: "service-account:fleet-runner", At: restart.At}) || restart.At.IsZero() {
 		t.Fatalf("one request recorded with its holder and actor: %+v, %d patches, %v", restart, len(patches), err)
 	}
-	if node.Labels[stations.RobotPowerLabel] != "ready.1" {
-		t.Fatalf("the desired power changed: %s", node.Labels[stations.RobotPowerLabel])
+	if node.Labels[stationv1alpha1.RobotPowerLabel] != "ready.1" {
+		t.Fatalf("the desired power changed: %s", node.Labels[stationv1alpha1.RobotPowerLabel])
 	}
 	actor, role = "user:operator", roleOperator
 	if response := post(`{"level":"driver","holder":"run_a","request_id":"22"}`); response.Code != 200 {

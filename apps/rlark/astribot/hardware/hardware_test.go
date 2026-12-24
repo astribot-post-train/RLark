@@ -1,4 +1,4 @@
-package stations
+package hardware
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,14 +33,14 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 	reader := false
 	member := "m"
 	calls := 0
-	routes := HardwareRoutes{MayReadSummary: func(*gin.Context) bool { return reader }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
+	routes := Routes{MayReadSummary: func(*gin.Context) bool { return reader }, MemberNodes: stations.MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 		if name != "s1u-047" {
 			c.AbortWithStatus(403)
 			return false
 		}
 		return true
 	},
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			require.Equal(t, "robot-s1u-01", agent)
 			calls++
@@ -82,13 +83,13 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 
 func TestHardwareScrapeTimestamp(t *testing.T) {
 	// Comparisons replace sample timestamps with the evaluation time.
-	require.Contains(t, hardwareQuery, `timestamp(up{job="hardware"}) and (up{job="hardware"} == 1)`)
-	require.NotContains(t, hardwareQuery, `timestamp(up{job="hardware"} == 1)`)
+	require.Contains(t, readingsQuery, `timestamp(up{job="hardware"}) and (up{job="hardware"} == 1)`)
+	require.NotContains(t, readingsQuery, `timestamp(up{job="hardware"} == 1)`)
 }
 
 func TestHostThermalAndLogicalCPUs(t *testing.T) {
 	now := time.Now()
-	var samples []hardwareSample
+	var samples []seriesSample
 	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`[
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"sample"},"value":[1,"%d"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"temperature"},"value":[1,"104.1"]},
@@ -96,17 +97,17 @@ func TestHostThermalAndLogicalCPUs(t *testing.T) {
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"10"},"value":[1,"75.5"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"bad"},"value":[1,"45"]}
  ]`, now.Unix())), &samples))
-	rows, err := hardwareReadings(samples, map[string]bool{"r": true}, now)
+	rows, err := hostReadings(samples, map[string]bool{"r": true}, now)
 	require.NoError(t, err)
 	require.Equal(t, 104.1, *rows["r"].Temperature)
 	require.Equal(t, map[int]float64{2: 0, 10: 75.5}, rows["r"].Cores)
 }
 
 func TestHostHistoryScopeAndGaps(t *testing.T) {
-	admin, member := false, "m"
+	admin := false
 	reads, recreated := 0, ""
-	routes := HardwareRoutes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+	routes := Routes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: stations.MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			reads++
 			body := `{"metadata":{"name":"r","uid":"m"}}`
@@ -117,7 +118,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 				q := u.Query()
 				require.Contains(t, q.Get("query"), `node="r",member_uid="m"`)
 				require.Equal(t, "300", q.Get("step"))
-				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"%s","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}SECOND]}}`, member, q.Get("start"), q.Get("end"))
+				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"m","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}SECOND]}}`, q.Get("start"), q.Get("end"))
 				start, err := strconv.ParseInt(q.Get("start"), 10, 64)
 				require.NoError(t, err)
 				body = strings.Replace(body, "SECOND", strings.Replace(recreated, "%d", fmt.Sprint(start+300), 1), 1)
@@ -139,9 +140,6 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 		read(q, 400)
 	}
 	require.Zero(t, reads)
-	member = "old"
-	read(valid, 503)
-	member = "m"
 	body := read(valid, 200)
 	require.Contains(t, body, `"values":[0,null,`)
 	require.Contains(t, body, `,75.3]`)
@@ -162,8 +160,8 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 	sample("a", "new", "cpu", 42)
 	sample("b", "b-uid", "sample", now)
 	unreadable := "b"
-	routes := HardwareRoutes{MayReadSummary: func(*gin.Context) bool { return true }, MemberNodes: MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+	routes := Routes{MayReadSummary: func(*gin.Context) bool { return true }, MemberNodes: stations.MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
 			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
 			if name, ok := strings.CutPrefix(path, "/api/v1/nodes/"); ok {

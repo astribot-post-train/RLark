@@ -10,6 +10,8 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
+// KubernetesExecutionJournal durably records the start of a command before the robot's Node is written.
+// An unknown outcome remains executing until it is reconciled with the device.
 type KubernetesExecutionJournal struct {
 	// Results is scoped to a namespace for device-side execution claims.
 	Results coreclient.ConfigMapInterface
@@ -33,6 +35,7 @@ func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request)
 	return readExecution(result, request)
 }
 
+// Claim records the start of a command, or says that another delivery already did.
 func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (bool, error) {
 	data, _ := json.Marshal(request)
 	_, err := j.Results.Create(ctx, &corev1.ConfigMap{
@@ -49,6 +52,7 @@ func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) 
 	return err == nil, err
 }
 
+// Finish records the end of a claimed command: ExecutionSucceeded or ExecutionRefused.
 func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request, state ExecutionState) error {
 	result, err := j.Results.Get(ctx, executionName(request), metav1.GetOptions{})
 	if err != nil {
@@ -66,6 +70,7 @@ func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request,
 	return err
 }
 
+// Forget deletes the record of a command, by the command's record name.
 func (j KubernetesExecutionJournal) Forget(ctx context.Context, command string) error {
 	err := j.Results.Delete(ctx, command+executionSuffix, metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {

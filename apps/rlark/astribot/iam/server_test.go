@@ -147,7 +147,7 @@ func (m *memoryStore) ListSessions(_ context.Context, userID, currentID string) 
 	out := []SessionView{}
 	for _, s := range m.sessions {
 		if s.UserID == userID {
-			out = append(out, SessionView{ID: s.ID, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, LastSeenAt: s.LastSeenAt, UserAgent: s.UserAgent, IP: s.IP, Current: s.ID == currentID})
+			out = append(out, SessionView{Session: s, Current: s.ID == currentID})
 		}
 	}
 	return out, nil
@@ -396,7 +396,7 @@ func TestUsernameUniqueness(t *testing.T) {
 	if err := store.CreateUser(context.Background(), u); err != ErrConflict {
 		t.Fatalf("duplicate username error=%v", err)
 	}
-	if validUsername("Upper") || validUsername("x") || !validUsername("user_2") {
+	if usernamePattern.MatchString("Upper") || usernamePattern.MatchString("x") || !usernamePattern.MatchString("user_2") {
 		t.Fatal("username validation did not enforce canonical lowercase form")
 	}
 }

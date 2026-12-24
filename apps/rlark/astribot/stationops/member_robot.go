@@ -15,7 +15,6 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -54,7 +53,7 @@ func (r MemberRobot) read(ctx context.Context, uid string) (*corev1.Node, error)
 // operableS1U is a live S1U robot RLark drives (not handed to the vendor).
 func operableS1U(node *corev1.Node) bool {
 	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u") &&
-		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
+		!stationv1alpha1.VendorHolds(node.Labels)
 }
 
 type patchOperation struct {
@@ -66,7 +65,7 @@ type patchOperation struct {
 // write puts one intent on the Node. Another writer of the Node (kubelet, the device's labels) between the read and
 // the patch fails the patch's resourceVersion test: the Node is read and the order checked again.
 func (r MemberRobot) write(ctx context.Context, uid string, next intent) error {
-	if time.Since(r.IssuedAt) < -5*time.Second || time.Since(r.IssuedAt) > deliveryWindow {
+	if age := time.Since(r.IssuedAt); age < -clockTolerance || age > deliveryWindow {
 		return fmt.Errorf("operator intent expired or does not have a valid issuance time: %w", ErrNotSent)
 	}
 	err := retry.OnError(retry.DefaultRetry, patchRefused, func() error {

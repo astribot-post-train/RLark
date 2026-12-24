@@ -10,8 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -100,23 +100,15 @@ func (h ReadRoutes) memberNodes(ctx context.Context, clusterID string) map[strin
 
 func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes map[string]*corev1.Node) ([]stationView, error) {
 	resource := h.Targets.Management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(cluster.Namespace)
-	options := metav1.ListOptions{Limit: 250}
+	records, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, resource, "NetworkEnrollments")
 	var views []stationView
-	for {
-		records, err := resource.List(ctx, options)
-		if err != nil {
-			return nil, err
-		}
-		for i := range records.Items {
-			record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&records.Items[i])
-			if err == nil && !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
-				views = append(views, stationViewOf(cluster, &record, nodes[record.Name]))
-			}
-		}
-		if options.Continue = records.GetContinue(); options.Continue == "" {
-			return views, nil
+	for i := range records {
+		record := &records[i]
+		if !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
+			views = append(views, stationViewOf(cluster, record, nodes[record.Name]))
 		}
 	}
+	return views, err
 }
 
 func stationViewOf(cluster member, record *stationv1alpha1.NetworkEnrollment, node *corev1.Node) stationView {
@@ -137,10 +129,7 @@ func stationNodeOf(record *stationv1alpha1.NetworkEnrollment, node *corev1.Node)
 	if string(node.UID) != uid {
 		return stationNode{State: "Conflict"}
 	}
-	ready := slices.ContainsFunc(node.Status.Conditions, func(c corev1.NodeCondition) bool {
-		return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
-	})
-	if record.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || !operableS1U(node) || !ready {
+	if record.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || !operableS1U(node) || !rlarkv1alpha1.KubernetesNodeReady(node) {
 		return stationNode{State: "Offline"}
 	}
 	bound := stationNode{
@@ -149,7 +138,7 @@ func stationNodeOf(record *stationv1alpha1.NetworkEnrollment, node *corev1.Node)
 		HoldReady:     node.Labels[stationHoldReady] == uid,
 		RestartReady:  node.Labels[stationRestartReady] == uid,
 	}
-	switch state := node.Labels[stations.RobotPowerStateLabel]; state {
+	switch state := node.Labels[stationv1alpha1.RobotPowerStateLabel]; state {
 	case "off", "powered", "ready", "estop", "fault":
 		bound.PowerState = state
 	}

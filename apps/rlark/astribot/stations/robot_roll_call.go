@@ -39,8 +39,7 @@ func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAct
 	onlyReads := action == rollCallStatus
 	identified := isUUIDv4(id) || onlyReads && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
+		r.RespondError(c, refuse.Malformed("roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
 		return
 	}
 	robot, ctx := robots[0], c.Request.Context()
@@ -74,10 +73,11 @@ func (r RobotRoutes) runRollCall(ctx context.Context, caller robotCaller, robot 
 	if request.Action == rollCallStart {
 		return r.startRollCall(ctx, caller, robot, node, request)
 	}
-	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusBadGateway, "unconfirmed")
+	return rollCallAnswer(r.askPose(ctx, caller, robot, request), http.StatusBadGateway, "unconfirmed")
 }
 
-// startRollCall has the robot permit the roll call and then starts it on the permit.
+// startRollCall has the robot permit the roll call and then starts it on the permit. The robot checks at both that it is
+// still the Node instance and the robot number of the request (astribot/s1u/device/roll_call.py).
 func (r RobotRoutes) startRollCall(
 	ctx context.Context, caller robotCaller, robot robotRef, node *rlarkv1alpha1.Node, request rollCallRequest,
 ) poseAnswer {
@@ -88,24 +88,16 @@ func (r RobotRoutes) startRollCall(
 	if request.RobotID = node.Labels[RobotIDLabel]; request.RobotID == "" {
 		return refusedAnswer(refuse.Conflict("missing_robot_id"))
 	}
-	check := request
-	check.Action = rollCallCheck
-	permit := r.askRollCall(ctx, caller, robot, check)
-	if permit.status != http.StatusOK || permit.Phase != "" {
-		return rollCallAnswer(permit, http.StatusBadGateway, "not_started")
+	request.Action = rollCallCheck
+	check := r.askPose(ctx, caller, robot, request)
+	if !check.permits() || ctx.Err() != nil {
+		if check.status == http.StatusOK && check.Phase == "" { // no permit, or one too late
+			return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
+		}
+		return rollCallAnswer(check, http.StatusBadGateway, "not_started")
 	}
-	if len(permit.Before) == 0 || ctx.Err() != nil {
-		return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
-	}
-	request.Before = permit.Before
-	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusGatewayTimeout, "unknown")
-}
-
-func (r RobotRoutes) askRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
-	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
-		return refusedAnswer(kubeFailure(err))
-	}
-	return r.askPose(ctx, caller, robot, request)
+	request.Action, request.Before = rollCallStart, check.Before
+	return rollCallAnswer(r.askPose(ctx, caller, robot, request), http.StatusGatewayTimeout, "unknown")
 }
 
 // refusedAnswer is the refusal in the form of the robot's own.

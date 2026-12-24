@@ -33,6 +33,9 @@ func New(status int, code, message string) *Refusal {
 // Invalid is a request nothing can be done with as it is written.
 func Invalid(message string) *Refusal { return New(http.StatusBadRequest, "", message) }
 
+// Malformed is a request whose body is not what the route takes.
+func Malformed(message string) *Refusal { return New(http.StatusBadRequest, InvalidBody, message) }
+
 // Conflict is a request the objects as they are now do not allow.
 func Conflict(message string) *Refusal { return New(http.StatusConflict, "", message) }
 

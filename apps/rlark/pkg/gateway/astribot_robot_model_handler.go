@@ -5,13 +5,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func (g *Gateway) registerRobotModelRoutes(admin *gin.RouterGroup) {
-	stations.RobotModelRoutes{
-		Station: g.stationClient, Capabilities: stationModelCapabilities,
+	robotmodels.Routes{
+		Station: g.stationClient, Capabilities: stationModelCapabilities, RespondError: respondErr,
 		NodeJoinModels: func(ctx context.Context) ([]string, error) {
 			joins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})
 			if err != nil {

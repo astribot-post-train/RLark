@@ -17,6 +17,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
@@ -24,7 +25,7 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 	var events []string
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "r1", Namespace: apis.RLarkAgentNamespacePrefix + "a", Labels: map[string]string{
-			RobotHolderLabel: RobotHeldRLark, RobotPowerStateLabel: "ready", "rlark.io/robot-id": "S1U-336",
+			stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldRLark, stationv1alpha1.RobotPowerStateLabel: "ready", "rlark.io/robot-id": "S1U-336",
 		},
 	}}
 	var memberFails bool
@@ -38,18 +39,11 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 		}},
 		ValidateRobot: func(_ context.Context, found *rlarkv1alpha1.Node, uid string) error {
 			if found != node || uid != "actual-uid" {
-				t.Fatalf("unexpected management identity %s", uid)
+				t.Fatalf("unexpected identity %s", uid)
 			}
 			events = append(events, "validate")
-			return nil
-		},
-		ValidateMemberRobot: func(_ context.Context, namespace, name, uid string) error {
-			if namespace != node.Namespace || name != node.Name || uid != "actual-uid" {
-				t.Fatal("member identity changed")
-			}
-			events = append(events, "member")
 			if memberFails {
-				return apierrors.NewNotFound(rlarkv1alpha1.GroupVersion.WithResource("nodes").GroupResource(), name)
+				return apierrors.NewNotFound(rlarkv1alpha1.GroupVersion.WithResource("nodes").GroupResource(), found.Name)
 			}
 			return nil
 		},
@@ -81,7 +75,7 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 	robot := robotRef{Namespace: node.Namespace, Name: "r1", NodeUID: "actual-uid"}
 	start := rollCallRequest{Action: rollCallStart, RequestID: id, NodeUID: robot.NodeUID}
 	got := routes.runRollCall(t.Context(), robotCaller{actor: "operator"}, robot, start)
-	want := []string{"node", "validate", "member", "roll_call_check", "member", "roll_call"}
+	want := []string{"node", "validate", "roll_call_check", "roll_call"}
 	if got.status != 202 || got.Phase != "homing" || got.RequestID != id || !reflect.DeepEqual(events, want) {
 		t.Fatalf("answer %+v events %v", got, events)
 	}
@@ -93,7 +87,7 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 	events = nil
 	memberFails = true
 	got = routes.runRollCall(t.Context(), robotCaller{actor: "operator"}, robot, start)
-	if got.status != 404 || !reflect.DeepEqual(events, []string{"node", "validate", "member"}) {
+	if got.status != 404 || !reflect.DeepEqual(events, []string{"node", "validate"}) {
 		t.Fatalf("stale member %+v events %v", got, events)
 	}
 }
@@ -103,8 +97,8 @@ func TestRollCallRequiresSingleUIDBoundTarget(t *testing.T) {
 	routes := RobotRoutes{
 		TenantScope: func(*gin.Context) (func(metav1.Object) bool, bool) { return nil, true },
 		Actor:       func(*gin.Context) string { return "operator" },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) {
-			c.String(refused.Status, refused.Message)
+		RespondError: func(c *gin.Context, err error) {
+			c.String(err.(*refuse.Refusal).Status, err.Error())
 		},
 	}
 	router := gin.New()

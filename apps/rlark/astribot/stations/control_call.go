@@ -2,7 +2,6 @@ package stations
 
 import (
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -58,14 +57,14 @@ func (setting robotSetting) metadata(want, record string) map[string]any {
 	return map[string]any{"annotations": annotations}
 }
 
-// setSwitch handles an on/off setting, which the request's field asks for: "true" on the Node, or none when off.
-func (r ControlRoutes) setSwitch(setting robotSetting, field string) gin.HandlerFunc {
+// setSwitch answers a PUT of an on/off setting, whose body has the field true or false. On is "true" on the Node.
+func (r ControlRoutes) setSwitch(field string, setting robotSetting) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var request map[string]any
-		err := c.ShouldBindJSON(&request)
+		_ = c.ShouldBindJSON(&request)
 		on, given := request[field].(bool)
-		if err != nil || !given {
-			r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, field+" must be true or false"))
+		if !given {
+			r.RespondError(c, refuse.Malformed(field+" must be true or false"))
 			return
 		}
 		want := ""
@@ -82,7 +81,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	}
 	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
 	if !valid {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "desired must be \"home\" or \"\""))
+		r.RespondError(c, refuse.Malformed("desired must be \"home\" or \"\""))
 		return
 	}
 	if *request.Desired == "" {
@@ -93,14 +92,13 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	r.setRobotNode(c, robotPose, fmt.Sprintf("home.%d", time.Now().Unix()), undriven)
 }
 
-// setRobotNode sets a robot's setting to want. It judges and writes the same version of the Node, once more on a
-// conflict; judge, when set, may refuse the write. The request goes in the audit log with its actor.
+// setRobotNode sets a robot's setting to want (writeNode); judge, when set, may refuse the write.
 func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want string, judge func(*rlarkv1alpha1.Node) *refuse.Refusal) {
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, error) {
 		if refused := notRobot(existing); refused != nil {
 			return nodeWrite{}, refused
 		}

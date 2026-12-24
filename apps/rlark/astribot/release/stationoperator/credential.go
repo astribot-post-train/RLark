@@ -5,14 +5,13 @@ import (
 	"errors"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/util/retry"
 )
 
 // credentialNamespace is the management plane's namespace of the credentials of a role.
@@ -21,8 +20,8 @@ func credentialNamespace(role string) string { return "station-operator-" + role
 // publishCredential keeps a role's token in a member as its kubeconfig in the management plane, once the
 // role proves through it to hold exactly its permissions.
 func publishCredential(ctx context.Context, member, management kubernetes.Interface, trusted *rest.Config, cluster, role string) error {
-	component := identity.Component{Name: "station-operator-" + role, Namespace: accountNamespace, ServiceAccount: role}
-	account, err := member.CoreV1().ServiceAccounts(accountNamespace).Get(ctx, role, metav1.GetOptions{})
+	component := identity.Component{Name: "station-operator-" + role, Namespace: identity.StationOperatorNamespace, ServiceAccount: role}
+	account, err := member.CoreV1().ServiceAccounts(identity.StationOperatorNamespace).Get(ctx, role, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
@@ -48,7 +47,7 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 		return err
 	}
 	return writeCredential(ctx, management, cluster, role, map[string][]byte{
-		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
+		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(identity.StationOperatorNamespace),
 		"service-account-uid": []byte(account.UID), "audience": []byte("kubernetes-service-account"),
 	})
 }
@@ -56,26 +55,15 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 // writeCredential writes the credential's Secret, but never over one of another cluster.
 func writeCredential(ctx context.Context, management kubernetes.Interface, cluster, role string, data map[string][]byte) error {
 	secrets := management.CoreV1().Secrets(credentialNamespace(role))
-	name := memberclient.SecretName(cluster)
-	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
-		return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err)
-	}, func() error {
-		current, err := secrets.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			_, err = secrets.Create(ctx, &corev1.Secret{Data: data, ObjectMeta: metav1.ObjectMeta{
-				Name: name, Annotations: map[string]string{memberclient.ClusterIDAnnotation: cluster},
-			}}, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	template := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: memberclient.SecretName(cluster), Annotations: map[string]string{memberclient.ClusterIDAnnotation: cluster},
+	}}
+	return kubewrite.Amend(ctx, secrets, template, func(current *corev1.Secret) error {
 		if current.Annotations[memberclient.ClusterIDAnnotation] != cluster {
 			return errors.New("refusing to replace a credential with different ownership")
 		}
 		current.Data = data
-		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 }
 

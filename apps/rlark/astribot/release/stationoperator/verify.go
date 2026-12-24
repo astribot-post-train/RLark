@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
@@ -48,7 +49,7 @@ func VerifyMembers(ctx context.Context, management dynamic.Interface, core kuber
 // scopeMembers are the members of the station operator's scope, sorted, but the delisted ones, which its services
 // leave out as a release does. One selected that is missing or was replaced by another of its name is an error.
 func scopeMembers(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) ([]string, error) {
-	scope, err := stationops.ReadMemberScope(ctx, core.CoreV1().ConfigMaps(stationops.ScopeNamespace))
+	scope, err := stationops.ReadMemberScope(ctx, core.CoreV1().ConfigMaps(identity.StationOperatorNamespace))
 	if err != nil {
 		return nil, err
 	}

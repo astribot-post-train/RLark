@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
@@ -86,7 +87,7 @@ func run(ctx context.Context, o options) error {
 	}
 	targets := stationops.KubernetesTargets{
 		Management: management, Members: stationidentity.NewKubernetesClusterRegistry(management, core, o.readers),
-		Scope: core.CoreV1().ConfigMaps(stationops.ScopeNamespace),
+		Scope: core.CoreV1().ConfigMaps(identity.StationOperatorNamespace),
 	}
 	commands := core.CoreV1().ConfigMaps(o.commands)
 	holds := core.CoreV1().ConfigMaps(o.holds)

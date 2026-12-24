@@ -13,7 +13,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -55,7 +55,7 @@ func (r *poweredRobot) report(cmd *cobra.Command, node rlark.Node) {
 	if power.Waiting != "" && power.Waiting != r.waiting {
 		say(cmd, r.Name, power.Waiting)
 	}
-	r.state, r.waiting = node.Labels[stations.RobotPowerStateLabel], power.Waiting
+	r.state, r.waiting = node.Labels[stationv1alpha1.RobotPowerStateLabel], power.Waiting
 	if r.state == r.desired {
 		say(cmd, r.Name, "is "+r.state)
 	}
@@ -72,7 +72,7 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 	for _, robot := range robots {
 		labels := robotNode(listed, robot.Ref).Labels
 		robot.desired = desiredPower(action, labels[powerDesiredLabel])
-		say(cmd, robot.Name, "is "+cmp.Or(labels[stations.RobotPowerStateLabel], "unreported")+", wanted "+robot.desired)
+		say(cmd, robot.Name, "is "+cmp.Or(labels[stationv1alpha1.RobotPowerStateLabel], "unreported")+", wanted "+robot.desired)
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
 	}
 	return inParallel(slices.Collect(maps.Keys(byDesired)), func(desired string) error {

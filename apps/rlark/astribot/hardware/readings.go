@@ -1,4 +1,5 @@
-package stations
+// Package hardware reads the hosts' load and temperature from the Prometheus of a cluster's hardware Addon.
+package hardware
 
 import (
 	"context"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
 // hostMetrics are the metrics of one host each, as PromQL over the series $host selects. No PromQL, upstream path or
@@ -20,9 +23,9 @@ var hostMetrics = map[string]string{
 	"systemDisk":  `100*(1-node_filesystem_free_bytes{$host,mountpoint="/"}/node_filesystem_size_bytes{$host,mountpoint="/"})`,
 }
 
-// hardwareQuery is every field of every host's reading. Its sample is the last actual scrape timestamp, not the
+// readingsQuery is every field of every host's reading. Its sample is the last actual scrape timestamp, not the
 // instant query's evaluation time.
-var hardwareQuery = strings.ReplaceAll(`
+var readingsQuery = strings.ReplaceAll(`
 label_replace(timestamp(up{$host}) and (up{$host} == 1),"field","sample","","")
 or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{$host,mode="idle"}[1m])),0,100),"field","core","","")
 or label_replace(`+hostMetrics["temperature"]+`,"field","temperature","","")
@@ -31,7 +34,7 @@ or label_replace(`+hostMetrics["memory"]+`,"field","memory","","")
 or label_replace(`+hostMetrics["systemDisk"]+`,"field","systemDisk","","")
 `, "$host", `job="hardware"`)
 
-type hardwareReading struct {
+type hostReading struct {
 	Member      string          `json:"member_uid"`
 	Management  string          `json:"management_uid"`
 	Observed    float64         `json:"observed_at"`
@@ -42,24 +45,24 @@ type hardwareReading struct {
 	Disk        *float64        `json:"systemDisk"`
 }
 
-// hardwareSample is one series of an instant query's answer, with its value.
-type hardwareSample struct {
+// seriesSample is one series of an instant query's answer, with its value.
+type seriesSample struct {
 	Metric map[string]string
-	Value  hardwarePoint
+	Value  seriesPoint
 }
 
-// hardwarePoint is a value of a series, in Prometheus's form: [time, "value"].
-type hardwarePoint struct {
+// seriesPoint is a value of a series, in Prometheus's form: [time, "value"].
+type seriesPoint struct {
 	at   float64
 	text string
 }
 
-func (point *hardwarePoint) UnmarshalJSON(data []byte) error {
+func (point *seriesPoint) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &[]any{&point.at, &point.text})
 }
 
 // value is the point's when it is one the field can have; NaN never is.
-func (point hardwarePoint) value(field string) (float64, bool) {
+func (point seriesPoint) value(field string) (float64, bool) {
 	v, err := strconv.ParseFloat(point.text, 64)
 	upper := 100.
 	switch field {
@@ -71,34 +74,34 @@ func (point hardwarePoint) value(field string) (float64, bool) {
 	return v, err == nil && v >= 0 && v <= upper
 }
 
-// queryHardware asks an endpoint of the member's Prometheus, the hardware Addon's: "query" answers with samples,
+// queryPrometheus asks an endpoint of the member's Prometheus, the hardware Addon's: "query" answers with samples,
 // "query_range" with series, in at most limit bytes.
-func queryHardware[T any](
-	ctx context.Context, read MemberReader, agent, endpoint string, params url.Values, limit int64,
+func queryPrometheus[T any](
+	ctx context.Context, read stations.MemberReader, agent, endpoint string, params url.Values, limit int64,
 ) ([]T, error) {
 	const api = "/api/v1/namespaces/rlark-system/services/http:hardware-prometheus:http/proxy/api/v1/"
 	var answer struct {
 		Data struct{ Result []T }
 	}
-	_, err := read.readObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, &answer)
+	_, err := read.ReadObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, &answer)
 	return answer.Data.Result, err
 }
 
-// hardwareIdentity is one instance of a node: joined again, the node has another UID, and the old identity's series
+// nodeInstance is one instance of a node: joined again, the node has another UID, and the old identity's series
 // stay beside its own until they go stale.
-type hardwareIdentity struct{ node, member, management string }
+type nodeInstance struct{ node, member, management string }
 
-// hardwareSeriesKey is one value of a reading; core is 0 for every field but "core".
-type hardwareSeriesKey struct {
-	hardwareIdentity
+// readingKey is one value of a reading; core is 0 for every field but "core".
+type readingKey struct {
+	nodeInstance
 	field string
 	core  int
 }
 
 // key is the value of a reading the sample gives; not ok is a core whose CPU has no number.
-func (sample hardwareSample) key() (key hardwareSeriesKey, ok bool) {
+func (sample seriesSample) key() (key readingKey, ok bool) {
 	labels := sample.Metric
-	key.hardwareIdentity = hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
+	key.nodeInstance = nodeInstance{labels["node"], labels["member_uid"], labels["management_uid"]}
 	key.field = labels["field"]
 	if key.field != "core" {
 		return key, true
@@ -108,10 +111,10 @@ func (sample hardwareSample) key() (key hardwareSeriesKey, ok bool) {
 	return key, err == nil
 }
 
-// hardwareReadings is the newest fresh reading of each allowed node.
-func hardwareReadings(samples []hardwareSample, allowed map[string]bool, now time.Time) (map[string]*hardwareReading, error) {
-	readings := map[hardwareIdentity]*hardwareReading{}
-	seen := map[hardwareSeriesKey]bool{}
+// hostReadings is the newest fresh reading of each allowed node.
+func hostReadings(samples []seriesSample, allowed map[string]bool, now time.Time) (map[string]*hostReading, error) {
+	readings := map[nodeInstance]*hostReading{}
+	seen := map[readingKey]bool{}
 	for _, sample := range samples {
 		if !allowed[sample.Metric["node"]] {
 			continue
@@ -128,16 +131,16 @@ func hardwareReadings(samples []hardwareSample, allowed map[string]bool, now tim
 		if !valid {
 			continue
 		}
-		of := key.hardwareIdentity
+		of := key.nodeInstance
 		if readings[of] == nil {
-			readings[of] = &hardwareReading{Member: of.member, Management: of.management, Cores: map[int]float64{}}
+			readings[of] = &hostReading{Member: of.member, Management: of.management, Cores: map[int]float64{}}
 		}
 		readings[of].set(key, value)
 	}
 	return newestFreshReadings(readings, now), nil
 }
 
-func (reading *hardwareReading) set(key hardwareSeriesKey, value float64) {
+func (reading *hostReading) set(key readingKey, value float64) {
 	switch key.field {
 	case "sample":
 		reading.Observed = value
@@ -156,8 +159,8 @@ func (reading *hardwareReading) set(key hardwareSeriesKey, value float64) {
 
 // newestFreshReadings keeps, of each node's instances, the one read last, unless that was over two minutes ago. The
 // member's clock may be a few seconds ahead.
-func newestFreshReadings(readings map[hardwareIdentity]*hardwareReading, now time.Time) map[string]*hardwareReading {
-	newest := map[string]*hardwareReading{}
+func newestFreshReadings(readings map[nodeInstance]*hostReading, now time.Time) map[string]*hostReading {
+	newest := map[string]*hostReading{}
 	for of, reading := range readings {
 		age := float64(now.Unix()) - reading.Observed
 		if age > 120 || age < -5 {

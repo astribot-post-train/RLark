@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,11 +58,8 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 	if _, err := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("member-b").Create(t.Context(), excluded, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	scope, err := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopeStore := kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace)
+	scope := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})
+	scopeStore := kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(identity.StationOperatorNamespace)
 	device := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "robot", UID: "original", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationRestartReady: "original"},
 	}})
@@ -100,7 +98,13 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		len(inventory.Data) != 1 || inventory.Data[0].ID != "cluster-a" {
 		t.Fatalf("scoped listing: HTTP %d %s", list.Code, list.Body)
 	}
-	const outsideNode = nodesPath + "/robot?cluster_id=cluster-b&namespace=member-b&node_uid=original"
+	listed := call("GET", nodesPath, "", sign("GET", nodesPath, time.Now()))
+	var page stationPage
+	if err := json.Unmarshal(listed.Body.Bytes(), &page); err != nil || listed.Code != 200 || len(page.Items) != 1 ||
+		page.Items[0].Metadata.Name != "robot" || page.Items[0].Metadata.Namespace != "member-a" {
+		t.Fatalf("node list for rlarkctl: HTTP %d %s", listed.Code, listed.Body)
+	}
+	const outsideNode = nodesPath + "/robot/cameras?cluster_id=cluster-b&namespace=member-b&node_uid=original"
 	if got := call("GET", outsideNode, "", sign("GET", outsideNode, time.Now())).Code; got != http.StatusConflict {
 		t.Fatalf("outside member node: HTTP %d", got)
 	}

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
@@ -29,7 +29,7 @@ type handover struct {
 
 func (o *options) robotTakeover(list operation) *cobra.Command {
 	return o.handoverCommand(list, &handover{
-		verb: "takeover", holder: stations.RobotHeldRLark, short: "Take robots over from their vendor's software",
+		verb: "takeover", holder: station.RobotHeldRLark, short: "Take robots over from their vendor's software",
 		consequence: "Any open vendor teleoperation session is ended and restarted when the robots are returned, so make sure " +
 			"nobody is using them. Motors and driver are left as they are.",
 	})
@@ -37,7 +37,7 @@ func (o *options) robotTakeover(list operation) *cobra.Command {
 
 func (o *options) robotReturn(list operation) *cobra.Command {
 	h := &handover{
-		verb: "return", holder: stations.RobotHeldVendor, short: "Return robots to their vendor's software",
+		verb: "return", holder: station.RobotHeldVendor, short: "Return robots to their vendor's software",
 		consequence: "RLark stops its node on each robot, and a robot held by a Run is refused. Motors and driver are left " +
 			"as they are, and the vendor teleoperation that was open is restarted.",
 	}
@@ -123,7 +123,7 @@ func (h *handover) await(
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if node.Labels[stations.RobotHolderLabel] != h.holder || machine.Holder != h.holder {
+		if node.Labels[station.RobotHolderLabel] != h.holder || machine.Holder != h.holder {
 			return false, nil
 		}
 		say(cmd, name, "held by "+h.holder)
@@ -133,7 +133,7 @@ func (h *handover) await(
 
 // handoverStage is the last stage the machine's handover completed, or the problem that stopped it; "" while the machine
 // still shows the earlier operation.
-func handoverStage(machine stations.Machine, earlier string) (string, error) {
+func handoverStage(machine machines.Machine, earlier string) (string, error) {
 	switch {
 	case earlier != "" && machine.Operation == earlier:
 		return "", nil
@@ -150,26 +150,26 @@ func handoverStage(machine stations.Machine, earlier string) (string, error) {
 type machineCache struct {
 	c        *client
 	reading  sync.Mutex
-	machines []stations.Machine
+	machines []machines.Machine
 	readAt   time.Time
 }
 
 // machine returns the site's machine record for a node in a cluster.
-func (m *machineCache) machine(ctx context.Context, node, cluster string) (stations.Machine, error) {
+func (m *machineCache) machine(ctx context.Context, node, cluster string) (machines.Machine, error) {
 	m.reading.Lock()
 	defer m.reading.Unlock()
 	if time.Since(m.readAt) >= handoverPoll/2 {
-		machines, err := readList[stations.Machine](ctx, m.c, siteMachines, nil, items)
+		known, err := readList[machines.Machine](ctx, m.c, siteMachines, nil, items)
 		if err != nil {
-			return stations.Machine{}, err
+			return machines.Machine{}, err
 		}
-		m.machines, m.readAt = machines, time.Now()
+		m.machines, m.readAt = known, time.Now()
 	}
-	found := matching(m.machines, func(machine stations.Machine) bool {
+	found := matching(m.machines, func(machine machines.Machine) bool {
 		return machine.NodeName == node && machine.ClusterID == cluster
 	})
 	if len(found) != 1 {
-		return stations.Machine{}, fmt.Errorf("%d machines are this node", len(found))
+		return machines.Machine{}, fmt.Errorf("%d machines are this node", len(found))
 	}
 	return found[0], nil
 }

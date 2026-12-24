@@ -47,8 +47,7 @@ const (
 func (r RobotRoutes) pose(c *gin.Context) {
 	var request robotbatch.Pose
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"a supported pose action and a list of robots are required"))
+		r.RespondError(c, refuse.Malformed("a supported pose action and a list of robots are required"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -81,30 +80,35 @@ func (r RobotRoutes) pressPose(c *gin.Context, caller robotCaller, action poseAc
 func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRef) robotOutcome {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
-	node, refused := r.robotNode(ctx, caller, robot)
-	if refused == nil {
-		refused = undriven(node)
-	}
-	if refused != nil {
-		if refused.Status == http.StatusNotFound || refused.Status == http.StatusConflict {
-			return refusedOutcome(refused)
-		}
-		// Not the management API's own status: its 504 would say that the robot may move.
-		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.Message}
+	if refused := r.homeRefused(ctx, caller, robot); refused != nil {
+		return refusedOutcome(refused)
 	}
 	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {
 		return robotOutcome{check.status, check.Reason}
 	}
-	if check.status != http.StatusOK || ctx.Err() != nil {
+	if !check.permits() || ctx.Err() != nil {
 		return robotOutcome{http.StatusBadGateway, "not_started: " + check.failure}
 	}
-	start := r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": check.Before})
-	if start.status == http.StatusAccepted || start.status == http.StatusConflict {
-		return robotOutcome{start.status, start.Reason}
+	started := r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": check.Before})
+	if started.status == http.StatusConflict || started.status == http.StatusAccepted {
+		return robotOutcome{started.status, started.Reason}
 	}
-	// The robot may have taken the start although its answer did not come back.
-	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + start.failure}
+	// The robot was told to start: it may have taken that although its answer did not come back.
+	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + started.failure}
+}
+
+// homeRefused says why the robot may not be sent home, by its Node alone.
+func (r RobotRoutes) homeRefused(ctx context.Context, caller robotCaller, robot robotRef) *refuse.Refusal {
+	node, refused := r.robotNode(ctx, caller, robot)
+	switch {
+	case refused == nil:
+		return undriven(node)
+	case refused.Status == http.StatusNotFound:
+		return refused
+	}
+	// Not the management API's own status: its 504 would say that the robot may move.
+	return refuse.Unavailable("not_started: " + refused.Message)
 }
 
 // stop tells the robot until it says it took it. It reads no Node for a caller whom every robot is open to, so that it
@@ -141,6 +145,11 @@ type poseAnswer struct {
 	Reason    string          `json:"reason"`
 	RequestID string          `json:"request_id"`
 	Phase     string          `json:"phase"`
+}
+
+// permits says whether the answer to a check holds the permit to start a movement.
+func (answer poseAnswer) permits() bool {
+	return answer.status == http.StatusOK && answer.Phase == "" && len(answer.Before) > 0
 }
 
 func (r RobotRoutes) askPose(ctx context.Context, caller robotCaller, robot robotRef, request any) (answer poseAnswer) {

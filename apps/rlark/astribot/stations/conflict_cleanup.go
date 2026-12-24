@@ -46,7 +46,8 @@ func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceI
 	if record.UID != expected || !HasNodeUIDConflict(&record) || !reportsAnotherNode(&record) {
 		return ErrEnrollmentChanged
 	}
-	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &expected, ResourceVersion: &record.ResourceVersion}})
+	asRead := &metav1.Preconditions{UID: &expected, ResourceVersion: &record.ResourceVersion}
+	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: asRead})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}

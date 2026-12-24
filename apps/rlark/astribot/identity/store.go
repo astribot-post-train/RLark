@@ -1,15 +1,18 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // Store is where a component finds its credential.
@@ -33,30 +36,12 @@ func (d Dir) Put(_ context.Context, c Component, cred *Credential) error {
 		name string
 		data []byte
 	}{{TokenKey, cred.Token}, {KubeconfigKey, cred.Kubeconfig}} {
-		if err := replaceFile(dir, f.name, f.data); err != nil {
+		// A component that runs as a user of its own was let read the first file.
+		if err := nodefile.Rewrite(filepath.Join(dir, f.name), bytes.NewReader(f.data), 0o600); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// replaceFile writes the file whole beside the old one and puts it in its place. A file written again keeps who may
-// read it: a component that runs as a user of its own was let read the first one.
-func replaceFile(dir, name string, data []byte) error {
-	path, tmp := filepath.Join(dir, name), filepath.Join(dir, "."+name)
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if old, err := os.Stat(path); err == nil {
-		if err := os.Chmod(tmp, old.Mode().Perm()); err != nil {
-			return err
-		}
-		owner := old.Sys().(*syscall.Stat_t)
-		if err := os.Lchown(tmp, int(owner.Uid), int(owner.Gid)); err != nil {
-			return err
-		}
-	}
-	return os.Rename(tmp, path)
 }
 
 func (d Dir) Where(c Component) string { return filepath.Join(string(d), c.Name) }
@@ -79,7 +64,7 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 
 // PutSecret creates desired, or gives the Secret of its name desired's type, data and labels and leaves the rest of it.
 func PutSecret(ctx context.Context, client kubernetes.Interface, desired *corev1.Secret) error {
-	err := Upsert(ctx, client.CoreV1().Secrets(desired.Namespace), desired, func(current *corev1.Secret) {
+	err := kubewrite.Upsert(ctx, client.CoreV1().Secrets(desired.Namespace), desired, func(current *corev1.Secret) {
 		current.Type, current.Data = desired.Type, desired.Data
 		for key, value := range desired.Labels {
 			metav1.SetMetaDataLabel(&current.ObjectMeta, key, value)

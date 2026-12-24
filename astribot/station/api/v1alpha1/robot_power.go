@@ -16,6 +16,11 @@ type RobotPowerRequest struct {
 	Record string
 }
 
+// IsRobotPower says whether a robot can be asked to have the power desired.
+func IsRobotPower(desired string) bool {
+	return desired == "off" || desired == "powered" || desired == "ready"
+}
+
 // NewRobotPowerRequest asks for the power desired (off, powered or ready) in the name of by.
 func NewRobotPowerRequest(desired, by string, at time.Time) RobotPowerRequest {
 	return RobotPowerRequest{Label: fmt.Sprintf("%s.%d", desired, at.UnixMilli()), Record: NewRobotDesiredRecord(desired, by, at)}

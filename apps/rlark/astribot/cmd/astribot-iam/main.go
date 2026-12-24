@@ -98,19 +98,19 @@ func run(ctx context.Context, o options) error {
 }
 
 func configureStationOperator(server *iam.Server, o options) error {
-	if o.stationKeyFile == "" && o.stationCanaryUser != "" {
-		return errors.New("station operator canary requires the dedicated signing key")
-	}
-	if o.stationKeyFile != "" {
-		key, err := submission.LoadPrivateKey(o.stationKeyFile)
-		if err != nil {
-			return fmt.Errorf("load station gateway signing key: %w", err)
+	if o.stationKeyFile == "" {
+		if o.stationCanaryUser != "" {
+			return errors.New("station operator canary requires the dedicated signing key")
 		}
-		if err := server.ConfigureStationOperator(key); err != nil {
-			return fmt.Errorf("configure station gateway signing key: %w", err)
-		}
+		return nil
 	}
-	server.RestrictStationOperator(o.stationCanaryUser)
+	key, err := submission.LoadPrivateKey(o.stationKeyFile)
+	if err != nil {
+		return fmt.Errorf("load station gateway signing key: %w", err)
+	}
+	if err := server.ConfigureStationOperator(key, o.stationCanaryUser); err != nil {
+		return fmt.Errorf("configure station gateway signing key: %w", err)
+	}
 	return nil
 }
 

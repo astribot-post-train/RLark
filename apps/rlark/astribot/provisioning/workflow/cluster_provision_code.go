@@ -10,7 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
@@ -61,7 +61,7 @@ func (g *Service) issueProvisionCode(
 			stageControlPlane + "): this is " + p.Status.Stage)
 	}
 	// The admission stands where the cluster's agent will be.
-	if err := identity.CreateNamespace(ctx, g.rawClient, p.Name); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, g.rawClient, p.Name); err != nil {
 		return none, fmt.Errorf("make the cluster's namespace: %w", err)
 	}
 	facts := p.Status.Facts

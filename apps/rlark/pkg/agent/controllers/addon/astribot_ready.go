@@ -172,7 +172,7 @@ func (r *pullReconciler) rolloutWaitsOn(ctx context.Context, ds *appsv1.DaemonSe
 			return "", err
 		}
 		switch {
-		case !rollout.NodeReady(node):
+		case !rlarkv1alpha1.KubernetesNodeReady(node):
 			// A node that is off is not waited on, nor one that is gone, which has no Ready condition.
 			return "", nil
 		case !rollout.PodReady(pod):
@@ -228,7 +228,7 @@ func notScheduled(pod *corev1.Pod) string {
 }
 
 func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {
-	if !rollout.NodeReady(node) {
+	if !rlarkv1alpha1.KubernetesNodeReady(node) {
 		return "node NotReady"
 	}
 	// Init containers first: while one is stuck, the others say only PodInitializing.

@@ -19,8 +19,8 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -56,7 +56,7 @@ func (r Request) validate() *refuse.Refusal {
 }
 
 // Of says which passwords of a class are there, nil for a class that declares no access.
-func (s Service) Of(ctx context.Context, class *stationv1alpha1.NodeClass) (*stations.MachineClassAccess, error) {
+func (s Service) Of(ctx context.Context, class *stationv1alpha1.NodeClass) (*machines.ClassAccess, error) {
 	if class.Spec.Access == nil {
 		return nil, nil
 	}
@@ -66,19 +66,19 @@ func (s Service) Of(ctx context.Context, class *stationv1alpha1.NodeClass) (*sta
 	if err != nil {
 		return nil, err
 	}
-	password := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
-		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: stored[ref.Secret][ref.Key] != ""}
+	password := func(ref stationv1alpha1.SecretValue) machines.ClassPassword {
+		return machines.ClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: stored[ref.Secret][ref.Key] != ""}
 	}
 	var entered struct{ By, At string }
 	_ = json.Unmarshal([]byte(class.Annotations[PasswordsSetAnnotation]), &entered)
-	enteredHere := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
+	enteredHere := func(ref stationv1alpha1.SecretValue) machines.ClassPassword {
 		read := password(ref)
 		if read.Configured {
 			read.SetBy, read.SetAt = entered.By, entered.At
 		}
 		return read
 	}
-	access := &stations.MachineClassAccess{Entry: password(entry), Node: enteredHere(node)}
+	access := &machines.ClassAccess{Entry: password(entry), Node: enteredHere(node)}
 	if sudo.Secret != "" {
 		access.Sudo = ptr.To(enteredHere(sudo))
 	}
@@ -114,7 +114,7 @@ func (s Service) classWithAccess(ctx context.Context, name string) (*stationv1al
 }
 
 // Read says which passwords of the NodeClass are there.
-func (s Service) Read(ctx context.Context, name string) (*stations.MachineClassAccess, *refuse.Refusal) {
+func (s Service) Read(ctx context.Context, name string) (*machines.ClassAccess, *refuse.Refusal) {
 	class, refused := s.classWithAccess(ctx, name)
 	if refused != nil {
 		return nil, refused
@@ -129,7 +129,7 @@ func (s Service) Read(ctx context.Context, name string) (*stations.MachineClassA
 
 // Enter makes each password the value the class names, and answers which are there then. The sudo password of a class
 // that names none is kept beside the node's password, and the class then names it.
-func (s Service) Enter(ctx context.Context, name string, request Request, actor string) (*stations.MachineClassAccess, *refuse.Refusal) {
+func (s Service) Enter(ctx context.Context, name string, request Request, actor string) (*machines.ClassAccess, *refuse.Refusal) {
 	if refused := request.validate(); refused != nil {
 		return nil, refused
 	}

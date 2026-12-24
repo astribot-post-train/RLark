@@ -115,9 +115,7 @@ export const machinesApi = {
     cluster_id: string;
     machines: { name: string; number?: number }[];
     node_class?: string;
-    machine_type?: "Robot" | "Server";
     machine_model?: string;
-    model?: string;
     labels?: Record<string, string>;
   }) {
     return requestJson<{ machines: AdmittedMachine[] }>("/api/v1/station/machines/admit", {

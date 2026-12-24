@@ -63,13 +63,13 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	observation := g.stationObservation()
-	agentID, ok := observation.ResolveStation(c, name, uid, func(error) { respondUnavailable(c, "Could not verify cluster ownership") })
+	agentID, ok := observation.ResolveStation(c, name, uid, "Could not verify cluster ownership")
 	if !ok {
 		return
 	}
 	node, err := observation.ReadMember.StationNode(ctx, agentID, name, uid)
 	if err != nil {
-		observation.Refuse(c, err, func(error) { respondUnavailable(c, "Member node is unavailable") })
+		observation.Fail(c, "Member node is unavailable", err)
 		return
 	}
 	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels[stationv1alpha1.RobotBodyLabel]
@@ -80,7 +80,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		return
 	}
 
-	snapshot, refused := g.readBodySnapshot(ctx, observation.ReadMember, agentID, name, uid, body)
+	snapshot, refused := readBodySnapshot(ctx, observation.ReadMember, agentID, name, uid, body)
 	switch {
 	case refused != nil:
 		respondRefusal(c, refused)
@@ -92,17 +92,17 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 }
 
 // readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
-func (g *Gateway) readBodySnapshot(
+func readBodySnapshot(
 	ctx context.Context, read stations.MemberReader, agentID, name, uid, body string,
 ) (*stationBodySnapshot, *refuse.Refusal) {
-	pod, err := read.InstalledRobotAddonPod(ctx, agentID, name)
+	pod, err := stations.InstalledRobotAddonPod(ctx, read.Of(agentID), name)
 	if err != nil {
 		return nil, refuse.Unavailable("Body observer is unavailable")
 	}
 	if pod == "" {
 		return nil, nil
 	}
-	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath), nil)
+	response, err := read(ctx, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath))
 	if err != nil {
 		return nil, refuse.Unavailable("Body observer is unavailable")
 	}

@@ -3,7 +3,7 @@ api,operator viewer robot-operator,GET HEAD,/api/v1/clusters,allow
 api,operator viewer,GET HEAD,/api/v1/clusters/:id,allow
 api,operator viewer,GET HEAD,/api/v1/node-networks,allow
 api,operator viewer,GET HEAD,/api/v1/node-networks/:id,allow
-api,operator viewer robot-operator,GET HEAD,/api/v1/site-nodes,allow
+api,operator viewer,GET HEAD,/api/v1/site-nodes,allow
 api,operator viewer,GET HEAD,/api/v1/site-nodes/:id,allow
 api,operator viewer,GET HEAD,/api/v1/images,allow
 api,operator viewer,GET HEAD,/api/v1/ssh-user-keys/**,allow
@@ -39,7 +39,7 @@ api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/pods/:name/events,allow
 api,operator,PATCH,/api/v1/rlinf.io/v1alpha1/pods/:name,allow
 api,operator,GET,/api/v1/rlinf.io/v1alpha1/pods/:name/terminal,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes,allow
-api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view,allow
 api,operator viewer robot-operator,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/cameras/:view/stream,allow

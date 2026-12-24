@@ -7,7 +7,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/classaccess"
 	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"strings"
 	"testing"
 
@@ -19,6 +18,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	stationjobsecret "github.com/rlinf/rlark/astribot/station/jobsecret"
 )
@@ -46,17 +46,17 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var access stations.MachineClassAccess
+	var access machines.ClassAccess
 	status, body := nodeAdmissionCall(t, g.handleGetNodeClassAccess, "GET", path, "s1u", "")
 	_ = json.Unmarshal(body, &access)
 	if status != 200 || !access.Entry.Configured || access.Node.Configured || access.Node.Secret != "orin-access" || access.Node.Key != "x86_password" || access.Sudo != nil {
 		t.Fatalf("before anything is entered: %d %s", status, body)
 	}
-	// The list says the same of the class, and the stations.Machine cannot be admitted.
+	// The list says the same of the class, and the Machine cannot be admitted.
 	status, body = nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines", "", "")
 	var listed struct {
-		Items   []stations.Machine               `json:"items"`
-		Classes map[string]stations.MachineClass `json:"classes"`
+		Items   []machines.Machine        `json:"items"`
+		Classes map[string]machines.Class `json:"classes"`
 	}
 	_ = json.Unmarshal(body, &listed)
 	if status != 200 || listed.Items[0].Admissible || listed.Classes["s1u"].Access == nil || *listed.Classes["s1u"].Access != access {
@@ -70,7 +70,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	}
 
 	status, body = nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"x86-secret","sudo_password":"sudo-secret"}`)
-	access = stations.MachineClassAccess{}
+	access = machines.ClassAccess{}
 	_ = json.Unmarshal(body, &access)
 	if status != 200 || !access.Node.Configured || access.Node.SetBy != "alice" || access.Node.SetAt == "" ||
 		access.Sudo == nil || !access.Sudo.Configured || access.Sudo.Key != "x86_password_sudo" || access.Entry.SetBy != "" {

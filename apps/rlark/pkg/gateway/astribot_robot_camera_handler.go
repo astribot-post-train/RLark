@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/hardware"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -23,8 +24,8 @@ func cameraStreamOwner(c *gin.Context) string {
 // memberNodes lets the tenant's callers ask of the Nodes that exist.
 func (g *Gateway) memberNodes() stations.MemberNodes {
 	return stations.MemberNodes{
-		ReadMember:     g.readStationMember,
-		RespondRefusal: respondRefusal,
+		ReadMember:   g.readStationMember,
+		RespondError: respondErr,
 		AuthorizeNode: func(c *gin.Context, namespace, name string) bool {
 			if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 				return false
@@ -51,8 +52,9 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 }
 
 func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
-	g.stationCameraRoutes().Register(nodes, requireOperator())
-	stations.HardwareRoutes{
+	g.stationCameraRoutes().Register(nodes)
+	stations.StationLogRoutes{MemberNodes: g.memberNodes()}.Register(nodes, requireOperator())
+	hardware.Routes{
 		MemberNodes: g.memberNodes(), IsAdmin: isAdmin, MayReadSummary: mayReadHardwareSummary,
 	}.Register(nodes, requireOperator())
 	nodes.POST("/:name/cameras/:camera/whep", requireAdmin(), g.openCameraWHEP)

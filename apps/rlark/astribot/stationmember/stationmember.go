@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
@@ -68,8 +68,8 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err := putCredential(ctx, management, r.ProvisionUID, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: CredentialNamespace, Annotations: annotations},
 		Data: map[string][]byte{
-			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace), "service-account-name": []byte("station-agent"),
-			"service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
+			memberclient.KubeconfigKey: readerConfig, "service-account-namespace": []byte(Namespace),
+			"service-account-name": []byte("station-agent"), "service-account-uid": []byte(agent.UID), "audience": []byte("station.rlark.io"),
 		},
 	}); err != nil {
 		return fmt.Errorf("store Station's member credential: %w", err)
@@ -119,7 +119,7 @@ func installAgents(ctx context.Context, m *Member, r Registration) error {
 // putCredential writes a member cluster's credential into kcp, in a namespace of such credentials, owned
 // by the cluster's provisioning when it has one.
 func putCredential(ctx context.Context, management kubernetes.Interface, owner types.UID, secret *corev1.Secret) error {
-	if err := identity.CreateNamespace(ctx, management, secret.Namespace); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, management, secret.Namespace); err != nil {
 		return err
 	}
 	secrets := management.CoreV1().Secrets(secret.Namespace)
@@ -127,7 +127,7 @@ func putCredential(ctx context.Context, management kubernetes.Interface, owner t
 		return ownership.WriteCredential(ctx, secrets, secret, owner)
 	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		return identity.Upsert(ctx, secrets, secret, func(current *corev1.Secret) {
+		return kubewrite.Upsert(ctx, secrets, secret, func(current *corev1.Secret) {
 			current.Data, current.Annotations = secret.Data, secret.Annotations
 		})
 	})

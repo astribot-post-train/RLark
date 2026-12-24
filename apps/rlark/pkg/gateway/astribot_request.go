@@ -75,10 +75,13 @@ func respondFailure(c *gin.Context, message string, err error) {
 	respondKubeError(c, message, err)
 }
 
+// respondErr is respondFailure in the error's own words.
+func respondErr(c *gin.Context, err error) { respondFailure(c, err.Error(), err) }
+
 // respondDone answers what was done, or why it was not.
 func respondDone(c *gin.Context, status int, result any, err error) {
 	if err != nil {
-		respondFailure(c, err.Error(), err)
+		respondErr(c, err)
 		return
 	}
 	c.JSON(status, result)

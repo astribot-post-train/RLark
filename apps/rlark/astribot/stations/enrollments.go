@@ -77,7 +77,7 @@ func nodeReport(record *stationv1alpha1.NetworkEnrollment) stationv1alpha1.Netwo
 // AlertSeverity is 3 for a fault, an emergency stop or a failed self-check, 2 for a node that is offline or in
 // conflict, 1 for a camera fault or maintenance, else 0.
 func AlertSeverity(record *stationv1alpha1.NetworkEnrollment) int {
-	power, state := record.Labels[RobotPowerStateLabel], nodeReport(record).State
+	power, state := record.Labels[stationv1alpha1.RobotPowerStateLabel], nodeReport(record).State
 	selfCheckFailed := record.Labels["rlark.io/self-check-state"] == "failed"
 	maintenance := cmp.Or(record.Labels["rlark.io/maintenance-state"], "none")
 	switch {
@@ -171,7 +171,7 @@ func (filter EnrollmentFilter) Matches(record *stationv1alpha1.NetworkEnrollment
 	case filter.occupancy != "" && occupied != (filter.occupancy == "occupied"):
 		return false
 	}
-	power := record.Labels[RobotPowerStateLabel]
+	power := record.Labels[stationv1alpha1.RobotPowerStateLabel]
 	switch filter.power {
 	case "alert":
 		return AlertSeverity(record) == 3

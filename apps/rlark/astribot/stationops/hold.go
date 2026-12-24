@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"time"
 
-	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/client-go/util/retry"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 )
 
 const holdTTL = 3 * time.Second
@@ -48,31 +48,24 @@ func holdName(target Target) string {
 }
 
 func (h Holds) Update(ctx context.Context, request Request, actor string, action holdAction, now time.Time) error {
-	name := holdName(request.Target)
-	return retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error {
+	template := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: holdName(request.Target), Labels: map[string]string{holdLabel: "true"},
+	}}
+	return kubewrite.Amend(ctx, h.Records, template, func(record *corev1.ConfigMap) error {
 		var current Hold
-		record, err := h.Records.Get(ctx, name, metav1.GetOptions{})
-		if err == nil {
-			current, err = readHold(record)
-		}
-		first := apierrors.IsNotFound(err)
-		if err != nil && !first {
-			return err
+		if record.Data != nil {
+			var err error
+			if current, err = readHold(record); err != nil {
+				return err
+			}
 		}
 		next, err := current.after(request, actor, action, now)
 		if err != nil || next == current {
 			return err
 		}
 		payload, _ := json.Marshal(next)
-		data := map[string]string{"hold": string(payload)}
-		if first {
-			labelled := metav1.ObjectMeta{Name: name, Labels: map[string]string{holdLabel: "true"}}
-			_, err = h.Records.Create(ctx, &corev1.ConfigMap{ObjectMeta: labelled, Data: data}, metav1.CreateOptions{})
-			return err
-		}
-		record.Data = data
-		_, err = h.Records.Update(ctx, record, metav1.UpdateOptions{})
-		return err
+		record.Data = map[string]string{"hold": string(payload)}
+		return nil
 	})
 }
 
@@ -130,24 +123,17 @@ func (h Hold) deliverable(now time.Time) bool {
 }
 
 func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigMapInterface) error {
-	var group errgroup.Group
-	group.SetLimit(deliveryConcurrency)
-	defer func() { _ = group.Wait() }()
-	return eachRecord(ctx, records, holdSelector, func(record *corev1.ConfigMap) error {
+	return deliverEach(ctx, records, holdSelector, 800*time.Millisecond, func(record *corev1.ConfigMap) func(context.Context) {
 		hold, err := readHold(record)
 		if err != nil || !hold.deliverable(time.Now()) {
 			return nil
 		}
-		group.Go(func() error {
-			step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-			defer cancel()
-			err := d.deliverHold(step, hold)
+		return func(ctx context.Context) {
+			err := d.deliverHold(ctx, hold)
 			if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
 				slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
 			}
-			return nil
-		})
-		return nil
+		}
 	})
 }
 

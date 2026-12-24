@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -22,7 +23,7 @@ func (e *NodeLifecycleExecutor) powerOff(ctx context.Context, op *stationv1alpha
 	switch {
 	case !robot:
 		return true, nil
-	case !nodeReady(node):
+	case !rlarkv1alpha1.KubernetesNodeReady(node):
 		return true, e.notePowerOff(ctx, op, "not powered off: the node no longer reports (power "+state+")")
 	case state == "off":
 		return true, e.notePowerOff(ctx, op, "powered off")

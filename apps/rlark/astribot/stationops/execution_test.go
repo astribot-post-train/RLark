@@ -17,7 +17,7 @@ func executionsFixture() KubernetesExecutionJournal {
 	return KubernetesExecutionJournal{Results: fake.NewSimpleClientset().CoreV1().ConfigMaps("station-execution-fixture")}
 }
 
-func stateOf(t *testing.T, journal ExecutionJournal, command Command) ExecutionState {
+func stateOf(t *testing.T, journal KubernetesExecutionJournal, command Command) ExecutionState {
 	t.Helper()
 	state, err := journal.Lookup(t.Context(), command.Request)
 	if err != nil {

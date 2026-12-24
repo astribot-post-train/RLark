@@ -2,9 +2,7 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -33,21 +31,21 @@ func RobotCameraAddress(pod, path string) string {
 }
 
 // RunningRobotAddon looks up the authorized node and the standing robot Addon Pod on it.
-func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
-	if agent, ok = r.robotCluster(c); !ok {
+func (r MemberNodes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
+	if agent, ok = r.RobotCluster(c); !ok {
 		return "", "", false
 	}
 	pod, refused := r.robotAddonPod(c.Request.Context(), agent, c.Param("name"))
 	if refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 	}
 	return agent, pod, refused == nil
 }
 
 // robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
 // delay every picture.
-func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
-	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
+func (r MemberNodes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
+	pods, status, err := robotAddonPodsOn(ctx, r.ReadMember.Of(agent), node)
 	if status == 0 {
 		return "", refuse.Unavailable(fmt.Sprintf("the cluster's Pods: %v", err))
 	}
@@ -64,16 +62,16 @@ func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (st
 // InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, and no other with its
 // labels: the only source of body state. "" while the Addon or such a Pod is absent. The DaemonSet replaces its Pod only
 // once it is deleted, so a node has at most one.
-func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node string) (string, error) {
+func InstalledRobotAddonPod(ctx context.Context, read ObjectReader, node string) (string, error) {
 	var addon appsv1.DaemonSet
-	status, err := read.readObject(ctx, agent, robotAddonDaemonSet, noReadLimit, &addon)
+	status, err := read(ctx, robotAddonDaemonSet, &addon)
 	if status == http.StatusNotFound {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	pods, _, err := read.robotAddonPodsOn(ctx, agent, node)
+	pods, _, err := robotAddonPodsOn(ctx, read, node)
 	if err != nil {
 		return "", err
 	}
@@ -86,10 +84,10 @@ func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node
 }
 
 // robotAddonPodsOn lists the robot Addon's Pods on a node; the status is 0 when no answer came.
-func (read MemberReader) robotAddonPodsOn(ctx context.Context, agent, node string) ([]corev1.Pod, int, error) {
+func robotAddonPodsOn(ctx context.Context, read ObjectReader, node string) ([]corev1.Pod, int, error) {
 	query := url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + node}}
 	var pods corev1.PodList
-	status, err := read.readObject(ctx, agent, robotAddonPods+"?"+query.Encode(), noReadLimit, &pods)
+	status, err := read(ctx, robotAddonPods+"?"+query.Encode(), &pods)
 	return pods.Items, status, err
 }
 
@@ -98,21 +96,4 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		return pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning
 	})
-}
-
-const (
-	BodySnapshotPath  = "/body-state"
-	bodySnapshotLimit = 32 << 10
-)
-
-// ReadBodySnapshot reads what the robot Addon answers at BodySnapshotPath; ok when it is a readable snapshot of that
-// Node instance.
-func ReadBodySnapshot(answer io.Reader, nodeUID string) (snapshot json.RawMessage, ok bool) {
-	var source struct {
-		Version int    `json:"version"`
-		NodeUID string `json:"nodeUID"`
-	}
-	snapshot, err := io.ReadAll(io.LimitReader(answer, bodySnapshotLimit))
-	readable := err == nil && json.Unmarshal(snapshot, &source) == nil && source.Version == 1
-	return snapshot, readable && source.NodeUID == nodeUID
 }

@@ -68,8 +68,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 // restartRefusal is why the node, confirmed at this version, takes no new restart; nil when it does.
 func restartRefusal(node *rlarkv1alpha1.Node, version string) *refuse.Refusal {
 	isS1U := strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u")
-	heldByVendor := node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor
-	if node.ResourceVersion != version || !isS1U || heldByVendor {
+	if node.ResourceVersion != version || !isS1U || stationv1alpha1.VendorHolds(node.Labels) {
 		return refuse.Conflict("node changed, is not an S1U, or is held by its vendor")
 	}
 	if outstanding, _, _ := stations.OutstandingRestart(node); outstanding != "" {

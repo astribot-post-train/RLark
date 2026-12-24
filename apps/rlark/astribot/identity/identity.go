@@ -8,9 +8,10 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +22,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 )
 
 // LabelIdentity marks the token Secrets of an identity with the component's name.
@@ -56,7 +59,7 @@ type Credential struct {
 
 // Ensure makes the component's ServiceAccount and permissions what they should be.
 func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
-	if err := CreateNamespace(ctx, kcp, c.Namespace); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, kcp, c.Namespace); err != nil {
 		return fmt.Errorf("namespace %s: %w", c.Namespace, err)
 	}
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: c.ServiceAccount, Namespace: c.Namespace}}
@@ -65,7 +68,7 @@ func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
 	}
 	role, binding := c.Permissions()
 	if role != nil {
-		err := Upsert(ctx, kcp.RbacV1().ClusterRoles(), role, func(current *rbacv1.ClusterRole) { current.Rules = role.Rules })
+		err := kubewrite.Upsert(ctx, kcp.RbacV1().ClusterRoles(), role, func(current *rbacv1.ClusterRole) { current.Rules = role.Rules })
 		if err != nil {
 			return fmt.Errorf("cluster role %s: %w", role.Name, err)
 		}
@@ -77,15 +80,6 @@ func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
 		return fmt.Errorf("cluster role binding %s: %w", binding.Name, err)
 	}
 	return nil
-}
-
-// CreateNamespace makes the namespace where there is none.
-func CreateNamespace(ctx context.Context, cluster kubernetes.Interface, name string) error {
-	_, err := cluster.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	return err
 }
 
 // Permissions are the ClusterRole of the component's Rules and the binding of its role, both of the component's name;
@@ -119,29 +113,7 @@ func bind(ctx context.Context, kcp kubernetes.Interface, desired *rbacv1.Cluster
 			return err
 		}
 	}
-	return Upsert(ctx, bindings, desired, func(current *rbacv1.ClusterRoleBinding) { current.Subjects = desired.Subjects })
-}
-
-// objects is the client of one kind of object.
-type objects[T metav1.Object] interface {
-	Get(ctx context.Context, name string, options metav1.GetOptions) (T, error)
-	Create(ctx context.Context, object T, options metav1.CreateOptions) (T, error)
-	Update(ctx context.Context, object T, options metav1.UpdateOptions) (T, error)
-}
-
-// Upsert creates the object, or lets change bring the one there already up to date.
-func Upsert[T metav1.Object](ctx context.Context, client objects[T], desired T, change func(current T)) error {
-	current, err := client.Get(ctx, desired.GetName(), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		_, err = client.Create(ctx, desired, metav1.CreateOptions{})
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	change(current)
-	_, err = client.Update(ctx, current, metav1.UpdateOptions{})
-	return err
+	return kubewrite.Upsert(ctx, bindings, desired, func(current *rbacv1.ClusterRoleBinding) { current.Subjects = desired.Subjects })
 }
 
 // Tokens lists the component's token Secrets, the newest last.
@@ -150,43 +122,40 @@ func Tokens(ctx context.Context, kcp kubernetes.Interface, c Component) ([]corev
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(list.Items, func(i, j int) bool {
-		a, b := list.Items[i].CreationTimestamp, list.Items[j].CreationTimestamp
-		if a.Equal(&b) {
-			return list.Items[i].Name < list.Items[j].Name
-		}
-		return a.Before(&b)
+	slices.SortFunc(list.Items, func(a, b corev1.Secret) int {
+		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), cmp.Compare(a.Name, b.Name))
 	})
 	return list.Items, nil
 }
 
 // NewToken asks kcp for a new token of the component and waits until kcp has signed it.
 func NewToken(ctx context.Context, kcp kubernetes.Interface, c Component) (*corev1.Secret, error) {
-	secret, err := kcp.CoreV1().Secrets(c.Namespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: c.ServiceAccount + "-token-",
-			Namespace:    c.Namespace,
-			Labels:       map[string]string{LabelIdentity: c.Name},
-			Annotations:  map[string]string{corev1.ServiceAccountNameKey: c.ServiceAccount},
-		},
-		Type: corev1.SecretTypeServiceAccountToken,
-	}, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("token secret: %w", err)
+	return TokenSecret(ctx, kcp, c.ServiceAccount, metav1.ObjectMeta{
+		GenerateName: c.ServiceAccount + "-token-", Namespace: c.Namespace, Labels: map[string]string{LabelIdentity: c.Name},
+	})
+}
+
+// TokenSecret makes a long-lived token of the ServiceAccount, in a Secret that meta names, or takes the one that has
+// the name already, and waits until it is filled.
+func TokenSecret(ctx context.Context, cluster kubernetes.Interface, account string, meta metav1.ObjectMeta) (*corev1.Secret, error) {
+	metav1.SetMetaDataAnnotation(&meta, corev1.ServiceAccountNameKey, account)
+	secret := &corev1.Secret{ObjectMeta: meta, Type: corev1.SecretTypeServiceAccountToken}
+	created, err := cluster.CoreV1().Secrets(meta.Namespace).Create(ctx, secret, metav1.CreateOptions{})
+	if meta.Name != "" && apierrors.IsAlreadyExists(err) {
+		return WaitToken(ctx, cluster, meta.Namespace, meta.Name)
 	}
-	return WaitToken(ctx, kcp, c.Namespace, secret.Name)
+	if err != nil {
+		return nil, fmt.Errorf("the token Secret of %s/%s: %w", meta.Namespace, account, err)
+	}
+	return WaitToken(ctx, cluster, meta.Namespace, created.Name)
 }
 
 // WaitToken waits until a cluster's token controller has put the token into a ServiceAccount token Secret.
 func WaitToken(ctx context.Context, cluster kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
 	var secret *corev1.Secret
-	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		s, err := cluster.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		secret = s
-		return len(s.Data[corev1.ServiceAccountTokenKey]) > 0, nil
+	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (filled bool, err error) {
+		secret, err = cluster.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+		return err == nil && len(secret.Data[corev1.ServiceAccountTokenKey]) > 0, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the token controller has not filled %s/%s: %w", namespace, name, err)
@@ -257,12 +226,10 @@ func TokenKubeconfig(cluster, server, serverName string, ca []byte, user, token 
 }
 
 func credential(c Component, server string, ca []byte, secret *corev1.Secret) (*Credential, error) {
-	config := clientcmdapi.NewConfig()
-	config.Clusters["kcp"] = &clientcmdapi.Cluster{Server: server, CertificateAuthorityData: ca}
+	config := TokenKubeconfig("kcp", server, "", ca, c.Name, "")
 	// The token is read from the file next to the kubeconfig and read again when it changes.
-	config.AuthInfos[c.Name] = &clientcmdapi.AuthInfo{TokenFile: TokenKey}
-	config.Contexts[c.Name] = &clientcmdapi.Context{Cluster: "kcp", AuthInfo: c.Name, Namespace: c.Namespace}
-	config.CurrentContext = c.Name
+	config.AuthInfos[c.Name].TokenFile = TokenKey
+	config.Contexts["kcp"].Namespace = c.Namespace
 	kubeconfig, err := clientcmd.Write(*config)
 	if err != nil {
 		return nil, err

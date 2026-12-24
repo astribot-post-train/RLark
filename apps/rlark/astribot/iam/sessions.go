@@ -46,7 +46,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 // checkCredentials returns the account the name and password open, or records and returns why they open none.
 func (s *Server) checkCredentials(r *http.Request, username, password string) (User, error) {
 	// No account has such a name, and it may be as long as the request body: it is neither counted nor recorded.
-	if !validUsername(username) {
+	if !usernamePattern.MatchString(username) {
 		s.audit(r, anonymous, "login", "", auditFailure, map[string]any{"reason": "invalid username"})
 		return User{}, &refusal{http.StatusUnauthorized, "invalid credentials"}
 	}
@@ -101,11 +101,7 @@ func writeSession(w http.ResponseWriter, token string, u User, expires time.Time
 	})
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, true)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, a authContext) error {
 	if err := s.store.DeleteSession(r.Context(), a.session.ID); err != nil {
 		return err
 	}
@@ -115,11 +111,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, false)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, a authContext) error {
 	httpjson.Write(w, http.StatusOK, map[string]any{"user": a.user})
 	return nil
 }
@@ -127,20 +119,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) error {
 // handleSession gives a console that holds the session cookie but not the token
 // in its sessionStorage (a new tab, a bookmark) what it needs to call the API as
 // this session again, so the person is not sent back through the sign-in page.
-func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, false)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleSession(w http.ResponseWriter, _ *http.Request, a authContext) error {
 	writeSession(w, a.token, a.user, a.session.ExpiresAt)
 	return nil
 }
 
-func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, false)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, a authContext) error {
 	sessions, err := s.store.ListSessions(r.Context(), a.user.ID, a.session.ID)
 	if err != nil {
 		return err
@@ -149,11 +133,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) handleRevokeOthers(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, true)
-	if err != nil {
-		return err
-	}
+func (s *Server) handleRevokeOthers(w http.ResponseWriter, r *http.Request, a authContext) error {
 	if err := s.store.DeleteOtherSessions(r.Context(), a.user.ID, a.session.ID); err != nil {
 		return err
 	}
@@ -162,11 +142,7 @@ func (s *Server) handleRevokeOthers(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.authenticate(r, true)
-	if err != nil {
-		return err
-	}
+func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, a authContext) error {
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationops"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,11 +35,8 @@ func SetScope(ctx context.Context, management dynamic.Interface, core kubernetes
 		}
 		members[id] = string(cluster.UID)
 	}
-	record, err := stationops.ScopeRecord(all, members)
-	if err != nil {
-		return err
-	}
-	store := core.CoreV1().ConfigMaps(stationops.ScopeNamespace)
+	record := stationops.ScopeRecord(all, members)
+	store := core.CoreV1().ConfigMaps(identity.StationOperatorNamespace)
 	if _, err := store.Create(ctx, record, metav1.CreateOptions{}); !apierrors.IsAlreadyExists(err) {
 		return err
 	}

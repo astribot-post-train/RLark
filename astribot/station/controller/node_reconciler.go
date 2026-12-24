@@ -257,7 +257,7 @@ func redeemedSince(admission *stationv1alpha1.NodeAdmission, lastSeen *metav1.Ti
 // registers with the components it kept, no code redeemed anew: its record was
 // the held robot's, and who holds it now is on its admission.
 func tookOver(enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) bool {
-	wasVendors := enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor
+	wasVendors := stationv1alpha1.VendorHolds(enrollment.Labels)
 	isRLarks := admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark
 	return wasVendors && isRLarks && admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
 }
@@ -321,7 +321,7 @@ func (r *NodeReconciler) livePeers(ctx context.Context, failed []string) ([]stri
 	online := map[string]bool{}
 	for i := range enrollments.Items {
 		enrollment := &enrollments.Items[i]
-		if enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
+		if stationv1alpha1.VendorHolds(enrollment.Labels) {
 			continue // a robot its vendor holds runs no agent that would answer a probe
 		}
 		if enrollment.Status.TunnelAddress != "" && nodeState(enrollment) == stationv1alpha1.NodeStateBound {

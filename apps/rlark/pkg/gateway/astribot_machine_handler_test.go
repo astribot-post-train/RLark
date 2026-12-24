@@ -14,7 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,8 +81,8 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 
 	status, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Discovered", "", "")
 	var listed struct {
-		Items   []stations.Machine               `json:"items"`
-		Classes map[string]stations.MachineClass `json:"classes"`
+		Items   []machines.Machine        `json:"items"`
+		Classes map[string]machines.Class `json:"classes"`
 	}
 	_ = json.Unmarshal(body, &listed)
 	if status != 200 || len(listed.Items) != 3 || listed.Items[0].Name != "lab-05" || listed.Items[0].DiscoveryScanID != scanID || listed.Items[0].Admissible || listed.Items[1].Name != "lab-02" || listed.Items[1].Admissible ||
@@ -89,18 +90,18 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 		listed.Classes["s1u"].Labels["rlark.io/robot-body"] != "s1u" {
 		t.Fatalf("list %d: %s", status, body)
 	}
-	// An admitted stations.Machine is listed with where its join stands.
+	// An admitted Machine is listed with where its join stands.
 	status, body = nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Admitted", "", "")
 	_ = json.Unmarshal(body, &listed)
 	if status != 200 || len(listed.Items) != 1 || listed.Items[0].AdmitClusterID != "cluster-a" || listed.Items[0].Operation != "join-s1u-02-x86-2" || listed.Items[0].Join == nil ||
-		*listed.Items[0].Join != (stations.MachineJoin{Phase: "Blocked", Stage: "Preflight"}) {
+		*listed.Items[0].Join != (machines.Join{Phase: "Blocked", Stage: "Preflight"}) {
 		t.Fatalf("an admitted machine's join %d: %s", status, body)
 	}
 
 	status, body = nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "",
 		`{"cluster_id":"cluster-a","machines":[{"name":"lab-01","number":336},{"name":"lab-02"},{"name":"lab-03"},{"name":"lab-04"},{"name":"lab-99"}],"labels":{"rlark.io/robot-body":"s1u_observer"}}`)
 	var answer struct {
-		Machines []stations.MachineAdmissionResult `json:"machines"`
+		Machines []machines.AdmissionResult `json:"machines"`
 	}
 	_ = json.Unmarshal(body, &answer)
 	admitted := ""
@@ -174,7 +175,7 @@ func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), rawClient: fake.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	_, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines", "", "")
 	var listed struct {
-		Items []stations.Machine `json:"items"`
+		Items []machines.Machine `json:"items"`
 	}
 	if err := json.Unmarshal(body, &listed); err != nil {
 		t.Fatal(err)
@@ -209,9 +210,6 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}}
 	other := class.DeepCopy()
 	other.SetName("s1u-other")
-	modelless := class.DeepCopy()
-	modelless.SetName("modelless")
-	unstructured.RemoveNestedField(modelless.Object, "spec", "model")
 	unclassified := func(name string) *unstructured.Unstructured {
 		machine := handlerMachine(name, "Discovered", "", "")
 		unstructured.RemoveNestedField(machine.Object, "spec", "nodeClass")
@@ -221,13 +219,13 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList",
-	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, modelless, unclassified("lab-11"), unclassified("lab-12"))
+	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, unclassified("lab-11"), unclassified("lab-12"))
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
-	machines := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
-	admit := func(body string) (int, []stations.MachineAdmissionResult) {
+	store := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
+	admit := func(body string) (int, []machines.AdmissionResult) {
 		status, response := nodeAdmissionCall(t, g.handleAdmitMachines, "POST", "/api/v1/station/machines/admit", "", body)
 		var answer struct {
-			Machines []stations.MachineAdmissionResult `json:"machines"`
+			Machines []machines.AdmissionResult `json:"machines"`
 		}
 		_ = json.Unmarshal(response, &answer)
 		return status, answer.Machines
@@ -240,20 +238,16 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	if status, answers := admit(`{"cluster_id":"cluster-a","machines":[{"name":"lab-11"}]}`); status != 200 || answers[0].Admitted {
 		t.Fatalf("no class: %d %+v", status, answers)
 	}
-	for request, refusal := range map[string]string{
-		`"node_class":"modelless","machine_model":"s1u"`: "NodeClass modelless declares no model",
-		`"node_class":"s1u","machine_model":"s2"`:        "the selected model does not match NodeClass s1u",
-	} {
-		if status, answers := admit(`{"cluster_id":"cluster-a",` + request + `,"machines":[{"name":"lab-11"}]}`); status != 200 || answers[0].Error != refusal {
-			t.Fatalf("%s: %d %+v", request, status, answers)
-		}
+	if status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_model":"s2","machines":[{"name":"lab-11"}]}`); status != 200 ||
+		answers[0].Error != "the selected model does not match NodeClass s1u" {
+		t.Fatalf("another model than the class's: %d %+v", status, answers)
 	}
-	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_type":"Robot","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
+	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
 	if status != 200 || !answers[0].Admitted || !answers[1].Admitted {
 		t.Fatalf("admit %d %+v", status, answers)
 	}
 	for name, number := range map[string]int64{"lab-11": 336, "lab-12": 36} {
-		stored, _ := machines.Get(t.Context(), name, metav1.GetOptions{})
+		stored, _ := store.Get(t.Context(), name, metav1.GetOptions{})
 		written, _, _ := unstructured.NestedMap(stored.Object, "spec", "admit")
 		if written["number"] != number || written["nodeClass"] != "s1u" || written["hostKeyFingerprint"] != "SHA256:"+name {
 			t.Fatalf("what was written on %s: %v", name, written)
@@ -261,9 +255,9 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}
 	// A request that stands at a problem of the machine can be made again, under another class; one being acted on cannot.
 	for _, problem := range []string{"CredentialRejected", "NumberTaken", "HubUnreachable"} {
-		refused, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
+		refused, _ := store.Get(t.Context(), "lab-11", metav1.GetOptions{})
 		_ = unstructured.SetNestedField(refused.Object, problem, "status", "problem")
-		if _, err := machines.Update(t.Context(), refused, metav1.UpdateOptions{}); err != nil {
+		if _, err := store.Update(t.Context(), refused, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		_, answers = admit(`{"cluster_id":"cluster-a","node_class":"s1u-other","machines":[{"name":"lab-11","number":337},{"name":"lab-12","number":338}]}`)
@@ -271,7 +265,7 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 			t.Fatalf("asked again at %s: %+v", problem, answers)
 		}
 	}
-	stored, _ := machines.Get(t.Context(), "lab-11", metav1.GetOptions{})
+	stored, _ := store.Get(t.Context(), "lab-11", metav1.GetOptions{})
 	if class, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "nodeClass"); class != "s1u-other" {
 		t.Fatalf("admitted again under %q", class)
 	}
@@ -290,7 +284,7 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, "status": map[string]any{"phase": "Joined"}}}
 	model := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "RobotModel", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{"displayName": "S1U"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", robotmodels.Resource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, cluster, machine, admission, class, model)
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	body := `{"cluster_id":"cluster-a","request_id":"retry-001","robot_model":"s1u"}`
@@ -389,7 +383,7 @@ func TestMachineRejoinHTTPRoutesReturnAndPollTheCurrentOperation(t *testing.T) {
 	admission := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission", "metadata": map[string]any{"name": "s1u-07-x86", "namespace": "agent-a"}, "spec": map[string]any{"clusterID": "cluster-a", "serial": "1794925030888", "nodeClass": "s1u", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, "status": map[string]any{"phase": "Joined"}}}
 	model := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "RobotModel", "metadata": map[string]any{"name": "s1u"}, "spec": map[string]any{"displayName": "S1U"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", robotmodels.Resource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
 	}, cluster, machine, admission, class, model)
 	key := []byte(strings.Repeat("r", 32))
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}, jwtSigningKey: key}
@@ -552,7 +546,7 @@ func TestAStoppedRejoinIsJudgedAgainAfterAStatusWrite(t *testing.T) {
 			status["clusterID"], status["nodeName"], status["rejoinRequestID"], status["operation"] = "cluster-a", "s1u-388", "first", "join-first"
 			operation := object("NodeOperation", "agent-a", "join-first", map[string]any{"action": "Join", "nodeName": "s1u-388"}, map[string]any{"phase": "Failed"})
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-				stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
+				stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", robotmodels.Resource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList",
 			}, stationHandlerCluster("cluster-a", "agent-a"), machine, operation,
 				object("NodeAdmission", "agent-a", "s1u-388", map[string]any{"clusterID": "cluster-a", "serial": "88", "machine": map[string]any{"category": "Robot", "model": "s1u"}}, map[string]any{"phase": "Joined"}),
 				object("NodeClass", "", "s1u", map[string]any{"kind": "Robot", "model": "s1u", "access": map[string]any{"entry": map[string]any{"user": "orin"}, "node": map[string]any{"user": "robot"}}}, nil),

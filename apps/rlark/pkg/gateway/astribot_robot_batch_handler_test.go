@@ -21,8 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 type robotRow struct {
@@ -53,7 +53,7 @@ func newRobotFloor(t *testing.T, robots ...string) *robotFloor {
 	f := &robotFloor{nodes: map[string]*rlarkv1alpha1.Node{}, beforeGet: func(string) {}, beforePatch: func(string) {}}
 	for _, name := range robots {
 		f.nodes[name] = &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-robot", Name: name, ResourceVersion: "1",
-			Labels: map[string]string{stations.RobotPowerStateLabel: "ready"}}}
+			Labels: map[string]string{stationv1alpha1.RobotPowerStateLabel: "ready"}}}
 	}
 	f.answer = func(w http.ResponseWriter, _ *http.Request, _, action string) {
 		switch action {
@@ -104,7 +104,7 @@ func newRobotFloor(t *testing.T, robots ...string) *robotFloor {
 				if patch.ResourceVersion != stored.ResourceVersion {
 					return nil, apierrors.NewConflict(schema.GroupResource{Resource: "nodes"}, name, errors.New("modified"))
 				}
-				stored.Labels[stations.RobotPowerLabel] = patch.Labels[stations.RobotPowerLabel]
+				stored.Labels[stationv1alpha1.RobotPowerLabel] = patch.Labels[stationv1alpha1.RobotPowerLabel]
 				stored.ResourceVersion += "1"
 				return stored.DeepCopy(), nil
 			},
@@ -159,7 +159,7 @@ func (f *robotFloor) wasAsked() []string {
 func (f *robotFloor) label(robot string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.nodes[robot].Labels[stations.RobotPowerLabel]
+	return f.nodes[robot].Labels[stationv1alpha1.RobotPowerLabel]
 }
 
 func wantRows(t *testing.T, rows []robotRow, want ...string) {
@@ -367,8 +367,8 @@ func TestHomeIsStartedOnTheRobotsPermitOnly(t *testing.T) {
 
 func TestEachRobotIsJudgedByItself(t *testing.T) {
 	f := newRobotFloor(t, "plain", "vendors", "robot")
-	delete(f.nodes["plain"].Labels, stations.RobotPowerStateLabel)
-	f.nodes["vendors"].Labels[stations.RobotHolderLabel] = stations.RobotHeldVendor
+	delete(f.nodes["plain"].Labels, stationv1alpha1.RobotPowerStateLabel)
+	f.nodes["vendors"].Labels[stationv1alpha1.RobotHolderLabel] = stationv1alpha1.RobotHeldVendor
 	all := []string{"plain", "vendors", "gone", "robot"}
 	wantRows(t, f.power(t.Context(), "ready", all...), "plain 409 no_power_service", "vendors 409 held_by_vendor", "gone 404 not_found", "robot 200")
 	wantRows(t, f.pose(t.Context(), "home", all...), "plain 409 no_power_service", "vendors 409 held_by_vendor", "gone 404 not_found", "robot 202")

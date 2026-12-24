@@ -83,33 +83,28 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 	}
 }
 
-// claim answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
-// a free robot is the applicant's for the lease; the holder applying again
-// keeps it for another lease; anyone else is told who holds it. A claim lasts
-// until it is released or the sweeper ends it, its lease over: one whose lease
-// is over is still the robot's until then. Who applies is the authenticated
-// caller, never the body. With ?renew=true it only renews: a free robot is
-// answered 409 with details.current null, and nothing is granted.
+// claim answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim: it grants a free robot for the lease, or the
+// holder another lease. A claim over its lease is still the robot's until the sweeper ends it. With ?renew=true a free
+// robot is not granted: 409 with details.current null.
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
+		r.RespondError(c, refuse.Malformed("holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
 		return
 	}
 	renew, err := strconv.ParseBool(c.DefaultQuery("renew", "false"))
 	if err != nil {
-		r.fail(c, refuse.Invalid("renew must be a boolean"))
+		r.RespondError(c, refuse.Invalid("renew must be a boolean"))
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, error) {
 		return request.claim(node, actor, renew, time.Now().UTC().Truncate(time.Second))
 	})
 }
 
 // claim is the robot's next claim, or why the actor does not get one.
-func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, renewOnly bool, now time.Time) (nodeWrite, *refuse.Refusal) {
+func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, renewOnly bool, now time.Time) (nodeWrite, error) {
 	if refused := marked(node); refused != nil {
 		refused.Details["current"] = nil
 		return nodeWrite{}, refused
@@ -132,21 +127,20 @@ func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, r
 		audit: []any{"action", "claim", "holder", next.Holder, "job", next.Job, "until", next.Until, "renewed", ours}}, nil
 }
 
-// release answers DELETE /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
-// the holder gives the robot back (?holder=), or an administrator or operator
-// takes it from whoever holds it (?force=true&reason=). The answer is the claim
-// it ended, {} when the robot had none.
+// release answers DELETE /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim: the holder gives the robot back (?holder=),
+// or an administrator or operator takes it from whoever holds it (?force=true&reason=). The answer is the claim it ended,
+// {} when the robot had none.
 func (r ControlRoutes) release(c *gin.Context) {
 	force, reason, actor := c.Query("force") == "true", c.Query("reason"), r.Actor(c)
 	if force && !r.IsOperator(c) {
-		r.fail(c, refuse.New(http.StatusForbidden, "", "administrator or operator access required"))
+		r.RespondError(c, refuse.New(http.StatusForbidden, "", "administrator or operator access required"))
 		return
 	}
 	if force && reason == "" {
-		r.fail(c, refuse.Invalid("a forced release needs a reason"))
+		r.RespondError(c, refuse.Invalid("a forced release needs a reason"))
 		return
 	}
-	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, error) {
 		current := robotClaimOf(node)
 		if current == nil {
 			return nodeWrite{reply: gin.H{}}, nil // nothing was held
@@ -160,49 +154,43 @@ func (r ControlRoutes) release(c *gin.Context) {
 	})
 }
 
-// SweepClaims ends the claims whose lease is over, every 10 s. A claim
-// ends on the management plane only: the robot does not count the lease. A
-// minute passes after the Gateway starts, and after its upstream comes back (a
-// list that failed, then one that did not), before claims are ended again:
-// after an outage longer than a lease every claim is over, and their holders,
-// which renew more often than that, keep them instead of the whole site being
-// let go at once.
+// SweepClaims ends the claims whose lease is over, every 10 s. It first leaves the holders a minute to renew when the
+// Gateway starts and when its upstream answers again: after an outage longer than a lease every claim is over, and the
+// whole site would be let go at once.
 func (r ControlRoutes) SweepClaims(ctx context.Context) {
-	for quiet, listed := time.Minute, true; ; {
+	wait, outage := time.Minute, false
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(quiet):
+		case <-time.After(wait):
 		}
-		wasListed := listed
-		listed = r.ExpireClaims(ctx, wasListed)
-		quiet = 10 * time.Second
-		if !listed || !wasListed {
-			quiet = time.Minute
+		claimed, err := r.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: RobotClaimLabel})
+		switch {
+		case err != nil:
+			log.FromContext(ctx).Error(err, "robot claims are not listed")
+			wait, outage = time.Minute, true
+		case outage:
+			wait, outage = time.Minute, false
+		default:
+			r.ExpireClaims(ctx, claimed.Items)
+			wait = 10 * time.Second
 		}
 	}
 }
 
-// ExpireClaims ends the claims whose lease is over, when end is true,
-// and answers whether the claims were listed.
-func (r ControlRoutes) ExpireClaims(ctx context.Context, end bool) bool {
-	list, err := r.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: RobotClaimLabel})
-	if err != nil {
-		log.FromContext(ctx).Error(err, "robot claims are not listed")
-		return false
-	}
-	if !end {
-		return true
-	}
-	for i := range list.Items {
-		node := &list.Items[i]
+// ExpireClaims ends the claims, on the claimed Nodes, whose lease is over. A claim ends on the management plane only:
+// the robot does not count the lease.
+func (r ControlRoutes) ExpireClaims(ctx context.Context, claimed []rlarkv1alpha1.Node) {
+	for i := range claimed {
+		node := &claimed[i]
 		claim := cmp.Or(robotClaimOf(node), &RobotClaim{}) // a record that cannot be read is over
 		if time.Now().Before(claim.Until) {
 			continue
 		}
 		_, err := r.PatchNode(ctx, node.Namespace, node.Name, patchAt(node.ResourceVersion, robotClaimMetadata(nil)))
-		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire", "namespace", node.Namespace, "node", node.Name,
-			"holder", claim.Holder, "by", claim.By, "job", claim.Job, "until", claim.Until, "set", err == nil)
+		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire",
+			"namespace", node.Namespace, "node", node.Name, "holder", claim.Holder, "by", claim.By, "job", claim.Job,
+			"until", claim.Until, "set", err == nil)
 	}
-	return true
 }

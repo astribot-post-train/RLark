@@ -103,6 +103,18 @@ def start(operation, id):
     return request(operation, "roll_call", id, before=reply["before"])
 
 
+@pytest.mark.parametrize("node", [{"uid": "node-b"}, {}])
+def test_a_permit_starts_nothing_once_the_node_was_replaced_or_deleted(robot, node):
+    pose, adapter, operation = robot
+    id = str(uuid.uuid4())
+    permit = request(operation, "roll_call_check", id)[1]["before"]
+    pose.robot.node.pop("uid")
+    pose.robot.node.update(node)
+    for action in ("roll_call", "roll_call_check"):
+        assert request(operation, action, id, before=permit) == (409, {"reason": "robot_identity_changed"})
+    assert pose.starts == 0 and adapter.actions() == ["check"]
+
+
 def test_home_then_nodding_with_the_lamp_and_repeated_speech_until_closed(robot):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())
