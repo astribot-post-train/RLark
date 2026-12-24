@@ -34,6 +34,11 @@ func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"password": account.Password})
 }
 
+func registryCredentialIn(secret *corev1.Secret) (credential storedImageRegistryCredential, err error) {
+	err = json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &credential)
+	return credential, err
+}
+
 // imagePullSecretsOf is every image registry credential whose cluster selection takes the cluster in, as the
 // Secret the delivery makes of it in the cluster's rlark-system.
 func (g *Gateway) imagePullSecretsOf(ctx context.Context, clusterID string) ([]registry.ImagePullSecret, error) {
@@ -47,8 +52,8 @@ func (g *Gateway) imagePullSecretsOf(ctx context.Context, clusterID string) ([]r
 		if !ok {
 			continue
 		}
-		var credential storedImageRegistryCredential
-		if err := json.Unmarshal(secrets[i].Data[common.ImageRegistryCredentialDataKey], &credential); err != nil {
+		credential, err := registryCredentialIn(&secrets[i])
+		if err != nil {
 			return nil, fmt.Errorf("decode image registry %s: %w", id, err)
 		}
 		selection := credential.ClusterSelection

@@ -1,14 +1,12 @@
 package gateway
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 )
 
 // registryAccount is the stored account of the registry the request names. On failure it has answered.
@@ -18,19 +16,21 @@ func (g *Gateway) registryAccount(c *gin.Context) (account registry.Account, ok 
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid registry ID")
 		return account, false
 	}
-	var stored storedImageRegistryCredential
 	secret, err := getImageRegistrySecret(c.Request.Context(), g.rawClient, g.managementNamespace(), id)
-	switch {
-	case apierrors.IsNotFound(err):
+	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")
-	case err != nil:
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
-	case json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &stored) != nil:
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
-	default:
-		return registry.Account{Registry: stored.Registry, Username: stored.Username, Password: stored.Password}, true
+		return account, false
 	}
-	return account, false
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
+		return account, false
+	}
+	stored, err := registryCredentialIn(secret)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
+		return account, false
+	}
+	return registry.Account{Registry: stored.Registry, Username: stored.Username, Password: stored.Password}, true
 }
 
 func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
