@@ -66,15 +66,28 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	if err := runImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
+	req.PodUID = string(pod.UID)
+	withNodeAgents := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: Namespace},
+	}).Build()
+	if err := runImageJob(t.Context(), members, withNodeAgents, req); err == nil || !strings.Contains(err.Error(), "node Agents") {
+		t.Fatalf("cluster-only Job on a member with node Agents: %v", err)
+	}
+	refusedLease, err := members.CoordinationV1().Leases(Namespace).Get(t.Context(), LeaseName, metav1.GetOptions{})
+	if err != nil || refusedLease.Spec.HolderIdentity != nil {
+		t.Fatalf("a refused executor kept the member Lease: %v, %v", refusedLease, err)
+	}
+	unchanged, err := members.AppsV1().Deployments(Namespace).Get(t.Context(), object.Name, metav1.GetOptions{})
+	if err != nil || unchanged.Spec.Template.Spec.Containers[0].Image != "old-agent" {
+		t.Fatalf("a refused executor changed the Deployment: %v, %v", unchanged, err)
+	}
 	lease.Spec.HolderIdentity = ptr.To("upgrade-job/" + childUID)
 	lease.Spec.RenewTime = ptr.To(metav1.NewMicroTime(time.Now().Add(-time.Hour)))
 	lease.Spec.LeaseDurationSeconds = ptr.To(int32(300))
 	lease.Annotations = map[string]string{executorAnnotation: "missing-executor/old-pod/local-job"}
-	_, err := members.CoordinationV1().Leases(Namespace).Update(t.Context(), lease, metav1.UpdateOptions{})
-	if err != nil {
+	if _, err := members.CoordinationV1().Leases(Namespace).Update(t.Context(), lease, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	req.PodUID = string(pod.UID)
 	interrupt := true
 	members.PrependReactor("update", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
 		if interrupt {
@@ -132,11 +145,13 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		// The member API is unavailable once before the Lease is taken, which the same Job retries, and once under
 		// the held Lease, where the read is made again.
 		refused, unavailable := false, true
-		reader := interceptor.NewClient(reader, interceptor.Funcs{List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
+		reader := interceptor.NewClient(reader, interceptor.Funcs{Get: func(ctx context.Context, kube client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
 			if !refused {
 				refused = true
 				return apierrors.NewServiceUnavailable("the member API is restarting")
 			}
+			return kube.Get(ctx, key, object, options...)
+		}, List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
 			lease, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
 			if err == nil && unavailable && strings.HasPrefix(lease.Annotations[executorAnnotation], req.PodName+"/") {
 				unavailable = false

@@ -88,7 +88,7 @@ type imageAttempt struct {
 }
 
 // verifyExecutor refuses, before the member Lease is taken, a Pod that the
-// policy does not trust and a topology that cluster-only mode cannot upgrade.
+// policy does not trust.
 func (a imageAttempt) verifyExecutor(ctx context.Context) error {
 	pod, _, err := readExecutor(ctx, a.member, a.request.ExecutorIdentity)
 	if err != nil {
@@ -96,9 +96,6 @@ func (a imageAttempt) verifyExecutor(ctx context.Context) error {
 	}
 	if executorImage(pod) != a.policy.ExecutorImage {
 		return errUntrustedImage
-	}
-	if a.policy.Mode == ClusterOnlyMode {
-		return ValidateClusterOnly(ctx, a.reader)
 	}
 	return nil
 }
