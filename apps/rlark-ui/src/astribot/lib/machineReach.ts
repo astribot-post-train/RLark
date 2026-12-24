@@ -60,10 +60,9 @@ export function machineReach(
     const untried: Reach = { state: "unknown", reason: label + t("，RLark 不登录", "; RLark does not log in") };
     return { orin: untried, x86: untried };
   }
-  const checking: Reach = {
-    state: "checking",
-    reason: problem === "InspectFailed" ? label + t("，RLark 自动再试", "; RLark tries again") : t("RLark 还没登录读取", "Not read by RLark yet"),
-  };
+  const readAgain = label + t("，RLark 自动再试", "; RLark tries again");
+  const notRead = t("RLark 还没登录读取", "Not read by RLark yet");
+  const checking: Reach = { state: "checking", reason: problem === "InspectFailed" ? readAgain : notRead };
   const orin = entryReach(machine, checking, zh);
   return { orin, x86: nodeReach(machine, orin, zh) };
 }
