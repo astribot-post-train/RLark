@@ -1,13 +1,21 @@
 package stationidentity
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A public machine first reaches Station API through the temporary tunnel. Its normal
@@ -40,23 +48,40 @@ curl -fsS --cacert $W/ca.crt https://%[5]s/b/%[7]s -o $W/join.sh
 sh $W/join.sh
 `
 
-// PublicJoinCommand is the one line for a machine that reaches Station API no other way: document is the code's
-// tunnel as station-controller computed it, and privateKey its key. The line is the code's secret whole; nothing in
-// it is of use once the code is redeemed and its machine a node, or has expired.
-func PublicJoinCommand(document, privateKey string, stationAPI, code, caDigest string) (string, error) {
-	var tunnel struct {
-		Address string `json:"address"`
-		MTU     int    `json:"mtu"`
-		Peers   []struct {
-			PublicKey        string   `json:"publicKey"`
-			Endpoint         string   `json:"endpoint"`
-			AllowedIPs       []string `json:"allowedIPs"`
-			KeepaliveSeconds int      `json:"keepaliveSeconds"`
-		} `json:"peers"`
+// joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
+func (svc AdmissionService) joinDocument(ctx context.Context, written *unstructured.Unstructured) (string, error) {
+	for deadline := time.Now().Add(joinDocumentWait); ; {
+		object, err := svc.Client.Resource(NodeAdmissionGVR).Namespace(written.GetNamespace()).Get(ctx, written.GetName(), metav1.GetOptions{})
+		if err != nil {
+			return "", err
+		}
+		status := typed[v1alpha1.NodeAdmission](object.Object).Status
+		if status.ObservedGeneration >= written.GetGeneration() && status.JoinConfig != "" {
+			return status.JoinConfig, nil
+		}
+		if !time.Now().Before(deadline) {
+			return "", fmt.Errorf("station-controller has computed no tunnel for it in %s: %s", joinDocumentWait, status.Reason)
+		}
+		time.Sleep(joinDocumentStep)
 	}
+}
+
+// How long the Gateway waits for station-controller's answer to a public code, and how often it looks.
+var joinDocumentWait, joinDocumentStep = 30 * time.Second, time.Second
+
+// publicCommand is the one line for a machine that reaches Station API no other way: it opens the code's tunnel, as
+// station-controller computed it, first. The line is the code's secret whole; nothing in it is of use once the code is
+// redeemed and its machine a node, or has expired.
+func (svc AdmissionService) publicCommand(ctx context.Context, written *unstructured.Unstructured, join joinCode) (string, error) {
+	document, err := svc.joinDocument(ctx, written)
+	if err != nil {
+		return "", err
+	}
+	var tunnel tunneldoc.NodeConfig
 	if err := json.Unmarshal([]byte(document), &tunnel); err != nil {
 		return "", err
 	}
+	stationAPI := svc.Bootstrap.TunnelAddress()
 	host, _, err := net.SplitHostPort(stationAPI)
 	if err != nil {
 		return "", err
@@ -65,25 +90,29 @@ func PublicJoinCommand(document, privateKey string, stationAPI, code, caDigest s
 	if err != nil {
 		return "", err
 	}
-	config := "[Interface]\nPrivateKey = " + privateKey + "\n"
-	var routes []string
-	reached := false
-	for _, peer := range tunnel.Peers {
+	config, routes := publicPeers(tunnel.Peers)
+	relayed := func(allowed string) bool {
+		prefix, err := netip.ParsePrefix(allowed)
+		return err == nil && prefix.Contains(station)
+	}
+	if !slices.ContainsFunc(routes, relayed) {
+		return "", errors.New("no hub with a public endpoint relays to Station API: give one relay in the SiteNetwork")
+	}
+	config = "[Interface]\nPrivateKey = " + join.privateKey + "\n" + config
+	script := fmt.Sprintf(publicJoinScript, config, tunnel.Address, tunnel.MTU, strings.Join(routes, " "), stationAPI, join.caDigest, join.code)
+	return "echo " + base64.StdEncoding.EncodeToString([]byte(script)) + " | base64 -d | sudo sh", nil
+}
+
+// publicPeers is the wg configuration of the peers at public endpoints, and the prefixes they relay.
+func publicPeers(peers []tunneldoc.Peer) (config string, routes []string) {
+	for _, peer := range peers {
 		endpoint, err := netip.ParseAddrPort(peer.Endpoint)
 		if err != nil || endpoint.Addr().IsPrivate() {
 			continue
 		}
 		config += fmt.Sprintf("[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = %d\n",
 			peer.PublicKey, peer.Endpoint, strings.Join(peer.AllowedIPs, ", "), peer.KeepaliveSeconds)
-		for _, allowed := range peer.AllowedIPs {
-			prefix, err := netip.ParsePrefix(allowed)
-			reached = reached || err == nil && prefix.Contains(station)
-		}
 		routes = append(routes, peer.AllowedIPs...)
 	}
-	if !reached {
-		return "", errors.New("no hub with a public endpoint relays to Station API: give one relay in the SiteNetwork")
-	}
-	script := fmt.Sprintf(publicJoinScript, config, tunnel.Address, tunnel.MTU, strings.Join(routes, " "), stationAPI, caDigest, code)
-	return "echo " + base64.StdEncoding.EncodeToString([]byte(script)) + " | base64 -d | sudo sh", nil
+	return config, routes
 }

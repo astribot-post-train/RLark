@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -296,13 +295,7 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour,
 // with the hash of the cluster's CA kubeadm join pins.
 func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, nodeName, caHash string, now time.Time) (BootstrapJoin, error) {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	random := make([]byte, 22)
-	_, _ = rand.Read(random) // crypto/rand does not fail
-	for i := range random {
-		random[i] = alphabet[int(random[i])%len(alphabet)]
-	}
-	id, secret := string(random[:6]), string(random[6:])
+	id, secret := randomText(6), randomText(16)
 	_, err := member.CoreV1().Secrets("kube-system").Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "bootstrap-token-" + id, Namespace: "kube-system"},
 		Type:       corev1.SecretTypeBootstrapToken,

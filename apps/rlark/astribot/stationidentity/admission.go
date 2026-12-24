@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,31 +195,41 @@ func ValidateIssueAdmission(request *IssueAdmissionRequest) error {
 		return errors.New("at most 8 taints")
 	}
 	for _, taint := range request.Taints {
-		rest, effect, found := strings.Cut(taint, ":")
-		key, value, _ := strings.Cut(rest, "=")
-		if !found || (effect != "NoSchedule" && effect != "PreferNoSchedule" && effect != "NoExecute") ||
-			len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
+		if !validTaint(taint) {
 			return fmt.Errorf("taint %q must be key[=value]:NoSchedule|PreferNoSchedule|NoExecute", taint)
 		}
 	}
 	return nil
 }
 
+func validTaint(taint string) bool {
+	rest, effect, _ := strings.Cut(taint, ":")
+	key, value, _ := strings.Cut(rest, "=")
+	return slices.Contains([]string{"NoSchedule", "PreferNoSchedule", "NoExecute"}, effect) &&
+		len(validation.IsQualifiedName(key)) == 0 && len(validation.IsValidLabelValue(value)) == 0
+}
+
 // NewJoinCode returns a new join code and its SHA-256 digest.
 func NewJoinCode() (string, string) {
+	code := randomText(JoinCodeLength)
+	digest := sha256.Sum256([]byte(code))
+	return code, hex.EncodeToString(digest[:])
+}
+
+// randomText is a secret of length lower-case letters and digits.
+func randomText(length int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 	// 252 is the largest multiple of 36 that fits a byte: rejecting above it
 	// keeps every character equally likely.
-	code := make([]byte, 0, JoinCodeLength)
-	buffer := make([]byte, 2*JoinCodeLength)
-	for len(code) < JoinCodeLength {
+	text := make([]byte, 0, length)
+	buffer := make([]byte, 2*length)
+	for len(text) < length {
 		_, _ = rand.Read(buffer) // crypto/rand does not fail
 		for _, b := range buffer {
-			if b < 252 && len(code) < JoinCodeLength {
-				code = append(code, alphabet[int(b)%len(alphabet)])
+			if b < 252 && len(text) < length {
+				text = append(text, alphabet[int(b)%len(alphabet)])
 			}
 		}
 	}
-	digest := sha256.Sum256(code)
-	return string(code), hex.EncodeToString(digest[:])
+	return string(text)
 }

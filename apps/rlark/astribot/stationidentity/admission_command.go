@@ -7,7 +7,6 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // AdmissionBootstrap supplies the verified Station API endpoints and artifact digest.
@@ -15,11 +14,6 @@ type AdmissionBootstrap interface {
 	Address() string
 	TunnelAddress() string
 	Digest(context.Context, string) (string, error)
-}
-
-// NodeClassReader reads the NodeClass referenced by an admission.
-type NodeClassReader interface {
-	Get(context.Context, string, metav1.GetOptions, ...string) (*unstructured.Unstructured, error)
 }
 
 // leafUplinkOf returns the device a machine of this admission stands
@@ -51,31 +45,42 @@ func stationAPIFor(network *v1alpha1.SiteNetwork, clusterID, nodeName string, bo
 	return bootstrap.Address()
 }
 
-// JoinCommand is the one line the operator runs on the machine. The machine
+// The lines a command is made of: %[1]s is Station API's address, %[2]s the digest of its CA and %[3]s the code.
+const (
+	// fetchWithCode ends in the URL of the code's script, which a caller may extend, and holds no single quote.
+	fetchWithCode = `c=$(mktemp) && curl --connect-timeout 15 -fsSk https://%[1]s/v1/bootstrap/ca -o $c && echo "%[2]s  $c" | sha256sum -c - && curl -fsS --cacert $c https://%[1]s/b/%[3]s`
+
+	joinLine = fetchWithCode + ` | sudo sh`
+
+	// uplinkLine runs the setup of digest %[6]s on the machine's own device, %[4]s@%[5]s.
+	uplinkLine = `ssh -t %[4]s@%[5]s 'f=$(mktemp) ` + fetchWithCode + `/uplink -o $f && echo "%[6]s  $f" | sha256sum -c - && sudo sh $f' && `
+)
+
+// siteCommand is the one line the operator runs on the machine. The machine
 // has no CA of ours yet: the line fetches the CA unverified, checks it
 // against the digest it carries, and verifies every connection after that
 // with it. A machine of a class that stands behind a device of its own
 // (NodeClass, uplink) on a site that says where that device is (leafUplink)
 // first makes the device let it out, running the device's setup only if it
 // is, byte for byte, the file Station API serves now.
-func JoinCommand(ctx context.Context, network *v1alpha1.SiteNetwork, clusterID, nodeName, site, class, code, caDigest string, bootstrap AdmissionBootstrap, classes NodeClassReader) (string, error) {
-	address := stationAPIFor(network, clusterID, nodeName, bootstrap)
-	trust := fmt.Sprintf(`c=$(mktemp) && curl --connect-timeout 15 -fsSk https://%s/v1/bootstrap/ca -o $c && echo "%s  $c" | sha256sum -c - && curl -fsS --cacert $c https://%s/b/%s`,
-		address, caDigest, address, code)
-	first := ""
-	if gateway := leafUplinkOf(network, clusterID, nodeName, site); gateway != "" && class != "" {
-		object, err := classes.Get(ctx, class, metav1.GetOptions{})
-		if err != nil {
-			return "", fmt.Errorf("read NodeClass %s: %w", class, err)
-		}
-		declared := typed[v1alpha1.NodeClass](object.Object).Spec
-		if declared.Uplink != nil && declared.Access != nil && declared.Access.Entry.User != "" {
-			digest, err := bootstrap.Digest(ctx, "/b/"+code+"/uplink")
-			if err != nil {
-				return "", fmt.Errorf("read the uplink setup of NodeClass %s: %w", class, err)
-			}
-			first = fmt.Sprintf(`ssh -t %s@%s 'f=$(mktemp) %s/uplink -o $f && echo "%s  $f" | sha256sum -c - && sudo sh $f' && `, declared.Access.Entry.User, gateway, trust, digest)
-		}
+func (svc AdmissionService) siteCommand(ctx context.Context, admission Admission, join joinCode) (string, error) {
+	address := stationAPIFor(join.network, admission.ClusterID, admission.NodeName, svc.Bootstrap)
+	command := fmt.Sprintf(joinLine, address, join.caDigest, join.code)
+	gateway, class := leafUplinkOf(join.network, admission.ClusterID, admission.NodeName, admission.Site), admission.NodeClass
+	if gateway == "" || class == "" {
+		return command, nil
 	}
-	return first + trust + " | sudo sh", nil
+	object, err := svc.Client.Resource(NodeClassGVR).Get(ctx, class, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("read NodeClass %s: %w", class, err)
+	}
+	declared := typed[v1alpha1.NodeClass](object.Object).Spec
+	if declared.Uplink == nil || declared.Access == nil || declared.Access.Entry.User == "" {
+		return command, nil
+	}
+	digest, err := svc.Bootstrap.Digest(ctx, "/b/"+join.code+"/uplink")
+	if err != nil {
+		return "", fmt.Errorf("read the uplink setup of NodeClass %s: %w", class, err)
+	}
+	return fmt.Sprintf(uplinkLine, address, join.caDigest, join.code, declared.Access.Entry.User, gateway, digest) + command, nil
 }

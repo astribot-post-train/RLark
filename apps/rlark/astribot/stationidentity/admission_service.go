@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -49,18 +48,17 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if err != nil {
 		return IssuedAdmission{}, 0, &AdmissionError{Status: http.StatusBadRequest, err: err}
 	}
-	network, caDigest, code, codeHash, refused := svc.newJoinCodeFor(ctx)
+	join, refused := svc.newJoinCode(ctx)
 	if refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
 	declared := func(site v1alpha1.SiteNetworkSite) bool { return site.Name == request.Site }
-	if request.Site != "" && !slices.ContainsFunc(network.Spec.Sites, declared) {
+	if request.Site != "" && !slices.ContainsFunc(join.network.Spec.Sites, declared) {
 		return IssuedAdmission{}, 0, refuseAdmission(http.StatusBadRequest, "the SiteNetwork has no site "+request.Site)
 	}
-	spec := issuedSpec(request, actor, codeHash, ttl)
-	join, refused := newJoin(&spec, request.Public)
-	if refused != nil {
-		return IssuedAdmission{}, 0, refused
+	spec := issuedSpec(request, actor, join.hash, ttl)
+	if request.Public {
+		join.privateKey = newJoinKey(&spec)
 	}
 	resource := svc.Client.Resource(NodeAdmissionGVR).Namespace(namespace)
 	existing, err := resource.Get(ctx, request.NodeName, metav1.GetOptions{})
@@ -85,7 +83,7 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
 		return IssuedAdmission{}, 0, refused
 	}
-	issued, refused := svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "issue", join)
+	issued, refused := svc.issuedNodeAdmission(ctx, "issue", written, join)
 	return issued, status, refused
 }
 
@@ -115,24 +113,23 @@ func (svc AdmissionService) Reissue(ctx context.Context, actor string, object *u
 	if object.GetAnnotations()[AdmissionCleanupAnnotation] != "" || object.GetDeletionTimestamp() != nil {
 		return IssuedAdmission{}, refuseAdmission(http.StatusConflict, "the admission is being retired")
 	}
-	network, caDigest, code, codeHash, refused := svc.newJoinCodeFor(ctx)
+	join, refused := svc.newJoinCode(ctx)
 	if refused != nil {
 		return IssuedAdmission{}, refused
 	}
 	admission := typed[v1alpha1.NodeAdmission](object.Object)
 	spec, now := &admission.Spec, metav1.Now()
 	spec.PublicKey, spec.RedeemedAt = "", nil
-	spec.CodeHash, spec.ExpiresAt, spec.IssuedBy, spec.IssuedAt = codeHash, metav1.NewTime(now.Add(ttl)), actor, &now
-	join, refused := newJoin(spec, spec.JoinKey != "")
-	if refused != nil {
-		return IssuedAdmission{}, refused
+	spec.CodeHash, spec.ExpiresAt, spec.IssuedBy, spec.IssuedAt = join.hash, metav1.NewTime(now.Add(ttl)), actor, &now
+	if spec.JoinKey != "" {
+		join.privateKey = newJoinKey(spec)
 	}
 	dropJoinMarks(admission, nil)
 	written, err := resource.Update(ctx, untyped(admission), metav1.UpdateOptions{})
 	if refused := nodeAdmissionWriteError(ctx, err); refused != nil {
 		return IssuedAdmission{}, refused
 	}
-	return svc.issuedNodeAdmission(ctx, network, written, code, caDigest, "reissue", join)
+	return svc.issuedNodeAdmission(ctx, "reissue", written, join)
 }
 
 // Revoke expires a pending code while leaving a previously redeemed admission intact.
@@ -157,19 +154,36 @@ func (svc AdmissionService) Revoke(ctx context.Context, actor string, object *un
 	return view, nil
 }
 
-// newJoinCodeFor reads what a machine's command is made of (the SiteNetwork, the digest of Station API's
+// joinCode is a new code and what its command is made of besides the admission.
+type joinCode struct {
+	network    *v1alpha1.SiteNetwork
+	caDigest   string
+	code, hash string
+	// privateKey is the key of a public code's tunnel, which only the answer carries; "" for any other code.
+	privateKey string
+}
+
+// newJoinCode reads what a machine's command is made of (the SiteNetwork, the digest of Station API's
 // bootstrap CA) and makes a code: nothing is admitted unless the command can be made.
-func (svc AdmissionService) newJoinCodeFor(ctx context.Context) (network *v1alpha1.SiteNetwork, caDigest, code, codeHash string, refused *AdmissionError) {
+func (svc AdmissionService) newJoinCode(ctx context.Context) (joinCode, *AdmissionError) {
 	object, err := ReadSiteNetwork(ctx, svc.Client)
 	if err != nil {
-		return nil, "", "", "", refuseAdmission(http.StatusBadGateway, "SiteNetwork request failed")
+		return joinCode{}, refuseAdmission(http.StatusBadGateway, "SiteNetwork request failed")
 	}
-	if caDigest, err = svc.Bootstrap.Digest(ctx, "/v1/bootstrap/ca"); err != nil {
+	caDigest, err := svc.Bootstrap.Digest(ctx, "/v1/bootstrap/ca")
+	if err != nil {
 		log.FromContext(ctx).Error(err, "read Station API's bootstrap CA")
-		return nil, "", "", "", refuseAdmission(http.StatusBadGateway, "Station API does not serve its bootstrap CA")
+		return joinCode{}, refuseAdmission(http.StatusBadGateway, "Station API does not serve its bootstrap CA")
 	}
-	code, codeHash = NewJoinCode()
-	return typed[v1alpha1.SiteNetwork](object.Object), caDigest, code, codeHash, nil
+	code, hash := NewJoinCode()
+	return joinCode{network: typed[v1alpha1.SiteNetwork](object.Object), caDigest: caDigest, code: code, hash: hash}, nil
+}
+
+// newJoinKey gives the admission's spec the public key of a public code's tunnel and returns the private one.
+func newJoinKey(spec *v1alpha1.NodeAdmissionSpec) string {
+	key, _ := ecdh.X25519().GenerateKey(rand.Reader) // crypto/rand does not fail
+	spec.JoinKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+	return base64.StdEncoding.EncodeToString(key.Bytes())
 }
 
 // SSHJoinUIDAnnotation associates the code or removal with an SSH join attempt.
@@ -205,66 +219,22 @@ func nodeAdmissionWriteError(ctx context.Context, err error) *AdmissionError {
 	}
 }
 
-// publicJoin is what the command of a public code holds besides the code.
-type publicJoin struct {
-	privateKey string
-}
-
-// newJoin gives the admission's spec the key of a public code's tunnel, whose private half only the answer carries.
-func newJoin(spec *v1alpha1.NodeAdmissionSpec, public bool) (*publicJoin, *AdmissionError) {
-	if !public {
-		return nil, nil
-	}
-	key, _ := ecdh.X25519().GenerateKey(rand.Reader) // crypto/rand does not fail
-	spec.JoinKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
-	return &publicJoin{privateKey: base64.StdEncoding.EncodeToString(key.Bytes())}, nil
-}
-
-// joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
-func (svc AdmissionService) joinDocument(ctx context.Context, written *unstructured.Unstructured) (string, error) {
-	for deadline := time.Now().Add(joinDocumentWait); ; {
-		object, err := svc.Client.Resource(NodeAdmissionGVR).Namespace(written.GetNamespace()).Get(ctx, written.GetName(), metav1.GetOptions{})
-		if err != nil {
-			return "", err
-		}
-		status := typed[v1alpha1.NodeAdmission](object.Object).Status
-		if status.ObservedGeneration >= written.GetGeneration() && status.JoinConfig != "" {
-			return status.JoinConfig, nil
-		}
-		if !time.Now().Before(deadline) {
-			return "", fmt.Errorf("station-controller has computed no tunnel for it in %s: %s", joinDocumentWait, status.Reason)
-		}
-		time.Sleep(joinDocumentStep)
-	}
-}
-
-// How long the Gateway waits for station-controller's answer to a public code, and how often it looks.
-var joinDocumentWait, joinDocumentStep = 30 * time.Second, time.Second
-
 // issuedNodeAdmission is the one answer that carries the code and its command.
-func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, network *v1alpha1.SiteNetwork, written *unstructured.Unstructured, code, caDigest, action string, join *publicJoin) (IssuedAdmission, *AdmissionError) {
+func (svc AdmissionService) issuedNodeAdmission(ctx context.Context, action string, written *unstructured.Unstructured, join joinCode) (IssuedAdmission, *AdmissionError) {
 	view := AdmissionView(written, time.Now())
-	if join != nil {
-		document, err := svc.joinDocument(ctx, written)
-		command := ""
-		if err == nil {
-			command, err = PublicJoinCommand(document, join.privateKey, svc.Bootstrap.TunnelAddress(), code, caDigest)
-		}
-		if err != nil {
+	audit := []any{"action", action, "actor", view.IssuedBy, "cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt}
+	var command string
+	var err error
+	// The admission is written: a command that cannot be made loses its code, and a new code replaces it.
+	if join.privateKey != "" {
+		if command, err = svc.publicCommand(ctx, written, join); err != nil {
 			return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
 		}
-		log.FromContext(ctx).WithName("audit").Info("node admission", "action", action, "actor", view.IssuedBy,
-			"cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt, "public", true)
-		return IssuedAdmission{Admission: view, Code: code, Command: command}, nil
-	}
-	command, err := JoinCommand(ctx, network, view.ClusterID, view.NodeName, view.Site, view.NodeClass, code, caDigest, svc.Bootstrap, svc.Client.Resource(NodeClassGVR))
-	if err != nil {
-		// The admission is written and its code is lost with this answer:
-		// a new code replaces it.
+		audit = append(audit, "public", true)
+	} else if command, err = svc.siteCommand(ctx, view, join); err != nil {
 		log.FromContext(ctx).Error(err, "make the join command", "cluster", view.ClusterID, "node", view.NodeName)
 		return IssuedAdmission{}, refuseAdmission(http.StatusBadGateway, "the admission is written but its command cannot be made; give out a new code")
 	}
-	log.FromContext(ctx).WithName("audit").Info("node admission", "action", action, "actor", view.IssuedBy,
-		"cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt)
-	return IssuedAdmission{Admission: view, Code: code, Command: command}, nil
+	log.FromContext(ctx).WithName("audit").Info("node admission", audit...)
+	return IssuedAdmission{Admission: view, Code: join.code, Command: command}, nil
 }
