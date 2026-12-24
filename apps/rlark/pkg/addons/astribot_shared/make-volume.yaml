@@ -3,6 +3,7 @@
 args:
   - |
     @shared mount-unit.sh
+    @shared volume-image.sh
     @shared node-volume.sh
   - make-volume
   - {{ .Values.volumeSize | printf "%q" }}

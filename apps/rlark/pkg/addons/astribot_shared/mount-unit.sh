@@ -15,8 +15,5 @@ Options=$4
 [Install]
 WantedBy=local-fs.target
 UNIT
-  systemctl daemon-reload
-  systemctl enable -q "$unit"
-  install -d "$3"
-  systemctl start "$unit"
+  systemctl daemon-reload && systemctl enable -q "$unit" && install -d "$3" && systemctl start "$unit"
 }

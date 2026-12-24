@@ -12,6 +12,8 @@
 #   volumes.sh confirm  PATH.before-volume removed
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/volume-image.sh"
+. "$B/mount-unit.sh"
 . "$B/lib-volumes.sh"
 export PATH=/opt/rlark/bin:$PATH
 NODE=${NODE_NAME:-$(node_name)}

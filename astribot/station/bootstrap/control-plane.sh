@@ -60,6 +60,8 @@ set -eu
 . "$B/lib-old-cluster.sh"
 . "$B/lib-tunnel.sh"
 . "$B/lib-runtime.sh"
+. "$B/volume-image.sh"
+. "$B/mount-unit.sh"
 . "$B/lib-volumes.sh"
 . "$B/lib-kubelet.sh"
 . "$B/lib-etcd.sh"

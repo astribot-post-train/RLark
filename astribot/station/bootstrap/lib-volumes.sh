@@ -1,6 +1,6 @@
 #!/bin/sh
 # The room a node needs on the machine's disk, and its volumes there (NODE_VOLUMES).
-# Sourced after lib.sh by install.sh, control-plane.sh and volumes.sh.
+# Sourced after lib.sh, volume-image.sh and mount-unit.sh by install.sh, control-plane.sh and volumes.sh.
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # disk [MIN_FREE_PERCENT [MIN_FREE_GIB]]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
@@ -62,43 +62,10 @@ volume_image() { echo "/var/lib/rlark/volumes/${1%%=*}.img"; }
 volume_path() { echo "${1#*:}"; }
 volume_unit() { systemd-escape --path --suffix=mount "$(volume_path "$1")"; }
 # volume_make VOLUME: its file with a filesystem, where there is none.
-volume_make() {
-  image=$(volume_image "$1")
-  if [ -e "$image" ]; then
-    [ "$(stat -c %s "$image")" = "$(volume_bytes "$1")" ] ||
-      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared" \
-        "$(volume_size "$1"): a volume is not resized"
-    return 0
-  fi
-  install -d /var/lib/rlark/volumes
-  fallocate -l "$(volume_bytes "$1")" "$image.new" || fail "make the volume ${1%%=*} in /var/lib/rlark/volumes"
-  mkfs.ext4 -q -F -m 0 -L "${1%%=*}" "$image.new" || fail "make a filesystem in the volume ${1%%=*}"
-  # Empty, as the directory it takes the place of: lost+found is made again
-  # by e2fsck when it needs one.
-  debugfs -w -R 'rmdir lost+found' "$image.new" >/dev/null 2>&1
-  mv "$image.new" "$image"
-  stamp "volume ${1%%=*}: $(volume_size "$1") in $image"
-}
+volume_make() { make_volume_image "${1%%=*}" "$(volume_size "$1")"; }
 # volume_mount VOLUME: mounted at its path, now and on every boot (disk has
 # refused a path that holds data of its own; volumes.sh moves such data in).
 volume_mount() {
-  path=$(volume_path "$1") unit=$(volume_unit "$1")
-  cat > "$B/$unit" <<UNIT
-[Unit]
-Description=RLark node volume ${1%%=*}
-
-[Mount]
-What=$(volume_image "$1")
-Where=$path
-Type=ext4
-Options=loop
-
-[Install]
-WantedBy=local-fs.target
-UNIT
-  if update_units "$unit"; then systemctl daemon-reload; fi
-  systemctl enable "$unit" >/dev/null 2>&1
-  mountpoint -q "$path" && return 0
-  install -d "$path"
-  systemctl start "$unit" || fail "mount the volume ${1%%=*} at $path: journalctl -u $unit"
+  mount_unit "RLark node volume ${1%%=*}" "$(volume_image "$1")" "$(volume_path "$1")" loop ||
+    fail "mount the volume ${1%%=*} at $(volume_path "$1"): journalctl -u $unit"
 }
