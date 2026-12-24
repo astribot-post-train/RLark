@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,10 +24,15 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, err error) {
 	if _, _, err := memberNode(ctx, s.Members, s.op, "existing member Node"); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrRejoinStateUnavailable, err)
 	}
-	enrollment, err := s.joinedRobot(ctx)
+	// MachineReconciler.rejoin matched the robot and its admission: the record may have changed since.
+	enrollment, err := readEnrollment(ctx, s.Reader, s.op.Namespace, s.op.Spec.NodeName)
 	if err != nil {
 		// Not wrapped: a management API that does not answer must not read as the member cluster's.
 		return false, fmt.Errorf("%w: %v", ErrRejoinStateUnavailable, err)
+	}
+	hasDocument := enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && enrollment.Status.Config != ""
+	if !enrollment.Spec.IsOfNode(s.op.Spec.NodeUID) || !hasDocument {
+		return false, fmt.Errorf("%w: original NetworkEnrollment identity or configuration does not match", ErrRejoinStateUnavailable)
 	}
 	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
@@ -49,30 +53,6 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, err error) {
 		return false, err
 	}
 	return true, nil
-}
-
-// joinedRobot is the enrollment of the operation's robot, with the tunnel document it was given. MachineReconciler.rejoin
-// matched the robot, its admission and its class; what may have changed since is looked at here.
-func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.NetworkEnrollment, error) {
-	admission, err := s.admission(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined || admission.Spec.PublicKey == "" {
-		return nil, errors.New("existing NodeAdmission is not a joined Robot identity")
-	}
-	enrollment, err := readEnrollment(ctx, s.Reader, s.op.Namespace, s.op.Spec.NodeName)
-	if err != nil {
-		return nil, err
-	}
-	node, status := enrollment.Spec, enrollment.Status
-	sameNode := node.ClusterID == s.op.Spec.ClusterID && node.NodeUID == s.op.Spec.NodeUID
-	sameKey := node.PublicKey == admission.Spec.PublicKey
-	hasDocument := status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && status.Config != ""
-	if !sameNode || !sameKey || !hasDocument {
-		return nil, errors.New("original NetworkEnrollment identity or configuration does not match")
-	}
-	return enrollment, nil
 }
 
 // waitForExistingIdentity waits until the machine, reached again after its
