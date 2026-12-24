@@ -53,7 +53,7 @@ function RailHeader({ title, closeLabel, onClose }: { title: string; closeLabel:
 
 function PathReadings({ path, zh }: { path: StationTelemetryPath; zh: boolean }) {
   const t = bilingual(zh);
-  const { rate, rtt } = linkFormatters(zh);
+  const { rate, rtt, time } = linkFormatters(zh);
   const tone = stationMapTone(path);
   const { upload, download } = stationLinkRates(path);
   const readings: { label: string; value: ReactNode; tone?: string }[] = [
@@ -66,10 +66,7 @@ function PathReadings({ path, zh }: { path: StationTelemetryPath; zh: boolean })
     { label: t("上传速率", "Upload rate"), value: rate(upload) },
     { label: t("下载速率", "Download rate"), value: rate(download) },
     { label: t("丢包率", "Packet loss"), value: t(...linkWords.lossNotMeasured) },
-    {
-      label: t("上报时间", "Reported"),
-      value: new Date(path.observedAt).toLocaleTimeString(zh ? "zh-CN" : "en"),
-    },
+    { label: t("上报时间", "Reported"), value: time(path.observedAt) },
   ];
   return (
     <dl className="station-rail-readings">

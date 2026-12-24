@@ -20,6 +20,7 @@ import {
   type RobotPowerAction,
 } from "../lib/robotPower";
 import { stationExpanderID } from "../lib/stationElementIDs";
+import { sampleClock } from "../lib/stationFormat";
 import { keyOf } from "../lib/stationKeys";
 import { actualPowerPill, stationTileState, type StationTileState } from "../lib/stationTile";
 import { RobotPowerButton } from "./RobotPowerButton";
@@ -120,11 +121,8 @@ function RecoveryButtons({
 
 function LastReport({ heartbeatMs, zh }: { heartbeatMs: number; zh: boolean }) {
   if (!heartbeatMs) return <small>—</small>;
-  const lastSeen = new Date(heartbeatMs);
   return (
-    <small title={lastSeen.toLocaleString()}>
-      {lastSeen.toLocaleTimeString(zh ? "zh-CN" : "en-GB")}
-    </small>
+    <small title={new Date(heartbeatMs).toLocaleString()}>{sampleClock(zh).format(heartbeatMs)}</small>
   );
 }
 

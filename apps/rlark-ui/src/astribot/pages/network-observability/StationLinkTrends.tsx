@@ -134,7 +134,7 @@ export function StationLinkTrends({ links, selected, onSelect, history, now, zh,
       ? samples.find((point) => String(point.time) === selection.time)
       : undefined;
   const reading = picked ?? samples.at(-1);
-  const clock = sampleClock(zh ? "zh-CN" : "en-GB");
+  const clock = sampleClock(zh);
   return (
     <section className="station-link-diagnosis" aria-labelledby={id}>
       <header className="station-link-chart-head">

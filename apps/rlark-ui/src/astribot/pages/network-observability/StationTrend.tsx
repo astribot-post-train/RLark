@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { bilingual } from "../../i18n";
-import { sampleClock, stationFormatters } from "../../lib/stationFormat";
+import { stationFormatters } from "../../lib/stationFormat";
 import {
   stationTrendPlot,
   stationTrendWindowMs,
@@ -53,8 +53,7 @@ function TrendChannel({
 export function StationTrend({ samples, now, zh }: { samples: Samples; now: number; zh: boolean }) {
   const t = bilingual(zh);
   const [selectedTime, setSelectedTime] = useState("");
-  const { rtt, rate } = stationFormatters(zh);
-  const clock = sampleClock(zh ? "zh-CN" : "en");
+  const { rtt, rate, clock } = stationFormatters(zh);
   const recent = samples.filter(
     (sample) => sample.time >= now - stationTrendWindowMs && sample.time <= now,
   );

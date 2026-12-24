@@ -4,6 +4,7 @@ import { useAutoRefresh } from "../../hooks";
 import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
+import { sampleClock } from "../lib/stationFormat";
 import type { SiteNotice } from "./SiteDiscoveryEditor";
 import type { ScanEvent } from "./useSiteInsights";
 
@@ -100,7 +101,7 @@ function useSaveReports(zh: boolean) {
   const reportSaved = (site: string) => {
     setNotice(site, { text: t("设置已保存。", "Settings saved."), tone: "success" });
     const event: ScanEvent = {
-      at: new Date().toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }),
+      at: sampleClock(zh).format(new Date()),
       text: t(`${site} 扫描设置已保存`, `${site} discovery settings saved`),
       tone: "ok",
     };
