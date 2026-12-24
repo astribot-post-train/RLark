@@ -209,9 +209,6 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}}
 	other := class.DeepCopy()
 	other.SetName("s1u-other")
-	modelless := class.DeepCopy()
-	modelless.SetName("modelless")
-	unstructured.RemoveNestedField(modelless.Object, "spec", "model")
 	unclassified := func(name string) *unstructured.Unstructured {
 		machine := handlerMachine(name, "Discovered", "", "")
 		unstructured.RemoveNestedField(machine.Object, "spec", "nodeClass")
@@ -221,7 +218,7 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList",
-	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, modelless, unclassified("lab-11"), unclassified("lab-12"))
+	}, stationHandlerCluster("cluster-a", "agent-a"), class, other, unclassified("lab-11"), unclassified("lab-12"))
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	machines := client.Resource(stationidentity.MachineGVR).Namespace("station-system")
 	admit := func(body string) (int, []stations.MachineAdmissionResult) {
@@ -240,13 +237,9 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	if status, answers := admit(`{"cluster_id":"cluster-a","machines":[{"name":"lab-11"}]}`); status != 200 || answers[0].Admitted {
 		t.Fatalf("no class: %d %+v", status, answers)
 	}
-	for request, refusal := range map[string]string{
-		`"node_class":"modelless","machine_model":"s1u"`: "NodeClass modelless declares no model",
-		`"node_class":"s1u","machine_model":"s2"`:        "the selected model does not match NodeClass s1u",
-	} {
-		if status, answers := admit(`{"cluster_id":"cluster-a",` + request + `,"machines":[{"name":"lab-11"}]}`); status != 200 || answers[0].Error != refusal {
-			t.Fatalf("%s: %d %+v", request, status, answers)
-		}
+	if status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_model":"s2","machines":[{"name":"lab-11"}]}`); status != 200 ||
+		answers[0].Error != "the selected model does not match NodeClass s1u" {
+		t.Fatalf("another model than the class's: %d %+v", status, answers)
 	}
 	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_type":"Robot","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
 	if status != 200 || !answers[0].Admitted || !answers[1].Admitted {

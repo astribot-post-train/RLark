@@ -2,8 +2,6 @@ package stations
 
 import (
 	"cmp"
-	"slices"
-	"strconv"
 
 	"k8s.io/utils/ptr"
 
@@ -64,8 +62,9 @@ type Machine struct {
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
 	// and the request is spent.
-	Join             *MachineJoin                             `json:"join,omitempty"`
-	NodeJoin         *MachineNodeJoin                         `json:"node_join,omitempty"`
+	Join *MachineJoin `json:"join,omitempty"`
+	// NodeJoin is a Server's progress as station-controller says it; a robot's is its Join.
+	NodeJoin         *stationv1alpha1.MachineNodeJoinStatus   `json:"node_join,omitempty"`
 	ObservedIdentity *stationv1alpha1.NodeIdentityObservation `json:"observed_identity,omitempty"`
 	IdentityVerified string                                   `json:"identity_verified,omitempty"`
 	IdentityReason   string                                   `json:"identity_reason,omitempty"`
@@ -87,21 +86,6 @@ type MachineJoin struct {
 	Generation string `json:"-"`
 }
 
-// presentJoin is the join, among a Machine's, of its present request: the one its status names, or, once its node was
-// removed and the status names none, one started for this generation of it. A Machine keeps its earlier joins.
-func presentJoin(joins []*MachineJoin, operation string, generation int64) *MachineJoin {
-	present := func(join *MachineJoin) bool {
-		if operation != "" {
-			return join.Operation == operation
-		}
-		return join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)
-	}
-	if i := slices.IndexFunc(joins, present); i >= 0 {
-		return joins[i]
-	}
-	return nil
-}
-
 // MachineJoinFromNodeJoin projects the join details exposed in the station API. A NodeJoin is always a server's, joined
 // over SSH.
 func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
@@ -110,12 +94,6 @@ func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
 		Reason: "SSH", MachineType: string(stationv1alpha1.MachineCategoryServer),
 		MachineModel: join.Annotations[rlark.NodeJoinModelAnnotation],
 	}
-}
-
-type MachineNodeJoin struct {
-	Phase  string `json:"phase,omitempty"`
-	Stage  string `json:"stage,omitempty"`
-	Reason string `json:"reason,omitempty"`
 }
 
 // MachineClass is what the list shows of a NodeClass: the labels a Machine of
@@ -173,16 +151,11 @@ func MachineView(machine *stationv1alpha1.Machine, joins map[string][]*MachineJo
 		RequestedBy: admit.RequestedBy, RequestedAt: stationidentity.Timestamp(&admit.RequestedAt),
 		AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 
-		Join: presentJoin(joins[machine.Name], status.Operation, machine.Generation),
+		Join:     presentJoin(machine, joins),
+		NodeJoin: status.NodeJoin,
 	}
 	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, classes[spec.NodeClass], view.Join)
-	// station-controller says status.nodeJoin of a Server only: a robot's progress is its join record's.
-	if status.NodeJoin != nil {
-		view.NodeJoin = &MachineNodeJoin{Phase: status.NodeJoin.Phase, Stage: status.NodeJoin.Stage, Reason: status.NodeJoin.Reason}
-	} else if view.Join != nil {
-		view.NodeJoin = &MachineNodeJoin{Phase: view.Join.Phase, Stage: view.Join.Stage, Reason: view.Join.Reason}
-	}
-	view.Joining, view.Admissible = view.admission()
+	view.Joining, view.Admissible = admissibility(machine, view.Join)
 	return view
 }
 
@@ -195,44 +168,4 @@ func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1a
 		machineType, model = join.MachineType, join.MachineModel
 	}
 	return cmp.Or(machineType, class.Kind, "Unknown"), model
-}
-
-// admission says whether an administrator's request for the Machine is being acted on, and whether it can be admitted
-// now. A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
-// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
-// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
-func (m Machine) admission() (joining, admissible bool) {
-	joinEnded := m.Join != nil && stationv1alpha1.NodeOperationEnded(m.Join.Phase)
-	joining = m.AdmitClusterID != "" && !joinEnded
-	switch stationv1alpha1.MachinePhase(m.Phase) {
-	case stationv1alpha1.MachineDiscovered:
-		if m.requestRefused() {
-			return false, true
-		}
-		return joining, !joining && (m.inspected() || m.unrecognised())
-	case stationv1alpha1.MachineAdmitted:
-		joinStopped := m.Problem != ""
-		return joining, !joining && joinStopped && m.Serial != ""
-	case stationv1alpha1.MachineJoined:
-		return false, false
-	}
-	return joining, false // station-controller has not judged it yet
-}
-
-// requestRefused says whether the request for a discovered machine stands at a problem of the machine's own, one that
-// station-controller does not retry.
-func (m Machine) requestRefused() bool {
-	retried := m.Problem == stationv1alpha1.MachineHubUnreachable || m.Problem == stationv1alpha1.MachineInspectFailed
-	return m.AdmitClusterID != "" && m.Problem != "" && !retried
-}
-
-// inspected says whether the machine's entry device let RLark in and the computer behind it answered.
-func (m Machine) inspected() bool {
-	return m.Problem == "" && m.Serial != "" && m.InspectedAt != "" && m.NodeHostKeyFingerprint != ""
-}
-
-// unrecognised is a scanned machine of no class, which an administrator may admit by the host key it showed.
-func (m Machine) unrecognised() bool {
-	return m.NodeClass == "" && m.Source == "Discovery" && m.Problem == "" &&
-		m.Address != "" && m.HostKeyFingerprint != "" && m.HostKeyAlgorithm != ""
 }

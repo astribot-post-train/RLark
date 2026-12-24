@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -124,7 +125,7 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 		log.FromContext(ctx).Error(err, "read Machine")
 		return errMachineRequest
 	}
-	admit, err := a.judge(ctx, target, MachineView(&machine, a.joins, nil))
+	admit, err := a.judge(ctx, target, &machine)
 	if err != nil {
 		return err
 	}
@@ -146,17 +147,18 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 }
 
 // judge is the spec.admit the Machine is to get, or why it cannot be admitted as the request asks.
-func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, view Machine) (*stationv1alpha1.MachineAdmit, error) {
+func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, machine *stationv1alpha1.Machine) (*stationv1alpha1.MachineAdmit, error) {
+	joining, admissible := admissibility(machine, presentJoin(machine, a.joins))
 	switch {
-	case view.Joining:
+	case joining:
 		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s",
-			view.AdmitClusterID, view.RequestedBy, view.RequestedAt)
-	case !view.Admissible:
+			machine.Spec.Admit.ClusterID, machine.Spec.Admit.RequestedBy, stationidentity.Timestamp(&machine.Spec.Admit.RequestedAt))
+	case !admissible:
 		return nil, errors.New("the machine cannot be admitted as it is")
-	case target.Number != nil && view.NodeName != "":
-		return nil, fmt.Errorf("the machine is %s already and keeps its number", view.NodeName)
+	case target.Number != nil && machine.Status.NodeName != "":
+		return nil, fmt.Errorf("the machine is %s already and keeps its number", machine.Status.NodeName)
 	}
-	className := cmp.Or(a.request.NodeClass, view.NodeClass)
+	className := cmp.Or(a.request.NodeClass, machine.Spec.NodeClass)
 	if className == "" {
 		return nil, errors.New("a Robot admission requires node_class; Server machines use NodeJoin")
 	}
@@ -164,42 +166,40 @@ func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, vie
 	if err != nil {
 		return nil, err
 	}
-	if err := checkClass(view, class); err != nil {
+	if err := checkClass(machine, class); err != nil {
 		return nil, err
 	}
-	return a.admitSpec(target, view, class)
+	return a.admitSpec(target, machine, class)
 }
 
 // checkClass refuses a Machine that is not of the Robot class: by its kind, the class it declares or its host key.
-func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
+func checkClass(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) error {
+	entry := machine.Status.Entry
 	switch {
 	case class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
 		return fmt.Errorf("NodeClass %s is not a Robot profile", class.Name)
-	case view.NodeClass != "" && view.NodeClass != class.Name:
+	case machine.Spec.NodeClass != "" && machine.Spec.NodeClass != class.Name:
 		return errors.New("the selected NodeClass does not match this candidate")
-	case view.HostKeyFingerprint == "":
+	case entry.HostKeyFingerprint == "":
 		return errors.New("the machine has no scanned host key")
 	}
-	if view.NodeClass == "" {
+	if machine.Spec.NodeClass == "" {
 		// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
 		// station-controller asks a robot's entry device for its ED25519 key only.
-		if view.HostKeyAlgorithm != "ssh-ed25519" {
+		if entry.HostKeyAlgorithm != "ssh-ed25519" {
 			return errors.New("the machine's scanned host key is not ED25519; a robot's is")
 		}
 		return nil
 	}
-	if discovery := class.Spec.Discovery; discovery == nil || !slices.Contains(discovery.HostKeyFingerprints, view.HostKeyFingerprint) {
+	if discovery := class.Spec.Discovery; discovery == nil || !slices.Contains(discovery.HostKeyFingerprints, entry.HostKeyFingerprint) {
 		return errors.New("the candidate host key is not declared by the selected Robot class")
 	}
 	return nil
 }
 
 // admitSpec is the Machine's spec.admit, or why the request's model or labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass) (*stationv1alpha1.MachineAdmit, error) {
+func (a machineAdmission) admitSpec(target AdmittedMachine, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (*stationv1alpha1.MachineAdmit, error) {
 	model, requested := class.Spec.Model, a.request.MachineModel
-	if model == "" {
-		return nil, fmt.Errorf("NodeClass %s declares no model", class.Name)
-	}
 	if requested != "" && requested != model {
 		return nil, fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
 	}
@@ -212,8 +212,8 @@ func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class 
 		ClusterID: a.request.ClusterID, Type: stationv1alpha1.MachineCategoryRobot, NodeClass: class.Name, Model: model,
 		Labels: a.request.Labels, Holder: a.request.Holder, RequestedBy: a.actor, RequestedAt: a.requestedAt,
 	}
-	if view.NodeClass == "" {
-		admit.HostKeyFingerprint = view.HostKeyFingerprint
+	if machine.Spec.NodeClass == "" {
+		admit.HostKeyFingerprint = machine.Status.Entry.HostKeyFingerprint
 	}
 	if target.Number != nil {
 		admit.Number = ptr.To(int32(*target.Number))
