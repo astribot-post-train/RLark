@@ -1,15 +1,15 @@
 import type { ClusterSummary as RLarkClusterSummary } from "../../types";
-import { clusterTypes, type ClusterType, type WithClusterType } from "../clustersApi.js";
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
+import { clusterTypes, type ClusterType } from "./clusterType.js";
 import type { ControlPlaneNode } from "./controlPlanes.js";
 import type { KubernetesVersions } from "./kubernetesVersion.js";
 
-export type ClusterSummary = RLarkClusterSummary &
-  WithClusterType & {
-    displayName?: string;
-    controlPlanes?: ControlPlaneNode[];
-    kubernetes?: KubernetesVersions;
-  };
+export type ClusterSummary = RLarkClusterSummary & {
+  clusterType?: ClusterType;
+  displayName?: string;
+  controlPlanes?: ControlPlaneNode[];
+  kubernetes?: KubernetesVersions;
+};
 
 export const clusterPhaseLabels: Record<string, ZhEn> = {
   Online: ["在线", "Online"],
@@ -31,8 +31,8 @@ export function clusterTypeLabel(type: string, zh: boolean) {
 }
 
 export function ourClusterTypeLabel(type: ClusterType | undefined, zh: boolean) {
-  const label = clusterTypes.find((item) => item.value === type) ?? { zh: "未分类", en: "No type" };
-  return bilingual(zh)(label.zh, label.en);
+  const label = clusterTypes.find((item) => item.value === type)?.label ?? ["未分类", "No type"];
+  return bilingual(zh)(...label);
 }
 
 // The share of the cluster's nodes that are online, in percent.

@@ -1,5 +1,4 @@
 import type { Lang } from "../../i18n.js";
-import { clusterTypes } from "../clustersApi.js";
 import { bilingual, type Translate } from "../i18n.js";
 import {
   defaultClusterName,
@@ -8,6 +7,7 @@ import {
   type ClusterProvision,
   type NewClusterForm,
 } from "./clusterProvision.js";
+import { clusterTypes } from "./clusterType.js";
 import { dnsLabel } from "./dnsLabel.js";
 import { isPort } from "./networkInput.js";
 
@@ -80,10 +80,9 @@ function firstMachineSummary(form: NewClusterForm) {
 
 export function newClusterSummary(form: NewClusterForm, lang: Lang) {
   const site = form.site.trim();
+  const clusterType = clusterTypes.find((type) => type.value === form.clusterType)?.label ?? ["未选择", "Not selected"];
   return {
-    clusterType:
-      clusterTypes.find((type) => type.value === form.clusterType)?.[lang] ??
-      bilingual(lang === "zh")("未选择", "Not selected"),
+    clusterType: bilingual(lang === "zh")(...clusterType),
     site: site || "—",
     cluster: clusterNameOf(form, site || "<site>") || "—",
     ...firstMachineSummary(form),

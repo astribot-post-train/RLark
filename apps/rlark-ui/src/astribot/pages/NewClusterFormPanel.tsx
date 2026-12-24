@@ -1,11 +1,11 @@
 import type { FormEvent, ReactNode } from "react";
 import { Eye, EyeOff, Server } from "lucide-react";
-import { clusterTypes, type ClusterType } from "../clustersApi";
 import { ClearedSteps } from "../components/ClearedSteps";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { OptionSelect } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
+import { clusterTypes, type ClusterType } from "../lib/clusterType";
 import type { NewClusterField, NewClusterProblems } from "../lib/newClusterForm";
 import { NewClusterActionButtons } from "./NewClusterSummary";
 
@@ -134,7 +134,7 @@ function ClusterTypeField({
               <Server size={18} />
             </span>
             <span>
-              <strong>{t(type.zh, type.en)}</strong>
+              <strong>{t(...type.label)}</strong>
               <small>{clusterTypeDescription(type.value, zh)}</small>
             </span>
           </label>

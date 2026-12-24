@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
-import * as clustersApi from "../../dist/test/astribot/clustersApi.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
+import * as clusterType from "../../dist/test/astribot/lib/clusterType.js";
 import * as clusterReads from "../../dist/test/astribot/lib/clusterReads.js";
 import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
 import * as format from "../../dist/test/astribot/lib/format.js";
@@ -484,7 +484,7 @@ test("a repair that waits for its first step shows its cause and what it waits f
 
 test("the cluster name can be emptied: the default is a hint, not its value", () => {
   const { NewClusterFormPanel } = loadPage("NewClusterFormPanel.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../clustersApi": clustersApi, "../lib/clusterProvision": clusterProvision,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/clusterType": clusterType, "../lib/clusterProvision": clusterProvision,
   });
   const form = withParts(NewClusterFormPanel({
     form: { clusterType: "gpu", site: "baidu", cluster: "", joinBy: "ssh", address: "" }, problems: {}, cleared: [], zh: false,
@@ -814,7 +814,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
   let poll;
   const { ClusterManagementPage } = loadPage("ClusterManagement.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../clustersApi": { clusterTypes: [] },
+    "../lib/clusterType": { clusterTypes: [] },
     "../../components/shared": { useColumnFilter: () => ({}), PageToolbar: "PageToolbar", Pagination: "Pagination" },
     "../components/useRobotPower": { useRobotPower: () => ({}) },
     "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },

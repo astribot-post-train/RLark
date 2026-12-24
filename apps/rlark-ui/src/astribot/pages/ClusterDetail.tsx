@@ -4,7 +4,7 @@ import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
 import { MetricCard } from "../../components/shared";
-import { clusterTypes, putClusterField, type ClusterType } from "../clustersApi";
+import { putClusterField } from "../clustersApi";
 import { ClusterStatus } from "../components/ClusterStatus";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
@@ -18,6 +18,7 @@ import {
   ourClusterTypeLabel,
   type ClusterSummary,
 } from "../lib/clusterDisplay";
+import { clusterTypes, type ClusterType } from "../lib/clusterType";
 import { controlledRobot } from "../lib/controlledRobot";
 import { hasHolder, vendorHolds } from "../lib/robotHolder";
 import { ClusterRenameDialog } from "./ClusterRenameDialog";
@@ -46,7 +47,7 @@ function ClusterTypeSelect({
       </option>
       {clusterTypes.map((type) => (
         <option key={type.value} value={type.value}>
-          {t(type.zh, type.en)}
+          {t(...type.label)}
         </option>
       ))}
     </select>

@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import type { Copy } from "../../i18n";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { PageToolbar, Pagination, useColumnFilter } from "../../components/shared";
-import { clusterTypes } from "../clustersApi";
 import { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import { clusterPhaseLabels } from "../lib/clusterDisplay";
+import { clusterTypes } from "../lib/clusterType";
 import { ClusterActionConfirmDialog } from "./ClusterActionConfirmDialog";
 import { ClusterDetail } from "./ClusterDetail";
 import { ClusterTable } from "./ClusterTable";
@@ -31,7 +31,7 @@ function ClusterFilterPopover({
         {...popover}
         label={t("类型", "Type")}
         options={[
-          ...clusterTypes.map((type) => ({ value: type.value, label: t(type.zh, type.en) })),
+          ...clusterTypes.map((type) => ({ value: type.value, label: t(...type.label) })),
           { value: "none", label: t("未分类", "No type") },
         ]}
         selected={filters.types}
