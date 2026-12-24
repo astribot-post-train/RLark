@@ -30,7 +30,7 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]string
 		"api/v1/nodes": &nodes,
 		"api/v1/namespaces/default/services/kubernetes": &service,
 	} {
-		if _, err := g.memberGet(ctx, cluster, path, into); err != nil {
+		if err := g.memberGet(ctx, cluster, path, into); err != nil {
 			return nil, err
 		}
 	}

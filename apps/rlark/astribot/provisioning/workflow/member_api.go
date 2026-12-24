@@ -20,16 +20,14 @@ func (g *Service) memberRead(ctx context.Context, cluster, path string) (int, []
 	return response.StatusCode, body, err
 }
 
-// memberGet reads path of a cluster's own API into into; false when the API has no such object.
-func (g *Service) memberGet(ctx context.Context, cluster, path string, into any) (bool, error) {
+// memberGet reads path of a cluster's own API into into.
+func (g *Service) memberGet(ctx context.Context, cluster, path string, into any) error {
 	status, body, err := g.memberRead(ctx, cluster, path)
-	switch {
-	case status == http.StatusNotFound:
-		return false, nil
-	case err != nil:
-		return false, err
-	case status != http.StatusOK:
-		return false, fmt.Errorf("%s answered %d", path, status)
+	if err != nil {
+		return err
 	}
-	return true, json.Unmarshal(body, into)
+	if status != http.StatusOK {
+		return fmt.Errorf("%s answered %d", path, status)
+	}
+	return json.Unmarshal(body, into)
 }

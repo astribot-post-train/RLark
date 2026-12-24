@@ -101,12 +101,9 @@ func (g *Service) verifyResidualWorker(ctx context.Context, j *rlark.NodeJoin, r
 		return fmt.Errorf("the earlier worker does not identify the requested node")
 	}
 	var info core.ConfigMap
-	found, err := g.memberGet(ctx, j.Spec.ClusterID, "api/v1/namespaces/kube-public/configmaps/cluster-info", &info)
+	err := g.memberGet(ctx, j.Spec.ClusterID, "api/v1/namespaces/kube-public/configmaps/cluster-info", &info)
 	if err != nil {
 		return fmt.Errorf("verify the earlier worker's cluster: %w", err)
-	}
-	if !found {
-		return fmt.Errorf("the member API did not provide its native cluster-info")
 	}
 	config, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
 	if err != nil || len(config.Clusters) != 1 {
