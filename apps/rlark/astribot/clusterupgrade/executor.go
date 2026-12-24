@@ -33,7 +33,9 @@ type NodeAgentTarget struct {
 // managed node Agents. The implementation must also fence writes by Cluster UID.
 type NodeAgentImages interface {
 	Read(context.Context) (NodeAgentTarget, error)
-	CompareAndSet(ctx context.Context, snapshot NodeAgentTarget, from, to string, rollback bool) error
+	// Apply declares the attempt's target image and Restore the snapshot's own.
+	Apply(ctx context.Context, snapshot NodeAgentTarget) error
+	Restore(ctx context.Context, snapshot NodeAgentTarget) error
 	WaitReady(context.Context, NodeAgentTarget, string) error
 }
 
@@ -189,7 +191,7 @@ func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 	if nodes.ClusterUID == "" {
 		return nil
 	}
-	if err := e.writeNodeImage(health, nodes, nodes.Before, checkpoint.NodeImage, false); err != nil {
+	if err := e.writeNodeImage(health, nodes, e.NodeAgents.Apply); err != nil {
 		return err
 	}
 	return e.NodeAgents.WaitReady(health, nodes, checkpoint.NodeImage)
@@ -203,7 +205,7 @@ func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
 	managedNodes := nodes.ClusterUID != ""
 	var nodeErr error
 	if managedNodes {
-		nodeErr = e.writeNodeImage(ctx, nodes, checkpoint.NodeImage, nodes.Before, true)
+		nodeErr = e.writeNodeImage(ctx, nodes, e.NodeAgents.Restore)
 	}
 	deploymentErr := e.writeDeployment(ctx, deployment, checkpoint.Target, deployment.Before)
 	if err := errors.Join(nodeErr, deploymentErr); err != nil {
@@ -223,12 +225,12 @@ func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, 
 	})
 }
 
-func (e Executor) writeNodeImage(ctx context.Context, nodes NodeAgentTarget, from, to string, rollback bool) error {
+func (e Executor) writeNodeImage(ctx context.Context, nodes NodeAgentTarget, write func(context.Context, NodeAgentTarget) error) error {
 	return retryMemberAPI(ctx, func(call context.Context) error {
 		if err := e.CheckLease(call); err != nil {
 			return err
 		}
-		return e.NodeAgents.CompareAndSet(call, nodes, from, to, rollback)
+		return write(call, nodes)
 	})
 }
 

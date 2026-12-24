@@ -17,8 +17,8 @@ import (
 )
 
 type fakeNodeImages struct {
-	image, failImage string
-	readErr          func() error
+	image, target, failImage string
+	readErr                  func() error
 }
 
 func (f *fakeNodeImages) Read(context.Context) (NodeAgentTarget, error) {
@@ -29,8 +29,14 @@ func (f *fakeNodeImages) Read(context.Context) (NodeAgentTarget, error) {
 	}
 	return NodeAgentTarget{ClusterUID: "cluster-uid", Before: f.image}, nil
 }
-func (f *fakeNodeImages) CompareAndSet(_ context.Context, target NodeAgentTarget, old, next string, _ bool) error {
-	if target.ClusterUID != "cluster-uid" || (f.image != old && f.image != next) {
+func (f *fakeNodeImages) Apply(_ context.Context, snapshot NodeAgentTarget) error {
+	return f.write(snapshot, f.target)
+}
+func (f *fakeNodeImages) Restore(_ context.Context, snapshot NodeAgentTarget) error {
+	return f.write(snapshot, snapshot.Before)
+}
+func (f *fakeNodeImages) write(snapshot NodeAgentTarget, next string) error {
+	if snapshot.ClusterUID != "cluster-uid" || (f.image != snapshot.Before && f.image != f.target) {
 		return ErrTargetChanged
 	}
 	f.image = next
@@ -70,7 +76,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 	})
 	held := func(context.Context) error { return nil }
 	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-one", CheckLease: held}
-	nodes := &fakeNodeImages{image: "previous-node-agent"}
+	nodes := &fakeNodeImages{image: "previous-node-agent", target: "next-node-agent"}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		CheckLease: held, HealthTimeout: 5 * time.Millisecond,
@@ -112,7 +118,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 		return nil
 	}
 	store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "job-two", CheckLease: held}
-	nodes := &fakeNodeImages{image: "old-node"}
+	nodes := &fakeNodeImages{image: "old-node", target: nodeTarget}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		CheckLease: held, HealthTimeout: 3 * time.Second,
@@ -137,7 +143,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	// including the node image that differs from the cluster Agent image.
 	store.JobUID = "job-three"
 	executor.Checkpoints = store
-	nodes.failImage = "broken-node"
+	nodes.target, nodes.failImage = "broken-node", "broken-node"
 	broken := Images{Agent: "different-cluster", Tools: "different-tools"}
 	if err := executor.Run(t.Context(), broken, nodes.failImage, true); !errors.Is(err, ErrRolledBack) {
 		t.Fatalf("failed node rollout was not rolled back: %v", err)
@@ -179,7 +185,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 				held := func(context.Context) error { return nil }
 				executor := Executor{
 					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", CheckLease: held, HealthTimeout: time.Second,
-					NodeAgents:  &fakeNodeImages{image: "old-node", readErr: func() error { return refuse("read node Agents") }},
+					NodeAgents:  &fakeNodeImages{image: "old-node", target: "next-node", readErr: func() error { return refuse("read node Agents") }},
 					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held},
 				}
 				run := func() error {
@@ -247,7 +253,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 				})
 				held := func(context.Context) error { return nil }
 				store := ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held}
-				nodes := &fakeNodeImages{image: "old-node"}
+				nodes := &fakeNodeImages{image: "old-node", target: "next-node"}
 				executor := Executor{
 					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
 					CheckLease: held, Checkpoints: store, HealthTimeout: time.Second,

@@ -115,9 +115,12 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	snap, err := client.Read(ctx)
 	require.NoError(t, err)
 	require.Equal(t, NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
-	require.ErrorIs(t, client.CompareAndSet(ctx, snap, grant.Before, "unapproved", false), ErrNodeImageGrant)
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false))
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false))
+	unapproved := newClient("lab", "bound-token")
+	unapproved.target = "unapproved"
+	require.ErrorIs(t, unapproved.Apply(ctx, snap), ErrNodeImageGrant)
+	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
+	require.NoError(t, client.Apply(ctx, snap))
+	require.NoError(t, client.Apply(ctx, snap))
 
 	observed, err := client.call(ctx, ObserveNodeRollout)
 	require.NoError(t, err)
@@ -130,8 +133,8 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, client.WaitReady(ctx, snap, grant.Target))
 
-	require.NoError(t, client.CompareAndSet(ctx, snap, grant.Target, grant.Before, true))
-	require.ErrorIs(t, client.CompareAndSet(ctx, snap, grant.Before, grant.Target, false), ErrNodeImageGrant)
+	require.NoError(t, client.Restore(ctx, snap))
+	require.ErrorIs(t, client.Apply(ctx, snap), ErrNodeImageGrant)
 	current := readCluster()
 	require.Equal(t, cluster.Spec, current.Spec, "rollback preserves Cluster fields")
 	require.Equal(t, "preserve", current.Annotations["unrelated"])

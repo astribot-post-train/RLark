@@ -92,18 +92,17 @@ func (a *brokerNodeImages) Read(ctx context.Context) (NodeAgentTarget, error) {
 	return NodeAgentTarget{ClusterUID: string(state.ClusterUID), Before: state.Before}, nil
 }
 
-func (a *brokerNodeImages) CompareAndSet(ctx context.Context, snap NodeAgentTarget, from, to string, rollback bool) error {
-	var action NodeImageAction
-	// The deployment can be rolled back before the node declaration was
-	// applied. Even then, explicitly spend the broker grant on rollback.
-	switch {
-	case !rollback && from == snap.Before && to == a.target:
-		action = ApplyNodeImage
-	case rollback && from == a.target && to == snap.Before:
-		action = RestoreNodeImage
-	default:
-		return ErrNodeImageGrant
-	}
+func (a *brokerNodeImages) Apply(ctx context.Context, snap NodeAgentTarget) error {
+	return a.spendGrant(ctx, snap, ApplyNodeImage)
+}
+
+// Restore spends the broker grant even when the Deployment is rolled back
+// before the node declaration was applied.
+func (a *brokerNodeImages) Restore(ctx context.Context, snap NodeAgentTarget) error {
+	return a.spendGrant(ctx, snap, RestoreNodeImage)
+}
+
+func (a *brokerNodeImages) spendGrant(ctx context.Context, snap NodeAgentTarget, action NodeImageAction) error {
 	// The broker re-issues on read a grant that an operator removed. Its
 	// baseline must still be this attempt's before the write spends it.
 	state, err := a.call(ctx, ReadNodeImage)

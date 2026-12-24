@@ -103,15 +103,16 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	return executor.Run(lease.work, target, nodeImage, request.AutoRollback)
 }
 
+var errClusterOnly = errors.New("node Agents are outside cluster-only upgrade mode")
+
 // clusterOnlyNodeImages is the adapter of a member without managed node Agents.
 type clusterOnlyNodeImages struct{}
 
 func (clusterOnlyNodeImages) Read(context.Context) (NodeAgentTarget, error) {
 	return NodeAgentTarget{}, nil
 }
-func (clusterOnlyNodeImages) CompareAndSet(context.Context, NodeAgentTarget, string, string, bool) error {
-	return errors.New("node Agents are outside cluster-only upgrade mode")
-}
+func (clusterOnlyNodeImages) Apply(context.Context, NodeAgentTarget) error { return errClusterOnly }
+func (clusterOnlyNodeImages) Restore(context.Context, NodeAgentTarget) error { return errClusterOnly }
 func (clusterOnlyNodeImages) WaitReady(context.Context, NodeAgentTarget, string) error {
-	return errors.New("node Agents are outside cluster-only upgrade mode")
+	return errClusterOnly
 }
