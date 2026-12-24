@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -67,8 +68,8 @@ func (g *Gateway) verifiedSubmitter(c *gin.Context, resource string) (workloadSu
 		}
 		return workloadSubmitter{username: subject}, nil
 	}
-	if len(g.submissionKey) == 0 || !machine ||
-		(account != "astribot-iam-admin" && account != "astribot-iam-operator") {
+	ofIAM := machine && slices.Contains([]string{"astribot-iam-admin", "astribot-iam-operator"}, account)
+	if len(g.submissionKey) == 0 || !ofIAM {
 		return workloadSubmitter{}, errors.New("workload submission assertion requires an IAM service account")
 	}
 	claims, err := submission.Verify(g.submissionKey, raw, account, c.Request.URL.Path)

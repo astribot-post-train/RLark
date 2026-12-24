@@ -68,7 +68,6 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 
 // nodeEventLine is the event as the client reads it, nil when what it was last told of the Node is still so.
 func nodeEventLine(told map[types.UID]string, kind watch.EventType, node *rlarkiov1alpha1.Node) []byte {
-	node = node.DeepCopy()
 	node.ManagedFields = nil
 	content := nodeContent(node)
 	if kind == watch.Modified && told[node.UID] == content {
@@ -105,7 +104,7 @@ func (g *Gateway) watchNodes(ctx context.Context, clusters []rlarkiov1alpha1.Clu
 
 // nodeContent is the Node without what changes by itself.
 func nodeContent(node *rlarkiov1alpha1.Node) string {
-	still := node.DeepCopy()
+	still := *node
 	still.ResourceVersion, still.Status.LastHeartbeatTime, still.Status.Storage = "", nil, nil
 	content, _ := json.Marshal(still)
 	return string(content)
