@@ -45,7 +45,6 @@ export function useStationWhep(
     setPhase("connecting");
     const preview = startScheduledStationWhepPreview({
       streamPath: cameraStreamPath(node, namespace, view, fps, nodeUID),
-      namespace,
       origin: window.location.origin,
       request,
       video,
