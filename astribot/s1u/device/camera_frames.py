@@ -1,5 +1,5 @@
-"""The newest frames of the body's cameras, out of the vendor's ROS messages: each camera's rate, age and state, its JPEG
-and the wall of the four views (cameras.py)."""
+"""The newest frames of the body's cameras, out of the vendor's ROS messages: each camera's rate, age and state, its
+JPEG and the wall of the four views (cameras.py)."""
 import struct
 import threading
 import time
@@ -8,7 +8,8 @@ from collections import deque
 import cv2
 import numpy
 
-from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS, VIEWS
+from camera_orin import VIEWS
+from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS
 
 CELL = (128, 72)
 FPS_SECONDS = 5  # the rate that is reported
@@ -81,8 +82,8 @@ class Cameras:
         self.lock = threading.Lock()
         self.framed = threading.Condition(self.lock)
         # samples: (time, frames so far) of the last MEAN_SECONDS, one a second; slow_since: since when under SLOW_FPS.
-        self.frames = {view: dict(raw=None, received=None, sequence=0, samples=deque(maxlen=MEAN_SECONDS + 1), slow_since=None)
-                       for view in self.views}
+        self.frames = {view: dict(raw=None, received=None, sequence=0, slow_since=None,
+                                  samples=deque(maxlen=MEAN_SECONDS + 1)) for view in self.views}
         self.composed = (None, None)  # the wall as last made: (when, JPEG)
 
     def receive(self, view, raw):
@@ -120,7 +121,8 @@ class Cameras:
         """(the newest JPEG, its age, its sequence), JPEG and age None before the camera's first frame."""
         with self.lock:
             frame = self.frames[view]
-            return (None if frame["raw"] is None else jpeg_of(frame["raw"])), self.age(view, self.clock()), frame["sequence"]
+            newest = None if frame["raw"] is None else jpeg_of(frame["raw"])
+            return newest, self.age(view, self.clock()), frame["sequence"]
 
     def next(self, view, sequence):
         """(JPEG, age, sequence, capture timestamp) of the newest frame after ``sequence``; a camera that

@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-opencv 
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=ffmpeg /doc/ /usr/local/share/doc/ffmpeg/
-COPY astribot/s1u/kube.py /s1u/kube.py
+COPY astribot/s1u/kube.py astribot/s1u/camera_switch.py /s1u/
 COPY astribot/s1u/tuner /s1u/tuner
 COPY astribot/s1u/orin /s1u/orin
 COPY --from=uvckeep /uvckeep.so /s1u/orin/uvckeep.so

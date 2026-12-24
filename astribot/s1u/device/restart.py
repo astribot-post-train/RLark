@@ -7,6 +7,7 @@ import time
 
 import host
 import kube
+from monitor import NotReached
 
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -35,10 +36,11 @@ def restart_refusal(holder, lease):
 
 class Restart:
     """The last restart a holder asked for (``now``, published on the Node; None: none yet) and the (id, holder) of
-    the last RESTART_HISTORY started, kept in ``record``. One under way when this service stopped has failed."""
+    the last RESTART_HISTORY started, kept in ``record``. One under way when this service stopped has failed.
+    ``refusal()``: why the ``robot`` (robot.Robot) may not be restarted now, or ""."""
 
-    def __init__(self, power, record):
-        self.power, self.record = power, record
+    def __init__(self, record, robot, refusal):
+        self.record, self.robot, self.refusal = record, robot, refusal
         self.now, self.started = None, []
         self.saving = threading.Lock()  # a restart's thread writes the record too
         if record.exists():
@@ -60,49 +62,32 @@ class Restart:
         asked = request["id"], request["holder"]
         if self.running() or asked in self.started:
             return
-        with self.power.lock:
+        with self.robot.lock:
             self.now = dict(id=request["id"], level=request["level"], holder=request["holder"], phase="lowering",
                             error="", at=time.time())
             self.started = (self.started + [asked])[-RESTART_HISTORY:]
             self.save()
-        print("%s restart %s (%s) for %s" % (time.strftime("%F %T"), request["id"], request["level"], request["holder"]),
-              flush=True)
+        kube.say("restart %s (%s) for %s" % (request["id"], request["level"], request["holder"]))
         threading.Thread(target=self.run, args=(host.maintenance(), sleep), daemon=True).start()
 
     def phase(self, name, error=""):
         self.now = dict(self.now, phase=name, error=error, at=time.time())
         self.save()
         if error:
-            print("%s restart %s failed: %s" % (time.strftime("%F %T"), self.now["id"], error), flush=True)
-
-    def refusal(self, lease):
-        """Why the restart asked for is not run, or ""."""
-        refused = restart_refusal(self.now["holder"], lease)
-        if refused:
-            return refused
-        state = self.power.state()
-        if not state["monitor"]:
-            return "the vendor's system monitor does not answer"
-        if state["emergency_stop"]:
-            return "emergency stop"
-        if self.power.repairing:
-            return "repair %s under way" % self.power.repairing
-        return self.power.repair.driver_refusal()
+            kube.say("restart %s failed: %s" % (self.now["id"], error))
 
     def run(self, lease, sleep):
         """The driver stopped and the arms let sink, for level power the motors off for POWER_OFF_SECONDS (lower),
         then up to ready (bring_up)."""
-        refused = self.refusal(lease)
+        refused = restart_refusal(self.now["holder"], lease) or self.refusal()
         if refused:
             return self.phase("failed", refused)
         try:
-            failed = self.power.lower(self.now["level"] == "power", sleep)
-            if failed:
-                return self.phase("failed", failed)
+            self.robot.lower(self.now["level"] == "power", sleep)
             self.phase("raising")
-            status, answer = self.power.bring_up(sleep)
+            self.robot.bring_up(sleep)
+        except NotReached as failed:
+            return self.phase("failed", str(failed))
         except Exception as error:  # the vendor's service is gone or failed
             return self.phase("failed", "vendor service failed: %s" % error)
-        if status != 200:
-            return self.phase("failed", answer.get("reason") or answer["detail"])
         self.phase("done")

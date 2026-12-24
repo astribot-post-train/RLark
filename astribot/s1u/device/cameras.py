@@ -32,7 +32,8 @@ import body_observer  # noqa: E402
 from camera_driver import SERVICE, restart_camera_driver  # noqa: E402
 from camera_frames import Cameras  # noqa: E402
 from camera_http import SILENT_SECONDS, handler, report  # noqa: E402
-from camera_recovery import SETTLE_SECONDS, VENDOR, Recovery  # noqa: E402
+from camera_orin import VENDOR  # noqa: E402
+from camera_recovery import SETTLE_SECONDS, Recovery  # noqa: E402
 from camera_rtsp import SourceLease  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
@@ -58,8 +59,8 @@ def publish(said, published, patch):
     except OSError as error:
         print("the Node is not written: %s" % error, flush=True)
         return published
-    print("%s cameras %s (%s)" % (time.strftime("%F %T"), said["state"], ", ".join(
-        "%s %s" % (view, camera["state"]) for view, camera in said["cameras"].items())), flush=True)
+    kube.say("cameras %s (%s)" % (said["state"], ", ".join(
+        "%s %s" % (view, camera["state"]) for view, camera in said["cameras"].items())))
     return key
 
 
@@ -129,7 +130,8 @@ def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     # On the device layer's CPUs, off the SDK command thread's core.
     os.sched_setaffinity(0, kube.cpus(profile["S1U_DEVICE_CPUS"]) - kube.cpus(profile["S1U_SDK_CPUS"]))
-    os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
+    robot = profile["S1U_ROS_IP_ADDRESS"]
+    os.environ.update(ROS_MASTER_URI="http://%s:11311" % robot, ROS_IP=robot)
     import rospy
     from std_srvs.srv import SetBool
 
@@ -146,15 +148,13 @@ def main():
     def event(reason, message, kind):
         kube.event("s1u-cameras", reason, message, kind)
 
-    def body_state():  # observed once ROS is there
-        return None
-
+    body_state = []  # the body observer's snapshot reader, once ROS is there
     recovery = Recovery(cameras, lambda: restart_camera_driver(call), os.environ["S1U_CAMERA_DIRECTORY"], event)
     # The port first: with the robot's master down the cameras are absent, the service is not missing.
     source_key = os.environ.get("S1U_CAMERA_SOURCE_KEY", "")
     server = ThreadingHTTPServer((address, PORT), handler(
-        cameras, recovery, body_state=lambda: body_state(), source_lease=source_lease(cameras, node, source_key),
-        source_key=source_key))
+        cameras, recovery, body_state=lambda: body_state[0]() if body_state else None,
+        source_lease=source_lease(cameras, node, source_key), source_key=source_key))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     vital(follow, cameras, recovery)
@@ -162,12 +162,13 @@ def main():
     print("Cameras of %s (%s, %s) on %s:%d" % (node, body, ", ".join(cameras.views), address, PORT), flush=True)
     rospy.init_node("s1u_cameras", disable_signals=True)  # waits for the master
     for view in cameras.views:
-        rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg, lambda message, view=view: cameras.receive(view, message._buff),
+        rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg,
+                         lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
     vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.restarted_at)
     try:
         capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
-        body_state = body_observer.subscribe(rospy, capabilities, body, metadata["uid"])
+        body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
     except (OSError, ValueError, KeyError) as error:
         print("Read-only body state unavailable: %s" % error, flush=True)
     threading.Event().wait()

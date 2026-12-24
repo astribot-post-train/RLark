@@ -1,5 +1,5 @@
 #!/bin/sh
-# s1u-orin-uplink dbb5f34d44c39def: generated from extensions/s1u/orin/s1u-orin-uplink.service (orin.py --uplink-setup).
+# s1u-orin-uplink dbb5f34d44c39def: generated from astribot/s1u/orin/s1u-orin-uplink.service (orin.py --uplink-setup).
 set -eu
 unit=/etc/systemd/system/s1u-orin-uplink.service
 new=$(mktemp)

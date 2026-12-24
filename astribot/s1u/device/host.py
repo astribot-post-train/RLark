@@ -6,9 +6,12 @@ import time
 from pathlib import Path
 
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
-MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
+MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (tuner/maintenance.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
 DEVICE_MARK = "s1u-device"  # the device layer's (deviceImage) mark while a session is admitted or attached
+# A movement that takes the robot from its Run waits this long for the device layer to release the Run's session (its
+# chunk stops at the next control tick; the release stops and holds the robot and closes its capture).
+RELEASE_SECONDS = 15.0
 
 
 def marks():

@@ -3,7 +3,7 @@
 The programs of the Addon `s1u-robot` (`astribot/s1u/`) keep a short contract in their module docstrings. This page
 summarizes their current behaviour, contracts, and node profile settings; the code is the authority where the two differ.
 
-## Power, pose, and Node link (`device/power_service.py`, `power.py`, `restart.py`, `pose.py`, `vendor_control.py`, `node_link.py`, `host.py`, `threads.py`)
+## Power, pose, and Node link (`device/power_service.py`, `power.py`, `robot.py`, `monitor.py`, `desired_state.py`, `convergence.py`, `restart.py`, `pose.py`, `desired_home.py`, `vendor_control.py`, `roll_call.py`, `roll_call_adapter.py`, `roll_call_record.py`, `node_link.py`, `host.py`, `threads.py`)
 
 Exposes the vendor's three control actions (`std_srvs/SetBool` on the vendor's system monitor) as a Unix-socket service
 (`S1U_SERVICE_SOCKET`) on every S1U x86, speaking ROS Noetic to `S1U_ROS_IP_ADDRESS`:
@@ -24,9 +24,9 @@ restores the claim afterward.
 - `GET /power`: vendor state (`monitor`, `powered`, `driver`, `emergency_stop`, `ready`, `errors`, `warnings`,
   `power_level`, `driver_level`, `power_wait_s`, `driver_stop_wait_s`), `restart`, `desired`, `waiting`, `station`,
   `station_mark`, `calling`, `call_voice`, `call_reason`.
-- `POST /power`: `{"action": "power_on"|"power_off"|"driver_on"|"driver_off"|"restart"|"bring_up"|"shut_down", "force": false, "reason": "..."}`.
+- `POST /power`: `{"action": "power_on"|"power_off"|"driver_on"|"driver_off"|"restart"|"bring_up"|"shut_down", "reason": "..."}` (`reason` is for the log).
   Returns `200`, `400`, `409 {reason, state}`, `503` (vendor service failed), or `504` (`bring_up`/`shut_down` timed out).
-- `POST /pose` and `POST /station/pose` (with `node_uid`): home movement (`check` returning `{before}`, `start` with
+- `POST /pose`: home movement (`check` returning `{before}`, `start` with
   `before`, `stop`) and roll-call actions (`roll_call`, `roll_call_check`, `roll_call_status`, `roll_call_stop`).
   `Pose` drives the vendor control process on port `5143`, stops on any refusal, lost control/joints, or timeout, and
   enforces a quiet period after every stop.
@@ -44,14 +44,14 @@ restores the claim afterward.
 
 ### Convergence
 
-`Power.converge` runs on every state/Node change and every `LOOK_SECONDS`:
+`Convergence.step` runs on every state/Node change and every `LOOK_SECONDS`:
 
 - Steps up automatically when desired is `powered`/`ready` and no estop/fault is active, using `pidfd` on the driver
   process to detect exits immediately and exponential backoff on failures.
 - Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
 - Waits for the node tuner's first lease file after boot before powering on a robot.
 
-## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_driver.py`, `camera_rtsp.py`, `body_observer.py`)
+## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
 
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:
@@ -89,7 +89,7 @@ Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` un
 port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.
 
-## Repair pipeline (`device/repair.py`)
+## Repair pipeline (`device/repair.py`, `repair_record.py`, `fault.py`, `limit_step.py`, `motors.py`)
 
 Runs inside the power service to recover faults that camera recovery and power convergence did not clear:
 `camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
@@ -131,7 +131,7 @@ vendor's restart takes the x86 down. Robots not desired `ready` skip physical st
 Node state: label `rlark.io/repair-state` (`idle | acting | verifying | waiting | repaired | called | acknowledged`),
 annotation `rlark.io/repair`, per-step Events, and `S1U_REPAIR_LOG` on the host.
 
-## Clock (`clock/clock.py`)
+## Clock (`clock/clock.py`, `ntp.py`, `time_chain.py`)
 
 Keeps the vendor's PTP time chain (`ptp4l` + `phc2sys`) tied to the site's SNTP source (`S1U_SITE_TIME_SOURCE`) by
 trimming the NIC's hardware clock via `clock_adjtime` with a critically damped PI servo (`±500 ppm`, learned integral
@@ -149,18 +149,19 @@ persisted in `/state/clock-servo.json`).
 Node state: label `rlark.io/clock-state` (`locked | slewing | imprecise | contested | no_source | unreachable | no_hardware_clock`),
 annotation `rlark.io/clock-report`, and `/run/rlark/s1u/clock.json`.
 
-## Orin keeper (`orin/orin.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `remote/`)
+## Orin keeper (`orin/orin.py`, `orin_ssh.py`, `orin_trust.py`, `orin_keys.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `orin_release.py`, `remote/`)
 
 Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using the site secret at `/orin-access`
-(`ssh_key`, `password`, optional `adb_key`). `orin.py` holds the login and the pass, `orin_host.py` what the Orin's system
-must have, `orin_payloads.py` what it switches to under the lease; `remote/` and `camera_timestamps.py` run on the Orin:
+(`ssh_key`, `password`, optional `adb_key`). `orin.py` holds the pass, `orin_ssh.py` the login, `orin_trust.py` which
+Orin is trusted, `orin_keys.py` its account's keys, `orin_host.py` what the Orin's system must have, `orin_payloads.py`
+what it switches to under the lease; `remote/` and `camera_timestamps.py` run on the Orin:
 
 - Trusts the Orin's SSH host key on first use and stores it on the Node (`s1u.rlark.io/orin-host-key`, cached in
   `/state/orin_trust.json`); a changed key halts reconciliation until confirmed (`s1u.rlark.io/orin-host-key-confirm`)
   or rotated by RLark (`rlark.io/entry-host-key`).
 - Ensures `s1u-orin-uplink.service` (NAT/forwarding for the x86, also exported by `orin.py --uplink-setup`), NTP
   `/etc/hosts` entries, camera udev rules, the MAXN power mode (the camera pipeline runs on the Orin's CPUs; `nvpmodel -m 0 --force`
-  under the tuner's maintenance lease, as a payload switch, since leaving some modes reboots the Orin), the camera timestamps (`camera_timestamps.py`, under the same lease, as it restarts the camera driver: each known vendor build of `libastribot_camera_lib.so` (three so far, each patched at its own offsets) patched to stamp each frame with the kernel's first-packet time on the wall clock, 57 ms earlier for the head's Femto Bolt, camera id 9; the head on the configuration the Addon's `headDepth` declares: `true` (default) our `rlark_head_color_depth.yaml` in `per_camera_config/` (the vendor's `head_depth_camera.yaml` is that on some robots and color-only UVC on others), color and depth through the Orbbec SDK (the Bolt's depth is computed by the SDK's depth engine on the Orin; UVC gives only raw data), publishing `/astribot_camera/head_rgbd/depth_image` and `depth_compress`, with the SDK's frame stamps for the head, which the patch does not reach; `false` the vendor's color-only UVC `head_depth_camera_color.yaml`, stamped by the patch; a changed `headDepth` switches every robot the same way; the wrists' RealSense D405 at 1280x720 color only, without the wrists' depth (the vendor driver runs every camera's capture and publish on the same two CPUs: with color and depth both at 1280x720 it falls behind and the kernel drops most wrist frames, color alone holds 30 fps; the D405 takes any color size while its depth does not stream), with sharpness 0, no sharpening in the camera (the vendor's 100 turns the sensor's noise into grain at 1280x720, where nothing averages it as the 640x360 scaling does; the vendor streams 640x360 color and depth), written from the vendor's camera list (`camera_config.yaml`, its two wrist depth entries left out), wrist color files (`per_camera_config/{left,right}_hand_camera_color.yaml`), `vendor_camera_config/realsense_D405.yaml` and the camera parameters the start scripts install (`astribot_scripts/camera_params/astribot_camera_parameter_{low,high}.json`: the driver takes the wrist color size from their `wrist_width`/`wrist_height`, the compress process from the color file, and one larger than the other locks the compress process up), all kept in `~/rl/camera-timestamps/`, the same way and under the same lease; applications read a wrist image's size and intrinsics from the image (the vendor calibrates the wrists at 640x360: scale by width) and there is no wrist depth; an application reading the wrists takes their frames and intrinsics at that size (the vendor calibrates them at 640x360, so they scale with the width); the head's stream keeper (`orin/uvckeep.c`, cross-built in the image, loaded into the driver by `LD_PRELOAD` in the vendor's start scripts `debug_{low,high}_camera.sh`: a USB transaction error past the host's retries fails every queued transfer of a stream, which the Orbbec SDK then drops for good; the library clears the endpoint's halt and submits them again, about 0.12 s and 4 frames instead of a driver restart, a depth frame cut short reading as no depth where it was lost; after 5 tries without a whole transfer, and before a stream's first whole frame, the SDK gets the errors and the cameras' ladder runs; the link stays bad, so every stop it was brought back from is a line of `/tmp/uvckeep.log`; the Addon's `headStreamKeeper: false` puts the vendor's start scripts back on every robot the same way as a changed `headDepth`); holding the camera container's driver lock it swaps the files, stops the driver, USB-resets the Bolt (it does not re-enumerate as a UVC device by itself after the Orbbec SDK) and waits for it, then lets the camera container start the driver once; the originals kept in `~/rl/camera-timestamps/` and restored on removal, with the driver started the vendor's way; an unknown library is left alone; state `camera_timestamps` in `s1u.rlark.io/orin`), the vendor's accessory monitor (`acc_system_monitor.py`, which serves the camera driver's start and stop as `/astribot_system_monitor/camera_control_command`; the vendor starts it once, when the Orin boots and the x86's master answers, so an x86 restarted alone leaves it unknown to the new master: started again the vendor's way when the master answers without the service, after the process has had a minute to register, or ten minutes after boot when there is none), operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
+  under the tuner's maintenance lease, as a payload switch, since leaving some modes reboots the Orin), the camera timestamps (`camera_timestamps.py`, under the same lease, as it restarts the camera driver: each known vendor build of `libastribot_camera_lib.so` (three so far, each patched at its own offsets) patched to stamp each frame with the kernel's first-packet time on the wall clock, 57 ms earlier for the head's Femto Bolt, camera id 9; the head on the configuration the Addon's `headDepth` declares: `true` (default) our `rlark_head_color_depth.yaml` in `per_camera_config/` (the vendor's `head_depth_camera.yaml` is that on some robots and color-only UVC on others), color and depth through the Orbbec SDK (the Bolt's depth is computed by the SDK's depth engine on the Orin; UVC gives only raw data), publishing `/astribot_camera/head_rgbd/depth_image` and `depth_compress`, with the SDK's frame stamps for the head, which the patch does not reach; `false` the vendor's color-only UVC `head_depth_camera_color.yaml`, stamped by the patch; a changed `headDepth` switches every robot the same way; the wrists' RealSense D405 at 1280x720 color only, without the wrists' depth (the vendor driver runs every camera's capture and publish on the same two CPUs: with color and depth both at 1280x720 it falls behind and the kernel drops most wrist frames, color alone holds 30 fps; the D405 takes any color size while its depth does not stream), with sharpness 0, no sharpening in the camera (the vendor's 100 turns the sensor's noise into grain at 1280x720, where nothing averages it as the 640x360 scaling does; the vendor streams 640x360 color and depth), written from the vendor's camera list (`camera_config.yaml`, its two wrist depth entries left out), wrist color files (`per_camera_config/{left,right}_hand_camera_color.yaml`), `vendor_camera_config/realsense_D405.yaml` and the camera parameters the start scripts install (`astribot_scripts/camera_params/astribot_camera_parameter_{low,high}.json`: the driver takes the wrist color size from their `wrist_width`/`wrist_height`, the compress process from the color file, and one larger than the other locks the compress process up), all kept in `~/rl/camera-timestamps/`, the same way and under the same lease; applications read a wrist image's size and intrinsics from the image (the vendor calibrates the wrists at 640x360: scale by width) and there is no wrist depth; an application reading the wrists takes their frames and intrinsics at that size (the vendor calibrates them at 640x360, so they scale with the width); the head's stream keeper (`orin/uvckeep.c`, cross-built in the image, loaded into the driver by `LD_PRELOAD` in the vendor's start scripts `debug_{low,high}_camera.sh`: a USB transaction error past the host's retries fails every queued transfer of a stream, which the Orbbec SDK then drops for good; the library clears the endpoint's halt and submits them again, about 0.12 s and 4 frames instead of a driver restart, a depth frame cut short reading as no depth where it was lost; after 5 tries without a whole transfer, and before a stream's first whole frame, the SDK gets the errors and the cameras' ladder runs; the link stays bad, so every stop it was brought back from is a line of `/tmp/uvckeep.log`; the Addon's `headStreamKeeper: false` puts the vendor's start scripts back on every robot the same way as a changed `headDepth`); holding the camera container's driver lock it swaps the files, stops the driver, USB-resets the Bolt (it does not re-enumerate as a UVC device by itself after the Orbbec SDK) and waits for it, then lets the camera container start the driver once; the originals kept in `~/rl/camera-timestamps/` and restored on removal, with the driver started the vendor's way (`remote/start_vendor.sh`; the robot's return to its vendor runs the same programs, `orin.py --release-entry`); an unknown library is left alone; state `camera_timestamps` in `s1u.rlark.io/orin`), the vendor's accessory monitor (`acc_system_monitor.py`, which serves the camera driver's start and stop as `/astribot_system_monitor/camera_control_command`; the vendor starts it once, when the Orin boots and the x86's master answers, so an x86 restarted alone leaves it unknown to the new master: started again the vendor's way when the master answers without the service, after the process has had a minute to register, or ten minutes after boot when there is none), operator SSH keys, and the site `adb_key`; stops `S1U_ORIN_STOPPED` and
   comments out its launcher line; restarts `ptp4l`/`phc2sys` if missing.
 - Places declared `orinPayloads` under `~/rl/<name>.<version>` and switches symlinks only when `/run/rlark/s1u/rollout`
   allows it; checks each payload's `install status` every pass.
@@ -199,11 +200,11 @@ round, replacing only the lines with that comment; a deleted key goes in the nex
 `rlark.io/ssh-keys` (x86) and `rlark.io/orin-ssh-keys` (Orin), which `GET /api/v1/robot-ssh` collects into JSON,
 `ssh_config`, and `known_hosts`.
 
-## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
+## Node tuner (`tuner/node_tuner.py`, `maintenance.py`, `restart_request.py`, `link_restart.py`, `node_report.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
-Copies `node_profile.sh` and what its `install` places (`node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`,
-the two `rlark-s1u-*.service` boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install`
-once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
+Copies `node_profile.sh`, its `install` and `uninstall` (`node_install.sh`) and what that places (`node_status.sh` and `node_facts.sh`,
+its `status` and `facts`/`ssh-keys`; `node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`, the two `rlark-s1u-*.service`
+boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install` once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
 
 - Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation
   `rlark.io/node-profile-report`.
@@ -211,11 +212,11 @@ once and `apply`/`status` every minute inside the host namespaces via `nsenter`,
   fingerprints, `rlark.io/node-facts`, `rlark.io/node-spec`, `rlark.io/body-serial`, `s1u.rlark.io/body-parameters`,
   `rlark.io/images`, `rlark.io/ssh-keys`, `rlark.io/boot-report`, `rlark.io/self-check-state`, and `rlark.io/self-check`.
 - Writes `/run/rlark/s1u/robot.json` (and `roll-call.json`) once the host CPUs follow the profile, starting the device layer.
-- Coordinates one maintenance at a time via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
-  kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`rlark.io/restart-request`,
+- Coordinates one maintenance at a time (`maintenance.py`) via `/run/rlark/s1u/maintenance` (lowering the robot to `CEILING[kind]`):
+  kubelet restart (`S1U_NODE_REBOOT=idle`), manual or operator restart (`restart_request.py`; `rlark.io/restart-request`,
   `station.rlark.io/operator-command-restart`; a manual request that is refused or fails is recorded as `failed` in
   `rlark.io/restart-request-state` and never begun again by itself), Orin payload switch, clock jump/repair, and offline `relink` reboot
-  requests from `station-gateway`. `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
+  requests from `station-gateway` (`link_restart.py`). `S1U_NODE_ROLLOUT=paused` pauses non-requested/non-clock maintenance (`all` applies to
   every robot at once).
 
 ## Node profile (`tuner/node_profile.env`)

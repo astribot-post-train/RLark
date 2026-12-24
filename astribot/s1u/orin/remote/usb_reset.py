@@ -1,6 +1,6 @@
-"""Runs on the Orin as its account (orin_cameras.py sends it): usb_reset.py CAMERA..., the vendor's names of the cameras to
-reset. Each one's serial number is from /etc/config/camera_info.json, its device reset through usbfs.
-Prints "NAME bus BBB dev DDD" for one reset, "NAME failed WHY" for one that refused it, nothing for one not on the bus."""
+"""Runs on the Orin as its account (orin_cameras.py sends it): usb_reset.py CAMERA..., the vendor's names of the cameras
+to reset. Each one's serial number is from /etc/config/camera_info.json, its device reset through usbfs.
+Prints JSON {reset: {NAME: "bus BBB dev DDD"}, failed: {NAME: why it refused}}; one not on the bus is in neither."""
 import fcntl
 import json
 import sys
@@ -25,10 +25,11 @@ def place(serial):
     return None
 
 
-def reset(name, serial):
+def reset(serial):
+    """("reset", where it is) or ("failed", why it refused) of the camera ``serial``, None for one not on the bus."""
     before, refused = place(serial), None
     if not before:
-        return
+        return None
     try:
         with open(DEVICE % before, "wb") as node:
             fcntl.ioctl(node, USBDEVFS_RESET)
@@ -38,12 +39,14 @@ def reset(name, serial):
         time.sleep(1)
         now = place(serial)
         if now and (not refused or now != before):  # another number: it was reset, whatever the kernel said
-            print("%s bus %03d dev %03d" % (name, *now))
-            return
-    if now:
-        print("%s failed %s" % (name, refused))
+            return "reset", "bus %03d dev %03d" % now
+    return ("failed", refused) if now else None
 
 
 serials = json.load(open(CAMERA_INFO))
+done = dict(reset={}, failed={})
 for name in sys.argv[1:]:
-    reset(name, serials.get(name))
+    outcome = reset(serials.get(name))
+    if outcome:
+        done[outcome[0]][name] = outcome[1]
+print(json.dumps(done))

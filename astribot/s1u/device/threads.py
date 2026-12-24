@@ -6,6 +6,8 @@ import time
 import traceback
 from xmlrpc.client import ServerProxy
 
+import kube
+
 MASTER_SECONDS = 0.2  # between looks at the ROS master
 
 
@@ -19,8 +21,7 @@ def vital(target, *args):
             traceback.print_exc()
         finally:
             # Python 3.8 (ROS noetic) buffers stderr to a pipe, and os._exit drops the buffer: say it first.
-            print("%s vital thread %s ended" % (time.strftime("%F %T"), getattr(target, "__qualname__", target)),
-                  flush=True)
+            kube.say("vital thread %s ended" % getattr(target, "__qualname__", target))
             sys.stderr.flush()
             os._exit(1)
     threading.Thread(target=run, daemon=True).start()

@@ -134,7 +134,7 @@
 
 状态在主机 `/var/lib/station/wg/link.json`（随重启保留）：`state`（up / down）、`since`、`rlark`（Station API 最后一次应答）和 `rlarkLost`、`uplink`、`restartOwner`（每轮从 `restart-owner` 读，空表示由人重启）、本次断网做过的级别、`restart`（`{id, at, why}`）、最近 10 条动作（时间都是 Unix 秒）。每种节点的网关在心跳的同一个 30 s 循环里，记录（去掉 `rlark`，它每次应答都变）变了就凭隧道密钥交给 Station API（`POST /v1/network/link`，204 才算交到，否则下一轮再交），没变也每 10 分钟再交一次（RLark Node 重建后注解就没了）；Station API 校验后写到同名 RLark Node 的注解 `rlark.io/link`（只有已入网的节点；这个注解归管理面，集群 agent 的上报不覆盖也不删）。网关 `GET /api/v1/site-nodes` 的 `link` 字段原样给出，控制台的节点列表、节点页和 Station 面板显示“断网自 … / … 恢复（断 N 分钟）”和最近的动作。记录要等隧道和 Station API 恢复后才到 RLark，断网期间实时的“断”看 hub 那边的 `links`：hub 听到它断了、而它上次报的 `restartOwner` 为空时，显示“需人工重启”；恢复后上次断网里有 `unowned` 的标“未自动重启”。
 
-机器人的重启（`node_tuner.py` 的 `relink`）不需要 API server，也不等使用者：断网时没有 Run 够得着机器人。仍是一次整机重启的维护：持有维护租约，电源容器停驱动、手臂缓落、`S1U_DRIVER_STOP_SECONDS` 后下电，然后厂商的整机重启（先 Orin，再 x86），所以 Orin 卡住或掉线也一起重启。另一个维护占着机器人时不做；急停按着或有硬件故障（电源容器写在主机 `/run/rlark/s1u/power-state` 的状态）时不开始。每个请求只向厂商要一次重启；`LOWER_SECONDS` 内没降下来、或要了重启后这么久还没重启的放弃，等网关下一次请求。比本次开机早的请求视为已做。tuner 装好 profile 后在主机 `/var/lib/station/wg/restart-owner` 写 `s1u-robot`，声明自己管这台的重启（`S1U_NODE_WANTED=removed` 时删掉）。
+机器人的重启（`link_restart.py` 的 `relink`）不需要 API server，也不等使用者：断网时没有 Run 够得着机器人。仍是一次整机重启的维护：持有维护租约，电源容器停驱动、手臂缓落、`S1U_DRIVER_STOP_SECONDS` 后下电，然后厂商的整机重启（先 Orin，再 x86），所以 Orin 卡住或掉线也一起重启。另一个维护占着机器人时不做；急停按着或有硬件故障（电源容器写在主机 `/run/rlark/s1u/power-state` 的状态）时不开始。每个请求只向厂商要一次重启；`LOWER_SECONDS` 内没降下来、或要了重启后这么久还没重启的放弃，等网关下一次请求。比本次开机早的请求视为已做。tuner 装好 profile 后在主机 `/var/lib/station/wg/restart-owner` 写 `s1u-robot`，声明自己管这台的重启（`S1U_NODE_WANTED=removed` 时删掉）。
 
 ### 转发到场站的网段
 
@@ -175,7 +175,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 |---|---|---|
 | `tuner` | `s1u/tuner/` | 宿主机符合节点规格（宿主机线程让出设备层的核、CPU 和内存预留、kubelet CPU 管理、调频、调度参数，关掉 NoMachine 的自动更新：它的下载常年占一个核）；需要时重启 kubelet（维护，不等 Run 放手：电源容器先扣下 Run 的认领、等设备层放掉会话，做完还回去）；发布自检结果 |
 | `orin` | `s1u/orin/` | 经机器人内网维护 Orin：上网单元、相机 USB 规则（Orbbec `2bc5`、RealSense `8086`）和按序列号的单路相机 USB 复位、adb 密钥、`orinPayloads` 载荷 |
-| `power` | `s1u/device/power_service.py`（`power.py`、`restart.py`、`pose.py`、`node_link.py`） | 电源对账（下面）；把占用镜像到宿主机文件 |
+| `power` | `s1u/device/power_service.py`（`power.py`、`robot.py`、`monitor.py`、`convergence.py`、`restart.py`、`pose.py`、`desired_home.py`、`node_link.py`） | 电源对账（下面）；把占用镜像到宿主机文件 |
 | `video` | `s1u/device/cameras.py` | 机器人相机的唯一出口和看护：一直订阅本机体的各路相机，只读 HTTP（端口 18891），没画面的相机按阶梯自动恢复（下面） |
 | `clock` | `s1u/clock/` | 把 x86 和 Orin 对到站点时间源（`timeSource`） |
 | `device`、`station` | `deviceImage`（Fleet 的镜像）的 `/device/start`、`--station` | 设备层、机器人上常驻的 Station。声明了 `deviceImage` 才有 |
@@ -186,7 +186,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 |---|---|
 | 期望电源 | 节点标签 `rlark.io/robot-power` = `off`/`powered`/`ready`（没有按 `ready`），后面带设定时刻（毫秒），经 Gateway `PUT .../robots/power`（一次多台，同时写；晚写入的旧请求回 `superseded`，不盖后来的）或控制台改 |
 | 电源现状 | 标签 `rlark.io/power-state`（`off`/`powered`/`ready`/`estop`/`fault`/`unknown`），注解 `rlark.io/power` |
-| 电源服务 | 本机 socket `/run/rlark/services/s1u-power.sock`（`GET /power`：厂商状态码读出的状态、`restart`、`desired`（生效的期望 off/powered/ready）、`waiting`（为什么没在收敛，没有为空串）、`station`（节点标签 `rlark.io/station`，如 `S03`，没有为 null）、`station_mark`（节点注解 `rlark.io/station-mark-set` 的 `{mark: disabled/repair, reason, by, at}`，没有为 null），后两项取自最近一次 watch 到的节点；`POST /power {action, force, reason}`、`POST /pose {action: check / start / stop}`：按一下回位（初始姿势），`check` 发 3 秒许可、`start` 凭许可起动后自己走完、`stop` 后 5 秒内不再起动；进度在注解 `rlark.io/power` 的 `pose`；网关 `POST robots/pose` 经 Server 的 `nodeproxy` 和该节点的节点 agent 转到这里） |
+| 电源服务 | 本机 socket `/run/rlark/services/s1u-power.sock`（`GET /power`：厂商状态码读出的状态、`restart`、`desired`（生效的期望 off/powered/ready）、`waiting`（为什么没在收敛，没有为空串）、`station`（节点标签 `rlark.io/station`，如 `S03`，没有为 null）、`station_mark`（节点注解 `rlark.io/station-mark-set` 的 `{mark: disabled/repair, reason, by, at}`，没有为 null），后两项取自最近一次 watch 到的节点；`POST /power {action, reason}`、`POST /pose {action: check / start / stop}`：按一下回位（初始姿势），`check` 发 3 秒许可、`start` 凭许可起动后自己走完、`stop` 后 5 秒内不再起动；进度在注解 `rlark.io/power` 的 `pose`；网关 `POST robots/pose` 经 Server 的 `nodeproxy` 和该节点的节点 agent 转到这里） |
 | 占用 | 节点标签 `rlark.io/robot-claim`；`power` 盯着自己的节点，一秒内写到 `/run/rlark/s1u/claim`（`{"holder"}`，没人持有时没有文件）。RLark 不受 Run 约束（用户 12-08）：有人按回位、或在 Run 占用时调低期望电源，`power` 先不写这个文件（设备层一个控制周期内结束该 Run 的会话、停住并保持，不再接受它接上），等 `s1u-device` 标记消失再动手；回位结束就写回，调低的则一直不写，直到期望电源再被设置或换了别的 Run（宿主机 `power.json` 的 `yielded` 记着）。其间 Run 的 `bring_up` 回 409 `taken` |
 | 在用 | `/run/rlark/in-use/<组件>`：Station 服务 Run 时写 `fleet-station`，设备层有会话时写 `s1u-device`，内容写明 Run（`... Run <id> ...`）；上电、驱动在跑不算在用 |
 | 重启 | 认领者经 Gateway `POST .../nodes/{name}/robot-restart {level: driver/power, holder, request_id}` 写管理面注解 `rlark.io/robot-restart`，agent 带到集群 Node；`power` 每个 id 只做一次（宿主机上 `restarts.json` 记着最近 32 个已开始的 id 和 holder，旧 id 再写一遍也不重做）：停驱动 → 等手臂缓降（`S1U_DRIVER_STOP_SECONDS`）→［power：下电 → 等 10 s］→ 上电起驱动到 ready。认领不是 holder、有标记不属于它的 Run、设备层还有会话（`s1u-device` 标记在：会话可能正驱动机器人，先释放）、有维护时失败并写原因。期望电源不动。进度在注解 `rlark.io/power.restart` 和 `rlark.io/power` 的 `restart`：`{id, level, holder, phase: lowering/raising/done/failed, error, at}`，socket 的 `GET /power` 也带 |
@@ -219,7 +219,7 @@ Addon 的包：装或更新时，Gateway（或发布命令）把“名字@版本
 
 | 路径 | 回答 |
 |---|---|
-| `GET /cameras` | `{state, cameras: {<view>: {state, fps, age_seconds, step, attempts, next_attempt_at, last_action, last_result, diagnosis, usb, usb_advice}}, updated_at, clock}`。HTTP 响应中的 `clock.received_ms`、`clock.sent_ms` 为浏览器对时提供 Unix 毫秒。 |
+| `GET /cameras` | `{state, cameras: {<view>: {state, fps, age_seconds, step, attempts, next_attempt_at, last_action, last_result, reason, diagnosis, usb, usb_advice}}, updated_at, clock}`。HTTP 响应中的 `clock.received_ms`、`clock.sent_ms` 为浏览器对时提供 Unix 毫秒。 |
 | `GET /cameras/<view>.jpg` | 最新一帧 JPEG（头 `X-Age-Seconds`）；机体没有这路 404，还没有帧 503 |
 | `GET /cameras/<view>/stream?fps=N&scale=S&kbps=K` | `multipart/x-mixed-replace`，相机自己的 JPEG 原样转发，N 为 1–30（默认 10）；S 为 2、4、8 时每帧在机器人上按宽高的 1/S 重新编码（默认 1，原样），K 为码率上限 kbit/s（默认 0，不限，墙的流也认），供隔着机器人上行看的一方（Dashboard 的完整画面）把上行留给 episode。时间戳有效时，分片的 `X-Camera-Capture-Ms` 携带 ROS 采集时间（Unix 毫秒）。 |
 | `GET /body-state` | S1U Addon v1.7.3 起提供。视频进程订阅实际关节和端点状态，按型号和硬件变体返回最新快照，各组独立标记等待、实时和过期。Gateway 核对场站记录、节点 UID 与 Addon Pod 归属后，向管理员返回快照。 |

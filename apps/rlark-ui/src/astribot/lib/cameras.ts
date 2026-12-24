@@ -90,7 +90,7 @@ export const cameraViewNames: Record<CameraView, ZhEn> = {
   wrist_right: ["右腕", "Right wrist"],
 };
 
-// A stuck camera's reason (astribot/s1u/device/camera_recovery.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT,
+// A stuck camera's reason (astribot/s1u/device/camera_reasons.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT,
 // MISWIRED, UNANSWERING), said as what the person sent to the robot does about it.
 const stuckBadges: [reason: string, badge: ZhEn][] = [
   ["Orin 的 USB 上没有这路相机", ["USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"]],

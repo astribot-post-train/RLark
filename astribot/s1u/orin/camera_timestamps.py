@@ -13,11 +13,11 @@ sharpen it (the vendor's color is 640x360 with depth and sharpness 100). The ven
 keeper (uvckeep.c) into the driver, unless the Addon's headStreamKeeper is off.
 
     python3 - apply HEAD_CONFIG [uvckeep]
-    python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
+    python3 - restore
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
-driver lock (orin_payloads.CAMERA_SWITCH), so nothing starts it twice. restore, run when the Addon leaves the robot and that
-container with it, starts it the vendor's way.
+driver lock (camera_switch.py), so nothing starts it twice. restore, run when the Addon leaves the robot and that
+container with it, leaves it stopped too: remote/start_vendor.sh starts it the vendor's way.
 """
 import contextlib
 import fcntl
@@ -40,8 +40,10 @@ KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
 # The head camera's stream keeper (uvckeep.c) as orin_payloads.py uploads it, and where the start scripts load it from.
 UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
-HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
-# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
+HEAD_DEPTH, HEAD_COLOR = "head_depth_camera.yaml", "head_depth_camera_color.yaml"
+HEAD_SDK = "rlark_head_color_depth.yaml"
+# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have
+# it.
 HEAD_SDK_CONFIG = """Location: "Head"
 CameraModel: "orbbec_bolt"
 CameraType: 3
@@ -74,20 +76,22 @@ PATCHED = {patched for _, _, patched in BUILDS.values()}
 # noise, no longer averaged by the 640x360 scaling, into grain: no sharpening (0).
 WRIST_FILES = ["per_camera_config/%s_hand_camera_color.yaml" % side for side in ("left", "right")]
 D405 = "vendor_camera_config/realsense_D405.yaml"
-PARAMETERS = [Path.home() / ("astribot_workspace/astribot_scripts/camera_params/astribot_camera_parameter_%s.json" % mode)
+PARAMETERS = [SCRIPTS.parents[1] / ("camera_params/astribot_camera_parameter_%s.json" % mode)
               for mode in ("low", "high")]
 # The driver runs every camera's capture and publish on the same two CPUs, so with the wrists' depth at 1280x720 as
 # well it falls behind and the kernel drops most wrist frames; without their depth the color holds 30 fps. The D405
 # takes any color size while its depth does not stream: the wrists' depth entries leave the camera list.
-WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
-WRIST = "1280x720"
+WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n'
+                         r'    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
+WRIST_WIDTH, WRIST_HEIGHT = 1280, 720
+WRIST = "%dx%d" % (WRIST_WIDTH, WRIST_HEIGHT)
 STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
 PRELOAD = re.compile(rb"^export LD_PRELOAD=.*\n", re.M)  # never the vendor's: ours, from an apply cut short
 # Each file the keeper changes and the name of the vendor's original in KEPT.
-FILES = [("libastribot_camera_lib.vendor.so", LIBRARY), ("camera_config.vendor.yaml", CONFIG),
-         *((name.replace("/", "."), CONFIG.parent / name) for name in [*WRIST_FILES, D405]),
-         *(("camera_params." + path.name, path) for path in PARAMETERS),
-         *((path.name, path) for path in STARTS)]
+FILES = {LIBRARY: "libastribot_camera_lib.vendor.so", CONFIG: "camera_config.vendor.yaml",
+         **{CONFIG.parent / name: name.replace("/", ".") for name in [*WRIST_FILES, D405]},
+         **{path: "camera_params." + path.name for path in PARAMETERS},
+         **{path: path.name for path in STARTS}}
 
 
 def md5(path):
@@ -114,16 +118,21 @@ def replace(path, data):
     os.replace(staged, path)  # the running driver keeps the file it mapped
 
 
+def stop_driver():
+    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def stop():
     """The vendor's stop, then a USB reset of the Bolt: the Orbbec SDK leaves it bound to uvcvideo without its video
     devices, and it does not re-enumerate by itself. A UVC driver started before they are back runs without the head."""
-    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stop_driver()
     for device in Path("/sys/bus/usb/devices").iterdir():
         if (device / "product").exists() and "Femto Bolt" in (device / "product").read_text():
-            node = "/dev/bus/usb/%03d/%03d" % (int((device / "busnum").read_text()), int((device / "devnum").read_text()))
+            place = tuple(int((device / name).read_text()) for name in ("busnum", "devnum"))
             # USBDEVFS_RESET, the device the account's by the cameras' USB rule. One re-enumerating by itself is gone
             # already (ENODEV): it comes back as well.
-            with contextlib.suppress(OSError), open(node, "wb") as usb:
+            with contextlib.suppress(OSError), open("/dev/bus/usb/%03d/%03d" % place, "wb") as usb:
                 fcntl.ioctl(usb, 0x5514)
     for _ in range(30):
         if list(Path("/dev/v4l/by-id").glob("*Femto_Bolt*")):
@@ -132,63 +141,87 @@ def stop():
     sys.exit("the head camera did not come back as a video device after its USB reset")
 
 
-def apply(head, uvckeep=""):
-    vendor = md5(LIBRARY)
-    if vendor not in BUILDS and vendor not in PATCHED:
-        sys.exit("the camera library %s is no build the patch knows: left alone" % vendor)
+def original(path):
+    """The vendor's text of the file ``path``, as kept."""
+    return (KEPT / FILES[path]).read_text()
+
+
+def last_written():
+    return json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
+
+
+def is_vendors(path, written):
+    """Whether the file ``path`` is the vendor's: not as apply left it (another version of its software, or put back by
+    restore). Without a record of it, only a library the vendor built is known to be."""
+    kept = FILES[path]
+    if kept in written:
+        return md5(path) != written[kept]
+    return path == LIBRARY and md5(path) in BUILDS
+
+
+def keep_vendors_files():
     KEPT.mkdir(parents=True, exist_ok=True)
-    written = json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
-    for kept, path in FILES:
-        # A file that is not as apply left it is the vendor's: another version of its software, or put back by restore.
-        # Without a record of it, only a library the vendor built is known to be.
-        vendors = md5(path) != written[kept] if kept in written else path == LIBRARY and vendor in BUILDS
-        if vendors or not (KEPT / kept).exists():
+    written = last_written()
+    for path, kept in FILES.items():
+        if is_vendors(path, written) or not (KEPT / kept).exists():
             (KEPT / kept).write_bytes(PRELOAD.sub(b"", path.read_bytes()) if path in STARTS else path.read_bytes())
-    if vendor in BUILDS:
-        call, routine, patched = BUILDS[vendor]
-        data = patch(LIBRARY.read_bytes(), call, routine)
-        if hashlib.md5(data).hexdigest() != patched:
-            sys.exit("the patched library is not the expected one")
-        replace(LIBRARY, data)
+
+
+def patch_library(build):
+    call, routine, patched = BUILDS[build]
+    data = patch(LIBRARY.read_bytes(), call, routine)
+    if hashlib.md5(data).hexdigest() != patched:
+        sys.exit("the patched library is not the expected one")
+    replace(LIBRARY, data)
+
+
+def configure(head):
+    """The head on the configuration file ``head``, the wrists at their size, from the vendor's files each time: the
+    head goes from either configuration to the other."""
     replace(CONFIG.parent / "per_camera_config" / HEAD_SDK, HEAD_SDK_CONFIG.encode())
-    # From the vendor's files each time, so the head goes from either configuration to the other.
-    cameras = (KEPT / "camera_config.vendor.yaml").read_text().replace('"%s"' % HEAD_DEPTH, '"%s"' % head)
+    cameras = original(CONFIG).replace('"%s"' % HEAD_DEPTH, '"%s"' % head)
     replace(CONFIG, WRIST_DEPTH.sub("", cameras).encode())
-    width, height = map(int, WRIST.split("x"))
-    for name in WRIST_FILES:
-        text = (KEPT / name.replace("/", ".")).read_text()
-        replace(CONFIG.parent / name, re.sub(r"(color: *)\[\d+, *\d+\]", r"\g<1>[%d, %d]" % (width, height), text).encode())
-    text = (KEPT / D405.replace("/", ".")).read_text()
-    replace(CONFIG.parent / D405, re.sub(r"(Sharpness: *)[\d.]+", r"\g<1>0.0", text).encode())
+    for path in (CONFIG.parent / name for name in WRIST_FILES):
+        size = r"\g<1>[%d, %d]" % (WRIST_WIDTH, WRIST_HEIGHT)
+        replace(path, re.sub(r"(color: *)\[\d+, *\d+\]", size, original(path)).encode())
+    replace(CONFIG.parent / D405, re.sub(r"(Sharpness: *)[\d.]+", r"\g<1>0.0", original(CONFIG.parent / D405)).encode())
     for path in PARAMETERS:
-        parameters = json.loads((KEPT / ("camera_params." + path.name)).read_text())
-        replace(path, json.dumps(dict(parameters, wrist_width=width, wrist_height=height), indent=4).encode())
+        parameters = dict(json.loads(original(path)), wrist_width=WRIST_WIDTH, wrist_height=WRIST_HEIGHT)
+        replace(path, json.dumps(parameters, indent=4).encode())
+
+
+def load_keeper(uvckeep):
+    """The start scripts load the head's stream keeper, or not."""
     if uvckeep:
         replace(UVCKEEP, UPLOADED.read_bytes())
     preload = "export LD_PRELOAD=%s\n" % UVCKEEP if uvckeep else ""
     for path in STARTS:
-        script = (KEPT / path.name).read_text()
-        replace(path, script.replace("\n", "\n" + preload, 1).encode())  # after its #! line
-    WRITTEN.write_text(json.dumps({kept: md5(path) for kept, path in FILES}))
+        replace(path, original(path).replace("\n", "\n" + preload, 1).encode())  # after its #! line
+
+
+def apply(head, uvckeep=""):
+    build = md5(LIBRARY)
+    if build not in BUILDS and build not in PATCHED:
+        sys.exit("the camera library %s is no build the patch knows: left alone" % build)
+    keep_vendors_files()
+    if build in BUILDS:
+        patch_library(build)
+    configure(head)
+    load_keeper(uvckeep)
+    WRITTEN.write_text(json.dumps({kept: md5(path) for path, kept in FILES.items()}))
     stop()  # last: whatever starts the driver next starts it on these files
 
 
-def restore(orin, robot):
-    subprocess.run(["bash", str(SCRIPTS / "debug_stop_camera.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    written = json.loads(WRITTEN.read_text()) if WRITTEN.exists() else {}
-    for kept, path in FILES:
-        # One the vendor has replaced since is newer than the kept one and stays.
-        if (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
+def restore():
+    stop_driver()
+    written = last_written()
+    for path, kept in FILES.items():
+        # One the vendor has replaced since is newer than the kept one and stays; one it has no more is not made again.
+        if path.exists() and (KEPT / kept).exists() and written.get(kept, md5(path)) == md5(path):
             replace(path, (KEPT / kept).read_bytes())
     (CONFIG.parent / "per_camera_config" / HEAD_SDK).unlink(missing_ok=True)
     UVCKEEP.unlink(missing_ok=True)
-    environment = dict(os.environ, ASTRIBOT_ROS="1", ASTRIBOT_ROS_INSTALL_PATH="/opt/ros/noetic", ROS_IP=orin,
-                       ROS_MASTER_URI="http://%s:11311" % robot, ASTRIBOT_CAMERA_INFO_PATH="/etc/config/camera_info.json",
-                       ASTRIBOT_CAMERA_INSTALL_PATH=str(DRIVER))
-    with open("/tmp/s1u-camera-start.log", "w") as log:
-        subprocess.Popen(["bash", str(SCRIPTS / "debug_low_camera.sh")], env=environment, stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
 
 if __name__ == "__main__":
-    apply(*sys.argv[2:]) if sys.argv[1] == "apply" else restore(*sys.argv[2:4])
+    {"apply": apply, "restore": restore}[sys.argv[1]](*sys.argv[2:])

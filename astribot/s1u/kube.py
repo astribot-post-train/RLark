@@ -1,4 +1,5 @@
-"""What the s1u-robot containers share: the API server with the Pod's service account, and the node profile.
+"""What the s1u-robot containers share: the API server with the Pod's service account, the station operator's commands
+on the Node, the node profile and the log's timed lines.
 Standard library only (Python 3.8: the image's /usr/bin/python3 and ROS noetic's)."""
 import json
 import os
@@ -7,7 +8,10 @@ import time
 from http.client import HTTPException
 from urllib.request import Request, urlopen
 
+from tuner.host_cpus import cpus  # defined there: that program is installed on the host as one file
+
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
+OPERATOR_PREFIX = "station.rlark.io/operator-command-"
 
 
 def api_server():
@@ -21,9 +25,10 @@ def api_server():
 
 def request(method, path, body=None, timeout=10):
     """The API server's open reply to ``method`` ``path``; a PATCH's ``body`` is a merge patch."""
-    kind = "application/merge-patch+json" if method == "PATCH" else "application/json"
-    sent = Request("https://%s%s" % (api_server(), path), data=None if body is None else json.dumps(body).encode(),
-                   method=method, headers={"Authorization": "Bearer " + open(ACCOUNT + "/token").read(), "Content-Type": kind})
+    headers = {"Authorization": "Bearer " + open(ACCOUNT + "/token").read(),
+               "Content-Type": "application/merge-patch+json" if method == "PATCH" else "application/json"}
+    data = None if body is None else json.dumps(body).encode()
+    sent = Request("https://%s%s" % (api_server(), path), data=data, method=method, headers=headers)
     return urlopen(sent, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=timeout)
 
 
@@ -58,14 +63,33 @@ def watch_node(unwatched):
             pause = min(pause * 2, 5.0)
 
 
+def operator_target(metadata):
+    """Whether an operator may command the robot of this Node instance: an S1U its vendor does not hold."""
+    labels = metadata.get("labels", {})
+    return (not metadata.get("deletionTimestamp") and labels.get("rlark.io/robot-model") == "s1u"
+            and labels.get("rlark.io/robot-holder") != "vendor")
+
+
+def issued(metadata, kind):
+    """The operator's ``kind`` label when it was issued for this Node instance, else ""."""
+    labels, key = metadata.get("labels", {}), OPERATOR_PREFIX + kind
+    return labels.get(key, "") if labels.get(key + "-uid") == metadata.get("uid") else ""
+
+
+def say(message):
+    """``message`` in the container's log with the time."""
+    print("%s %s" % (time.strftime("%F %T"), message), flush=True)
+
+
 def event(component, reason, message, kind="Normal"):
     """An Event on this robot's Node and its log line; one the API server does not take is only logged."""
     node = os.environ["NODE_NAME"]
-    print("%s %s: %s" % (time.strftime("%F %T"), reason, message), flush=True)
+    say("%s: %s" % (reason, message))
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         request("POST", "/api/v1/namespaces/default/events", dict(
-            metadata=dict(generateName=component + "-"), type=kind, reason=reason, message="%s: %s" % (node, message[:1000]),
+            metadata=dict(generateName=component + "-"), type=kind, reason=reason,
+            message="%s: %s" % (node, message[:1000]),
             involvedObject=dict(kind="Node", name=node), source=dict(component=component),
             firstTimestamp=at, lastTimestamp=at, count=1)).close()
     except OSError as error:
@@ -78,14 +102,15 @@ def profile(path):
     return {key: value.strip('"') for key, value in lines}
 
 
+def leave_the_robots_cpus(profile):
+    """This container off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: the device
+    layer's VR and recording threads keep them to themselves."""
+    os.sched_setaffinity(0, cpus(profile["S1U_KUBERNETES_CPUS"]))
+
+
 def replace(path, text):
     """``path`` holds ``text`` from now on, written whole (readers never see half of it) and only when it differs."""
     if not os.path.exists(path) or open(path).read() != text:
         with open(path + ".new", "w") as told:
             told.write(text)
         os.replace(path + ".new", path)
-
-
-def cpus(text):
-    """The CPUs of a list such as "0-2,16-19"."""
-    return {cpu for part in text.split(",") for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}

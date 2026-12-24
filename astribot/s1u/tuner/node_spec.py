@@ -45,7 +45,8 @@ EXPECTED = {
 REFERENCES = [
     # The runtime's layout, kubelet's version and arguments, the name servers kubelet gives its Pods: one pass of
     # RLark's installer, "<its package>.<digest of the site's settings>".
-    ("container runtime, kubelet and name servers", "installer", "rlark.io/node-install-spec", "rlark.io/node-install-state"),
+    ("container runtime, kubelet and name servers", "installer",
+     "rlark.io/node-install-spec", "rlark.io/node-install-state"),
     ("registry trust", "registry-trust", "rlark.io/registry-trust.spec", "rlark.io/registry-trust.state"),
 ]
 LABELS = ["rlark.io/robot-model", "rlark.io/robot-id", "rlark.io/node-category", "rlark.io/robot-body"]

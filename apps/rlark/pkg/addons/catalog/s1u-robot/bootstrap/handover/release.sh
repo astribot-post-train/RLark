@@ -10,7 +10,7 @@ if [ -e /run/rlark/s1u/claim ]; then echo "busy=有任务占用着机器人"; ex
 systemctl disable --quiet --now kubelet 2>/dev/null || true
 # In every hierarchy: a process can be out of one's tree of Pods and in another's.
 containers() {
-  for tree in /sys/fs/cgroup/*/kubepods.slice; do find "$tree" -name cgroup.procs -exec cat {} + 2>/dev/null; done | sort -u
+  find /sys/fs/cgroup/*/kubepods.slice -name cgroup.procs -exec cat {} + 2>/dev/null | sort -u
 }
 # The processes on stdin by pid, name, state and cgroups, for the message of what could not be stopped.
 named() {
@@ -56,6 +56,9 @@ if [ -d $keep ]; then
   rm -rf $keep
 fi
 rm -f /var/lib/station/wg/restart-owner
-printf 'd /run/rlark/in-use 0755\nf /run/rlark/in-use/vendor 0644 - - - the vendor holds this machine\n' > /etc/tmpfiles.d/rlark-held.conf
+cat > /etc/tmpfiles.d/rlark-held.conf <<'HELD'
+d /run/rlark/in-use 0755
+f /run/rlark/in-use/vendor 0644 - - - the vendor holds this machine
+HELD
 systemd-tmpfiles --create /etc/tmpfiles.d/rlark-held.conf
 echo "busy="

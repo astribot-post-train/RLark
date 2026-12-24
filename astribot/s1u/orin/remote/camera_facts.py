@@ -1,6 +1,6 @@
-"""Runs on the Orin as its account (orin_cameras.py sends it): each camera of /etc/config/camera_info.json on the USB by its
-serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, how often the head's stream stopped in
-the last hour, the other USB devices and hubs.
+"""Runs on the Orin as its account (orin_cameras.py sends it): each camera of /etc/config/camera_info.json on the USB by
+its serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, how often the head's stream
+stopped in the last hour, the other USB devices and hubs.
 Prints one line of JSON."""
 import glob
 import json
@@ -77,7 +77,8 @@ def sdk_streams():
 def stops():
     """How often in the last hour the head's stream stopped on a USB error and uvckeep.c brought it back."""
     since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - STOPS_SECONDS))
-    return sum(": brought back " in line and line[:len(since)] >= since for path in glob.glob(UVCKEEP_LOG + "*") for line in open(path))
+    return sum(": brought back " in line and line[:len(since)] >= since
+               for path in glob.glob(UVCKEEP_LOG + "*") for line in open(path))
 
 
 names = {serial: name for name, serial in json.load(open(CAMERA_INFO)).items()}
@@ -90,7 +91,8 @@ for device in sorted(os.listdir(USB)):
     elif read(device, "bDeviceClass") == HUB_CLASS:
         hubs.append("%s %s" % (device, identifier(device)))
     else:
-        others.append("%s %s %s" % (device, identifier(device), read(device, "product") if exists(device, "product") else ""))
+        product = read(device, "product") if exists(device, "product") else ""
+        others.append("%s %s %s" % (device, identifier(device), product))
 process = subprocess.run(["pgrep", "-f", "astribot_camera_main"], stdout=subprocess.DEVNULL).returncode == 0
 print(json.dumps(dict(cameras=cameras, process=process, sdk=sdk_streams(), stops=stops(), others=others, hubs=hubs,
                       serials={name: serial for serial, name in names.items()})))

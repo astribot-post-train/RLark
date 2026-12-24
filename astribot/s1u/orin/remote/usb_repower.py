@@ -1,5 +1,5 @@
-"""Runs on the Orin as root (orin_cameras.py places it): usb_repower.py [USB_PATH...] power-cycles every empty hub port and
-the port of each device given (a wedged camera). Prints the ports that refused, then "repowered PORT...", then
+"""Runs on the Orin as root (orin_cameras.py places it): usb_repower.py [USB_PATH...] power-cycles every empty hub port
+and the port of each device given (a wedged camera). Prints the ports that refused, then "repowered PORT...", then
 "unanswering PORT..." when ports are connected and yet without a device: a link that trains and carries nothing.
 """
 import ctypes
