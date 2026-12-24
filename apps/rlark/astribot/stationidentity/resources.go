@@ -12,7 +12,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -35,11 +34,6 @@ var (
 	RLarkAddonGVR   = rlarkv1alpha1.GroupVersion.WithResource("addons")
 )
 
-// NodeOperationName is the name of the NodeOperation of a request within its cluster.
-func NodeOperationName(clusterID, requestID string) string {
-	return "node-op-" + digest.Hex([]byte(clusterID + "\x00" + requestID))[:32]
-}
-
 // Timestamp is t as the API writes it, "" when there is none.
 func Timestamp(t *metav1.Time) string {
 	if t.IsZero() {
@@ -58,7 +52,6 @@ func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.
 	return &network, nil
 }
 
-// IsIPv4 says whether address is an IPv4 address.
 func IsIPv4(address string) bool {
 	return net.ParseIP(address).To4() != nil
 }
