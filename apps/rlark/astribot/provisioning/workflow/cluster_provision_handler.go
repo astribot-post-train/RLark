@@ -237,8 +237,9 @@ func (g *Service) resumeProvision(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest,
 ) (*rlarkv1alpha1.ClusterProvision, error) {
 	if p.Spec.Machine != nil {
+		update := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update
 		var err error
-		if p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update); err != nil {
+		if p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, update); err != nil {
 			return nil, err
 		}
 	}

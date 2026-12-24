@@ -24,7 +24,9 @@ const (
 	stageGPU       = "gpu"
 )
 
-var joinStages = []string{stagePrecheck, stageBundle, stageDeclare, stageTunnel, stageInstall, stageNodeReady, stageStation, stageGPU}
+var joinStages = []string{
+	stagePrecheck, stageBundle, stageDeclare, stageTunnel, stageInstall, stageNodeReady, stageStation, stageGPU,
+}
 
 // joinDiskFloor is the free space /var/lib needs for the installer and a node's images.
 const joinDiskFloor = 20 << 30

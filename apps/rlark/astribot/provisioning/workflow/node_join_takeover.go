@@ -71,7 +71,9 @@ func hasHostReason(output, reason string) bool {
 // marker names an earlier attempt or is not there (it joined by a code, or scanned), so claiming the host refuses it. It
 // is the machine behind the pinned SSH host key; a worker on it must be the join's node of the member's own cluster, and
 // a live Node (even with another UID) prevents taking it over. It answers what claim_takeover must find unchanged.
-func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) (takeoverInspection, error) {
+func (g *Service) authorizeTakeover(
+	ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin,
+) (takeoverInspection, error) {
 	var inspected takeoverInspection
 	// Without a key this join read none on the machine and built no tunnel there: a clear comes here so when the Gateway
 	// stopped as the tunnel stage began on a machine that needs none, and what is left there is not the join's to take.

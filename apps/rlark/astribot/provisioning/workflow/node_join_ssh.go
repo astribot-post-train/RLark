@@ -52,7 +52,9 @@ func (l joinLogin) String() string {
 
 // dialJoinMachine logs in to a join's machine, and answers the host key it showed. A scanned machine is reached through
 // its site's relay when the management plane cannot dial it directly.
-func (g *Service) dialJoinMachine(ctx context.Context, login joinLogin, password, sudoPassword []byte) (provisioning.Machine, string, error) {
+func (g *Service) dialJoinMachine(
+	ctx context.Context, login joinLogin, password, sudoPassword []byte,
+) (provisioning.Machine, string, error) {
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
 	}

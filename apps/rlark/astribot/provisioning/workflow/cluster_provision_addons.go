@@ -39,7 +39,9 @@ type provisionAddon struct {
 
 // installProvisionAddon installs an Addon at the newest version, the catalog's or the release's, or brings an installed
 // one to it, and waits until it is Ready. An installed one that is newer still keeps its own.
-func (g *Service) installProvisionAddon(ctx context.Context, cluster string, release provisionRelease, addon provisionAddon) (string, error) {
+func (g *Service) installProvisionAddon(
+	ctx context.Context, cluster string, release provisionRelease, addon provisionAddon,
+) (string, error) {
 	brought, found := release.Addons[addon.name]
 	if !found {
 		return "", fmt.Errorf("the release %s has no Addon %s", release.Name, addon.name)
@@ -194,7 +196,8 @@ func (g *Service) markGPUNode(ctx context.Context, cluster, name string, gpus []
 		"labels":      map[string]string{acceleratorLabel: "nvidia"},
 		"annotations": map[string]string{gpuModelAnnotation: strings.Join(models, " / ")},
 	}})
-	if _, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	nodes := g.kubeClient.RlinfV1alpha1().Nodes(cluster)
+	if _, err := nodes.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("mark node %s with its GPUs (%s=nvidia): %w", name, acceleratorLabel, err)
 	}
 	return nil
@@ -223,7 +226,9 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the
 // origin registry through the tunnel once, and the site's registry name points to it once it is Ready.
-func (r *provisionRun) siteCache(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, release provisionRelease) (string, error) {
+func (r *provisionRun) siteCache(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, release provisionRelease,
+) (string, error) {
 	facts := p.Status.Facts
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err

@@ -128,7 +128,8 @@ func (g *Service) clearProvision(
 		}
 		steps = append(steps, "deleted the cluster "+p.Name+" this making created")
 	}
-	if err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Delete(ctx, p.Name, deleteAsRead(p)); err != nil && !apierrors.IsNotFound(err) {
+	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
+	if err := provisions.Delete(ctx, p.Name, deleteAsRead(p)); err != nil && !apierrors.IsNotFound(err) {
 		return steps, fmt.Errorf("delete the record of the making: %w", err)
 	}
 	return append(steps, "deleted the record of this making"), nil
@@ -162,7 +163,9 @@ func (g *Service) clearProvisionCredentials(ctx context.Context, p *rlarkv1alpha
 
 // clearProvisionMachine undoes what the stages did on the machine, when its password is given. A making that never
 // reached the control-plane stage has only its installer and RLark's login key there.
-func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte) (string, error) {
+func (g *Service) clearProvisionMachine(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte,
+) (string, error) {
 	untouched := len(password) == 0 || p.Status.HostKey == ""
 	switch {
 	case p.Spec.Machine == nil:

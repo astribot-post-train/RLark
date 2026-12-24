@@ -161,7 +161,8 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure},
 	}})
-	if _, err := g.admissions(admission.Namespace).Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	admissions := g.admissions(admission.Namespace)
+	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
 	}
 }

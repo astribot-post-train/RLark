@@ -76,7 +76,8 @@ func (r *nodeJoinRun) gpu(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (strin
 		return "", skipped("the precheck saw no NVIDIA GPU")
 	}
 	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
-	if _, err := r.g.kubeClient.RlinfV1alpha1().Addons(cluster).Get(ctx, "nvidia-gpu", metav1.GetOptions{}); apierrors.IsNotFound(err) {
+	addons := r.g.kubeClient.RlinfV1alpha1().Addons(cluster)
+	if _, err := addons.Get(ctx, "nvidia-gpu", metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("cluster %s has no nvidia-gpu addon: install it on the cluster, then retry", cluster)
 	} else if err != nil {
 		return "", err

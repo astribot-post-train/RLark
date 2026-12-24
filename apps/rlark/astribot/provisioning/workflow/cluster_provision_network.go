@@ -126,7 +126,9 @@ func (g *Service) declareNetworks(
 	if err != nil {
 		return "", nil, err
 	}
-	return origin, unread, g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.Facts = p.Status.Facts })
+	return origin, unread, g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
+		status.Facts = p.Status.Facts
+	})
 }
 
 // checkProvisionSite refuses a site or cluster the SiteNetwork already has elsewhere, and a SiteNetwork without the
@@ -233,13 +235,15 @@ func editProvisionSiteNetwork(
 ) error {
 	facts := p.Status.Facts
 	owner, receipt := provisionNetworkReceipt(p, network)
-	declared := provisioning.SiteOf(network, p.Name) != "" || provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != ""
+	named := provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != ""
+	declared := named || provisioning.SiteOf(network, p.Name) != ""
 	if owner != receipt && (owner != "" || declared) {
 		return fmt.Errorf("the SiteNetwork declaration for %s does not belong to this provision", p.Name)
 	}
 	metav1.SetMetaDataAnnotation(&network.ObjectMeta, siteProvisionAnnotation(p.Name), receipt)
-	if provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) == "" {
-		network.Spec.Names = append(network.Spec.Names, stationv1alpha1.SiteNetworkName{Name: facts.ControlPlaneName, Address: facts.TunnelAddress})
+	if !named {
+		name := stationv1alpha1.SiteNetworkName{Name: facts.ControlPlaneName, Address: facts.TunnelAddress}
+		network.Spec.Names = append(network.Spec.Names, name)
 	}
 	if !provisioning.HasSite(network, p.Spec.Site) {
 		// Mesh: the site's later hubs reach its control plane, which is on its first hub's tunnel address.
@@ -283,7 +287,9 @@ func reachNeighbors(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.Clust
 
 // declareHub declares a machine of a cluster's site as a hub by its key, at a tunnel address of its own (the one it
 // has, or the lowest free), and answers that address and the SiteNetwork's generation that holds the declaration.
-func (g *Service) declareHub(ctx context.Context, cluster, node, privateAddress, publicKey, endpoint string) (string, int64, error) {
+func (g *Service) declareHub(
+	ctx context.Context, cluster, node, privateAddress, publicKey, endpoint string,
+) (string, int64, error) {
 	admitted, err := g.admissionAddresses(ctx)
 	if err != nil {
 		return "", 0, err

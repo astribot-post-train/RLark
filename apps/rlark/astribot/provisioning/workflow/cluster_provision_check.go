@@ -98,7 +98,8 @@ func (g *Service) deleteEarlierCheck(ctx context.Context, name string) error {
 	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	return await(5*time.Minute, func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }, func() (bool, error) {
+	late := func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }
+	return await(5*time.Minute, late, func() (bool, error) {
 		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return true, nil
@@ -126,7 +127,8 @@ func checkJobName(cluster string) string { return "check-" + provisionAgentID(cl
 
 // jobOutput is what the Pods of a Job have printed so far, and why some of it could not be read.
 func (g *Service) jobOutput(ctx context.Context, job string) (string, error) {
-	tasks, err := g.kubeClient.RlinfV1alpha1().Tasks(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: "rlinf.io/job=" + job})
+	ofJob := metav1.ListOptions{LabelSelector: "rlinf.io/job=" + job}
+	tasks, err := g.kubeClient.RlinfV1alpha1().Tasks(metav1.NamespaceAll).List(ctx, ofJob)
 	if err != nil {
 		return "", err
 	}

@@ -213,7 +213,9 @@ func (r *stagedRun) needMachine(ctx context.Context) (provisioning.Machine, erro
 
 // sendInstaller is the work of the bundle stage: the machine gets Station API's installer for the release's registry.
 // known is what the record says the machine holds; it is answered as it is when the machine was not reached.
-func (r *stagedRun) sendInstaller(ctx context.Context, known provisioning.InstalledBundle) (provisioning.InstalledBundle, string, error) {
+func (r *stagedRun) sendInstaller(
+	ctx context.Context, known provisioning.InstalledBundle,
+) (provisioning.InstalledBundle, string, error) {
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return known, "", err

@@ -141,9 +141,10 @@ func (g *Service) connectAgent(
 	if err := g.installAgent(ctx, admin, rel, p); err != nil {
 		return "", err
 	}
-	return "the agent is installed", g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", func(status rlarkv1alpha1.ClusterStatus) bool {
+	connected := func(status rlarkv1alpha1.ClusterStatus) bool {
 		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
-	})
+	}
+	return "the agent is installed", g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", connected)
 }
 
 // bringNodeAgentsOnline declares the node agents of a cluster whose agent reports in: its nodes, and so the Cluster, are
@@ -159,9 +160,8 @@ func (g *Service) bringNodeAgentsOnline(
 	if err != nil {
 		return reported, err
 	}
-	if err := g.waitCluster(ctx, p.Name, 5*time.Minute, "Online", func(status rlarkv1alpha1.ClusterStatus) bool {
-		return status.Phase == rlarkv1alpha1.ClusterOnline
-	}); err != nil {
+	online := func(status rlarkv1alpha1.ClusterStatus) bool { return status.Phase == rlarkv1alpha1.ClusterOnline }
+	if err := g.waitCluster(ctx, p.Name, 5*time.Minute, "Online", online); err != nil {
 		return reported + "; node agents " + nodeAgents, err
 	}
 	image := rel.Images["cluster-agent"]
@@ -184,7 +184,9 @@ func (g *Service) issueReleaseCredential(
 }
 
 // registryPullSecrets returns all pull secrets delivered to agentID and the name of the one for relRegistry.
-func (g *Service) registryPullSecrets(ctx context.Context, agentID, relRegistry string) ([]registry.ImagePullSecret, string, error) {
+func (g *Service) registryPullSecrets(
+	ctx context.Context, agentID, relRegistry string,
+) ([]registry.ImagePullSecret, string, error) {
 	pulls, err := g.hooks.ImagePullSecretsOf(ctx, agentID)
 	if err != nil {
 		return nil, "", fmt.Errorf("read the cluster's image registry credentials: %w", err)
@@ -199,7 +201,9 @@ func (g *Service) registryPullSecrets(ctx context.Context, agentID, relRegistry 
 
 // installAgent installs the cluster's agent with a certificate of its own and the release's images, pulled with the
 // registry credentials RLark gives the cluster.
-func (g *Service) installAgent(ctx context.Context, admin *rest.Config, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision) error {
+func (g *Service) installAgent(
+	ctx context.Context, admin *rest.Config, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
+) error {
 	agentID := provisionAgentID(p.Name)
 	_, _, caPEM, err := g.hooks.GetKCPAdminCerts()
 	if err != nil {
@@ -238,7 +242,9 @@ func (g *Service) installAgent(ctx context.Context, admin *rest.Config, rel prov
 
 // declareNodeAgents turns on the provisioned Cluster's node agents and labels its type, if it is still the Cluster
 // this making reserved.
-func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID, image string) error {
+func (g *Service) declareNodeAgents(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID, image string,
+) error {
 	clusters := g.kubeClient.RlinfV1alpha1().Clusters()
 	return changeObject(ctx, p.Name, clusters.Get, clusters.Update, func(cluster *rlarkv1alpha1.Cluster) error {
 		if cluster.UID != clusterUID || cluster.DeletionTimestamp != nil {
@@ -255,7 +261,8 @@ func (g *Service) waitCluster(
 	ctx context.Context, name string, within time.Duration, what string, reached func(rlarkv1alpha1.ClusterStatus) bool,
 ) error {
 	phase := "absent"
-	return await(within, func() string { return fmt.Sprintf("cluster %s is %s after %s, not %s", name, phase, within, what) }, func() (bool, error) {
+	late := func() string { return fmt.Sprintf("cluster %s is %s after %s, not %s", name, phase, within, what) }
+	return await(within, late, func() (bool, error) {
 		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err

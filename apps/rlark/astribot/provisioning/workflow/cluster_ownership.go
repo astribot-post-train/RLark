@@ -92,7 +92,8 @@ func (g *Service) provisionCredentials(name string) map[string]provisionCredenti
 // one it holds when they are this provision's.
 func provisionNetworkReceipt(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (owner, receipt string) {
 	facts := p.Status.Facts
-	receipt = siteProvisionReceipt(p.UID, network.UID, controlPlaneName(p.Name), facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
+	receipt = siteProvisionReceipt(p.UID, network.UID, controlPlaneName(p.Name),
+		facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
 	return network.Annotations[siteProvisionAnnotation(p.Name)], receipt
 }
 
@@ -110,7 +111,8 @@ func provisionNetworkDeclared(p *rlarkv1alpha1.ClusterProvision, network *statio
 	for _, node := range network.Spec.Nodes {
 		if f.NodeName != "" && node.ClusterID == p.Name && node.NodeName == f.NodeName {
 			present = true
-			matches = matches && f.PublicKey != "" && f.TunnelAddress != "" && node.Address == f.TunnelAddress && node.PublicKey == f.PublicKey
+			matches = matches && f.TunnelAddress != "" && node.Address == f.TunnelAddress &&
+				f.PublicKey != "" && node.PublicKey == f.PublicKey
 		}
 	}
 	for _, site := range network.Spec.Sites {

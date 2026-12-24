@@ -27,7 +27,9 @@ const (
 	stageAccept       = "accept"
 )
 
-var provisionStages = []string{stagePrecheck, stageBundle, stageDeclare, stageControlPlane, stageAgent, stageStation, stageAddons, stageAccept}
+var provisionStages = []string{
+	stagePrecheck, stageBundle, stageDeclare, stageControlPlane, stageAgent, stageStation, stageAddons, stageAccept,
+}
 
 // provisionRun is one making of a cluster, recorded in its ClusterProvision.
 type provisionRun struct {
@@ -85,7 +87,9 @@ func (g *Service) interruptProvision(ctx context.Context, name, stage string) er
 }
 
 // writeProvisionStatus changes the status of a ClusterProvision as it is now.
-func (g *Service) writeProvisionStatus(ctx context.Context, name string, change func(*rlarkv1alpha1.ClusterProvisionStatus)) error {
+func (g *Service) writeProvisionStatus(
+	ctx context.Context, name string, change func(*rlarkv1alpha1.ClusterProvisionStatus),
+) error {
 	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
 	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
 		change(&p.Status)

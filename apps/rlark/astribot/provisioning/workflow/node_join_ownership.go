@@ -72,7 +72,8 @@ func reportedNodeUID(j *rlarkv1alpha1.NodeJoin, output string) (string, error) {
 
 // memberBusy are the answers of a member's API, or of the way to it, that pass.
 var memberBusy = []int{
-	http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+	http.StatusTooManyRequests, http.StatusInternalServerError,
+	http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 }
 
 // verifyNativeJoinUID asks the member's own API whether the join's Node has the UID, over answers that pass.

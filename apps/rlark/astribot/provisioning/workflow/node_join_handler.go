@@ -123,7 +123,8 @@ func (g *Service) recordNodeJoin(
 	}
 	join := &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Labels: map[string]string{nodeJoinClusterLabel: request.ClusterID}, Annotations: nodeJoinAnnotations(request, hostKey),
+			Name: name, Labels: map[string]string{nodeJoinClusterLabel: request.ClusterID},
+			Annotations: nodeJoinAnnotations(request, hostKey),
 		},
 		Spec: rlarkv1alpha1.NodeJoinSpec{
 			ClusterID: request.ClusterID, NodeName: request.NodeName, RequestedBy: actor,

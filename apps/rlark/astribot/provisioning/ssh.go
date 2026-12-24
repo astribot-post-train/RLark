@@ -41,7 +41,9 @@ func DialMachineRelay(
 
 // DialMachineKey logs in as root with RLark's login key, which a password login put on the machine
 // (AuthorizeLoginKey), to the host that must show the recorded key: a retry needs no password.
-func DialMachineKey(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (Machine, error) {
+func DialMachineKey(
+	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer,
+) (Machine, error) {
 	client, shown, err := nodessh.DialKey(ctx, machine.Address, int(machine.Port), "root", hostKey, key)
 	connected, _, sudoErr := withSudo(ctx, client, shown, err, "root", nil)
 	return connected, sudoErr
