@@ -164,7 +164,7 @@ export function IAMUsers({ zh, users, currentUserId, roleOrder, filters, setFilt
           <div className="iam-state">
             <Search size={26} />
             <strong>{text(zh, "noMatch")}</strong>
-            <button type="button" onClick={() => setFilters(noUserFilters)}>{text(zh, "cancel")}</button>
+            <button type="button" onClick={() => setFilters(noUserFilters)}>{text(zh, "clearFilters")}</button>
           </div>
         ) : (
           <div className="iam-table-wrap">
