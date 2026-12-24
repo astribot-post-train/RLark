@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,12 +83,6 @@ func (g *Service) authorizeTakeover(
 		if err := g.verifyResidualWorker(ctx, j, worker); err != nil {
 			return takeoverInspection{}, err
 		}
-	}
-	// The document (a NodeConfig) names no key of the machine's own, and the claim replaces it with the declared one. A
-	// file there that is no JSON is not what RLark wrote, and the machine is left as it is.
-	document, _ := base64.StdEncoding.DecodeString(found["document"])
-	if !json.Valid(document) {
-		return takeoverInspection{}, errors.New("the earlier tunnel document is not JSON")
 	}
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 		return takeoverInspection{}, err

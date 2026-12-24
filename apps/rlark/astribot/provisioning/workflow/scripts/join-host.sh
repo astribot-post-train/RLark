@@ -120,16 +120,15 @@ hold_earlier_host() {
   require_idle_installer 'the SSH host still has an active installer'
 }
 
-# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
-# marker and of the tunnel document, and the document in base64.
+# inspect_takeover prints the worker's identity (when a worker is left without a join identity), and the
+# digests of the marker and of the tunnel document.
 inspect_takeover() {
   hold_earlier_host
   worker=$(residual_worker)
   [ -z "$worker" ] || printf 'worker=%s\n' "$worker"
   marker_found=$(marker_digest)
   document_found=$(digest_of "$tunnel_document")
-  document=$(base64 -w0 "$tunnel_document")
-  printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found" "document=$document"
+  printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found"
 }
 
 claim_takeover() {

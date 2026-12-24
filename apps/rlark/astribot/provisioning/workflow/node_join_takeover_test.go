@@ -91,9 +91,9 @@ func joinOfBox(uid types.UID) *rlark.NodeJoin {
 	return &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: uid}, Spec: rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"}}
 }
 
-// inspectedHost is what inspect_takeover prints of a host without a marker, with the worker, if any, and the document.
+// inspectedHost is what inspect_takeover prints of a host without a marker, with the worker, if any, and the tunnel document.
 func inspectedHost(worker, document string) string {
-	return fmt.Sprintf("%smarker_digest=\ndocument_digest=%x\ndocument=%s\n", worker, sha256.Sum256([]byte(document)), base64Std(document))
+	return fmt.Sprintf("%smarker_digest=\ndocument_digest=%x\n", worker, sha256.Sum256([]byte(document)))
 }
 
 // What inspect_takeover prints of a host is what claim_takeover finds there, also for a worker named by its join.yaml.

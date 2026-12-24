@@ -55,7 +55,7 @@
 - SSH 入网的 `declare`：这个节点名已有一份站点节点记录（NetworkEnrollment），还在用（旧集群被删、节点没走移除；换了机器或还是这台都一样），先把旧记录标成 retired，否则 station-controller 把声明的隧道文档答给旧记录、`status.declared` 里没有新机器。新机器兑换入网码后接管这份记录。填了隧道公网端点的入网一律建隧道（不走直连）；`precheck` 在机器没有 curl 时用 apt 装上。
 - RLark 自己的登录密钥（管理面 Secret `station-member-credentials/rlark-machine-login`，第一次用时生成）：建集群和 SSH 入网用口令登录后，把它的公钥加进机器 `root` 的 `authorized_keys`（sshd 默认允许 root 用密钥登录）。之后重试要登录机器的阶段可以不给口令，Gateway 用这把密钥以 root 登录，主机密钥仍须是记下的那把；登不上时提示带口令重试。给了口令的清除（建集群的；SSH 入网还没兑换入网码的，不管建没建隧道）把这把公钥从机器上删掉，没给口令时在步骤里说明它可能还在；其他清除和删除节点不删，机器要还给别人时手工删 `authorized_keys` 里以 `rlark-login` 结尾的那行。
 - 机器上留着旧的 worker（`kubelet.conf`）时，隧道阶段先核对它：节点名（安装器的 `join.yaml`，没有就读 kubelet 客户端证书的 `system:node:<名字>`）要是这次的节点名，API 服务器要是这个集群的；CA 不同说明是同名集群删掉重建前的 worker，也认，接手隧道时 `kubeadm reset` 掉。
-- 隧道阶段起隧道前，先删掉机器上旧成员留下的计算文档（`/run/station-network/config.json`、`/var/lib/station/wg/last-applied.json`），停掉在跑的 `rlark-station-gateway`、删掉留着的 `st-wg0`：station-gateway 优先用这两份旧文档，旧接口上的旧地址也不会被拿掉，否则 Station API 的回包发往旧地址。旧隧道文档是 NodeConfig，不含本机公钥，接手时只要求它是 JSON。
+- 隧道阶段起隧道前，先删掉机器上旧成员留下的计算文档（`/run/station-network/config.json`、`/var/lib/station/wg/last-applied.json`），停掉在跑的 `rlark-station-gateway`、删掉留着的 `st-wg0`：station-gateway 优先用这两份旧文档，旧接口上的旧地址也不会被拿掉，否则 Station API 的回包发往旧地址。旧隧道文档是 NodeConfig，不含本机公钥，接手时由声明的文档替换，只核对它在查看之后没有变过。
 - SSH 入网在机器上以 systemd 单元 `rlark-join` 运行，日志 `/var/log/rlark-join.log`；Gateway 断开不影响它。
 
 ## 安装器做什么
