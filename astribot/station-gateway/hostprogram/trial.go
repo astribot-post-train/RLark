@@ -4,9 +4,9 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,13 +103,13 @@ func (k *Keeper) begin(own string) (bool, error) {
 	if err := k.guard(); err != nil {
 		return false, err
 	}
-	processes, err := k.running()
+	service, err := k.running()
 	if err != nil {
 		return false, err
 	}
 	observed, err := os.Stat(k.observation)
 	reconciling := err == nil && k.now().Sub(observed.ModTime()) < time.Minute
-	judged := len(processes) > 0 && reconciling
+	judged := len(service.current)+len(service.outdated) > 0 && reconciling
 	if err := copyProgram(k.target, k.target+previousProgram); err != nil {
 		return false, err
 	}
@@ -129,13 +129,12 @@ func (k *Keeper) begin(own string) (bool, error) {
 // and returns why there is none.
 func (k *Keeper) awaitTrial() string {
 	started, seen := k.now(), time.Time{}
-	var serving map[int]bool // the processes of the new file, unchanged since seen
+	var serving []int // the processes of the new file, unchanged since seen
 	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)
-		processes, _ := k.running()
-		maps.DeleteFunc(processes, func(_ int, current bool) bool { return !current })
-		if len(processes) != 1 || !maps.Equal(processes, serving) {
-			serving, seen = processes, k.now()
+		service, _ := k.running()
+		if len(service.current) != 1 || !slices.Equal(service.current, serving) {
+			serving, seen = service.current, k.now()
 			continue
 		}
 		observed, err := os.Stat(k.observation)

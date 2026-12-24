@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,31 +51,39 @@ func New(target, name, observation, dropIn string, api stationapi.Source) (*Keep
 		signal: func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }, sleep: time.Sleep, now: time.Now}, nil
 }
 
-// running lists the service's processes: pid and whether the file it was
-// started from is still the one at its path.
-func (k *Keeper) running() (map[int]bool, error) {
+// processes are the pids of the service: those started from the file that is
+// at the program's path now, and those of one before it.
+type processes struct{ current, outdated []int }
+
+func (k *Keeper) running() (processes, error) {
 	entries, err := os.ReadDir(k.proc)
 	if err != nil {
-		return nil, err
+		return processes{}, err
 	}
 	file, err := os.Stat(k.target)
 	if err != nil {
-		return nil, err
+		return processes{}, err
 	}
 	// The machine's own processes are in the namespace of its first process.
 	machine, err := os.Readlink(filepath.Join(k.proc, "1/ns/pid"))
 	if err != nil {
-		return nil, fmt.Errorf("see the machine's process namespace: %w", err)
+		return processes{}, fmt.Errorf("see the machine's process namespace: %w", err)
 	}
-	found := map[int]bool{}
+	var found processes
 	for _, entry := range entries {
 		process := filepath.Join(k.proc, entry.Name())
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || !k.isService(process, machine) {
 			continue
 		}
-		if found[pid], err = startedFrom(process, file); err != nil {
-			return nil, fmt.Errorf("see what process %d runs: %w", pid, err)
+		current, err := startedFrom(process, file)
+		if err != nil {
+			return processes{}, fmt.Errorf("see what process %d runs: %w", pid, err)
+		}
+		if current {
+			found.current = append(found.current, pid)
+		} else {
+			found.outdated = append(found.outdated, pid)
 		}
 	}
 	return found, nil
@@ -111,19 +117,16 @@ func startedFrom(process string, file os.FileInfo) (bool, error) {
 // endOutdated tells every process of a file that is no longer at the path to
 // end, and reports whether one of the file that is there runs.
 func (k *Keeper) endOutdated() (bool, error) {
-	processes, err := k.running()
+	service, err := k.running()
 	if err != nil {
 		return false, err
 	}
-	found := false
-	for pid, current := range processes {
-		if current {
-			found = true
-		} else if err := k.signal(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+	for _, pid := range service.outdated {
+		if err := k.signal(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return false, fmt.Errorf("end process %d: %w", pid, err)
 		}
 	}
-	return found, nil
+	return len(service.current) > 0, nil
 }
 
 // replaceProgram puts the file in place of the machine's program and ends the
@@ -164,11 +167,11 @@ func (k *Keeper) Readiness() error {
 	if err != nil || theirs != own {
 		return err
 	}
-	processes, err := k.running()
+	service, err := k.running()
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(slices.Collect(maps.Values(processes)), true) {
+	if len(service.current) == 0 {
 		return errors.New("the machine has this version and does not run it")
 	}
 	return nil
