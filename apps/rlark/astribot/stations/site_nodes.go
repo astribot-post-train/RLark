@@ -1,7 +1,6 @@
 package stations
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -147,10 +146,6 @@ func siteNodeOf(
 		result.ObservedType, result.ObservedModel = obs.Identity.Category, obs.Identity.Model
 	}
 	if machine != nil {
-		if obs := machine.Status.ObservedIdentity; obs != nil {
-			result.ObservedType = cmp.Or(obs.Category, result.ObservedType)
-			result.ObservedModel = cmp.Or(obs.Model, result.ObservedModel)
-		}
 		result.IdentityVerified, result.IdentityReason = machine.Status.IdentityVerified, machine.Status.IdentityReason
 	}
 	if node != nil {

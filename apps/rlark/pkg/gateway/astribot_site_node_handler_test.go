@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,6 +36,7 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 		"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "agent-a"},
 		"spec":     map[string]interface{}{"nodeUID": "uid-1", "publicKey": "key"},
 		"status": map[string]interface{}{"phase": "Enrolled", "site": "lab", "role": "Leaf", "address": "10.254.240.3", "tunnelAddress": "10.254.240.3", "config": "{}",
+			"observation": map[string]interface{}{"nodeUID": "uid-1", "identity": map[string]interface{}{"category": "Robot", "model": "s1u-v2"}},
 			"linkSummary": "nothing arrives from this node at any hub it dials since 2026-11-12T07:50:00Z", "links": []interface{}{map[string]interface{}{
 				"hub": "dev/cailiang", "state": "Silent", "since": "2026-11-12T07:50:00Z", "latestHandshake": "2026-11-12T07:46:00Z", "receivedBytes": int64(2444), "observedAt": "2026-11-12T07:50:00Z"}},
 			"clock": map[string]interface{}{"state": "Off", "since": "2026-11-12T07:00:00Z", "offsetMicroseconds": int64(-101160), "roundTripMicroseconds": int64(300), "maxOffsetMilliseconds": int64(50), "measuredAt": "2026-11-12T08:00:00Z"},
@@ -53,8 +55,8 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 	}}
 	machine := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "Machine",
-		"metadata": map[string]interface{}{"name": "machine-1", "namespace": machineNamespace},
-		"status":   map[string]interface{}{"clusterID": "cluster-a", "nodeName": "s1u-01-x86", "observedIdentity": map[string]interface{}{"category": "Robot", "model": "s1u-v2"}, "identityVerified": "False", "identityReason": "ModelMismatch"},
+		"metadata": map[string]interface{}{"name": "machine-1", "namespace": identity.StationNamespace},
+		"status":   map[string]interface{}{"clusterID": "cluster-a", "nodeName": "s1u-01-x86", "identityVerified": "False", "identityReason": "ModelMismatch"},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.MachineGVR: "MachineList",

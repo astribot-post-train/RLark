@@ -142,6 +142,7 @@ func cameraFault(annotations map[string]string) bool {
 	return false
 }
 
+// enrollmentModel is the kind of machine the console shows: its robot model or node category, else what it reports.
 func enrollmentModel(record *stationv1alpha1.NetworkEnrollment) string {
 	observation := ptr.Deref(record.Status.Observation, stationv1alpha1.NodeObservation{})
 	observed := ptr.Deref(observation.Identity, stationv1alpha1.NodeIdentityObservation{}).Model
