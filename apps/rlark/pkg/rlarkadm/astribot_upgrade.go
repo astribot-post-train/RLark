@@ -20,22 +20,22 @@ func UpgradeStockDataPlane(ctx context.Context, cfg *types.DeployConfig, rollbac
 	logger := log.GetLogger()
 	logger.Info("applying upgrade configuration", "plane", cfg.Plane, "mode", cfg.EnvMode(), "rollback", rollback)
 
+	preCheck := u.PreCheck
 	if rollback {
-		err = u.PreCheckForRollback(ctx, cfg)
-	} else {
-		err = u.PreCheck(ctx, cfg)
+		preCheck = u.PreCheckForRollback
 	}
-	if err != nil {
-		return fmt.Errorf("pre-check: %w", err)
-	}
-	if err := u.PreUpgrade(ctx, cfg); err != nil {
-		return fmt.Errorf("pre-upgrade: %w", err)
-	}
-	if err := u.Upgrade(ctx, cfg); err != nil {
-		return fmt.Errorf("upgrade: %w", err)
-	}
-	if err := u.PostUpgrade(ctx, cfg); err != nil {
-		return fmt.Errorf("post-upgrade: %w", err)
+	for _, phase := range []struct {
+		name string
+		run  func(context.Context, *types.DeployConfig) error
+	}{
+		{"pre-check", preCheck},
+		{"pre-upgrade", u.PreUpgrade},
+		{"upgrade", u.Upgrade},
+		{"post-upgrade", u.PostUpgrade},
+	} {
+		if err := phase.run(ctx, cfg); err != nil {
+			return fmt.Errorf("%s: %w", phase.name, err)
+		}
 	}
 	logger.Info("plane upgrade completed", "plane", cfg.Plane, "rollback", rollback)
 	if summary := u.Summary(); summary != nil {

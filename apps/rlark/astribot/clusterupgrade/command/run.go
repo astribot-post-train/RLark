@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/upgrade"
-	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 const (
@@ -24,7 +22,7 @@ const (
 )
 
 // Run handles an Astribot execution mode and returns whether it selected one.
-func Run(ctx context.Context, mode string) (bool, int) {
+func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
 	logger := log.GetLogger()
 	if brokerConfig := os.Getenv("RLARK_NODE_IMAGE_BROKER_CONFIG"); brokerConfig != "" {
 		if err := clusterupgrade.ServeNodeImageBroker(ctx, brokerConfig); err != nil {
@@ -44,13 +42,6 @@ func Run(ctx context.Context, mode string) (bool, int) {
 	default:
 		logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
 		return true, ExitPrecheckFailed
-	}
-	config := &upgrade.Config{
-		StockDataPlane:      true,
-		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
-		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
-		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
-		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
 	identity := clusterupgrade.ExecutorIdentity{ChildUID: os.Getenv("RLARK_UPGRADE_JOB_UID"), PodName: os.Getenv("POD_NAME"), PodUID: os.Getenv("POD_UID")}
 	if mode == clusterupgrade.DriverStock {
