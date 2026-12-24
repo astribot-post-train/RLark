@@ -1,7 +1,9 @@
 import type { NodeOperation, StationItem } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
-import { isOperationTerminal, newestOperation, operationCreatedAt } from "./nodeOperation.js";
+import {
+  isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
+} from "./nodeOperation.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
 // node was removed or another Node reports under the name (Conflict). Empty,
@@ -89,16 +91,13 @@ export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
 }
 
-const progressing = (operation: NodeOperation) =>
-  operation.status?.conditions?.find((condition) => condition.type === "Progressing");
-
 // Since the last completed stage, or since it was asked for while none is.
 export function removalNoProgressMs(
   operation: NodeOperation,
   now = Date.now(),
 ): number | undefined {
   if (!removalIsActive(operation)) return undefined;
-  const since = Date.parse(progressing(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
+  const since = Date.parse(operationProgress(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
   return Number.isFinite(since) ? Math.max(0, now - since) : undefined;
 }
 
@@ -150,12 +149,7 @@ export function removalNextPollDelayMs(
 }
 
 export function removalFailureMessage(operation: NodeOperation): string {
-  const condition = progressing(operation);
-  return (
-    [condition?.reason, condition?.message].filter(Boolean).join(" · ") ||
-    operation.status?.phase ||
-    "Removal failed"
-  );
+  return operationReason(operation, " · ") || operation.status?.phase || "Removal failed";
 }
 
 export interface StoredRemoval {

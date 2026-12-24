@@ -32,7 +32,7 @@ test("a rejoin task is kept on its own cluster, node and operation id", () => {
   const now = Date.parse("2026-11-27T07:00:00Z");
   const ops = [
     operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card1" }),
-    operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", { requestID: "rejoin-card2", conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }] }),
+    operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", { requestID: "rejoin-card2", conditions: [{ type: "Progressing", status: "False", reason: "EntryUnreachable", message: "hub silent" }] }),
     operation("join-rejoin-cccc", "s1u-02-x86", "cluster-b", "Running", { requestID: "rejoin-card3" }),
     operation("node-op-dddd", "s1u-02-x86", "cluster-a", "Running", { requestID: "remove-1" }),
   ];
@@ -56,7 +56,7 @@ test("progress, success and failure use the operation's own phase and condition"
   const failed = operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", {
     conditions: [
       { type: "Ready", status: "True", reason: "Ignored", message: "not the failure" },
-      { type: "Failed", status: "False", reason: "EntryUnreachable", message: "the entry device did not answer" },
+      { type: "Progressing", status: "False", reason: "EntryUnreachable", message: "the entry device did not answer" },
     ],
   });
   const reason = rejoinConditionReason(failed);
@@ -120,7 +120,7 @@ test("the accept sketch is not a phase, and a stage change does not change the p
   assert.equal(rejoinBusy({ error: "重接没有提交：没有 Machine" }), false);
   const failed = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Failed", {
     requestID: "rejoin-card",
-    conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }],
+    conditions: [{ type: "Progressing", status: "False", reason: "EntryUnreachable", message: "hub silent" }],
   });
   assert.equal(rejoinBusy({ track, operation: failed }), false);
   const failedView = rejoinObservation({ track, operation: failed }, true);

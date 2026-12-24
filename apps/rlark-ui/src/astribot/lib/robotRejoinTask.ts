@@ -3,7 +3,7 @@ import { bilingual, type ZhEn } from "../i18n.js";
 import { dnsLabel } from "./dnsLabel.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
-import { isOperationTerminal, newestOperation, operationCreatedAt } from "./nodeOperation.js";
+import { isOperationTerminal, newestOperation, operationCreatedAt, operationReason } from "./nodeOperation.js";
 
 // A robot rejoin is one NodeOperation, isolated by the cluster, the node and the task id the Gateway returns.
 // The card never invents a phase: it renders this record, and a refresh reads the same record back.
@@ -35,21 +35,8 @@ export function rejoinPhase(operation: NodeOperation | undefined): RejoinPhase {
   return rejoinPhases.find((phase) => phase === operation?.status?.phase) ?? "Pending";
 }
 
-// The failure the operator can act on: the latest condition that says why, bounded, with no extra text added.
-export function rejoinConditionReason(operation: NodeOperation | undefined): string {
-  const conditions = operation?.status?.conditions ?? [];
-  const said = (condition: (typeof conditions)[number] | undefined) =>
-    [condition?.reason, condition?.message]
-      .map((part) => part?.trim() ?? "")
-      .filter(Boolean)
-      .join(": ")
-      .slice(0, 400);
-  const failed = [...conditions].reverse().find(
-    (condition) =>
-      (condition.status === "False" || condition.type === "Failed" || condition.type === "Blocked") && said(condition),
-  );
-  return said(failed ?? conditions.at(-1));
-}
+// The failure the operator can act on, bounded: the output of a machine can be long.
+export const rejoinConditionReason = (operation: NodeOperation) => operationReason(operation, ": ").slice(0, 400);
 
 const rejoinLabels: Record<RejoinPhase, ZhEn> = {
   Succeeded: ["重接完成", "Rejoin finished"],
