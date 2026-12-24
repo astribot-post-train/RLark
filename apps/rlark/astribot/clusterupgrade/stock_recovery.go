@@ -36,7 +36,8 @@ type stockStep int
 const (
 	stockUpgrade stockStep = iota
 	stockRollBack
-	stockFinished
+	stockAlreadyRolledBack
+	stockAlreadyCompleted
 )
 
 type stockCheckpoint struct {
@@ -93,8 +94,11 @@ func (s *LockedStock) Run(request StockRequest, prepare func(effective, baseline
 		Rollback: request.AutoRollback && baseline.restorable(),
 	}
 	step, record, err := s.nextStep(ctx, state, baseline, requested)
-	if err != nil || step == stockFinished {
+	if err != nil || step == stockAlreadyCompleted {
 		return err
+	}
+	if step == stockAlreadyRolledBack {
+		return ErrRolledBack
 	}
 	runner, err := prepare(effective, baseline.config)
 	if err != nil {
@@ -108,8 +112,7 @@ func (s *LockedStock) Run(request StockRequest, prepare func(effective, baseline
 }
 
 // nextStep decides from the state's record what this Pod has to do, and
-// returns the record to continue. An error refuses the attempt, or repeats the
-// result of one that already rolled back.
+// returns the record to continue. An error refuses the attempt.
 func (s *LockedStock) nextStep(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (stockStep, stockCheckpoint, error) {
 	saved, err := s.savedCheckpoint(state)
 	if err != nil || saved == nil {
@@ -119,13 +122,19 @@ func (s *LockedStock) nextStep(ctx context.Context, state *corev1.ConfigMap, bas
 		return stockUpgrade, requested, s.verifySuccession(ctx, baseline, *saved, requested)
 	}
 	sameAttempt := saved.JobUID == requested.JobUID && saved.Image == requested.Image && saved.TargetHash == requested.TargetHash
-	if !sameAttempt {
-		return stockFinished, *saved, ErrStockRecoveryUnverified
+	if sameAttempt && saved.Phase == stockCompleted {
+		return stockAlreadyCompleted, *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
 	}
-	if saved.Phase == stockCompleted {
-		return stockFinished, *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
+	// Rollback is recorded only for a restorable baseline, which the equal hash still proves, and never for a failed
+	// attempt.
+	mayRollBack := saved.Rollback && saved.BaselineHash == requested.BaselineHash
+	if !sameAttempt || !mayRollBack {
+		return stockRollBack, *saved, ErrStockRecoveryUnverified
 	}
-	return stockRollBack, *saved, verifyStockResume(*saved, requested)
+	if saved.Phase == stockRolledBack {
+		return stockAlreadyRolledBack, *saved, nil
+	}
+	return stockRollBack, *saved, nil
 }
 
 // savedCheckpoint decodes the last recorded attempt, nil when there was none.
@@ -147,21 +156,9 @@ func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (*stockCheckpoint
 // verifyStockCompletion checks a completed attempt, which replaced the
 // baseline with its own release.
 func verifyStockCompletion(attemptUID string, installed stockBaseline, saved stockCheckpoint) error {
-	if attemptUID != saved.ChildUID || installed.image != saved.Image || stockHash(installed.config) != saved.TargetHash {
+	ownRelease := installed.image == saved.Image && stockHash(installed.config) == saved.TargetHash
+	if attemptUID != saved.ChildUID || !ownRelease {
 		return ErrStockRecoveryUnverified
-	}
-	return nil
-}
-
-// verifyStockResume lets this Job's own interrupted attempt roll back. Rollback
-// is recorded only for a restorable baseline, which the equal hash still proves,
-// and never for a failed attempt.
-func verifyStockResume(saved, requested stockCheckpoint) error {
-	if saved.BaselineHash != requested.BaselineHash || !saved.Rollback {
-		return ErrStockRecoveryUnverified
-	}
-	if saved.Phase == stockRolledBack {
-		return ErrRolledBack
 	}
 	return nil
 }
