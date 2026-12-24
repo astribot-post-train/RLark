@@ -19,6 +19,8 @@ import (
 // lets the management plane reach there.
 type discovery tunneldoc.Discovery
 
+// validate checks the relay token: Station API puts the site's Secret into the
+// document whatever its length.
 func (d *discovery) validate() error {
 	if d.RelayToken != "" {
 		decoded, err := base64.StdEncoding.DecodeString(d.RelayToken)
@@ -30,7 +32,9 @@ func (d *discovery) validate() error {
 }
 
 // networks are where the hub looks and what its relay reaches: the declared
-// ranges and the networks it is attached to.
+// ranges and the networks it is attached to. The SiteNetwork takes any text as
+// a range; a bad one fails the scan and the relay here, not the document: the
+// site's tunnels go through this hub.
 func (d *discovery) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
 	all := slices.Clone(attached)
 	for _, text := range d.Ranges {

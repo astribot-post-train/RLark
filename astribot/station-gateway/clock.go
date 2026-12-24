@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -67,10 +68,12 @@ type clockServo struct {
 // frequency is the rate for a measurement (offset: how far this clock leads), which it learns from. Of a queued
 // exchange only the part of the offset beyond half its round trip is proven, and only that steers.
 func (s *clockServo) frequency(offset, roundTrip time.Duration) float64 {
-	if half := roundTrip / 2; roundTrip > preciseRoundTrip {
-		offset = max(offset-half, min(offset+half, 0))
+	if roundTrip > preciseRoundTrip {
+		unproven := roundTrip / 2
+		offset = max(offset-unproven, min(offset+unproven, 0)) // towards none, never past it
 	}
-	if rate := s.rate(offset); rate > -clockLimitPPM && rate < clockLimitPPM { // no wind-up while the rate is at its limit
+	atLimit := math.Abs(s.rate(offset)) >= clockLimitPPM
+	if !atLimit { // no wind-up
 		s.Sum += offset.Seconds()
 	}
 	return s.rate(offset)
@@ -78,8 +81,11 @@ func (s *clockServo) frequency(offset, roundTrip time.Duration) float64 {
 
 // rate is the rate at an offset; at none, the learned one, which a clock keeps while it is not measured.
 func (s *clockServo) rate(offset time.Duration) float64 {
-	proportional, integral := 0.05/clockPeriod.Seconds(), 0.05*0.05/4/clockPeriod.Seconds()
-	return max(-clockLimitPPM, min(clockLimitPPM, -(proportional*offset.Seconds()+integral*s.Sum)*1e6))
+	const proportionalGain = 0.05
+	const integralGain = proportionalGain * proportionalGain / 4 // critically damped
+	proportional, integral := proportionalGain/clockPeriod.Seconds(), integralGain/clockPeriod.Seconds()
+	ppm := -(proportional*offset.Seconds() + integral*s.Sum) * 1e6
+	return max(-clockLimitPPM, min(clockLimitPPM, ppm))
 }
 
 func setRate(device string, ppm float64) error {
