@@ -148,7 +148,7 @@ func addControllers(manager ctrl.Manager, o options) {
 	must(manager.Add(&controller.KubernetesVersionReporter{
 		Reader:  reader,
 		Writer:  writer,
-		Members: controller.NewKubeconfigNodeReader(controller.SecretKubeconfigSource{Reader: reader, Namespace: o.memberCredentials}),
+		Members: &controller.MemberClients{Reader: reader, Namespace: o.memberCredentials},
 		Every:   time.Minute,
 	}), "register Kubernetes version reporter")
 	must((&controller.MachineReconciler{
@@ -182,16 +182,20 @@ func addControllers(manager ctrl.Manager, o options) {
 		Synced:  sntp.ClockSynced,
 		Now:     time.Now,
 	}), "register clock reporter")
-	network := controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now)
-	network.MemberCredentialNamespaces = []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials}
-	must(network.SetupWithManager(manager), "register SiteNetwork reconciler")
+	must((&controller.MemberCredentialReconciler{
+		Client:     writer,
+		Reader:     reader,
+		Network:    o.siteNetwork,
+		Namespaces: []string{o.memberCredentials, o.releaseCredentials, o.operationCredentials},
+	}).SetupWithManager(manager), "register member credential reconciler")
+	must(controller.NewNetworkReconciler(writer, reader, o.siteNetwork, time.Now).SetupWithManager(manager), "register SiteNetwork reconciler")
 }
 
 // nodeLifecycleExecutor carries out what a NodeOperation asks: joins, removals and changes of hands.
 func nodeLifecycleExecutor(
 	reader client.Reader, writer client.Client, readiness controller.ManagementNodeReadiness, access controller.NodeClassAccess, o options,
 ) *controller.NodeLifecycleExecutor {
-	members := controller.NewKubeconfigNodeReader(controller.SecretKubeconfigSource{Reader: reader, Namespace: o.operationCredentials})
+	members := &controller.MemberClients{Reader: reader, Namespace: o.operationCredentials}
 	return &controller.NodeLifecycleExecutor{
 		Members:         members,
 		ResetDriver:     controller.InClusterNodeReset{Members: members},

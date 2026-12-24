@@ -23,12 +23,12 @@ func (p *networkPass) links(
 		}
 		hub := memberOfKey[peer.PublicKey]
 		var previous stationv1alpha1.NetworkEnrollmentLink
-		for _, stored := range p.members.enrollmentOf[leaf].Status.Links {
+		for _, stored := range p.node(leaf).enrollment.Status.Links {
 			if stored.Hub == hub {
 				previous = stored
 			}
 		}
-		links = append(links, linkState(hub, leaf, p.members.enrollmentOf[hub], previous, now))
+		links = append(links, linkState(hub, leaf, p.node(hub).enrollment, previous, now))
 	}
 	return links
 }

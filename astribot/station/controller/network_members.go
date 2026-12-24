@@ -12,15 +12,21 @@ import (
 )
 
 // networkPass is what one reconcile knows of the network while it builds the
-// members. Each part is written by one step, in this order: topology (sites),
-// allocateAddresses (nodes), then enrollmentMembers, declaredMembers and
-// admissionMembers (members); a step reads only the parts before it. compute
-// answers from all of them.
+// members. topology says the sites; allocateAddresses the declared and admitted
+// nodes; then enrollmentMembers, declaredMembers and admissionMembers, in this
+// order, make members of the nodes, and compute answers from all of it.
 type networkPass struct {
-	spec    stationv1alpha1.SiteNetworkSpec
-	sites   networkSites
-	nodes   networkNodes
-	members networkMembers
+	spec  stationv1alpha1.SiteNetworkSpec
+	sites networkSites
+	// nodes are by member ID.
+	nodes map[string]*networkNode
+	// holderOf is the node an address is by its admission. A node the SiteNetwork
+	// declares at such an address is left out (addressTaken), never let take it from the node that has it.
+	holderOf     map[string]string
+	addressTaken []string
+	members      []network.Member
+	// joinTunnels are, by member ID, the tunnels codes are redeemed through, each with the node its code is of.
+	joinTunnels map[string]*networkNode
 }
 
 // networkSites is what topology reads of the SiteNetwork's sites.
@@ -29,52 +35,47 @@ type networkSites struct {
 	siteDeclared  map[string]bool
 }
 
-// networkNodes is what allocateAddresses makes of the declared nodes and the admissions.
-type networkNodes struct {
-	// declared is the SiteNetwork's node of an ID, or the leaf an admission
-	// the SiteNetwork does not declare makes of it.
-	declared   map[string]stationv1alpha1.SiteNetworkNode
-	admissions map[string]*stationv1alpha1.NodeAdmission
-	// holderOf is the node an address is by its admission. A node the SiteNetwork
-	// declares at such an address is left out, never let take it from the node that has it.
-	holderOf map[string]string
-	// noAddress is why an admission has no tunnel address, or its code none.
-	noAddress map[string]error
+// networkNode is what the SiteNetwork, an admission and an enrollment say of one node, each as far as there is one.
+type networkNode struct {
+	// declared is the SiteNetwork's node, or the leaf an admission of a node it does not declare makes of it.
+	declared  stationv1alpha1.SiteNetworkNode
+	admission *stationv1alpha1.NodeAdmission
+	// noAddress is why the admission has no tunnel address, or its code none.
+	noAddress  error
+	enrollment *stationv1alpha1.NetworkEnrollment
+	answer     *stationv1alpha1.NetworkEnrollmentStatus
+	membership membership
+	// computed is an admitted member's document, and joinConfig that of its code's tunnel.
+	computed   stationv1alpha1.NodeAdmissionStatus
+	joinConfig string
 }
 
-// networkMembers are the members, and how each one takes part.
-type networkMembers struct {
-	list []network.Member
-	// enrollmentMembers: every enrollment's answer, and those that are members.
-	answerOf     map[string]*stationv1alpha1.NetworkEnrollmentStatus
-	enrollmentOf map[string]*stationv1alpha1.NetworkEnrollment
-	enrolled     map[string]bool
-	// declaredMembers and admissionMembers: members with no enrollment to answer.
-	declaredOnly, keyDeclared map[string]bool
-	addressTaken              []string
-	joining                   map[string]*stationv1alpha1.NodeAdmission
-}
+// membership is what makes a node a member; only one that enrolled has an enrollment to answer.
+type membership int
 
-func newNetworkMembers() networkMembers {
-	return networkMembers{
-		answerOf:     map[string]*stationv1alpha1.NetworkEnrollmentStatus{},
-		enrollmentOf: map[string]*stationv1alpha1.NetworkEnrollment{},
-		enrolled:     map[string]bool{},
-		declaredOnly: map[string]bool{},
-		keyDeclared:  map[string]bool{},
-		joining:      map[string]*stationv1alpha1.NodeAdmission{},
+const (
+	notMember membership = iota
+	enrolledMember
+	declaredMember // by its key in the SiteNetwork
+	admittedMember // by the key its admission was redeemed with
+)
+
+// node is the node of a member ID, one nothing is known of yet when there is none.
+func (p *networkPass) node(id string) *networkNode {
+	if p.nodes[id] == nil {
+		p.nodes[id] = &networkNode{}
 	}
+	return p.nodes[id]
 }
 
 // siteOf is the site a node names (the SiteNetwork's entry before its
 // admission), or else its cluster's.
-func (p *networkPass) siteOf(clusterID, nodeName string) string {
-	id := memberID(clusterID, nodeName)
-	if site := p.nodes.declared[id].Site; site != "" {
-		return site
+func (p *networkPass) siteOf(clusterID string, node *networkNode) string {
+	if node.declared.Site != "" {
+		return node.declared.Site
 	}
-	if admission := p.nodes.admissions[id]; admission != nil && admission.Spec.Site != "" {
-		return admission.Spec.Site
+	if node.admission != nil && node.admission.Spec.Site != "" {
+		return node.admission.Spec.Site
 	}
 	return p.sites.siteOfCluster[clusterID]
 }
@@ -83,9 +84,9 @@ func (p *networkPass) siteOf(clusterID, nodeName string) string {
 // and makes a member of every other one.
 func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnrollment) {
 	movedTo := map[string]string{}
-	for id, admission := range p.nodes.admissions {
-		if admission.Spec.PublicKey != "" && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined {
-			movedTo[admission.Spec.PublicKey] = id
+	for id, node := range p.nodes {
+		if node.redeemed() {
+			movedTo[node.admission.Spec.PublicKey] = id
 		}
 	}
 	for i := range enrollments {
@@ -94,43 +95,48 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 		answer := &stationv1alpha1.NetworkEnrollmentStatus{
 			ObservedGeneration: enrollment.Generation, Phase: stationv1alpha1.NetworkEnrollmentRejected, PublicKey: enrollment.Spec.PublicKey,
 		}
-		p.members.answerOf[id], p.members.enrollmentOf[id] = answer, enrollment
-		if p.leftOut(answer, enrollment, id, movedTo[enrollment.Spec.PublicKey]) {
+		node := p.node(id)
+		node.enrollment, node.answer = enrollment, answer
+		if p.leftOut(node, id, movedTo[enrollment.Spec.PublicKey]) {
 			continue
 		}
-		node := p.nodes.declared[id]
+		declared := node.declared
 		// A key the SiteNetwork declares is the operator's and wins over the
 		// reported one: declaring a new key rekeys an enrolled node, whose
 		// hubs would otherwise only ever know the key it enrolled with.
-		answer.PublicKey = cmp.Or(node.PublicKey, answer.PublicKey)
-		answer.Role = cmp.Or(node.Role, string(network.RoleLeaf))
+		answer.PublicKey = cmp.Or(declared.PublicKey, answer.PublicKey)
+		answer.Role = cmp.Or(declared.Role, string(network.RoleLeaf))
 		// A node the SiteNetwork declares without an address has its admission's.
-		address := node.Address
-		if admission := p.nodes.admissions[id]; address == "" && admission != nil {
-			address = admission.Status.Address
+		address := declared.Address
+		if address == "" && node.admission != nil {
+			address = node.admission.Status.Address
 		}
 		if address == "" {
 			answer.Reason = "the node has no tunnel address: it needs a node admission, or an address declared in SiteNetwork.spec.nodes"
 			continue
 		}
-		member := nodeMember(id, answer.Site, network.Role(answer.Role), answer.PublicKey, address, node)
+		member := nodeMember(id, answer.Site, network.Role(answer.Role), answer.PublicKey, address, declared)
 		for i := range member.Endpoints {
 			if member.Endpoints[i].Address == "" && len(enrollment.Spec.Addresses) > 0 {
-				port := cmp.Or(int(node.ListenPort), int(p.spec.ListenPort))
+				port := cmp.Or(int(declared.ListenPort), int(p.spec.ListenPort))
 				member.Endpoints[i].Address = net.JoinHostPort(enrollment.Spec.Addresses[0], strconv.Itoa(port))
 			}
 		}
-		member.Uplink = node.Uplink
-		p.members.list = append(p.members.list, member)
-		p.members.enrolled[id] = true
+		member.Uplink = declared.Uplink
+		p.members = append(p.members, member)
+		node.membership = enrolledMember
 	}
 }
 
+// redeemed says whether a machine that has yet to join redeemed the node's admission: it now holds the node's name.
+func (n *networkNode) redeemed() bool {
+	return n.admission != nil && n.admission.Spec.PublicKey != "" && n.admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
+}
+
 // leftOut says on an enrollment's answer why it cannot take part, if it cannot,
-// and otherwise the site it is a member of.
-func (p *networkPass) leftOut(
-	answer *stationv1alpha1.NetworkEnrollmentStatus, enrollment *stationv1alpha1.NetworkEnrollment, id, movedTo string,
-) bool {
+// and otherwise the site it is a member of. movedTo is the node its machine redeemed an admission of, if it did.
+func (p *networkPass) leftOut(node *networkNode, id, movedTo string) bool {
+	enrollment, answer := node.enrollment, node.answer
 	switch {
 	case enrollment.Spec.Retired:
 		answer.Reason = "the node was removed; a machine admitted under the name takes the record over"
@@ -144,12 +150,7 @@ func (p *networkPass) leftOut(
 		answer.Phase, answer.Reason = stationv1alpha1.NetworkEnrollmentPending, "the node has not reported a public key"
 		return true
 	}
-	answer.Site = p.siteOf(enrollment.Spec.ClusterID, enrollment.Name)
-	// A redeemed admission names the machine that now holds this node name; an enrollment with another key is the
-	// machine it replaced.
-	admission := p.nodes.admissions[id]
-	redeemed := admission != nil && admission.Spec.PublicKey != "" && admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
-	replaced := redeemed && admission.Spec.PublicKey != enrollment.Spec.PublicKey
+	answer.Site = p.siteOf(enrollment.Spec.ClusterID, node)
 	switch {
 	case answer.Site == "":
 		answer.Reason = "cluster " + enrollment.Spec.ClusterID + " is not in any site of the SiteNetwork"
@@ -157,10 +158,9 @@ func (p *networkPass) leftOut(
 		answer.Reason = "the node names the site " + answer.Site + ", which the SiteNetwork does not have"
 		answer.Site = ""
 	case movedTo != "" && movedTo != id:
-		// A machine that redeemed an admission elsewhere has moved: the
-		// enrollment it left behind, under the same key, no longer speaks for it.
+		// The enrollment the machine left behind, under the same key, no longer speaks for it.
 		answer.Reason = "the machine moved to " + movedTo
-	case replaced:
+	case node.redeemed() && node.admission.Spec.PublicKey != enrollment.Spec.PublicKey:
 		answer.Reason = "superseded by the machine admitted under this node name"
 	default:
 		return false
@@ -182,17 +182,18 @@ func nodeMember(id, site string, role network.Role, publicKey, address string, n
 // its peers must know it for its tunnel, and with it its path to Station API,
 // to exist. Its own document is published in the SiteNetwork's status (Declared).
 func (p *networkPass) declaredMembers() {
-	for _, node := range p.spec.Nodes {
-		id := memberID(node.ClusterID, node.NodeName)
-		if node.PublicKey == "" || node.Address == "" || p.members.enrolled[id] {
+	for _, declared := range p.spec.Nodes {
+		id := memberID(declared.ClusterID, declared.NodeName)
+		node := p.node(id)
+		if declared.PublicKey == "" || declared.Address == "" || node.membership == enrolledMember {
 			continue
 		}
-		if holder := p.nodes.holderOf[node.Address]; holder != "" && holder != id {
-			p.members.addressTaken = append(p.members.addressTaken, fmt.Sprintf("%s is declared at %s, which is %s's", id, node.Address, holder))
+		if holder := p.holderOf[declared.Address]; holder != "" && holder != id {
+			p.addressTaken = append(p.addressTaken, fmt.Sprintf("%s is declared at %s, which is %s's", id, declared.Address, holder))
 			continue
 		}
-		p.members.declaredOnly[id], p.members.keyDeclared[id] = true, true
-		site := p.siteOf(node.ClusterID, node.NodeName)
-		p.members.list = append(p.members.list, nodeMember(id, site, network.Role(node.Role), node.PublicKey, node.Address, node))
+		node.membership = declaredMember
+		site := p.siteOf(declared.ClusterID, node)
+		p.members = append(p.members, nodeMember(id, site, network.Role(declared.Role), declared.PublicKey, declared.Address, declared))
 	}
 }
