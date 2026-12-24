@@ -132,27 +132,4 @@ func TestBootstrapMemberLeaseWithLegacyKubernetesRBAC(t *testing.T) {
 	}
 }
 
-func TestLegacyReleaseTreeRetainsMemberFenceRules(t *testing.T) {
-	definitions, err := ParseDefinitions(releaseMemberRBAC, []byte(`apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: rlark-release
-  namespace: rlark-system
-rules:
-- apiGroups: ["apps"]
-  resources: ["deployments"]
-  verbs: ["update"]
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsed rbacv1.Role
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(definitions[0].Object, &parsed); err != nil {
-		t.Fatal(err)
-	}
-	if len(parsed.Rules) != 4 || parsed.Rules[0].Resources[0] != "deployments" || parsed.Rules[1].ResourceNames[0] != clusterupgrade.LeaseName || parsed.Rules[3].Resources[0] != "jobs" {
-		t.Fatalf("unexpected rules: %+v", parsed.Rules)
-	}
-}
-
 func neverExited(context.Context, string, string) (bool, error) { return false, nil }

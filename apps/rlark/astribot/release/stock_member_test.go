@@ -25,7 +25,6 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	lab.Agent = oldRLark
 	desired.Clusters["lab"] = lab
 	run := newRun(t, s, environment, desired, nil)
-	run.Tree.stockUpgradeBootstrap = true
 	clusters := s.management.Resource(clusterGVR)
 	stock, err := clusters.Get(ctx, "lab", metav1.GetOptions{})
 	if err != nil {
@@ -174,7 +173,6 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	var log bytes.Buffer
 	run := newRun(t, s, environment, desired, &log)
 	run.log = logTo{out: &log}
-	run.Tree.stockUpgradeBootstrap = true
 	work, releaseMembers, err := run.holdMembers(ctx)
 	if err != nil {
 		t.Fatal(err)

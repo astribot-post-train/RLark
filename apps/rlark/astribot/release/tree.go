@@ -96,8 +96,7 @@ type Tree struct {
 	// Compose is the control plane's compose file (astribot/release/control-plane/rlark.compose.yaml).
 	Compose string
 	// Environments are the names of the tree's environments (astribot/release/environments/<name>.yaml).
-	Environments          []string
-	stockUpgradeBootstrap bool
+	Environments []string
 }
 
 // Pinned are images no build of a tree makes (component -> image by digest) and values of the catalog's Addons that
@@ -141,10 +140,6 @@ func ReadTree(file string) (Tree, error) {
 			continue
 		case matched(environmentFiles, name):
 			tree.Environments = append(tree.Environments, strings.TrimSuffix(path.Base(name), ".yaml"))
-			continue
-		case name == stockMemberRBACPath:
-			// The tree is new enough to bring the stock upgrade executor's RBAC (stock_member.go embeds its own).
-			tree.stockUpgradeBootstrap = true
 			continue
 		}
 		if err := tree.read(name, reader); err != nil {
@@ -227,23 +222,6 @@ func ParseDefinitions(name string, data []byte) ([]*unstructured.Unstructured, e
 			continue
 		}
 		definition := &unstructured.Unstructured{Object: object}
-		if name == releaseMemberRBAC && definition.GetKind() == "Role" &&
-			definition.GetName() == "rlark-release" && definition.GetNamespace() == agentNamespace {
-			// A rollback to a tree from before member-rbac.yaml stated the member Lease rules keeps them: this tool
-			// fences its writes and releases the member Lease with them.
-			var role rbacv1.Role
-			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object, &role); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			addMemberLeaseRules(&role)
-			canonical, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&role)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			if err := unstructured.SetNestedField(definition.Object, canonical["rules"], "rules"); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-		}
 		if _, known := definitionKinds[definition.GetKind()]; !known {
 			return nil, fmt.Errorf("%s: a %s is not a definition the release writes", name, definition.GetKind())
 		}

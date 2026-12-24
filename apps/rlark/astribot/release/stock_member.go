@@ -33,8 +33,6 @@ var stockMemberDefinitions = func() []*unstructured.Unstructured {
 
 const stockUpgradeStage = "stock-upgrades"
 
-const stockMemberRBACPath = "apps/rlark/astribot/release/stock_member_rbac.yaml"
-
 const stockPolicyOwner = "rlark.io/stock-policy-cluster-uid"
 
 type stockDeferredError struct{ reason string }
@@ -49,7 +47,7 @@ func (r *Run) deferStockMember(name, reason string) Change {
 }
 
 func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, error) {
-	if r.Desired.StockExecutor == "" || r.Tree == nil || !r.Tree.stockUpgradeBootstrap || r.Desired.Clusters[name].Agent == "" {
+	if r.Desired.StockExecutor == "" || r.Tree == nil || r.Desired.Clusters[name].Agent == "" {
 		return nil, nil
 	}
 	cluster, err := readCluster(ctx, r.Site.Management, name)
