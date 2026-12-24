@@ -1,21 +1,8 @@
-@shared site-registry-config.yaml
-{{- define "config" }}
-            config.yml: |
-              {{- template "warnings-and-storage" }}
-              {{- template "s3-store" . }}
-                maintenance:
-                  readonly:
-                    enabled: true
-                  uploadpurging:
-                    enabled: false
-                redirect:
-                  disable: false
-              http:
-                addr: {{ .Values.listen }}
-{{- end }}
 {{- if eq .Values.role "mirror" }}
 {{- $app := .AddonName }}
 @shared site-registry-configmap.yaml
+  @shared site-registry-mirror-files.yaml
+---
 # A read-only cache on every node, straight from the object store: no volume, no account, no relay.
 apiVersion: apps/v1
 kind: DaemonSet
@@ -25,7 +12,7 @@ spec:
   @shared app-pods.yaml
       annotations:
         rlark.io/config: |
-          {{- template "config" . }}
+          @shared site-registry-mirror-files.yaml
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -37,10 +24,8 @@ spec:
         - name: registry
           @shared site-registry-process.yaml
           env:
-            - {name: OTEL_TRACES_EXPORTER, value: none}
+            @shared site-registry-env.yaml
             @shared site-registry-s3-login.yaml
-            - name: REGISTRY_HTTP_SECRET
-              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: http-secret}}
           volumeMounts:
             - name: config
               mountPath: /etc/distribution

@@ -1,31 +1,9 @@
-@shared site-registry-config.yaml
-{{- define "config" }}
-            config.yml: |
-              {{- template "warnings-and-storage" }}
-                filesystem:
-                  rootdirectory: /var/lib/registry
-              proxy:
-                remoteurl: {{ .Values.upstream }}
-                ttl: {{ .Values.ttl }}
-                # The login comes from a credential helper rather than username/password: with the latter the cache
-                # asks the origin for its login method when it starts and exits if the origin is unreachable, so a
-                # site cut off from the origin could not serve even what it holds.
-                exec:
-                  command: /etc/distribution/credential-helper
-              {{- template "https-with-accounts" . }}
-            upstream-ca.crt: |
-{{ indent 14 .Values.caCert }}
-            credential-helper: |
-              #!/bin/sh
-              # docker credential helper protocol: "get", the server URL on stdin; answers the cache's login to its origin
-              [ "$1" = get ] || exit 1
-              cat > /dev/null
-              printf '{"Username":"%s","Secret":"%s"}' "$(cat /run/site-registry/proxy-username)" "$(cat /run/site-registry/proxy-password)"
-{{- end }}
 {{- if eq .Values.role "cache" }}
 {{- $app := .AddonName }}
 {{- $directory := .Values.cacheDir }}
 @shared site-registry-configmap.yaml
+  @shared site-registry-cache-files.yaml
+---
 # The site's pull-through cache: one process on the chosen node, its layers in a volume of that node.
 apiVersion: apps/v1
 kind: Deployment
@@ -37,21 +15,19 @@ spec:
   @shared one-pod.yaml
       annotations:
         rlark.io/config: |
-          {{- template "config" . }}
+          @shared site-registry-cache-files.yaml
     spec:
       @shared site-registry-pod.yaml
       containers:
         - name: registry
           @shared site-registry-process.yaml
           env:
-            - {name: OTEL_TRACES_EXPORTER, value: none}
+            @shared site-registry-env.yaml
             - {name: HTTPS_PROXY, value: "http://127.0.0.1:{{ .Values.relayPort }}"}
             - {name: SSL_CERT_FILE, value: /etc/distribution/upstream-ca.crt}
             # One connection per upstream request: over HTTP/2 every request shares one TCP connection, and one
             # stalled stream on it holds up all fetches from the origin.
             - {name: GODEBUG, value: http2client=0}
-            - name: REGISTRY_HTTP_SECRET
-              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: http-secret}}
           volumeMounts:
             - {name: config, mountPath: /etc/distribution}
             - {name: data, mountPath: /var/lib/registry}

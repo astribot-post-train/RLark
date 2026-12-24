@@ -1,0 +1,23 @@
+config.yml: |
+  version: 0.1
+  log: {level: warn}
+  storage:
+    filesystem:
+      rootdirectory: /var/lib/registry
+  proxy:
+    remoteurl: {{ .Values.upstream }}
+    ttl: {{ .Values.ttl }}
+    # The login comes from a credential helper rather than username/password: with the latter the cache
+    # asks the origin for its login method when it starts and exits if the origin is unreachable, so a
+    # site cut off from the origin could not serve even what it holds.
+    exec:
+      command: /etc/distribution/credential-helper
+  @shared site-registry-https.yaml
+{{- /* Every line of the certificate at one indentation, deeper than either place this text is put. */}}
+upstream-ca.crt: |{{ "\n" }}{{ indent 14 .Values.caCert }}
+credential-helper: |
+  #!/bin/sh
+  # docker credential helper protocol: "get", the server URL on stdin; answers the cache's login to its origin
+  [ "$1" = get ] || exit 1
+  cat > /dev/null
+  printf '{"Username":"%s","Secret":"%s"}' "$(cat /run/site-registry/proxy-username)" "$(cat /run/site-registry/proxy-password)"

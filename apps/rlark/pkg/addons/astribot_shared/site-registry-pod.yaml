@@ -19,7 +19,11 @@ initContainers:
     command: [sh, -c]
     args:
       - |
-        @shared site-registry-own-volume.sh
+        device=$(stat -c %d /var/lib/registry)
+        if [ "$device" = "$(stat -c %d /run/parent)" ]; then
+          echo "$1 is not a volume of its own (device $device, same as its parent); declare it as a node volume"
+          exit 1
+        fi
       - volume
       - {{ $directory | printf "%q" }}
     volumeMounts:

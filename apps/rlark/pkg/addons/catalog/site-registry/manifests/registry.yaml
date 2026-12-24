@@ -1,36 +1,11 @@
-@shared site-registry-config.yaml
-{{- define "store" }}
-{{- template "warnings-and-storage" }}
-{{- if eq .Values.storage "filesystem" }}
-                filesystem:
-                  rootdirectory: /var/lib/registry
-{{- else }}
-{{- template "s3-store" . }}
-                redirect:
-                  disable: true
-{{- end }}
-                # Images go by digest (an image no one names any more is deleted, then garbage-collect frees its layers).
-                delete:
-                  enabled: true
-{{- end }}
-{{- define "config" }}
-            config.yml: |
-            {{- template "store" . }}
-            {{- template "https-with-accounts" . }}
-            {{- if .Values.localListen }}
-            # The same store at an entry on the node's loopback, for what runs on the node itself: plain HTTP, no account.
-            config-local.yml: |
-            {{- template "store" . }}
-              http:
-                addr: {{ .Values.localListen }}
-            {{- end }}
-{{- end }}
 {{- if eq .Values.role "registry" }}
 {{- $app := .AddonName }}
 {{- $onNode := eq .Values.storage "filesystem" }}
 {{- $directory := "" }}
 {{- if $onNode }}{{ $directory = .Values.dataDir }}{{ end }}
 @shared site-registry-configmap.yaml
+  @shared site-registry-registry-files.yaml
+---
 # The site's registry: one process on the chosen node, its store in a volume of that node (storage filesystem) or in the
 # object store (storage s3).
 apiVersion: apps/v1
@@ -43,20 +18,18 @@ spec:
   @shared one-pod.yaml
       annotations:
         rlark.io/config: |
-          {{- template "config" . }}
+          @shared site-registry-registry-files.yaml
     spec:
       @shared site-registry-pod.yaml
       containers:
         - name: registry
           @shared site-registry-process.yaml
           env: &registry-env
-            - {name: OTEL_TRACES_EXPORTER, value: none}
+            @shared site-registry-env.yaml
             {{- if not $onNode }}
             - {name: HTTPS_PROXY, value: "http://127.0.0.1:{{ .Values.relayPort }}"}
             @shared site-registry-s3-login.yaml
             {{- end }}
-            - name: REGISTRY_HTTP_SECRET
-              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: http-secret}}
           volumeMounts:
             - {name: config, mountPath: /etc/distribution}
             {{- if $onNode }}
@@ -70,7 +43,9 @@ spec:
           imagePullPolicy: IfNotPresent
           args: [/etc/distribution/config-local.yml]
           env: *registry-env
-          readinessProbe: {{ template "answers-at" .Values.localListen }}
+          readinessProbe:
+            tcpSocket: {host: {{ index (splitList ":" .Values.localListen) 0 | printf "%q" }}, port: {{ index (splitList ":" .Values.localListen) 1 }}}
+            periodSeconds: 10
           resources:
             requests: {cpu: 50m, memory: 64Mi}
           volumeMounts:

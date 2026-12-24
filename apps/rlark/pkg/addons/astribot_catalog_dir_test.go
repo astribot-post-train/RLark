@@ -480,7 +480,7 @@ func TestSiteRegistryRendersTheSitesRoles(t *testing.T) {
 		containers  int
 	}{
 		{map[string]string{"storage": "filesystem", "volumeSize": "300G", "localListen": "127.0.0.1:5443"}, 1, 2},
-		{map[string]string{"role": "cache", "upstream": "https://origin.rlark.internal:5443", "caCert": "x", "prewarm": "registry.rlark.internal:5443/fleet/robot@sha256:z"}, 2, 2},
+		{map[string]string{"role": "cache", "upstream": "https://origin.rlark.internal:5443", "caCert": "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----", "prewarm": "registry.rlark.internal:5443/fleet/robot@sha256:z"}, 2, 2},
 	} {
 		values := maps.Clone(base)
 		maps.Copy(values, test.values)

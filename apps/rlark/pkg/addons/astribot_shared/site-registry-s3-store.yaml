@@ -1,0 +1,8 @@
+s3:
+  bucket: {{ .Values.s3Bucket }}
+  region: {{ .Values.s3Region }}
+  regionendpoint: {{ .Values.s3Endpoint }}
+  rootdirectory: {{ .Values.s3RootDirectory }}
+  chunksize: 5242880
+  secure: true
+  v4auth: true
