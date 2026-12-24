@@ -139,7 +139,7 @@ claim_takeover() {
   [ "$(marker_digest)" = "$inspected_marker" ] || fail 'historical tunnel owner changed while verifying its identity'
   [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'historical tunnel changed while verifying its identity'
   reset_worker
-  rm -f "$marker.node" "$marker.identity"
+  rm -f "$marker.identity"
   write_marker "$owner"
   remember_identity
 }

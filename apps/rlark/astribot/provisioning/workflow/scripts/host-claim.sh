@@ -21,13 +21,12 @@ write_marker() {
 
 # claim_host makes the attempt the host's owner, if the host is its already or holds no installation.
 claim_host() {
-  test -n "$owner"
   lock_host
   if [ -e "$marker" ]; then
     saved=$(cat "$marker")
     [ "$saved" != "$owner" ] || return 0
     host_unused || refuse installation_artifacts 'host belongs to another attempt and still has installation artifacts'
-    rm -f "$marker.cluster" "$marker.node" "$marker.identity"
+    rm -f "$marker.cluster" "$marker.identity"
   else
     host_unused || refuse installation_artifacts 'host has installation artifacts without a matching ownership record'
   fi
