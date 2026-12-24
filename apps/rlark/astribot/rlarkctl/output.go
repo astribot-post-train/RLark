@@ -2,6 +2,7 @@ package rlarkctl
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -135,7 +138,7 @@ func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadClos
 		_, err = io.Copy(cmd.OutOrStdout(), from)
 		return err
 	}
-	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := newFile(out)
 	if err != nil {
 		return err
 	}
@@ -152,6 +155,21 @@ func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadClos
 	defer from.Close()
 	written, err := io.Copy(file, from)
 	return errors.Join(err, file.Truncate(written), file.Close())
+}
+
+// newFile makes a file that only its owner reads. One that is there stays as it is, and is an error.
+func newFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+}
+
+// writeWhole has write fill the file. An interrupt ends it, and a file that did not come whole is removed.
+func writeWhole(ctx context.Context, file *os.File, write func(context.Context) error) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := errors.Join(write(ctx), file.Close()); err != nil {
+		return errors.Join(err, os.Remove(file.Name()))
+	}
+	return nil
 }
 
 // reserve takes the room for an answer on the disk; what the answer leaves of it is cut off afterwards.

@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path"
 	"path/filepath"
-	"syscall"
 
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
@@ -47,38 +45,42 @@ func (o *options) podUpload() *cobra.Command {
 	return &cobra.Command{
 		Use: "upload <pod> <file> [path]", Short: "Put a file into a worker (default: the shell's directory)", Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			file, err := os.Open(args[1])
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			info, err := file.Stat()
-			if err != nil {
-				return err
-			}
 			into := "./" + filepath.Base(args[1])
 			if len(args) == 3 {
 				into = args[2]
 			}
-			if err := o.confirm(cmd, "Put "+args[1]+" into the worker "+args[0]+" as "+into+". A file there is replaced."); err != nil {
-				return err
-			}
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
-			connection, err := c.terminal(cmd, args[0], nil)
-			if err != nil {
-				return err
-			}
-			defer connection.Close()
-			if err := sendFile(connection, file, info.Size(), into); err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "uploaded", into)
-			return nil
+			return o.uploadToPod(cmd, args[0], args[1], into)
 		},
 	}
+}
+
+func (o *options) uploadToPod(cmd *cobra.Command, pod, name, into string) error {
+	file, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if err := o.confirm(cmd, "Put "+name+" into the worker "+pod+" as "+into+". A file there is replaced."); err != nil {
+		return err
+	}
+	c, err := o.client()
+	if err != nil {
+		return err
+	}
+	connection, err := c.terminal(cmd, pod, nil)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+	if err := sendFile(connection, file, info.Size(), into); err != nil {
+		return err
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "uploaded", into)
+	return nil
 }
 
 // sendFile sends the file in chunks and waits until the worker says that it has it.
@@ -131,7 +133,7 @@ func (o *options) podDownload() *cobra.Command {
 	}
 }
 
-// receiveFile gets the worker's file at from into the new file out; the part of a file that did not come whole is removed.
+// receiveFile gets the worker's file at from into the new file out.
 func receiveFile(ctx context.Context, connection *websocket.Conn, from, out string) error {
 	if err := connection.WriteJSON(terminalMessage{Type: "file-download", Path: from}); err != nil {
 		return err
@@ -143,21 +145,20 @@ func receiveFile(ctx context.Context, connection *websocket.Conn, from, out stri
 	if started.Type != "file-download-start" {
 		return fmt.Errorf("the worker answered %s", started.Type)
 	}
-	// An interrupt ends the transfer, and with it goes the part of the file that came.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
-	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := newFile(out)
 	if err != nil {
 		return err
 	}
-	_, err = nextTransferMessage(connection, file)
-	written, _ := file.Seek(0, io.SeekCurrent)
-	if err = errors.Join(err, file.Close()); err == nil && written != started.Size {
-		err = fmt.Errorf("%d of %d bytes came", written, started.Size)
-	}
-	if err != nil {
-		return errors.Join(err, os.Remove(out))
-	}
-	return nil
+	return writeWhole(ctx, file, func(ctx context.Context) error {
+		// The connection's reads know no context: an interrupt closes it.
+		defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
+		if _, err := nextTransferMessage(connection, file); err != nil {
+			return err
+		}
+		written, err := file.Seek(0, io.SeekCurrent)
+		if err == nil && written != started.Size {
+			err = fmt.Errorf("%d of %d bytes came", written, started.Size)
+		}
+		return err
+	})
 }

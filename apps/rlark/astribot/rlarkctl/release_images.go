@@ -2,13 +2,10 @@ package rlarkctl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/spf13/cobra"
@@ -236,18 +233,15 @@ before it pulls anything. An image that is not of the platform is not in the arc
 	return cmd
 }
 
-// writeArchive writes the platform's images to the file output and returns them. An interrupt ends the copy, and an
-// unfinished archive is removed.
-func writeArchive(ctx context.Context, client *release.RegistryClient, output string, images []string, platform string) ([]string, error) {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
+// writeArchive writes the platform's images to the file output and returns them.
+func writeArchive(ctx context.Context, client *release.RegistryClient, output string, images []string, platform string) (held []string, err error) {
 	file, err := os.Create(output)
 	if err != nil {
 		return nil, err
 	}
-	held, err := client.Archive(ctx, file, images, platform)
-	if err = errors.Join(err, file.Close()); err != nil {
-		_ = os.Remove(output)
-	}
+	err = writeWhole(ctx, file, func(ctx context.Context) error {
+		held, err = client.Archive(ctx, file, images, platform)
+		return err
+	})
 	return held, err
 }
