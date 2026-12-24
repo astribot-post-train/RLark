@@ -1,4 +1,4 @@
-certs=$(sed -n "s/^ *config_path *= *[\"']\([^\"':]*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1 || true)
+certs=$(sed -n "s/^ *config_path *= *[\"']\([^\"':]*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1)
 certs=${certs:-/etc/$runtime/certs.d}
 # hosts_toml HOST: how containerd pulls from HOST. ca is relative to the file's directory: the same file holds
 # for any runtime's certs.d, so the installer can lay down exactly these bytes before the node joins.
