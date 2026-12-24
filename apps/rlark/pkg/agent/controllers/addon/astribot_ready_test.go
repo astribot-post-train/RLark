@@ -2,6 +2,8 @@ package addon
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -12,6 +14,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -171,6 +174,27 @@ func TestCheckReadyDaemonSetNamesTheNodesItWaitsOn(t *testing.T) {
 	want := "DaemonSet trust: 1/4 ready; waiting on nb260706069 (node NotReady), wendychen (ImagePullBackOff), zhou (CrashLoopBackOff)"
 	if err != nil || ready || msg != want {
 		t.Fatalf("checkReady = %v %q %v, want %q", ready, msg, err, want)
+	}
+}
+
+// A node that could not be read is not reported as gone.
+func TestNotReadyPodsTellAFailedReadFromAMissingNode(t *testing.T) {
+	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "trust", Namespace: "rlark-system"},
+		Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "trust"}}}}
+	pod := func(name, node string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "rlark-system", Labels: map[string]string{"app": "trust"}}, Spec: corev1.PodSpec{NodeName: node}}
+	}
+	cl := fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).WithObjects(pod("t1", "gone"), pod("t2", "unread")).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+			if key.Name == "unread" {
+				return errors.New("timed out")
+			}
+			return c.Get(ctx, key, object, options...)
+		}}).Build()
+	r := &pullReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: cl}}}
+	waiting, err := r.notReadyPods(context.Background(), ds)
+	if want := []string{"gone (node not found)", "unread (node not read: timed out)"}; err != nil || !slices.Equal(waiting, want) {
+		t.Fatalf("notReadyPods = %q %v, want %q", waiting, err, want)
 	}
 }
 

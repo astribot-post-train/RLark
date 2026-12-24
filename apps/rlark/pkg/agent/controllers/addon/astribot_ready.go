@@ -9,6 +9,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -137,8 +138,12 @@ func (r *pullReconciler) notReadyPods(ctx context.Context, ds *appsv1.DaemonSet)
 	notReady := func(pod *corev1.Pod) bool { return !rollout.PodReady(pod) }
 	return r.waitingPods(ctx, ds, notReady, func(pod *corev1.Pod) (string, error) {
 		node := &corev1.Node{}
-		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); err != nil {
+		err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node)
+		if apierrors.IsNotFound(err) {
 			return onNode(pod, "node not found"), nil
+		}
+		if err != nil {
+			return onNode(pod, "node not read: "+err.Error()), nil
 		}
 		return onNode(pod, podWaitReason(pod, node)), nil
 	})
