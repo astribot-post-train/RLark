@@ -133,7 +133,7 @@ func (r removal) describe(pods []rlark.Pod) string {
 // remove asks the station-controller for the removal and, unless noWait, waits until it is done.
 func (c *client) remove(cmd *cobra.Command, r removal, flags nodeRemoval) error {
 	body := object{
-		"action": "Remove", "request_id": "remove-" + uuid.NewString(), "cluster_id": r.cluster, "node_name": r.name,
+		"action": station.NodeOperationRemove, "request_id": "remove-" + uuid.NewString(), "cluster_id": r.cluster, "node_name": r.name,
 	}
 	if r.uid != "" {
 		body["node_uid"] = r.uid

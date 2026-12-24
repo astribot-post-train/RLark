@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -62,9 +63,18 @@ func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Durati
 	if err != nil {
 		return err
 	}
+	if err := c.startOnceStopped(ctx, name, answer, timeout); err != nil {
+		return fmt.Errorf("stopped and not started: %w", err)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "started", name)
+	return nil
+}
+
+// startOnceStopped starts a Job when none of its workers is left; answer is the one that stopped it.
+func (c *client) startOnceStopped(ctx context.Context, name string, answer any, timeout time.Duration) error {
 	stopped, err := typed[rlark.Job](answer)
 	if err != nil {
-		return fmt.Errorf("stopped and not started: %w", err)
+		return err
 	}
 	err = poll(ctx, timeout, func() (bool, error) {
 		job, err := read[rlark.Job](ctx, c, jobPath(name))
@@ -77,11 +87,8 @@ func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Durati
 		return job.Status.Phase == rlark.JobPhaseStopped && !hasWorkers && job.Status.ObservedGeneration >= stopped.Generation, nil
 	})
 	if err != nil {
-		return fmt.Errorf("stopped and not started: %w", err)
+		return err
 	}
-	if _, err := c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil); err != nil {
-		return fmt.Errorf("stopped and not started: %w", err)
-	}
-	fmt.Fprintln(cmd.OutOrStdout(), "started", name)
-	return nil
+	_, err = c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil)
+	return err
 }

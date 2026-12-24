@@ -1163,7 +1163,7 @@ func TestRobotTakeoverWaitsUntilItChangedHands(t *testing.T) {
 
 func TestRobotRebootIsOfTheVerifiedMachineOnce(t *testing.T) {
 	node := func(uid, more string) string {
-		return `{"metadata":{"resourceVersion":"7"` + more + `},"status":{"kubernetesNodeUID":"` + uid + `"}}`
+		return `{"metadata":{"name":"s1u-1","namespace":"agent-a","resourceVersion":"7"` + more + `},"status":{"kubernetesNodeUID":"` + uid + `"}}`
 	}
 	var request string
 	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster,

@@ -42,19 +42,14 @@ func pollEvery(ctx context.Context, timeout, interval time.Duration, check func(
 	}
 }
 
-// retryable: a read that may succeed the next time, which a wait lives through (a restarting Gateway, an operation
-// that cannot be read yet).
-func retryable(err error) bool {
-	var refused *apiError
-	return !errors.As(err, &refused) || refused.status == http.StatusNotFound || refused.status >= 500
-}
-
-// unlessRetryable is the error a wait ends with.
+// unlessRetryable is the error a wait ends with: nil for a read that may succeed the next time (a restarting Gateway,
+// an operation that cannot be read yet).
 func unlessRetryable(err error) error {
-	if retryable(err) {
-		return nil
+	var refused *apiError
+	if errors.As(err, &refused) && refused.status != http.StatusNotFound && refused.status < 500 {
+		return err
 	}
-	return err
+	return nil
 }
 
 // follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh.
@@ -63,10 +58,10 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered rec
 	return poll(cmd.Context(), timeout, func() (bool, error) {
 		answer, err := c.call(cmd.Context(), http.MethodGet, path, nil)
 		if err != nil {
-			if failures++; failures >= 10 || !retryable(err) {
-				return false, err
+			if failures++; failures < 10 {
+				err = unlessRetryable(err)
 			}
-			return false, nil
+			return false, err
 		}
 		failures = 0
 		if w.fresh != nil {

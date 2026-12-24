@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -107,18 +108,13 @@ func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, 
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if machine.Phase == "Admitted" {
-			if stopped != "" && machine.Operation == stopped {
-				return false, nil
-			}
-			if machine.Problem != "" {
-				return false, fmt.Errorf("stopped: %s %s (the same command tries again)", machine.Problem, machine.Message)
-			}
-			if stage := handoverStage(machine); stage != last {
+		if machine.Phase == string(station.MachineAdmitted) {
+			stage, err := handoverStage(machine, stopped)
+			if stage != "" && stage != last {
 				last = stage
 				say(cmd, name, stage)
 			}
-			return false, nil
+			return false, err
 		}
 		node, err := c.node(ctx, name, at.namespace)
 		if err != nil {
@@ -132,12 +128,18 @@ func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, 
 	})
 }
 
-// handoverStage is the last stage the machine's handover completed.
-func handoverStage(machine stations.Machine) string {
-	if machine.Join == nil || machine.Join.Stage == "" {
-		return "started"
+// handoverStage is the last stage the machine's handover completed, or the problem that stopped it; "" while the machine
+// still shows the earlier operation.
+func handoverStage(machine stations.Machine, earlier string) (string, error) {
+	switch {
+	case earlier != "" && machine.Operation == earlier:
+		return "", nil
+	case machine.Problem != "":
+		return "", fmt.Errorf("stopped: %s %s (the same command tries again)", machine.Problem, machine.Message)
+	case machine.Join == nil || machine.Join.Stage == "":
+		return "started", nil
 	}
-	return machine.Join.Stage
+	return machine.Join.Stage, nil
 }
 
 // machineCache shares one read of the machine list between the robots being waited for. A read is reused for half a
