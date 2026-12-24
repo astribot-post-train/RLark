@@ -50,7 +50,8 @@ func ParseImagePlan(input, mode string) (ImagePlan, error) {
 	if err != nil {
 		return ImagePlan{}, err
 	}
-	if stringValue(root["apiVersion"]) != "rlark.io/v1alpha1" || stringValue(root["kind"]) != "DeployConfig" || stringValue(root["plane"]) != "data" {
+	deployConfig := stringValue(root["apiVersion"]) == "rlark.io/v1alpha1" && stringValue(root["kind"]) == "DeployConfig"
+	if !deployConfig || stringValue(root["plane"]) != "data" {
 		return ImagePlan{}, errors.New("expected a data-plane rlark.io/v1alpha1 DeployConfig")
 	}
 	var plan ImagePlan

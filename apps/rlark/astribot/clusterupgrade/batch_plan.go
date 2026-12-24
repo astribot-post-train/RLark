@@ -51,9 +51,8 @@ type BatchTarget struct {
 	GrantLifetime               time.Duration
 }
 
-// ParseBatchPlan preserves the existing stock input and accepts a versioned
-// envelope for batches containing managed members. The envelope is resolved
-// before constructing each upstream ClusterUpgradeJob.
+// ParseBatchPlan reads the DeployConfig of a stock batch, as the console sends it, or the versioned envelope of a
+// batch containing managed members, which is resolved before constructing each upstream ClusterUpgradeJob.
 func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	if spec.Image == "" {
 		return BatchPlan{}, errors.New("spec.image is required")

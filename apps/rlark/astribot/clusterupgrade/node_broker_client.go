@@ -32,7 +32,8 @@ type brokerConnection struct {
 
 func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Hostname() == "" || *parsed != (url.URL{Scheme: "https", Host: parsed.Host}) {
+	bareHTTPS := err == nil && parsed.Hostname() != "" && *parsed == url.URL{Scheme: "https", Host: parsed.Host}
+	if !bareHTTPS {
 		return nil, errors.New("a valid HTTPS origin is required for the node image broker")
 	}
 	roots := x509.NewCertPool()
