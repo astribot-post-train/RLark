@@ -47,9 +47,10 @@ func join() {
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
+	// NODE_VOLUMES is empty, whatever this program was started with: a join makes no volumes of the node's.
 	settings = append(settings, "TUNNEL_ADDRESS="+granted.TunnelAddress, "TUNNEL_INTERFACE="+tunnel,
 		"JOIN_API_SERVER="+granted.Join.APIServer, "JOIN_TOKEN="+granted.Join.Token, "JOIN_CA_HASH="+granted.Join.CACertHash,
-		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES="+granted.Volumes)
+		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints, "NODE_VOLUMES=")
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
 		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"}, "RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")

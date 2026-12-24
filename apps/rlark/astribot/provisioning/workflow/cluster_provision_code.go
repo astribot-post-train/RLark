@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationadmission "github.com/rlinf/rlark/astribot/station/admission"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,7 +57,7 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	}
 	issued, status, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &stationidentity.IssueAdmissionRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: req.TTLSeconds, Public: true,
-		ControlPlane: &stationidentity.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
+		ControlPlane: &stationadmission.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
 	if refused != nil {
 		c.JSON(refused.Status, gin.H{"error": refused.Error()})

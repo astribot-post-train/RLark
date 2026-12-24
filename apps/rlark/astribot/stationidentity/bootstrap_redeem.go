@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	stationadmission "github.com/rlinf/rlark/astribot/station/admission"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -38,33 +39,33 @@ const JoinTokenIssuedAnnotation = "station.rlark.io/join-token-issued-at"
 
 // Redeem binds the code to the machine's key, and once station-controller has
 // computed the machine's tunnel returns it with a fresh join token.
-func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (BootstrapAnswer, int, error) {
+func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (stationadmission.Answer, int, error) {
 	admission, all, err := b.admission(ctx, code)
 	if err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	if admission == nil {
-		return BootstrapAnswer{State: "rejected", Reason: "unknown code"}, http.StatusNotFound, nil
+		return stationadmission.Answer{State: "rejected", Reason: "unknown code"}, http.StatusNotFound, nil
 	}
 	if admission.Annotations[AdmissionCleanupAnnotation] != "" || admission.DeletionTimestamp != nil {
-		return BootstrapAnswer{State: "rejected", Reason: "the code is being retired"}, http.StatusGone, nil
+		return stationadmission.Answer{State: "rejected", Reason: "the code is being retired"}, http.StatusGone, nil
 	}
 	spec, status := admission.Spec, admission.Status
 	switch {
 	case spec.PublicKey == "":
 		return b.bind(ctx, admission, all, publicKey)
 	case spec.PublicKey != publicKey:
-		return BootstrapAnswer{State: "rejected", Reason: "the code was redeemed by another machine"}, http.StatusConflict, nil
+		return stationadmission.Answer{State: "rejected", Reason: "the code was redeemed by another machine"}, http.StatusConflict, nil
 	}
 	// A status that has not seen this redemption yet is not an answer to it:
 	// a code given to a node for joining again leaves the old "Joined" there
 	// until station-controller has answered.
-	pending := BootstrapAnswer{State: "pending", Reason: "waiting for station-controller"}
+	pending := stationadmission.Answer{State: "pending", Reason: "waiting for station-controller"}
 	if status.ObservedGeneration != admission.Generation {
 		return pending, http.StatusAccepted, nil
 	}
 	if status.Phase == v1alpha1.NodeAdmissionJoined {
-		return BootstrapAnswer{State: "rejected", Reason: "the node has already joined"}, http.StatusGone, nil
+		return stationadmission.Answer{State: "rejected", Reason: "the node has already joined"}, http.StatusGone, nil
 	}
 	if status.Config == "" || status.PublicKey != publicKey {
 		if status.Reason != "" {
@@ -72,10 +73,10 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 		}
 		return pending, http.StatusAccepted, nil
 	}
-	ready := BootstrapAnswer{State: "ready", ClusterID: spec.ClusterID, NodeName: admission.Name,
+	ready := stationadmission.Answer{State: "ready", ClusterID: spec.ClusterID, NodeName: admission.Name,
 		TunnelAddress: status.Address, Config: json.RawMessage(status.Config)}
 	if c := spec.ControlPlane; c != nil {
-		ready.ControlPlane = &ControlPlane{Name: c.Name, PodSubnet: c.PodSubnet, ServiceSubnet: c.ServiceSubnet}
+		ready.ControlPlane = &stationadmission.ControlPlane{Name: c.Name, PodSubnet: c.PodSubnet, ServiceSubnet: c.ServiceSubnet}
 		return ready, http.StatusOK, nil
 	}
 	return b.withJoinToken(ctx, admission, ready)
@@ -83,31 +84,31 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 
 // withJoinToken completes the answer of a node that joins a cluster already there, once its site's registry cache
 // is ready: a fresh join token, and the labels it declares.
-func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeAdmission, ready BootstrapAnswer) (BootstrapAnswer, int, error) {
+func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeAdmission, ready stationadmission.Answer) (stationadmission.Answer, int, error) {
 	clusterID := ready.ClusterID
 	message, err := b.registryCachePending(ctx, clusterID)
 	if err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	if message != "" {
-		return BootstrapAnswer{State: "pending", Reason: message}, http.StatusAccepted, nil
+		return stationadmission.Answer{State: "pending", Reason: message}, http.StatusAccepted, nil
 	}
 	member, server, caHash, err := b.joinable(ctx, clusterID)
 	if err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	join, err := newJoinToken(ctx, member, clusterID, admission.Name, caHash, clock(b.Now))
 	if err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	// The machine joins where every node of the cluster reaches its API: what
 	// cluster-info says, which kubeadm join goes on with after its discovery anyway.
 	join.APIServer = server
 	if ready.Labels, err = b.declareLabels(ctx, admission, clusterID); err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	if err := b.markJoinTokenIssued(ctx, admission); err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	ready.Join, ready.Taints = &join, strings.Join(admission.Spec.Taints, ",")
 	return ready, http.StatusOK, nil
@@ -130,19 +131,19 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 // bind binds an unredeemed code to the machine's key. The code is bound only
 // once its cluster can give the machine what it joins with: a refusal leaves
 // the code as it was. (A control plane's cluster is there only once the machine is.)
-func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string) (BootstrapAnswer, int, error) {
+func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string) (stationadmission.Answer, int, error) {
 	now := metav1.NewTime(clock(b.Now))
 	if !now.Before(&admission.Spec.ExpiresAt) {
-		return BootstrapAnswer{State: "rejected", Reason: "the code has expired"}, http.StatusGone, nil
+		return stationadmission.Answer{State: "rejected", Reason: "the code has expired"}, http.StatusGone, nil
 	}
 	if admission.Spec.ControlPlane == nil {
 		if _, _, _, err := b.joinable(ctx, admission.Spec.ClusterID); err != nil {
-			return BootstrapAnswer{}, 0, err
+			return stationadmission.Answer{}, 0, err
 		}
 	}
 	cleared, err := b.reclaim(ctx, admission, all, publicKey)
 	if err != nil {
-		return BootstrapAnswer{}, 0, err
+		return stationadmission.Answer{}, 0, err
 	}
 	if len(cleared) > 0 {
 		setAnnotation(admission, SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
@@ -150,9 +151,9 @@ func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission,
 	admission.Spec.PublicKey, admission.Spec.RedeemedAt = publicKey, &now
 	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
 	if _, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
-		return BootstrapAnswer{}, 0, fmt.Errorf("record the redeemed code: %w", err)
+		return stationadmission.Answer{}, 0, fmt.Errorf("record the redeemed code: %w", err)
 	}
-	return BootstrapAnswer{State: "pending", Reason: "waiting for station-controller"}, http.StatusAccepted, nil
+	return stationadmission.Answer{State: "pending", Reason: "waiting for station-controller"}, http.StatusAccepted, nil
 }
 
 // reclaim deletes what a machine left of the joins it began with this key and
@@ -295,7 +296,7 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour,
 // with the hash of the cluster's CA kubeadm join pins.
-func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, nodeName, caHash string, now time.Time) (BootstrapJoin, error) {
+func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, nodeName, caHash string, now time.Time) (stationadmission.Join, error) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 	random := make([]byte, 22)
 	_, _ = rand.Read(random) // crypto/rand does not fail
@@ -314,7 +315,7 @@ func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, n
 		},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return BootstrapJoin{}, memberRefusal(clusterID, msgCreateJoinToken, "station-api-join-token", err)
+		return stationadmission.Join{}, memberRefusal(clusterID, msgCreateJoinToken, "station-api-join-token", err)
 	}
-	return BootstrapJoin{Token: id + "." + secret, CACertHash: caHash}, nil
+	return stationadmission.Join{Token: id + "." + secret, CACertHash: caHash}, nil
 }

@@ -1,5 +1,6 @@
-// Package admission is a machine's side of the one-time code that admits it to
-// a cluster: it redeems the code at Station API and keeps what it is admitted with.
+// Package admission is the one-time code that admits a machine to a cluster:
+// what Station API answers it with, and the machine's side, which redeems the
+// code and keeps what it is admitted with.
 package admission
 
 import (
@@ -16,22 +17,21 @@ import (
 
 const redeemInterval = 2 * time.Second
 
-// Answer is what Station API admits a machine with (apps/rlark/astribot/stationidentity, BootstrapAnswer).
+// Answer is what Station API answers a code with: in the state "ready", what it
+// admits the machine with; else why the machine waits or is refused.
 type Answer struct {
 	State         string          `json:"state"`
-	Reason        string          `json:"reason"`
-	ClusterID     string          `json:"cluster_id"`
-	NodeName      string          `json:"node_name"`
-	TunnelAddress string          `json:"tunnel_address"`
-	Config        json.RawMessage `json:"config"`
+	Reason        string          `json:"reason,omitempty"`
+	ClusterID     string          `json:"cluster_id,omitempty"`
+	NodeName      string          `json:"node_name,omitempty"`
+	TunnelAddress string          `json:"tunnel_address,omitempty"`
+	Config        json.RawMessage `json:"config,omitempty"`
 	// Join is absent when the machine becomes a control plane.
-	Join *Join `json:"join"`
+	Join *Join `json:"join,omitempty"`
 	// ControlPlane makes the machine its new cluster's control plane instead of a worker.
-	ControlPlane *ControlPlane `json:"control_plane"`
-	Labels       string        `json:"labels"`
-	Taints       string        `json:"taints"`
-	// The node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
-	Volumes string `json:"volumes"`
+	ControlPlane *ControlPlane `json:"control_plane,omitempty"`
+	Labels       string        `json:"labels,omitempty"`
+	Taints       string        `json:"taints,omitempty"`
 }
 
 // Join is what a machine joins a cluster with.
@@ -41,6 +41,7 @@ type Join struct {
 	CACertHash string `json:"ca_cert_hash"`
 }
 
+// ControlPlane is what the control plane of a new cluster is made with.
 type ControlPlane struct {
 	Name          string `json:"name"`
 	PodSubnet     string `json:"pod_subnet"`

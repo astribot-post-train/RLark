@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	stationadmission "github.com/rlinf/rlark/astribot/station/admission"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -47,14 +48,7 @@ type IssueAdmissionRequest struct {
 	// Internet: its command opens the code's own tunnel to a public hub first.
 	Public bool `json:"public,omitempty"`
 	// ControlPlane makes the machine the control plane of its cluster (the Gateway's new clusters, not a request's).
-	ControlPlane *ControlPlane `json:"-"`
-}
-
-// ControlPlane is what the control plane of a new cluster is made with.
-type ControlPlane struct {
-	Name          string `json:"name"`
-	PodSubnet     string `json:"pod_subnet"`
-	ServiceSubnet string `json:"service_subnet"`
+	ControlPlane *stationadmission.ControlPlane `json:"-"`
 }
 
 // ReissueAdmissionRequest optionally overrides a replacement code’s lifetime.

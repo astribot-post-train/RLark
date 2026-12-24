@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,25 +63,6 @@ type Bootstrap struct {
 type redeemRequest struct {
 	Code      string `json:"code"`
 	PublicKey string `json:"public_key"`
-}
-
-type BootstrapJoin struct {
-	APIServer  string `json:"api_server"`
-	Token      string `json:"token"`
-	CACertHash string `json:"ca_cert_hash"`
-}
-
-type BootstrapAnswer struct {
-	State         string          `json:"state"`
-	Reason        string          `json:"reason,omitempty"`
-	ClusterID     string          `json:"cluster_id,omitempty"`
-	NodeName      string          `json:"node_name,omitempty"`
-	TunnelAddress string          `json:"tunnel_address,omitempty"`
-	Config        json.RawMessage `json:"config,omitempty"`
-	Join          *BootstrapJoin  `json:"join,omitempty"`
-	ControlPlane  *ControlPlane   `json:"control_plane,omitempty"`
-	Labels        string          `json:"labels,omitempty"`
-	Taints        string          `json:"taints,omitempty"`
 }
 
 func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
