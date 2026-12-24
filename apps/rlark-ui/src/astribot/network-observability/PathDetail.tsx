@@ -15,7 +15,7 @@ import {
   type NetworkTrendMetric,
   type OverlayLayers,
 } from "../lib/networkObservability";
-import { recordedTransportLabel } from "./podPaths";
+import { transportLabels } from "./transportLabels";
 import { TrendChart } from "./TrendChart";
 
 interface PathDetailProps {
@@ -118,7 +118,7 @@ export function PathDetail({ samples, rangeSeconds, onRange, ...source }: PathDe
         <div>
           <h2 id="netobs-detail-heading">{`${selectedPath.source.name} → ${selectedPath.destination.name}`}</h2>
           <p className="netobs-detail-meta">
-            {recordedTransportLabel(selectedPath.transport, zh)} ·{" "}
+            {t(...transportLabels[selectedPath.transport])} ·{" "}
             {t("源节点", "Source")}: {online(health.sourceOnline)} ·{" "}
             {t("目的节点", "Destination")}: {online(health.destinationOnline)}
             {health.reason ? ` · ${health.reason}` : ""}
