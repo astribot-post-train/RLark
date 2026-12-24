@@ -38,7 +38,6 @@ const row = (
   destinationSite,
   sourceCluster: source.split("/")[0],
   sourceNode: source.split("/")[1],
-  scope: sourceSite === destinationSite ? "same" : "cross",
   stale: false,
   connected: true,
   ...extras,

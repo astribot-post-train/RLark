@@ -30,7 +30,7 @@ export function recordStationTrends(
   for (const path of paths) {
     if (!path.wireguardPeer || path.stale) continue;
     const time = Date.parse(path.observedAt);
-    if (!Number.isFinite(time) || time < cutoff || time > now) continue;
+    if (time < cutoff || time > now) continue;
     const id = key(path.source, path.destination);
     const existing = next.get(id);
     const last = existing?.points.at(-1);
@@ -58,32 +58,25 @@ export function stationTrendPlot(
   metric: StationTrendMetric,
   now: number,
 ) {
-  const recent = samples.filter(
-    ({ time }) => time >= now - stationTrendWindowMs && time <= now,
-  );
-  const values = recent.flatMap((sample) => {
-    const value = sample[metric];
-    return value !== undefined && Number.isFinite(value) ? [value] : [];
-  });
+  const start = now - stationTrendWindowMs;
+  const recent = samples.filter(({ time }) => time >= start && time <= now);
+  const values = recent.flatMap((sample) => sample[metric] ?? []);
   if (!values.length) return { path: "", points: [] };
   const min = Math.min(...values);
   const max = Math.max(...values);
   let line = "";
   let last: number | undefined;
   const points = [];
-  for (const sample of recent) {
-    const value = sample[metric];
-    if (value === undefined || !Number.isFinite(value)) {
+  for (const { time, [metric]: value } of recent) {
+    if (value === undefined) {
       last = undefined;
       continue;
     }
-    const x =
-      2 +
-      ((sample.time - now + stationTrendWindowMs) / stationTrendWindowMs) * 108;
+    const x = 2 + ((time - start) / stationTrendWindowMs) * 108;
     const y = max === min ? 8 : 14 - ((value - min) / (max - min)) * 12;
-    line += ` ${last === undefined || sample.time - last > stationTrendGapMs ? "M" : "L"} ${x} ${y}`;
-    points.push({ x, y, value, time: sample.time });
-    last = sample.time;
+    line += ` ${last === undefined || time - last > stationTrendGapMs ? "M" : "L"} ${x} ${y}`;
+    points.push({ x, y, value, time });
+    last = time;
   }
   return { path: line.trim(), points };
 }

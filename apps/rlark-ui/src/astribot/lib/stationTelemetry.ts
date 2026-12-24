@@ -10,7 +10,6 @@ export type StationTelemetryPath = {
   destination: string;
   destinationSite?: string;
   counterIdentity: string;
-  scope: "same" | "cross" | "unknown";
   observedAt: string;
   stale: boolean;
   wireguardPeer?: true;
@@ -46,13 +45,9 @@ export function enrolledStations(stations: StationItem[]) {
   );
 }
 
-const memberID = (station: StationItem) =>
+// A station among the members of every cluster: "<cluster>/<node>", as a report names its peers.
+export const memberID = (station: StationItem) =>
   `${station.spec.clusterID}/${station.metadata.name}`;
-
-function siteScope(from?: string, to?: string): StationTelemetryPath["scope"] {
-  if (!from || !to) return "unknown";
-  return from === to ? "same" : "cross";
-}
 
 function isStale(observedAt: string, now: number) {
   const age = now - Date.parse(observedAt);
@@ -76,16 +71,13 @@ function unmeasuredPath(
   peer: StationItem | undefined,
   stale: boolean,
 ): StationTelemetryPath {
-  const sourceSite = station.status?.site;
-  const destinationSite = peer?.status?.site;
   return {
     source: memberID(station),
     sourceCluster: station.spec.clusterID!,
     sourceNode: station.metadata.name,
-    sourceSite,
+    sourceSite: station.status?.site,
     destination,
-    destinationSite,
-    scope: siteScope(sourceSite, destinationSite),
+    destinationSite: peer?.status?.site,
     observedAt: observation.reportedAt!,
     stale,
     counterIdentity: JSON.stringify([
