@@ -93,11 +93,14 @@ type MachineJoin struct {
 // presentJoin is the join, among a Machine's, of its present request: the one its status names, or, once its node was
 // removed and the status names none, one started for this generation of it. A Machine keeps its earlier joins.
 func presentJoin(joins []*MachineJoin, operation string, generation int64) *MachineJoin {
-	for _, join := range joins {
-		if operation != "" && join.Operation == operation ||
-			operation == "" && (join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)) {
-			return join
+	present := func(join *MachineJoin) bool {
+		if operation != "" {
+			return join.Operation == operation
 		}
+		return join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)
+	}
+	if i := slices.IndexFunc(joins, present); i >= 0 {
+		return joins[i]
 	}
 	return nil
 }
@@ -161,16 +164,22 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
-		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
-		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
-		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
-		ClusterID: status.ClusterID, NodeName: status.NodeName,
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
-		Operation:        status.Operation,
-		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
-		ObservedIdentity: status.ObservedIdentity,
-		IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
+
+		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message,
+		ClusterID: status.ClusterID, NodeName: status.NodeName, Operation: status.Operation,
+
+		Serial: status.Serial, BodySerial: status.BodySerial,
+		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
+		ObservedIdentity: status.ObservedIdentity, IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
+
+		HostKeyFingerprint: entry.HostKeyFingerprint, HostKeyAlgorithm: entry.HostKeyAlgorithm,
+		Address: entry.Address, Port: int64(entry.Port), MAC: entry.MAC, Banner: entry.Banner,
+		LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+
+		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt),
+		AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
+
+		Join: presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 	}
 	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, spec.NodeClass, classes[spec.NodeClass], view.Join)
 	// station-controller says status.nodeJoin of a Server only: a robot's progress is its join record's.
