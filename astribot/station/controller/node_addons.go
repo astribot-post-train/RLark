@@ -27,9 +27,9 @@ func (d *InstallerJoinDriver) addonsReady(ctx context.Context, op *stationv1alph
 	if len(addons) == 0 {
 		return true, nil
 	}
-	member, err := d.Members.Client(ctx, op.Spec.ClusterID)
+	member, err := memberClient(ctx, d.Members, op)
 	if err != nil {
-		return false, fmt.Errorf("connect member cluster: %w", err)
+		return false, err
 	}
 	for _, addon := range addons {
 		sets, err := member.AppsV1().DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: addonNameLabel + "=" + addon})

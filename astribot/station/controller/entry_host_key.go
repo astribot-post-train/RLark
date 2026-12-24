@@ -59,9 +59,9 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 			return false, "", fmt.Errorf("record the entry device's host key: %w", err)
 		}
 	}
-	member, err := s.Members.Client(ctx, s.op.Spec.ClusterID)
+	member, err := memberClient(ctx, s.Members, s.op)
 	if err != nil {
-		return false, "", fmt.Errorf("connect member cluster: %w", err)
+		return false, "", err
 	}
 	annotation := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, EntryHostKeyAnnotation, next)
 	if _, err := member.CoreV1().Nodes().Patch(ctx, s.op.Spec.NodeName, types.MergePatchType, []byte(annotation), metav1.PatchOptions{}); err != nil {

@@ -141,9 +141,9 @@ func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, er
 // (bootstrap/lib.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
 // makes the patch conditional: it lands on the Node VerifyNode found, or fails.
 func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
-	member, err := d.Members.Client(ctx, op.Spec.ClusterID)
+	member, err := memberClient(ctx, d.Members, op)
 	if err != nil {
-		return false, "", fmt.Errorf("connect member cluster: %w", err)
+		return false, "", err
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"uid": op.Status.NodeUID, "annotations": map[string]string{
 		"rlark.io/node-install-spec": op.Annotations[installSpecOperation], "rlark.io/node-install-state": "ok"}}})

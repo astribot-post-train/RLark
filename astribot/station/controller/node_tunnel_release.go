@@ -54,7 +54,8 @@ func (s StationTunnelRelease) Check(ctx context.Context, op *stationv1alpha1.Nod
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == op.Spec.ClusterID && node.NodeName == op.Spec.NodeName && node.PublicKey != "" {
-			return fmt.Errorf("%w: SiteNetwork %s declares %s/%s with its key; take it out there first", ErrNodeDeclaredInSiteNetwork, s.Network.Name, node.ClusterID, node.NodeName)
+			return fmt.Errorf("%w: SiteNetwork %s declares %s/%s with its key; take it out there first",
+				ErrNodeDeclaredInSiteNetwork, s.Network.Name, node.ClusterID, node.NodeName)
 		}
 	}
 	return nil
@@ -101,7 +102,8 @@ func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv
 		}
 	}
 	// A name with no Node in its cluster: the record of it is of no live node.
-	if !enrolled || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+	ofAnotherNode := op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID
+	if !enrolled || ofAnotherNode {
 		return false, nil
 	}
 	if !enrollment.Spec.Retired {
@@ -124,18 +126,10 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 		return fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
 	}
 	if op.Spec.NodeUID == "" {
-		claimed, err := s.claimedByMachine(ctx, op)
-		if err != nil {
+		if claimed, err := s.claimedByMachine(ctx, op); err != nil {
 			return err
-		}
-		if !claimed {
-			// A name with no Node and no Machine: its admission, of a join that never made a node or of a node long
-			// gone (an expired code the console still lists), goes with the key and address it holds. A Machine's
-			// stays: the Machine reads from it that its node was removed.
-			if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
-				return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
-			}
-			return nil
+		} else if !claimed {
+			return s.deleteAdmission(ctx, admission)
 		}
 	}
 	joinUID := op.Annotations[sshJoinUIDAnnotation]
@@ -150,6 +144,17 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 	metav1.SetMetaDataAnnotation(&forgotten.ObjectMeta, RemovedNodeAnnotation, removed)
 	if err := s.Writer.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("take the machine's key off NodeAdmission %s: %w", admission.Name, err)
+	}
+	return nil
+}
+
+// deleteAdmission clears the admission of a name with no Node and no Machine:
+// of a join that never made a node, or of a node long gone (an expired code
+// the console still lists). It goes with the key and address it holds. A
+// Machine's stays: the Machine reads from it that its node was removed.
+func (s StationTunnelRelease) deleteAdmission(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
+	if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
 	}
 	return nil
 }
@@ -184,16 +189,17 @@ func (s StationTunnelRelease) stopNetworkPod(ctx context.Context, op *stationv1a
 			return false, fmt.Errorf("take the node out of the network DaemonSet: %w", err)
 		}
 	}
-	pods, err := member.CoreV1().Pods(stationSystemNamespace).List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + op.Spec.NodeName, LabelSelector: "app=station-agent-network"})
+	pods, err := member.CoreV1().Pods(stationSystemNamespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "spec.nodeName=" + op.Spec.NodeName,
+		LabelSelector: "app=station-agent-network",
+	})
 	if err != nil {
 		return false, fmt.Errorf("list the node's network DaemonSet pods: %w", err)
 	}
 	// No kubelet stops the pod on a node that no longer reports.
 	if !nodeReady(node) {
-		now := int64(0)
-		for i := range pods.Items {
-			pod := &pods.Items[i]
-			if err := member.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: &now, Preconditions: &metav1.Preconditions{UID: &pod.UID}}); err != nil && !apierrors.IsNotFound(err) {
+		for _, pod := range pods.Items {
+			if err := deleteNow(ctx, member, pod); err != nil {
 				return false, fmt.Errorf("delete network DaemonSet pod %s: %w", pod.Name, err)
 			}
 		}
