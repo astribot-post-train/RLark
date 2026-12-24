@@ -76,11 +76,6 @@
 }
 .station-link-health {
   padding: 15px 16px 16px;
-  --station-good: var(--station-map-good);
-  --station-down: var(--station-map-down);
-  --station-partial: var(--station-map-partial);
-  --station-stale: var(--station-map-stale);
-  --station-unknown: var(--station-map-neutral);
 }
 .station-link-health-body {
   display: flex;

@@ -4,7 +4,7 @@
   --station-map-down: #a7354d;
   --station-map-partial: #8b5b16;
   --station-map-stale: #526e89;
-  --station-map-neutral: #5f677c;
+  --station-map-unknown: #5f677c;
   --station-map-border: var(--border, #dce0ea);
   --station-map-text: var(--ink, #1e3345);
   --station-map-muted: var(--muted, #626b80);
@@ -26,7 +26,7 @@
   --station-map-down: #ff7885;
   --station-map-partial: #f3c36d;
   --station-map-stale: #90aecb;
-  --station-map-neutral: #909aa9;
+  --station-map-unknown: #909aa9;
   --station-map-border: #304154;
   --station-map-text: #e7eff6;
   --station-map-muted: #a8bacb;
@@ -105,7 +105,7 @@
   --station-signal: var(--station-map-stale);
 }
 .station-map [data-tone="unknown"] {
-  --station-signal: var(--station-map-neutral);
+  --station-signal: var(--station-map-unknown);
 }
 
 .station-link-analysis {
