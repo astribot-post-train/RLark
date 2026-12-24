@@ -42,8 +42,9 @@ func Published(item, name string) (data []byte, builtIn bool, err error) {
 	return data, true, err
 }
 
-// sharedLine is a manifest line that stands for a file more than one item uses. The names of the build's own are in
-// astribot_shared; an item of the catalog directory brings the ones it uses beside its addon.yaml.
+// sharedLine is a manifest line that stands for a file: a script of one item (named after it) or one several items
+// use. The build's own are in astribot_shared; an item of the catalog directory brings the ones it uses beside its
+// addon.yaml.
 var sharedLine = regexp.MustCompile(`(?m)^( *)@shared (\S+)$`)
 
 // withShared puts the files a manifest shares in the place of its @shared lines, at their indentation. This is done
