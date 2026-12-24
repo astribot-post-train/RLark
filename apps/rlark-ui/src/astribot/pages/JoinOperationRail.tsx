@@ -51,6 +51,26 @@ function OperationCounts({ active, zh }: { active: JoinOperation[]; zh: boolean 
   );
 }
 
+function RailHead({ zh, onRefresh }: { zh: boolean; onRefresh: () => void }) {
+  const t = bilingual(zh);
+  return (
+    <header className="join-rail-head">
+      <div>
+        <h2 id="join-rail-title">{t("入网操作", "Join operations")}</h2>
+        <p>{t("操作在服务端继续，离开页面不会中断。", "Operations continue on the server when you leave.")}</p>
+      </div>
+      <button
+        type="button"
+        className="icon-button"
+        onClick={onRefresh}
+        aria-label={t("刷新操作", "Refresh operations")}
+      >
+        <RefreshCw size={15} />
+      </button>
+    </header>
+  );
+}
+
 export function JoinOperationRail({
   zh,
   clusterID,
@@ -89,20 +109,7 @@ export function JoinOperationRail({
 
   return (
     <section className="table-panel join-rail" aria-labelledby="join-rail-title" aria-busy={!loaded}>
-      <header className="join-rail-head">
-        <div>
-          <h2 id="join-rail-title">{t("入网操作", "Join operations")}</h2>
-          <p>{t("操作在服务端继续，离开页面不会中断。", "Operations continue on the server when you leave.")}</p>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          onClick={() => void refresh()}
-          aria-label={t("刷新操作", "Refresh operations")}
-        >
-          <RefreshCw size={15} />
-        </button>
-      </header>
+      <RailHead zh={zh} onRefresh={() => void refresh()} />
       {active.length > 0 && <OperationCounts active={active} zh={zh} />}
       {error && (
         <div className="cert-error" role="alert">
