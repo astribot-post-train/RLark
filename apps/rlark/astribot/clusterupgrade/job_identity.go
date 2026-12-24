@@ -16,6 +16,8 @@ import (
 const (
 	BrokerAudience = "rlark-node-agent-upgrade"
 	ChildUIDLabel  = "rlark.io/cluster-upgrade-job-uid"
+	// ExecutorContainer is what the upstream driver names the container of an upgrade Job.
+	ExecutorContainer = "upgrade"
 )
 
 var ErrUnverifiedExecutor = errors.New("upgrade executor identity could not be verified")
@@ -77,7 +79,7 @@ func leaseExecutor(pod *corev1.Pod) string {
 
 func executorImage(pod *corev1.Pod) string {
 	for _, container := range pod.Spec.Containers {
-		if container.Name == "upgrade" {
+		if container.Name == ExecutorContainer {
 			return container.Image
 		}
 	}

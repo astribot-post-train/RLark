@@ -86,7 +86,7 @@ func configureExecutorRetry(job *batchv1.Job) {
 	job.Spec.PodReplacementPolicy = ptr.To(batchv1.Failed)
 	job.Spec.PodFailurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{
 		{Action: batchv1.PodFailurePolicyActionFailJob, OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-			ContainerName: ptr.To("upgrade"), Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn, Values: []int32{137, 143},
+			ContainerName: ptr.To(ExecutorContainer), Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn, Values: []int32{137, 143},
 		}},
 	}}
 }
