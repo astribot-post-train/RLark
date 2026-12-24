@@ -135,14 +135,14 @@ func NewToken(ctx context.Context, kcp kubernetes.Interface, c Component) (*core
 	if err != nil {
 		return nil, fmt.Errorf("token secret: %w", err)
 	}
-	return signed(ctx, kcp, c.Namespace, secret.Name)
+	return WaitToken(ctx, kcp, c.Namespace, secret.Name)
 }
 
-// signed waits until kcp's token controller has put the token into the Secret.
-func signed(ctx context.Context, kcp kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
+// WaitToken waits until a cluster's token controller has put the token into a ServiceAccount token Secret.
+func WaitToken(ctx context.Context, cluster kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
 	var secret *corev1.Secret
 	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		s, err := kcp.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+		s, err := cluster.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
 		}
@@ -150,7 +150,7 @@ func signed(ctx context.Context, kcp kubernetes.Interface, namespace, name strin
 		return len(s.Data[corev1.ServiceAccountTokenKey]) > 0, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("kcp signed no token into %s/%s: %w", namespace, name, err)
+		return nil, fmt.Errorf("the token controller has not filled %s/%s: %w", namespace, name, err)
 	}
 	return secret, nil
 }
@@ -166,7 +166,7 @@ func Issue(ctx context.Context, kcp kubernetes.Interface, c Component, server st
 	}
 	var secret *corev1.Secret
 	if len(tokens) > 0 {
-		secret, err = signed(ctx, kcp, c.Namespace, tokens[len(tokens)-1].Name)
+		secret, err = WaitToken(ctx, kcp, c.Namespace, tokens[len(tokens)-1].Name)
 	} else {
 		secret, err = NewToken(ctx, kcp, c)
 	}

@@ -1536,7 +1536,7 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 		t.Errorf("the permissions are not written: %v", s.writes)
 	}
 	secret, err := s.mcore.CoreV1().Secrets(CredentialNamespace).Get(context.Background(), "release-lab", metav1.GetOptions{})
-	if err != nil || secret.Labels[ClusterLabel] != "lab" {
+	if err != nil || secret.Labels[clusterLabel] != "lab" {
 		t.Fatalf("%v %v", secret, err)
 	}
 	config, err := clientcmd.Load(secret.Data["kubeconfig"])

@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -103,6 +104,11 @@ func verifyCredential(ctx context.Context, core kubernetes.Interface, cluster, r
 		return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 	}
 	return nil
+}
+
+// verifiesServer: the config reaches a member over HTTPS and verifies it by the CA it states.
+func verifiesServer(config *rest.Config) bool {
+	return !config.Insecure && strings.HasPrefix(config.Host, "https://") && len(config.CAData) != 0
 }
 
 // verifyWriter shows by dry runs that the policy holds the writer back from a field that is not its own and,

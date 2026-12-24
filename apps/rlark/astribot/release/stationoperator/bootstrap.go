@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -86,15 +85,9 @@ func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, mana
 	if registered.Spec.Delisted || registered.DeletionTimestamp != nil {
 		return nil, errors.New("station operator credentials require an active registered member")
 	}
-	credential, trusted, err := release.MemberCredential(ctx, management, cluster)
+	trusted, err := release.MemberCredential(ctx, management, cluster)
 	if err != nil {
 		return nil, err
-	}
-	if credential.Labels[release.ClusterLabel] != cluster {
-		return nil, errors.New("member release credential ownership does not match the requested cluster")
-	}
-	if !verifiesServer(trusted) {
-		return nil, errors.New("registered member credential requires HTTPS with an explicit CA")
 	}
 	var uids []types.UID
 	for _, config := range []*rest.Config{trusted, admin} {
@@ -112,11 +105,6 @@ func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, mana
 		return nil, errors.New("administrator kubeconfig is for a different member cluster")
 	}
 	return trusted, nil
-}
-
-// verifiesServer: the config reaches a member over HTTPS and verifies it by the CA it states.
-func verifiesServer(config *rest.Config) bool {
-	return !config.Insecure && strings.HasPrefix(config.Host, "https://") && len(config.CAData) != 0
 }
 
 // applyPolicy writes the member RBAC and admission policy, and grants the writer only once the policy is
