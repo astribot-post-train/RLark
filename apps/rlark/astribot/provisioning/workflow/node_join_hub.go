@@ -32,17 +32,8 @@ func (r *nodeJoinRun) bundle(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	if err := routeSkip(j.Status.Facts.Route); err != nil {
 		return "", err
 	}
-	release, err := r.g.currentRelease(ctx)
-	if err != nil {
-		return "", err
-	}
-	machine, err := r.needMachine(ctx)
-	if err != nil {
-		return "", err
-	}
 	facts := &j.Status.Facts
-	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, facts.BundleSHA256,
-		func(line string) { r.line(ctx, stageBundle, line) })
+	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey})
 	facts.BundleSHA256, facts.PublicKey = installed.SHA256, installed.PublicKey
 	return readback, err
 }

@@ -81,17 +81,10 @@ func (g *Service) nodeNameTaken(ctx context.Context, name string) (*nodeNameHold
 }
 
 func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	release, err := r.g.currentRelease(ctx)
-	if err != nil {
-		return "", err
-	}
-	machine, err := r.needMachine(ctx)
-	if err != nil {
-		return "", err
-	}
 	facts := &p.Status.Facts
-	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, facts.BundleSHA256,
-		func(line string) { r.line(ctx, stageBundle, line) })
+	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{
+		SHA256: facts.BundleSHA256, PublicKey: facts.PublicKey, RegistryCA: facts.RegistryCA,
+	})
 	facts.BundleSHA256, facts.PublicKey, facts.RegistryCA = installed.SHA256, installed.PublicKey, installed.RegistryCA
 	return readback, err
 }
