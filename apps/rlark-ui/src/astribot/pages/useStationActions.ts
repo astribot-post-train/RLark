@@ -74,25 +74,31 @@ function usePageRestart(zh: boolean, load: () => Promise<void>) {
   return { restart, restartPress };
 }
 
+type RejoinInput = Parameters<typeof useRobotRejoin>[0];
+
 export function useStationActions({
+  rejoin: rejoinInput,
+  clusters,
   nodesByKey,
   updateNodes,
+  labelsOf,
   publicInventory,
+  zh,
   load,
   onJoin,
-  ...stations
-}: Parameters<typeof useRobotRejoin>[0] & {
+}: Pick<RejoinInput, "clusters" | "labelsOf" | "zh"> & {
+  // What only the rejoin asks of the stations.
+  rejoin: Omit<RejoinInput, "clusters" | "labelsOf" | "zh">;
   nodesByKey: Record<string, CRDNode>;
   updateNodes: UpdateNodes;
   publicInventory: boolean;
   load: () => Promise<void>;
   onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
 }) {
-  const { clusters, zh, labelsOf } = stations;
   const records = useStationRecordActions({ clusters, nodesByKey, zh, load, onJoin });
   const power = usePagePower({ zh, load, publicInventory, updateNodes });
   const restart = usePageRestart(zh, load);
-  const rejoin = useRobotRejoin(stations);
+  const rejoin = useRobotRejoin({ ...rejoinInput, clusters, labelsOf, zh });
   const [recheckKey, setRecheckKey] = useState("");
 
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {

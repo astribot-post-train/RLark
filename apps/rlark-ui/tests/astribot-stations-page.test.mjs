@@ -673,7 +673,7 @@ test("robots keep their places whoever holds them, in a fixed order, and are wan
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
   assert.match(page, /<RobotControls[\s\S]*?robots=\{entries\}[\s\S]*?chosen=\{chosenEntries\}[\s\S]*?power=\{power\}[\s\S]*?zh=\{zh\}[\s\S]*?showMessage=\{false\}[\s\S]*?showCount=\{entries\.length !== holderItems\.length\}[\s\S]*?showStop=\{false\}[\s\S]*?showHome=\{false\}[\s\S]*?\/>/);
-  assert.match(page, /期望回位（\$\{chosenEntries\.length\} 台）/);
+  assert.match(page, /期望回位（\$\{chosenCount\} 台）/);
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {

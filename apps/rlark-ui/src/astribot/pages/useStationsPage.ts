@@ -18,15 +18,51 @@ import { useStationsViewState, useStationsViewSync } from "./useStationsViewStat
 
 export type OpenJoin = (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
 
-// What the page's reads say of one station: its cluster, its join code and its cameras' last report.
+// What the page reads: the stations, the join codes it shows and the machines of the robots that change hands.
+function useStationsReads({
+  clusterID,
+  overlayState,
+  publicInventory,
+  zh,
+}: {
+  clusterID: string;
+  overlayState: { openKey: string; showAdmissions: boolean };
+  publicInventory: boolean;
+  zh: boolean;
+}) {
+  const data = useStationsData({ clusterID, publicInventory, zh });
+  const detailClusterID = clusterForStation(data.clusters, overlayState.openKey.split("/")[0])?.id;
+  const admissions = useStationAdmissions({
+    clusters: data.clusters,
+    clusterID,
+    admissionsScope: overlayState.showAdmissions ? "*" : detailClusterID || "",
+  });
+  const holderMachines = useRobotMachines(!publicInventory && data.items.length > 0).machines;
+  return { data, admissions, holderMachines };
+}
+
+// What the page's reads say of one station: its cluster, its join code, its cameras' last report and, of a robot that
+// can change hands, its Node and machine.
 const stationLookups = (
-  { clusters }: ReturnType<typeof useStationsData>,
-  { admissionsByKey }: ReturnType<typeof useStationAdmissions>,
-  { fleetByKey }: ReturnType<typeof useStationFleet>,
+  { data: { clusters, nodesByKey }, admissions, holderMachines }: ReturnType<typeof useStationsReads>,
+  { fleetByKey, labelsOf, isHolderItem }: ReturnType<typeof useStationFleet>,
 ) => {
+  const { admissionsByKey } = admissions;
   const clusterOf = (item: StationItem) => clusterForStation(clusters, item.metadata.namespace);
+  // The Node with the labels the page shows for it; it may be away while the robot changes hands.
+  const holderNodeOf = (item: StationItem) => {
+    const node = nodesByKey[keyOf(item)];
+    const { name, namespace } = item.metadata;
+    const metadata = { ...node?.metadata, name, namespace, labels: labelsOf(item) };
+    return { ...node, metadata } as CRDNode;
+  };
   return {
     clusterOf,
+    holderNodeOf,
+    holderOf: (item: StationItem) =>
+      isHolderItem(item)
+        ? { node: holderNodeOf(item), machine: holderMachines[item.metadata.name] }
+        : undefined,
     admissionOf: (item: StationItem) =>
       admissionsByKey.get(clusterNodeKey(clusterOf(item)?.id, item.metadata.name)),
     cameraReportOf: (item: StationItem) =>
@@ -49,23 +85,17 @@ const groupHeading = (
   zh,
 });
 
-// Everything the site-node page's parts show and do; each part takes it whole and reads what it needs.
+// Everything the site-node page's sections show and do. A section takes it whole; the parts in it only their values.
 export type StationsPageModel = ReturnType<typeof useStationsPage>;
 
 export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
   const zh = copy.nav.overview === "总览";
   const publicInventory = publicEdition();
   const { filters, viewState, selection, overlays: overlayState } = useStationsViewState();
-  const data = useStationsData({ clusterID: filters.clusterID, publicInventory, zh });
+  const reads = useStationsReads({ clusterID: filters.clusterID, overlayState, publicInventory, zh });
+  const { data, admissions, holderMachines } = reads;
+  const { items, clusters, nodesByKey, siteNodeOf, siteDataState, siteDataStateOf, load } = data;
 
-  const detailClusterID = clusterForStation(data.clusters, overlayState.openKey.split("/")[0])?.id;
-  const admissions = useStationAdmissions({
-    clusters: data.clusters,
-    clusterID: filters.clusterID,
-    admissionsScope: overlayState.showAdmissions ? "*" : detailClusterID || "",
-  });
-
-  const holderMachines = useRobotMachines(!publicInventory && data.items.length > 0).machines;
   const fleet = useStationFleet({
     data,
     filters: filters.values,
@@ -75,68 +105,33 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     publicInventory,
     chosen: selection.chosen,
   });
-  const lookups = stationLookups(data, admissions, fleet);
-  const detailItem = fleet.fleetByKey.get(overlayState.openKey);
-  const view = useStationsViewSync({
-    ...data,
-    ...viewState,
-    ...fleet,
+  const { heldRobots, chosenEntries, isRobotItem, labelsOf } = fleet;
+  const lookups = stationLookups(reads, fleet);
+  const { admissionOf, cameraReportOf } = lookups;
+  const view = useStationsViewSync(viewState, {
+    read: !data.loading && siteDataState !== "loading",
     robotCount: fleet.metrics.robots,
+    cardRobots: fleet.cardRobots,
   });
-  const toggles = useRobotFleetToggles({
-    ...fleet,
-    nodesByKey: data.nodesByKey,
-    zh,
-    load: data.load,
-  });
+  const toggles = useRobotFleetToggles({ heldRobots, chosenEntries, nodesByKey, zh, load });
+  const rejoin = { items, siteNodeOf, siteDataState, siteDataStateOf, isRobotItem, admissionOf, now: data.now };
+  const { updateNodes } = data;
   const actions = useStationActions({
-    ...data,
-    ...fleet,
-    publicInventory,
-    zh,
-    onJoin,
-    admissionOf: lookups.admissionOf,
+    rejoin, clusters, nodesByKey, updateNodes, labelsOf, publicInventory, zh, load, onJoin,
   });
 
   const openZoom = (item: StationItem, cameraView: CameraView, trigger: HTMLElement) =>
     overlayState.openZoom(item, cameraView, trigger, {
-      siteNode: data.siteNodeOf(item),
-      cameraAnnotation: lookups.cameraReportOf(item),
+      siteNode: siteNodeOf(item),
+      cameraAnnotation: cameraReportOf(item),
       zh,
-      camerasAvailable: publicInventory || data.siteDataStateOf(item) !== "unavailable",
+      camerasAvailable: publicInventory || siteDataStateOf(item) !== "unavailable",
     });
 
   return {
-    zh,
-    publicInventory,
-    filters,
-    viewState,
-    selection,
-    overlayState,
-    data,
-    admissions,
-    holderMachines,
-    fleet,
-    view,
-    toggles,
-    actions,
-    detailItem,
-    ...lookups,
-    openZoom,
+    zh, publicInventory, filters, viewState, selection, overlayState, data, admissions, holderMachines, fleet, view,
+    toggles, actions, openZoom, ...lookups,
+    detailItem: fleet.fleetByKey.get(overlayState.openKey),
     groupToggle: (group: FleetGroup) => groupHeading(group, viewState, zh),
   };
-}
-
-// The robot's Node with the labels the page shows for it; its Node may be away while the robot changes hands.
-export function holderNodeOf({ data, fleet }: StationsPageModel, item: StationItem): CRDNode {
-  const node = data.nodesByKey[keyOf(item)];
-  return {
-    ...node,
-    metadata: {
-      ...node?.metadata,
-      name: item.metadata.name,
-      namespace: item.metadata.namespace,
-      labels: fleet.labelsOf(item),
-    },
-  } as CRDNode;
 }

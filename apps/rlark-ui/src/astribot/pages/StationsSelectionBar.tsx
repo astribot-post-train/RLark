@@ -4,30 +4,35 @@ import { RobotHolderBar } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import { StationGroupToggle } from "./StationsSharedView";
 import { keyOf, selectionKey } from "../lib/stationKeys";
-import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
+import type { StationsPageModel } from "./useStationsPage";
 
 // The desired pose of the chosen robots, and which of them are not there yet.
-function DesiredPoseControl({ page }: { page: StationsPageModel }) {
-  const { fleet, toggles, zh } = page;
-  const { chosenEntries } = fleet;
-  const { poseDesiredHome, poseDesiredPending, notHome } = toggles;
+function DesiredPoseControl({
+  chosenCount,
+  toggles: { poseDesiredHome, poseDesiredPending, notHome, toggleDesiredPose },
+  zh,
+}: {
+  chosenCount: number;
+  toggles: StationsPageModel["toggles"];
+  zh: boolean;
+}) {
   const t = bilingual(zh);
   const poseTitle = t(
     `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复（Run 占用中时打断它回位一次）。点亮时再点取消。${homeCaution(zh)}`,
     `Want the chosen robots home: each homes by itself whenever idle and ready, and tries again until there; external control or a Run takes it out, a press takes it back (interrupting a Run to home it once). Press again while lit to allow any pose. ${homeCaution(zh)}`,
   );
   const poseLabel = poseDesiredHome
-    ? t(`期望回位中（${chosenEntries.length} 台）`, `Wanted home (${chosenEntries.length})`)
-    : t(`期望回位（${chosenEntries.length} 台）`, `Want home (${chosenEntries.length})`);
+    ? t(`期望回位中（${chosenCount} 台）`, `Wanted home (${chosenCount})`)
+    : t(`期望回位（${chosenCount} 台）`, `Want home (${chosenCount})`);
   return (
     <>
       <button
         type="button"
         className={poseDesiredHome ? "primary-button" : "secondary-button"}
         aria-pressed={poseDesiredHome}
-        disabled={poseDesiredPending || !chosenEntries.length}
+        disabled={poseDesiredPending || !chosenCount}
         title={poseTitle}
-        onClick={() => void toggles.toggleDesiredPose()}
+        onClick={() => void toggleDesiredPose()}
       >
         <House size={14} />
         {poseLabel}
@@ -93,7 +98,7 @@ function ChosenRobotControls({ page }: { page: StationsPageModel }) {
         showStop={false}
         showHome={false}
       />
-      <DesiredPoseControl page={page} />
+      <DesiredPoseControl chosenCount={chosenEntries.length} toggles={page.toggles} zh={zh} />
     </>
   );
 }
@@ -108,7 +113,7 @@ export function StationsSelectionBar({ page }: { page: StationsPageModel }) {
     <>
       <div className="stations-selection">
         <RobotHolderBar
-          nodes={holderItems.map((item) => holderNodeOf(page, item))}
+          nodes={holderItems.map((item) => page.holderNodeOf(item))}
           chosen={new Set(chosenHolders.map(keyOf))}
           zh={zh}
           onChoose={(keys, on) =>

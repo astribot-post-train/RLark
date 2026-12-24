@@ -176,12 +176,14 @@ export function pageFleet({
   groupedItems,
   visibleRobots,
   isRobotItem,
+  isRobotPlace,
   layout,
 }: {
   fleet: FleetStation[];
   groupedItems: FleetStation[];
   visibleRobots: FleetStation[];
   isRobotItem: (item: StationItem) => boolean;
+  isRobotPlace: (item: StationItem) => boolean;
   layout: FleetLayout;
 }) {
   const unfolded = groupedItems.filter((item) => !layout.collapsed.has(groupOf(item)));
@@ -195,6 +197,7 @@ export function pageFleet({
     cardPages: cards.pages,
     currentCardPage: cards.page,
     cardKeys: new Set(cards.items.map(keyOf)),
+    cardRobots: cards.items.filter(isRobotPlace).length,
     wallItems,
     wallPages: wall.pages,
     currentWallPage: wall.page,

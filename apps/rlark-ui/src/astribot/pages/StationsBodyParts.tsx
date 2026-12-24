@@ -2,11 +2,12 @@ import { ChevronDown } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
+import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import { outstandingRestart } from "../lib/nodeRestart";
 import { stationCameraCells } from "../lib/stationFleet";
 import { CameraWallView } from "./CameraWallView";
-import { StationCardItem, StationHolderSwitch, StationInventoryRow } from "./StationListParts";
+import { StationCardItem, StationInventoryRow } from "./StationListParts";
 import { AdmissionRecords } from "./AdmissionRecords";
 import { CardGrid, StationGroup } from "./StationsSharedView";
 import { StationsTableView } from "./StationsTableView";
@@ -26,6 +27,10 @@ function StationsTable({ page }: { page: StationsPageModel }) {
   const restartBusy = (item: StationItem) =>
     Boolean(outstandingRestart(fleet.restartObservationOf(item))) ||
     (restart.pending && restart.activeLabel === item.metadata.name);
+  const holderSwitch = (item: StationItem) => {
+    const holder = page.holderOf(item);
+    return holder && <RobotHolderSwitch {...holder} zh={zh} />;
+  };
   // The first camera with a picture, or the first one there is.
   const previewCamera = (item: StationItem, trigger: HTMLElement) => {
     const cells = stationCameraCells(item, zh);
@@ -41,7 +46,7 @@ function StationsTable({ page }: { page: StationsPageModel }) {
       metaByKey={fleet.metaByKey}
       nodesByKey={data.nodesByKey}
       chosen={chosen}
-      holder={(item) => <StationHolderSwitch page={page} item={item} />}
+      holder={holderSwitch}
       now={data.now}
       zh={zh}
       restartBusy={restartBusy}

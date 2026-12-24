@@ -61,9 +61,12 @@ function OperationToast({
   );
 }
 
-function PowerToast({ page, inDialog }: { page: StationsPageModel; inDialog: boolean }) {
-  const { zh } = page;
-  const { power } = page.actions;
+type ToastProps<Name extends "power" | "restart"> = Pick<StationsPageModel["actions"], Name> & {
+  inDialog: boolean;
+  zh: boolean;
+};
+
+function PowerToast({ power, inDialog, zh }: ToastProps<"power">) {
   const t = bilingual(zh);
   return (
     <OperationToast
@@ -81,9 +84,7 @@ function PowerToast({ page, inDialog }: { page: StationsPageModel; inDialog: boo
   );
 }
 
-function RestartToast({ page, inDialog }: { page: StationsPageModel; inDialog: boolean }) {
-  const { zh } = page;
-  const { restart } = page.actions;
+function RestartToast({ restart, inDialog, zh }: ToastProps<"restart">) {
   const t = bilingual(zh);
   return (
     <OperationToast
@@ -187,9 +188,9 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
       )}
       {(power.pending || power.message) &&
         batchPanelHidden &&
-        inToastHost(<PowerToast page={page} inDialog={Boolean(toastHost)} />)}
+        inToastHost(<PowerToast power={power} inDialog={Boolean(toastHost)} zh={zh} />)}
       {(restart.pending || restart.message) &&
-        inToastHost(<RestartToast page={page} inDialog={Boolean(toastHost)} />)}
+        inToastHost(<RestartToast restart={restart} inDialog={Boolean(toastHost)} zh={zh} />)}
     </>
   );
 }

@@ -1,11 +1,11 @@
 import { ChevronDown, Server } from "lucide-react";
 import type { StationItem } from "../api";
-import { NodeName } from "../components/NodeName";
+import { NodeName, type NodeRef } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import { outstandingRestart, restartPhaseLabel, type NodeRestartOutstanding } from "../lib/nodeRestart";
 import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
-import { admissionStateLabel, machineModel } from "../lib/siteNodeDisplay";
+import { admissionStateLabel, machineModel, type NodeAdmission } from "../lib/siteNodeDisplay";
 import {
   shortUID,
   stationPhase,
@@ -17,53 +17,56 @@ import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { keyOf, selectionKey } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import type { StationRestart } from "./StationTileActions";
-import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
+import type { StationsPageModel } from "./useStationsPage";
 
 interface StationPartProps {
   page: StationsPageModel;
   item: StationItem;
 }
 
-export function StationHolderSwitch({ page, item }: StationPartProps) {
-  if (!page.fleet.isHolderItem(item)) return null;
-  return (
-    <RobotHolderSwitch
-      node={holderNodeOf(page, item)}
-      machine={page.holderMachines[item.metadata.name]}
-      zh={page.zh}
-    />
-  );
-}
-
 // The row's name, and under it the node's identity, how it was admitted and who holds the robot.
-function InventoryName({ page, item }: StationPartProps) {
-  const { data, overlayState, admissions, zh } = page;
+function InventoryName({
+  node,
+  uid,
+  identityMismatch,
+  admission,
+  admissionsRead,
+  holder,
+  zh,
+}: {
+  node: NodeRef;
+  uid: string;
+  identityMismatch: boolean;
+  admission?: NodeAdmission;
+  // The join codes were read, so a node without one is known to have none.
+  admissionsRead: boolean;
+  holder: ReturnType<StationsPageModel["holderOf"]>;
+  zh: boolean;
+}) {
   const t = bilingual(zh);
-  const admission = page.admissionOf(item);
-  const admissionsRead = overlayState.showAdmissions && !admissions.admissionsLoading;
   return (
     <div className="station-inv-name">
       <h3>
-        <NodeName node={data.nodeOf(item)} />
+        <NodeName node={node} />
       </h3>
       <small>
-        {data.siteNodeOf(item)?.identity_verified === "False" && (
+        {identityMismatch && (
           <strong className="is-alert">{t("身份不匹配", "identity mismatch")}</strong>
         )}
         {admission && (
           <span title={admission.reason}>{admissionStateLabel(admission.state, zh)}</span>
         )}
         {!admission && admissionsRead && <span>{t("未用入网码", "No code")}</span>}{" "}
-        <code className="inline-code">UID {shortUID(item.spec.nodeUID)}</code>
+        <code className="inline-code">UID {shortUID(uid)}</code>
       </small>
-      <StationHolderSwitch page={page} item={item} />
+      {holder && <RobotHolderSwitch {...holder} zh={zh} />}
     </div>
   );
 }
 
 // Inventory rows: the quiet-list grammar for non-robot nodes — icon, name, a dot status word, mono facts and a chevron.
 export function StationInventoryRow({ page, item }: StationPartProps) {
-  const { data, fleet, selection, overlayState, zh } = page;
+  const { admissions, data, fleet, selection, overlayState, zh } = page;
   const t = bilingual(zh);
   const expanded = overlayState.openKey === keyOf(item);
   const facts = stationFacts(item, page.clusterOf(item), data.now, zh);
@@ -86,7 +89,15 @@ export function StationInventoryRow({ page, item }: StationPartProps) {
             <Server size={15} />
           </span>
         )}
-        <InventoryName page={page} item={item} />
+        <InventoryName
+          node={data.nodeOf(item)}
+          uid={item.spec.nodeUID}
+          identityMismatch={data.siteNodeOf(item)?.identity_verified === "False"}
+          admission={page.admissionOf(item)}
+          admissionsRead={overlayState.showAdmissions && !admissions.admissionsLoading}
+          holder={page.holderOf(item)}
+          zh={zh}
+        />
         <span className={`station-inv-status status ${stationStatusClass(phase)}`}>
           <i />
           {stationPhaseLabel(phase, zh)}

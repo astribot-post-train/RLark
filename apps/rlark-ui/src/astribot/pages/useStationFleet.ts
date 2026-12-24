@@ -162,7 +162,7 @@ export function useStationFleet({
     clusterID: filters.clusterID,
   });
   const lookups = useFleetLookups(fleet, robotPlaces, nodesByKey);
-  const { metaByKey, isRobotItem, isHolderItem } = lookups;
+  const { metaByKey, isRobotItem, isRobotPlace, isHolderItem } = lookups;
 
   const localSummary = useMemo(
     () => computeFleetSummary(fleet, (item) => metaByKey.get(keyOf(item))!),
@@ -190,7 +190,7 @@ export function useStationFleet({
 
   return {
     ...lookups,
-    ...pageFleet({ fleet, groupedItems, visibleRobots, isRobotItem, layout }),
+    ...pageFleet({ fleet, groupedItems, visibleRobots, isRobotItem, isRobotPlace, layout }),
     places,
     metrics,
     robotPlaces,
