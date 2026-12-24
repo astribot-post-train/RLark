@@ -2,7 +2,7 @@ import { RobotPoseButton, RobotStopButton } from "../components/RobotControls";
 import { RobotRollCall } from "../components/RobotRollCall";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import { bilingual } from "../i18n";
-import type { StationRestart } from "../lib/nodeRestart";
+import { restartBlockedReason, restartUnfinished, type StationRestart } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
 import type { ControlledRobot } from "../lib/robotPower.js";
 import type { StationTileState } from "../lib/stationTile";
@@ -76,17 +76,11 @@ export function AdminTileActions({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const requestPhase = restart?.request?.phase;
-  const restartUnfinished = requestPhase !== undefined && requestPhase !== "done" && requestPhase !== "failed";
-  const restartBlocked = restart?.blocked || (restartUnfinished
-    ? t(
-        "这次重启还没有结束，等它结束或失败后再提交新的请求",
-        "This restart has not finished; wait for it to end or fail before asking again",
-      )
-    : "");
+  const restartBlocked = restart ? restartBlockedReason(restart, zh) : "";
+  const restarting = restart !== undefined && (restart.pending || restartUnfinished(restart));
   return (
     <StationTileActions
-      tile={tile} power={power} powerDisabled={Boolean(restart?.pending) || restartUnfinished}
+      tile={tile} power={power} powerDisabled={restarting}
       labels={labels} annotations={annotations} zh={zh}
     >
       <div className="station-tile-action-group is-pose" role="group" aria-label={t("回位", "Home")}>

@@ -72,6 +72,20 @@ export interface StationRestart {
   start: () => void;
 }
 
+// The request made from this page has not come to an end.
+export const restartUnfinished = ({ request }: StationRestart) =>
+  request !== undefined && request.phase !== "done" && request.phase !== "failed";
+
+// Why another restart cannot be asked for now; "" when it can.
+export function restartBlockedReason(restart: StationRestart, zh: boolean): string {
+  if (restart.blocked) return restart.blocked;
+  if (!restartUnfinished(restart)) return "";
+  return bilingual(zh)(
+    "这次重启还没有结束，等它结束或失败后再提交新的请求",
+    "This restart has not finished; wait for it to end or fail before asking again",
+  );
+}
+
 // The restart records of a Node as its GET returns them, from labels and annotations only.
 export function readNodeRestart(
   labels?: Record<string, string>,

@@ -582,6 +582,17 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
   assert.equal(restartUIDMatches("", "uid-a"), false);
 });
 
+test("another restart waits for the one asked for here to end", async () => {
+  const { restartBlockedReason, restartUnfinished } = await import("../dist/test/astribot/lib/nodeRestart.js");
+  const asked = (phase) => ({ request: { requestID: "ui-abc", phase } });
+  for (const phase of ["sending", "submitted", "waiting", "acting", "unconfirmed"]) {
+    assert.equal(restartUnfinished(asked(phase)), true);
+    assert.match(restartBlockedReason(asked(phase), false), /has not finished/);
+  }
+  for (const restart of [{}, asked("done"), asked("failed")]) assert.equal(restartBlockedReason(restart, false), "");
+  assert.equal(restartBlockedReason({ blocked: "offline", ...asked("acting") }, false), "offline");
+});
+
 test("fleet views share KPI filters and select across all loaded pages", () => {
   assert.match(page, /stationsApi\s*\.summary\(clusterID/);
   assert.match(page, /computeFleetSummary\(fleet, /);
