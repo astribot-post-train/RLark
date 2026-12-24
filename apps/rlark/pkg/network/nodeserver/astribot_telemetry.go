@@ -24,9 +24,7 @@ type measuredConnection struct {
 
 func (c measuredConnection) Write(data []byte) (int, error) {
 	n, err := c.Conn.Write(data)
-	if n > 0 {
-		c.record(n)
-	}
+	c.record(n)
 	return n, err
 }
 
