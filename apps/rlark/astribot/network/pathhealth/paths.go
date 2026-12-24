@@ -201,48 +201,50 @@ func sortValue(path Path, key string) (float64, bool) {
 		if path.Business != nil {
 			return float64(path.Business.UpBPS), true
 		}
-	case "timeoutRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout) / float64(path.Probe.Settled), true
+	case "timeoutRate", "noReplyRate":
+		if path.Probe == nil || path.Probe.Settled == 0 {
+			return 0, false
 		}
-	case "noReplyRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout+path.Probe.Disconnected) / float64(path.Probe.Settled), true
+		unanswered := path.Probe.Timeout
+		if key == "noReplyRate" {
+			unanswered += path.Probe.Disconnected
 		}
+		return float64(unanswered) / float64(path.Probe.Settled), true
 	case "rttP95Ms":
 		if path.Probe != nil && path.Probe.P95 != nil {
 			return *path.Probe.P95, true
 		}
 	case "updatedAt":
-		var updated time.Time
-		if path.Business != nil {
-			updated = path.Business.LastUpdatedAt
-		}
-		if path.Probe != nil && path.Probe.LastUpdatedAt.After(updated) {
-			updated = path.Probe.LastUpdatedAt
-		}
-		if !updated.IsZero() {
-			return float64(updated.UnixMicro()), true
-		}
+		updated := path.updatedAt()
+		return float64(updated.UnixMicro()), !updated.IsZero()
 	}
 	return 0, false
 }
 
+// updatedAt is when the path's traffic or probe was last reported, zero when neither was.
+func (path Path) updatedAt() (updated time.Time) {
+	if path.Business != nil {
+		updated = path.Business.LastUpdatedAt
+	}
+	if path.Probe != nil && path.Probe.LastUpdatedAt.After(updated) {
+		updated = path.Probe.LastUpdatedAt
+	}
+	return updated
+}
+
 // Sort orders the paths by state (the worst first), upBps, timeoutRate, noReplyRate, rttP95Ms or updatedAt.
 func Sort(paths []Path, key string, desc bool) {
-	sort.Slice(paths, func(i, j int) bool {
-		a, b := paths[i], paths[j]
+	slices.SortFunc(paths, func(a, b Path) int {
 		av, aok := sortValue(a, key)
 		bv, bok := sortValue(b, key)
-		if aok != bok {
-			return aok
+		switch {
+		case aok && !bok:
+			return -1
+		case bok && !aok:
+			return 1
+		case desc:
+			av, bv = bv, av
 		}
-		if av == bv {
-			return a.PathID < b.PathID
-		}
-		if desc {
-			return av > bv
-		}
-		return av < bv
+		return cmp.Or(cmp.Compare(av, bv), cmp.Compare(a.PathID, b.PathID))
 	})
 }
