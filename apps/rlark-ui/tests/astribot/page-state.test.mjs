@@ -461,6 +461,7 @@ test("a node removal has no target while its preflight runs or after it failed",
   let clusters = () => refused("502");
   const { useRemovalPreflight } = loadPage("useRemovalPreflight.ts", {
     react, "../i18n": i18n, "../lib/machine": machine, "../lib/nodeRemoval": nodeRemoval,
+    "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
     "../../backend": { clustersApi: { list: () => clusters() }, podsApi: { list: async () => [] } },
     "../api": {
       stationsApi: { list: async () => ({ items: [{ metadata: { namespace: "ns", name: "n1" }, spec: { nodeUID: "uid-1" } }] }) },
@@ -476,6 +477,28 @@ test("a node removal has no target while its preflight runs or after it failed",
   assert.deepEqual([preflight().loading, preflight().target, preflight().error], [true, null, ""]);
   await settle();
   assert.deepEqual([preflight().target.cluster.id, preflight().target.nodeUID], ["c1", "uid-1"]);
+});
+
+test("a repository's tags start from the page the list read, and the first page is read anew after a later one", async () => {
+  const { react, render } = hookRuntime();
+  const read = [];
+  const { useRepositoryTags } = loadPage("useRepositoryTags.ts", {
+    react, "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
+    "../registryApi": { registryBrowseApi: { tagDetails: async (_, repository, cursor) => { read.push(cursor); return { items: [cursor || "fresh"] }; } } },
+  });
+  const seen = [];
+  const onFirstPage = (repository, { page }) => seen.push([repository, page.items[0]]);
+  const initial = { items: ["listed"] };
+  const tags = () => render(() => useRepositoryTags({ registryID: "r", repository: "app", initial, zh: false, onFirstPage }));
+  assert.deepEqual([tags().loading, tags().page.items[0], read], [false, "listed", []]);
+  tags().setCursor("next");
+  assert.equal(tags().loading, true);
+  await settle();
+  assert.deepEqual([tags().loading, tags().page.items[0]], [false, "next"]);
+  tags().openFirstPage();
+  tags();
+  await settle();
+  assert.deepEqual([tags().page.items[0], read, seen], ["fresh", ["next", ""], [["app", "fresh"]]]);
 });
 
 test("switching the edited storage in an open dialog saves the new storage's own fields", async () => {
