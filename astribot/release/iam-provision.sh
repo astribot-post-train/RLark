@@ -60,14 +60,6 @@ snapshot_secrets() {
 	done
 }
 
-check_tokens_file() {
-	if [[ -L $tokens_file || $(stat -c '%a' "$tokens_file") != 600 ]] ||
-		! jq -e '[.admin, .operator, .user] | all(type == "string" and length > 0)' "$tokens_file" >/dev/null; then
-		printf 'Existing IAM upstream token file is invalid or has unsafe permissions; refusing to rotate.\n' >&2
-		exit 1
-	fi
-}
-
 # Whether every token in the file is the one its Secret holds the digest of.
 tokens_match_secrets() {
 	local role digest
@@ -141,12 +133,9 @@ write_tokens_file() {
 
 provision_submission_keys
 snapshot_secrets
-if [[ -e $tokens_file || -L $tokens_file ]]; then
-	check_tokens_file
-	if [[ ${1:-} != --rotate-upstream-tokens ]] && tokens_match_secrets; then
-		printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
-		exit 0
-	fi
+if [[ ${1:-} != --rotate-upstream-tokens && -e $tokens_file ]] && tokens_match_secrets; then
+	printf 'IAM upstream tokens are already provisioned. Use --rotate-upstream-tokens to rotate them.\n'
+	exit 0
 fi
 generate_tokens
 apply_secrets
