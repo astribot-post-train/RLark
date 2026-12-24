@@ -1,5 +1,13 @@
-import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import {
+  useId,
+  useState,
+  type ChangeEvent,
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { nodeJoinsApi } from "../api";
+import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
@@ -71,6 +79,31 @@ function LoginFields({ field, zh }: { field: FieldBinding; zh: boolean }) {
   );
 }
 
+// An input tied to its label, its help and, while there is one, its problem.
+function AdvancedField({
+  label,
+  help,
+  problem,
+  className,
+  ...input
+}: ComponentProps<"input"> & { label: string; help: string; problem?: string }) {
+  const id = useId();
+  const helpID = `${id}-help`;
+  const errorID = `${id}-error`;
+  return (
+    <div className={`join-advanced-field${className ? ` ${className}` : ""}`}>
+      <label htmlFor={id}>{label}</label>
+      <input {...input} id={id} aria-describedby={problem ? `${helpID} ${errorID}` : helpID} />
+      <small id={helpID}>{help}</small>
+      {problem && (
+        <small className="join-advanced-error" id={errorID} role="alert">
+          {problem}
+        </small>
+      )}
+    </div>
+  );
+}
+
 function AdvancedFields({
   field,
   endpointProblem,
@@ -81,7 +114,6 @@ function AdvancedFields({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const advancedID = useId();
   return (
     <details className="join-node-advanced join-form-advanced astribot-disclosure">
       <JoinAdvancedSummary
@@ -93,60 +125,39 @@ function AdvancedFields({
         }
       />
       <div className="join-method-fields astribot-input-group join-advanced-body join-ssh-advanced-fields">
-        <div className="join-advanced-field">
-          <label htmlFor={`${advancedID}-name`}>{t("节点名", "Node name")}</label>
-          <input
-            {...field("nodeName")}
-            id={`${advancedID}-name`}
-            aria-describedby={`${advancedID}-name-help`}
-            maxLength={253}
-            autoComplete="off"
-            placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
-          />
-          <small id={`${advancedID}-name-help`}>
-            {t(
-              "用于 Kubernetes 调度，入网后只能修改显示名。",
-              "Used for Kubernetes scheduling. After joining, you can edit the display name.",
-            )}
-          </small>
-        </div>
-        <div className="join-advanced-field">
-          <label htmlFor={`${advancedID}-port`}>{t("SSH 端口", "SSH port")}</label>
-          <input
-            {...field("port")}
-            id={`${advancedID}-port`}
-            aria-describedby={`${advancedID}-port-help`}
-            type="number"
-            min={1}
-            max={65535}
-          />
-          <small id={`${advancedID}-port-help`}>{t("默认使用 22。", "Defaults to 22.")}</small>
-        </div>
-        <div className="join-advanced-field join-ssh-tunnel-field">
-          <label htmlFor={`${advancedID}-endpoint`}>
-            {t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
-          </label>
-          <input
-            {...field("tunnelEndpoint")}
-            id={`${advancedID}-endpoint`}
-            aria-invalid={!!endpointProblem}
-            aria-describedby={`${advancedID}-endpoint-help${endpointProblem ? ` ${advancedID}-endpoint-error` : ""}`}
-            maxLength={21}
-            autoComplete="off"
-            placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
-          />
-          <small id={`${advancedID}-endpoint-help`}>
-            {t(
-              "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
-              "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
-            )}
-          </small>
-          {endpointProblem && (
-            <small className="join-advanced-error" id={`${advancedID}-endpoint-error`} role="alert">
-              {endpointProblem}
-            </small>
+        <AdvancedField
+          {...field("nodeName")}
+          label={t("节点名", "Node name")}
+          help={t(
+            "用于 Kubernetes 调度，入网后只能修改显示名。",
+            "Used for Kubernetes scheduling. After joining, you can edit the display name.",
           )}
-        </div>
+          maxLength={253}
+          autoComplete="off"
+          placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
+        />
+        <AdvancedField
+          {...field("port")}
+          label={t("SSH 端口", "SSH port")}
+          help={t("默认使用 22。", "Defaults to 22.")}
+          type="number"
+          min={1}
+          max={65535}
+        />
+        <AdvancedField
+          {...field("tunnelEndpoint")}
+          className="join-ssh-tunnel-field"
+          label={t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
+          help={t(
+            "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
+            "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
+          )}
+          problem={endpointProblem}
+          aria-invalid={!!endpointProblem}
+          maxLength={21}
+          autoComplete="off"
+          placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
+        />
       </div>
     </details>
   );
@@ -166,7 +177,7 @@ export function SSHJoinForm({
   clusterID: string;
   prefill?: NodeJoinTarget;
   pending: boolean;
-  run: (work: () => Promise<unknown>) => Promise<void>;
+  run: ReturnType<typeof useAction>["run"];
   onSubmit: () => void;
   onStarted: (record: string) => Promise<void>;
   // The page's messages, above the submit button.
@@ -192,7 +203,7 @@ export function SSHJoinForm({
     void run(async () => {
       try {
         const made = await nodeJoinsApi.create(joinRequest(clusterID, form));
-        await onStarted(made.metadata?.name ?? "");
+        await onStarted(made.metadata!.name!);
       } catch (reason) {
         const said = (reason as Error).message;
         throw new Error(sshJoinFailure(sshJoinFailureReason(reason), said, zh));

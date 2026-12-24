@@ -62,6 +62,32 @@ test("a record opened from the lists stays collapsed through the polls", async (
   assert.deepEqual(expanded(), [true, false], "opening the same record again shows it");
 });
 
+test("each SSH advanced setting is tied to its label, its help and its problem", () => {
+  const { react, render } = hookRuntime();
+  let id = 0;
+  const { SSHJoinForm } = loadPage("SSHJoinForm.tsx", {
+    react: { ...react, useId: () => `id${++id}` }, "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/clusterProvision": clusterProvision,
+  });
+  const advanced = () => findAll(render(() => withParts(SSHJoinForm({ zh: false, clusterID: "c" }))), ({ type }) => type === "details")[0];
+  const typed = findAll(advanced(), ({ props }) => props.placeholder === "Public IP:UDP port")[0];
+  typed.props.onChange({ target: { value: "nowhere" } });
+  const form = advanced();
+  const byID = (wanted) => findAll(form, ({ props }) => props.id === wanted)[0];
+  const labels = findAll(form, ({ type }) => type === "label");
+  assert.deepEqual(labels.map(({ props }) => props.children), ["Node name", "SSH port", "Public tunnel endpoint (UDP)"]);
+  const described = labels.map(({ props }) => {
+    const input = byID(props.htmlFor);
+    assert.equal(input.type, "input");
+    return input.props["aria-describedby"].split(" ").map((part) => byID(part).props);
+  });
+  assert.deepEqual(described.map((parts) => parts.length), [1, 1, 2]);
+  for (const [help] of described) assert.ok(help.children);
+  const problem = described[2][1];
+  assert.equal(problem.role, "alert");
+  assert.equal(problem.children, clusterProvision.tunnelEndpointProblem("nowhere", "en"));
+  assert.equal(byID(labels[2].props.htmlFor).props["aria-invalid"], true);
+});
+
 test("a record opened in one cluster is never handed to another cluster's SSH panel", async () => {
   const { react, render } = hookRuntime();
   const { JoinNodePage } = loadPage("JoinNode.tsx", {

@@ -126,18 +126,10 @@ test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialogStyles, /@media \(max-width: 620px\)/);
 });
 
-test("SSH advanced settings use labeled controls with visible help and a stacked narrow layout", () => {
+test("SSH advanced settings are a closed disclosure with a stacked narrow layout", () => {
   const advanced = page.slice(page.indexOf("export function SSHJoin(")).match(/<details className="join-node-advanced join-form-advanced astribot-disclosure">([\s\S]*?)<\/details>/)?.[1];
   assert.ok(advanced);
   assert.match(advanced, /<JoinAdvancedSummary/);
-  for (const field of ["name", "port", "endpoint"]) {
-    const label = 'htmlFor={`\${advancedID}-' + field + '`}';
-    const input = 'id={`\${advancedID}-' + field + '`}';
-    const help = 'id={`\${advancedID}-' + field + '-help`}';
-    assert.ok(advanced.includes(label) && advanced.includes(input) && advanced.includes(help));
-  }
-  assert.match(advanced, /aria-invalid=\{!!endpointProblem\}/);
-  assert.match(advanced, /role="alert"[\s\S]*\{endpointProblem\}/);
   assert.match(styles, /\.join-form-advanced \.join-ssh-advanced-fields\s*\{[^}]*2fr[^}]*1fr/);
   assert.match(styles, /@media \(max-width: 760px\)\s*\{[\s\S]*\.join-form-advanced \.join-ssh-advanced-fields[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
 });

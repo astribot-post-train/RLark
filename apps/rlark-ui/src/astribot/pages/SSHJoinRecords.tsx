@@ -2,6 +2,7 @@ import { Server } from "lucide-react";
 import { nodeJoinsApi } from "../api";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
+import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 
@@ -34,7 +35,7 @@ function clearTexts(succeeded: boolean, zh: boolean) {
   };
 }
 
-type Run = (work: () => Promise<unknown>) => Promise<void>;
+type Run = ReturnType<typeof useAction>["run"];
 
 function SSHJoinProgress({
   join,
