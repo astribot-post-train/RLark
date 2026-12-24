@@ -3,6 +3,8 @@ package nodeagent
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -62,6 +64,37 @@ func nodeAgentDaemonSet(namespace string, pod corev1.PodSpec) *appsv1.DaemonSet 
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: selector}, Spec: pod},
 		},
 	}
+}
+
+// serverAliases are the Server's names in the cluster Agent's connection (its address and its SSH address) with the
+// IPv4 address each resolves to here.
+func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
+	var hosts []string
+	if server, err := url.Parse(r.Connection.ServerAddress); err == nil && server.Hostname() != "" {
+		hosts = append(hosts, server.Hostname())
+	}
+	if ssh := r.Connection.SSHAddress; ssh != "" {
+		if host, _, err := net.SplitHostPort(ssh[strings.LastIndex(ssh, "@")+1:]); err == nil {
+			hosts = append(hosts, host)
+		}
+	}
+	var aliases []corev1.HostAlias
+	for _, host := range hosts {
+		aliased := slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) })
+		if net.ParseIP(host) != nil || aliased {
+			continue
+		}
+		addresses, err := r.LookupHost(host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s for the node Agents: %w", host, err)
+		}
+		i := slices.IndexFunc(addresses, func(a string) bool { return net.ParseIP(a).To4() != nil })
+		if i < 0 {
+			return nil, fmt.Errorf("%s resolves to no IPv4 address for the node Agents (%v)", host, addresses)
+		}
+		aliases = append(aliases, corev1.HostAlias{IP: addresses[i], Hostnames: []string{host}})
+	}
+	return aliases, nil
 }
 
 // credentialMounts carries only the cluster Agent's volumes that contain Server credentials.
@@ -187,7 +220,9 @@ func nodeAgentContainer(image string, conn Connection, mounts []corev1.VolumeMou
 			{Name: "probes", ContainerPort: constants.AgentProbePort, Protocol: corev1.ProtocolTCP},
 		},
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort)}},
+			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+				Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort),
+			}},
 			// Spelled out although it is the API default to avoid defaulted diffs triggering rewrites.
 			PeriodSeconds: 5, TimeoutSeconds: 3, SuccessThreshold: 1, FailureThreshold: 3,
 		},

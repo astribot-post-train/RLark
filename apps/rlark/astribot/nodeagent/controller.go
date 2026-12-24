@@ -9,10 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
-	"slices"
-	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -36,11 +32,6 @@ const (
 	// Name names the DaemonSet, its ServiceAccount, ClusterRole and ClusterRoleBinding. It is the name
 	// rlarkadm gives its node Agent DaemonSet, so both describe the same workload.
 	Name = "rlark-agent-node"
-	// HostRun is where a node Agent sees the host's /run. Every runtime socket kubeadm records on a Node
-	// lies under /run (containerd, containerd-fleet, containerd-robot, k3s), so one DaemonSet serves all.
-	HostRun = "/host/run"
-	// CRISocketAnnotation is the runtime socket kubeadm records on each Node it joins.
-	CRISocketAnnotation = "kubeadm.alpha.kubernetes.io/cri-socket"
 
 	// ManagedByLabel marks the objects this controller owns. An object of the same name without it was
 	// made by someone else (rlarkadm, an operator) and is never changed or deleted here; labelling it hands
@@ -231,50 +222,4 @@ func (r *Reconciler) remove(ctx context.Context) error {
 		log.FromContext(ctx).Info("node Agent object deleted", "kind", fmt.Sprintf("%T", obj), "name", obj.GetName())
 	}
 	return nil
-}
-
-// HostRunSocket is the node Agent's path to the runtime socket a Node records in CRISocketAnnotation.
-func HostRunSocket(node *corev1.Node) (string, error) {
-	recorded := node.Annotations[CRISocketAnnotation]
-	if recorded == "" {
-		return "", fmt.Errorf("node %s has no %s annotation; pass --containerd-socket", node.Name, CRISocketAnnotation)
-	}
-	path := strings.TrimPrefix(recorded, "unix://")
-	for _, prefix := range []string{"/run/", "/var/run/"} {
-		if rest, ok := strings.CutPrefix(path, prefix); ok {
-			return HostRun + "/" + rest, nil
-		}
-	}
-	return "", fmt.Errorf("node %s runtime socket %q is not under /run; pass --containerd-socket", node.Name, recorded)
-}
-
-// serverAliases are the Server's names in the cluster Agent's connection (its address and its SSH address) with the
-// IPv4 address each resolves to here.
-func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
-	var hosts []string
-	if server, err := url.Parse(r.Connection.ServerAddress); err == nil && server.Hostname() != "" {
-		hosts = append(hosts, server.Hostname())
-	}
-	if ssh := r.Connection.SSHAddress; ssh != "" {
-		if host, _, err := net.SplitHostPort(ssh[strings.LastIndex(ssh, "@")+1:]); err == nil {
-			hosts = append(hosts, host)
-		}
-	}
-	var aliases []corev1.HostAlias
-	for _, host := range hosts {
-		aliased := slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) })
-		if net.ParseIP(host) != nil || aliased {
-			continue
-		}
-		addresses, err := r.LookupHost(host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve %s for the node Agents: %w", host, err)
-		}
-		i := slices.IndexFunc(addresses, func(a string) bool { return net.ParseIP(a).To4() != nil })
-		if i < 0 {
-			return nil, fmt.Errorf("%s resolves to no IPv4 address for the node Agents (%v)", host, addresses)
-		}
-		aliases = append(aliases, corev1.HostAlias{IP: addresses[i], Hostnames: []string{host}})
-	}
-	return aliases, nil
 }
