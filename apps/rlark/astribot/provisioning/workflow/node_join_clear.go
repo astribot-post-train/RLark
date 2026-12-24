@@ -205,7 +205,8 @@ func (r *joinClear) putMachineBack(ctx context.Context) error {
 			return "removed the tunnel this join built and RLark's login key", nil
 		}
 	}
-	// Without the host key the first login showed, the password would go to whatever answers at the address.
+	// A join the Gateway stopped in before it wrote its first status has no host key: the password would go to whatever
+	// answers at the address.
 	untouched := r.machineGone || len(r.password) == 0 || r.j.Status.HostKey == ""
 	return machine.run(ctx, untouched, &r.steps)
 }
@@ -215,7 +216,7 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	j, uid := r.j, r.j.Annotations[nodeJoinNodeUID]
 	requestID := "clear-" + string(j.UID)
 	name := stationv1alpha1.NodeOperationName(j.Spec.ClusterID, requestID)
-	operation, err := typedobject.Encode(&stationv1alpha1.NodeOperation{
+	operation := &stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
@@ -226,13 +227,10 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
 			NodeName: j.Spec.NodeName, NodeUID: uid, RequestedBy: r.actor,
 		},
-	})
-	if err != nil {
-		return err
 	}
 	resource := r.g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(r.namespace)
 	// The request ID is the join's own, so an existing removal of it is this one's when it carries the join's UID.
-	if _, err := resource.Create(ctx, operation, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
+	if _, err := typedobject.Create(ctx, resource, operation); apierrors.IsAlreadyExists(err) {
 		current, err := resource.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return err

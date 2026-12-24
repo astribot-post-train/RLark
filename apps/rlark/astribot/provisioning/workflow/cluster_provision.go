@@ -8,9 +8,9 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // The stages of a cluster's making from one machine.
@@ -70,7 +70,7 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
 		if p.Status.Stage == stageAccept {
 			err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})
-			if err != nil && !apierrors.IsNotFound(err) {
+			if client.IgnoreNotFound(err) != nil {
 				return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
 			}
 		}
