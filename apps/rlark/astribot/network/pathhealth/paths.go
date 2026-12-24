@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sort"
 	"time"
@@ -42,7 +41,7 @@ func InventoryOf(clusters []rlarkv1alpha1.Cluster, nodes []rlarkv1alpha1.Node) I
 	}
 	for _, node := range nodes {
 		cluster, exists := owners[node.Namespace]
-		if !exists || !node.DeletionTimestamp.IsZero() || node.UID == "" {
+		if !exists || !node.DeletionTimestamp.IsZero() {
 			continue
 		}
 		entry := Node{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
@@ -140,19 +139,11 @@ func pathID(key db.NetworkPathKey) string {
 // DecodePathID is the path a Path.PathID names.
 func DecodePathID(id string) (db.NetworkPathKey, error) {
 	var key db.NetworkPathKey
-	if len(id) > 600 {
-		return key, fmt.Errorf("invalid path ID")
-	}
 	raw, err := base64.RawURLEncoding.DecodeString(id)
-	if err == nil {
-		err = json.Unmarshal(raw, &key)
+	if err != nil {
+		return key, err
 	}
-	named := key.SourceUID != "" && key.DestinationUID != "" && key.RouteID != ""
-	known := key.Transport == observability.DirectTCP || key.Transport == observability.SSHRelay
-	if err != nil || !named || !known || pathID(key) != id {
-		return db.NetworkPathKey{}, fmt.Errorf("invalid path ID")
-	}
-	return key, nil
+	return key, json.Unmarshal(raw, &key)
 }
 
 // Paths is each path the windows show between two nodes of the inventory; those of a node that was replaced since are
