@@ -24,35 +24,24 @@ import (
 
 	v1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/pathhealth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-type networkCoverage struct {
-	RegisteredNodes       int        `json:"registeredNodes"`
-	ConfiguredProbes      int        `json:"configuredProbes"`
-	FreshProbes           int        `json:"freshProbes"`
-	ExpectedBusinessPaths int        `json:"expectedBusinessPaths"`
-	FreshBusinessPaths    int        `json:"freshBusinessPaths"`
-	Anomalies             int        `json:"anomalies"`
-	ProbeUpdatedAt        *time.Time `json:"probeUpdatedAt"`
-	BusinessUpdatedAt     *time.Time `json:"businessUpdatedAt"`
-	BusinessRateBPS       *int64     `json:"businessRateBps"`
-}
-
 type networkOverviewResponse struct {
-	Version           string               `json:"version"`
-	SnapshotID        string               `json:"snapshotId"`
-	ServerTime        time.Time            `json:"serverTime"`
-	Clusters          []networkClusterRef  `json:"clusters"`
-	Nodes             []networkNode        `json:"nodes"`
-	Paths             []networkPathSummary `json:"paths"`
-	Coverage          networkCoverage      `json:"coverage"`
-	TopologyTruncated bool                 `json:"topologyTruncated"`
+	Version           string                  `json:"version"`
+	SnapshotID        string                  `json:"snapshotId"`
+	ServerTime        time.Time               `json:"serverTime"`
+	Clusters          []pathhealth.ClusterRef `json:"clusters"`
+	Nodes             []pathhealth.Node       `json:"nodes"`
+	Paths             []pathhealth.Path       `json:"paths"`
+	Coverage          pathhealth.Coverage     `json:"coverage"`
+	TopologyTruncated bool                    `json:"topologyTruncated"`
 }
 
-func (g *Gateway) networkInventory(c *gin.Context) (networkInventory, error) {
-	inventory := networkInventory{Clusters: []networkClusterRef{}, Nodes: []networkNode{}}
+func (g *Gateway) networkInventory(c *gin.Context) (pathhealth.Inventory, error) {
+	inventory := pathhealth.Inventory{Clusters: []pathhealth.ClusterRef{}, Nodes: []pathhealth.Node{}}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
 		return inventory, err
@@ -70,14 +59,14 @@ func (g *Gateway) networkInventory(c *gin.Context) (networkInventory, error) {
 			continue
 		}
 		owners[cluster.Spec.AgentNamespace] = cluster.Name
-		inventory.Clusters = append(inventory.Clusters, networkClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)})
+		inventory.Clusters = append(inventory.Clusters, pathhealth.ClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)})
 	}
 	for _, node := range nodeRows {
 		cluster, exists := owners[node.Namespace]
 		if !exists || !node.DeletionTimestamp.IsZero() || node.UID == "" {
 			continue
 		}
-		entry := networkNode{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
+		entry := pathhealth.Node{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
 		connected := apimeta.FindStatusCondition(node.Status.Conditions, v1.ConditionTypeAgentConnected)
 		if connected != nil && connected.Status != metav1.ConditionUnknown {
 			entry.Online = ptr.To(connected.Status == metav1.ConditionTrue)
@@ -94,6 +83,14 @@ func networkUnavailable(c *gin.Context, err error) {
 	respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network observability is temporarily unavailable")
 }
 
+// boundNetworkQueries bounds what a network request reads from the management API and the database.
+func boundNetworkQueries(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
+	c.Next()
+}
+
 func (g *Gateway) getNetworkOverview(c *gin.Context) {
 	if g.dbClient == nil {
 		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
@@ -104,31 +101,29 @@ func (g *Gateway) getNetworkOverview(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid network scope")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-	defer cancel()
-	c.Request = c.Request.WithContext(ctx)
 	inventory, err := g.networkInventory(c)
 	if err != nil {
 		networkUnavailable(c, err)
 		return
 	}
 	snapshot := db.NetworkSnapshot{ID: uuid.NewString(), CapturedAt: time.Now().UTC(), ClusterID: cluster, NodeUID: node}
-	if err := g.storeNetworkSnapshot(ctx, &snapshot, &inventory); err != nil {
+	if err := g.storeNetworkSnapshot(c.Request.Context(), &snapshot, &inventory); err != nil {
 		networkUnavailable(c, err)
 		return
 	}
-	paths, coverage := inventory.Paths, summarizeNetworkCoverage(inventory, snapshot)
+	paths, coverage := inventory.Paths, pathhealth.CoverageOf(inventory, cluster, node)
 	const maxTopologyEdges = 400
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, networkOverviewResponse{
 		Version: observability.BatchVersion, SnapshotID: snapshot.ID, ServerTime: snapshot.CapturedAt,
-		Clusters: inventory.Clusters, Nodes: inventory.Nodes, Paths: paths[:min(maxTopologyEdges, len(paths))], Coverage: coverage, TopologyTruncated: len(paths) > maxTopologyEdges,
+		Clusters: inventory.Clusters, Nodes: inventory.Nodes, Coverage: coverage,
+		Paths: paths[:min(maxTopologyEdges, len(paths))], TopologyTruncated: len(paths) > maxTopologyEdges,
 	})
 }
 
 // storeNetworkSnapshot stores the snapshot, whose windows are then read as of its time, and gives the inventory the paths
 // they show.
-func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.NetworkSnapshot, inventory *networkInventory) error {
+func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.NetworkSnapshot, inventory *pathhealth.Inventory) error {
 	snapshot.Inventory, _ = json.Marshal(inventory)
 	if err := g.dbClient.CreateNetworkSnapshot(ctx, snapshot); err != nil {
 		return err
@@ -137,8 +132,8 @@ func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.Network
 	if err != nil {
 		return err
 	}
-	inventory.Paths = networkSummaries(rows, *inventory, snapshot.CapturedAt)
-	sortNetworkPaths(inventory.Paths, "state", false)
+	inventory.Paths = pathhealth.Paths(rows, *inventory, snapshot.CapturedAt)
+	pathhealth.Sort(inventory.Paths, "state", false)
 	snapshot.Inventory, err = json.Marshal(inventory)
 	if err != nil {
 		return err
@@ -146,62 +141,8 @@ func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.Network
 	return g.dbClient.SetNetworkSnapshotInventory(ctx, *snapshot)
 }
 
-func summarizeNetworkCoverage(inventory networkInventory, snapshot db.NetworkSnapshot) networkCoverage {
-	var coverage networkCoverage
-	for _, node := range inventory.Nodes {
-		inScope := snapshot.ClusterID == "" || node.ClusterID == snapshot.ClusterID
-		if snapshot.NodeUID != "" {
-			inScope = node.UID == snapshot.NodeUID
-		}
-		if inScope {
-			coverage.RegisteredNodes++
-		}
-	}
-	for _, path := range inventory.Paths {
-		coverage.addProbe(path)
-		coverage.addBusiness(path)
-	}
-	return coverage
-}
-
-func (coverage *networkCoverage) addProbe(path networkPathSummary) {
-	if !path.ProbeConfigured {
-		return
-	}
-	coverage.ConfiguredProbes++
-	if path.Probe == nil || path.Probe.State != "fresh" {
-		return
-	}
-	coverage.FreshProbes++
-	coverage.ProbeUpdatedAt = laterTime(coverage.ProbeUpdatedAt, path.Probe.LastUpdatedAt)
-	if slices.Contains([]string{"degraded", "timeout", "unreachable"}, path.Health.ProbeState) {
-		coverage.Anomalies++
-	}
-}
-
-func (coverage *networkCoverage) addBusiness(path networkPathSummary) {
-	if !path.BusinessExpected {
-		return
-	}
-	coverage.ExpectedBusinessPaths++
-	if path.Business == nil || path.Business.State != "fresh" {
-		return
-	}
-	coverage.FreshBusinessPaths++
-	coverage.BusinessUpdatedAt = laterTime(coverage.BusinessUpdatedAt, path.Business.LastUpdatedAt)
-	sum := ptr.Deref(coverage.BusinessRateBPS, 0) + path.Business.UpBPS + path.Business.DownBPS
-	coverage.BusinessRateBPS = ptr.To(min(networkMaxRate, sum))
-}
-
-func laterTime(latest *time.Time, updated time.Time) *time.Time {
-	if latest == nil || updated.After(*latest) {
-		return &updated
-	}
-	return latest
-}
-
-func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, networkInventory, bool) {
-	var inventory networkInventory
+func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, pathhealth.Inventory, bool) {
+	var inventory pathhealth.Inventory
 	if g.dbClient == nil {
 		respondError(c, http.StatusNotFound, CodeNotConfigured, "network observability is not configured")
 		return db.NetworkSnapshot{}, inventory, false
@@ -237,15 +178,12 @@ type networkPathQuery struct {
 	Limit       int
 }
 
-func (q networkPathQuery) matches(path networkPathSummary) bool {
+func (q networkPathQuery) matches(path pathhealth.Path) bool {
 	return (q.Transport == "" || q.Transport == string(path.Transport)) &&
 		(q.State == "" || q.State == path.Health.ProbeState) &&
 		(q.Source == "" || q.Source == path.Source.UID) &&
 		(q.Destination == "" || q.Destination == path.Destination.UID)
 }
-
-// networkProbeStates are the states of a path's probe, the worst first.
-var networkProbeStates = []string{"unreachable", "timeout", "degraded", "unknown", "unsupported", "queued", "insufficient_samples", "unconfigured", "healthy"}
 
 func parseNetworkPathQuery(c *gin.Context) (networkPathQuery, error) {
 	q := networkPathQuery{
@@ -260,7 +198,7 @@ func parseNetworkPathQuery(c *gin.Context) (networkPathQuery, error) {
 		q.Limit = n
 	}
 	validTransport := slices.Contains([]string{"", string(observability.DirectTCP), string(observability.SSHRelay)}, q.Transport)
-	validState := q.State == "" || slices.Contains(networkProbeStates, q.State)
+	validState := q.State == "" || slices.Contains(pathhealth.ProbeStates, q.State)
 	validOrder := slices.Contains([]string{"asc", "desc"}, q.Order) &&
 		slices.Contains([]string{"state", "upBps", "timeoutRate", "noReplyRate", "rttP95Ms", "updatedAt"}, q.Sort)
 	if !validTransport || !validState || !validOrder || len(q.Source) > 64 || len(q.Destination) > 64 {
@@ -298,9 +236,6 @@ func networkOffset(raw, scope string) (int, error) {
 }
 
 func (g *Gateway) getNetworkPaths(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-	defer cancel()
-	c.Request = c.Request.WithContext(ctx)
 	query, err := parseNetworkPathQuery(c)
 	if err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, err.Error())
@@ -321,7 +256,7 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 		return
 	}
 	// Never nil: no paths are answered as an empty list.
-	paths := []networkPathSummary{}
+	paths := []pathhealth.Path{}
 	for _, path := range inventory.Paths {
 		if query.matches(path) {
 			paths = append(paths, path)
@@ -329,7 +264,7 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 	}
 	// A newer snapshot can hold fewer paths than the one the cursor came from: that page is then empty.
 	offset = min(offset, len(paths))
-	sortNetworkPaths(paths, query.Sort, query.Order == "desc")
+	pathhealth.Sort(paths, query.Sort, query.Order == "desc")
 	end := min(offset+query.Limit, len(paths))
 	var next *string
 	if end < len(paths) {
@@ -341,62 +276,8 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"snapshotId": snapshot.ID, "items": paths[offset:end], "nextCursor": next, "total": len(paths)})
 }
 
-// networkPathSortValue is what the path is sorted by, false for a path without it: that one goes last.
-func networkPathSortValue(path networkPathSummary, key string) (float64, bool) {
-	switch key {
-	case "state":
-		return float64(slices.Index(networkProbeStates, path.Health.ProbeState)), true
-	case "upBps":
-		if path.Business != nil {
-			return float64(path.Business.UpBPS), true
-		}
-	case "timeoutRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout) / float64(path.Probe.Settled), true
-		}
-	case "noReplyRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout+path.Probe.Disconnected) / float64(path.Probe.Settled), true
-		}
-	case "rttP95Ms":
-		if path.Probe != nil && path.Probe.P95 != nil {
-			return *path.Probe.P95, true
-		}
-	case "updatedAt":
-		var updated time.Time
-		if path.Business != nil {
-			updated = path.Business.LastUpdatedAt
-		}
-		if path.Probe != nil && path.Probe.LastUpdatedAt.After(updated) {
-			updated = path.Probe.LastUpdatedAt
-		}
-		if !updated.IsZero() {
-			return float64(updated.UnixMicro()), true
-		}
-	}
-	return 0, false
-}
-
-func sortNetworkPaths(paths []networkPathSummary, key string, desc bool) {
-	sort.Slice(paths, func(i, j int) bool {
-		a, b := paths[i], paths[j]
-		av, aok := networkPathSortValue(a, key)
-		bv, bok := networkPathSortValue(b, key)
-		if aok != bok {
-			return aok
-		}
-		if av == bv {
-			return a.PathID < b.PathID
-		}
-		if desc {
-			return av > bv
-		}
-		return av < bv
-	})
-}
-
 func (g *Gateway) getNetworkSamples(c *gin.Context) {
-	key, err := decodeNetworkPathID(c.Param("id"))
+	key, err := pathhealth.DecodePathID(c.Param("id"))
 	rawRange := c.DefaultQuery("rangeSeconds", "300")
 	if err != nil || (rawRange != "300" && rawRange != "900") {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid network path or range")
@@ -404,24 +285,21 @@ func (g *Gateway) getNetworkSamples(c *gin.Context) {
 	}
 	seconds, _ := strconv.Atoi(rawRange)
 	history := time.Duration(seconds) * time.Second
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-	defer cancel()
-	c.Request = c.Request.WithContext(ctx)
 	snapshot, inventory, ok := g.readNetworkSnapshot(c)
 	if !ok {
 		return
 	}
-	if !slices.ContainsFunc(inventory.Paths, func(path networkPathSummary) bool { return path.PathID == c.Param("id") }) {
+	if !slices.ContainsFunc(inventory.Paths, func(path pathhealth.Path) bool { return path.PathID == c.Param("id") }) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "network path is not in the snapshot")
 		return
 	}
-	rows, err := g.dbClient.ReadNetworkWindows(ctx, snapshot, &key, history)
+	rows, err := g.dbClient.ReadNetworkWindows(c.Request.Context(), snapshot, &key, history)
 	if err != nil {
 		networkUnavailable(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
-		"snapshotId": snapshot.ID, "pathId": c.Param("id"), "points": networkTrend(rows, snapshot.CapturedAt, history),
+		"snapshotId": snapshot.ID, "pathId": c.Param("id"), "points": pathhealth.Trend(rows, snapshot.CapturedAt, history),
 	})
 }

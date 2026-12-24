@@ -18,6 +18,7 @@ import (
 	versionedfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	v1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
+	"github.com/rlinf/rlark/apps/rlark/astribot/network/pathhealth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,7 +89,7 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 	require.NoError(t, json.Unmarshal(overviewResponse.Body.Bytes(), &overview))
 	require.NotEmpty(t, overview.SnapshotID)
 	require.Len(t, overview.Paths, 2)
-	var zeroBusinessPath, probeOnlyPath networkPathSummary
+	var zeroBusinessPath, probeOnlyPath pathhealth.Path
 	for _, path := range overview.Paths {
 		if path.BusinessExpected && path.Business != nil {
 			zeroBusinessPath = path
@@ -110,10 +111,10 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 	pathsResponse := call("/api/v1/network/paths?snapshotId=" + overview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1")
 	require.Equal(t, http.StatusOK, pathsResponse.Code, pathsResponse.Body.String())
 	var firstPage struct {
-		SnapshotID string               `json:"snapshotId"`
-		Items      []networkPathSummary `json:"items"`
-		NextCursor *string              `json:"nextCursor"`
-		Total      int                  `json:"total"`
+		SnapshotID string            `json:"snapshotId"`
+		Items      []pathhealth.Path `json:"items"`
+		NextCursor *string           `json:"nextCursor"`
+		Total      int               `json:"total"`
 	}
 	require.NoError(t, json.Unmarshal(pathsResponse.Body.Bytes(), &firstPage))
 	require.Equal(t, overview.SnapshotID, firstPage.SnapshotID)
@@ -125,9 +126,9 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 	secondPageResponse := call("/api/v1/network/paths?snapshotId=" + overview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1&cursor=" + url.QueryEscape(*firstPage.NextCursor))
 	require.Equal(t, http.StatusOK, secondPageResponse.Code, secondPageResponse.Body.String())
 	var secondPage struct {
-		SnapshotID string               `json:"snapshotId"`
-		Items      []networkPathSummary `json:"items"`
-		Total      int                  `json:"total"`
+		SnapshotID string            `json:"snapshotId"`
+		Items      []pathhealth.Path `json:"items"`
+		Total      int               `json:"total"`
 	}
 	require.NoError(t, json.Unmarshal(secondPageResponse.Body.Bytes(), &secondPage))
 	require.Equal(t, overview.SnapshotID, secondPage.SnapshotID)
@@ -148,7 +149,7 @@ func TestNetworkObservabilityRoutesShareCapturedSnapshot(t *testing.T) {
 		response := call("/api/v1/network/paths?snapshotId=" + nextOverview.SnapshotID + "&cluster=" + clusterID + "&node=" + source.UID + "&sort=upBps&order=desc&limit=1&cursor=" + base64.RawURLEncoding.EncodeToString(encoded))
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		var page struct {
-			Items []networkPathSummary `json:"items"`
+			Items []pathhealth.Path `json:"items"`
 		}
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 		require.Len(t, page.Items, items)

@@ -1,4 +1,4 @@
-package gateway
+package pathhealth
 
 import (
 	"testing"
@@ -23,7 +23,7 @@ func TestNetworkProbeLatestFailureOverridesHealthyLatencyState(t *testing.T) {
 		rows = append(rows, db.NetworkWindow{SourceUID: source.UID, DestinationUID: destination.UID, ReceivedAt: end, WindowEnd: end,
 			Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}})
 	}
-	sample, state, reason := networkProbe(rows, now, time.Minute)
+	sample, state, reason := probeSample(rows, now, time.Minute)
 	require.Equal(t, "unsupported", state)
 	require.Equal(t, string(observability.ProbeRouteMismatch), *reason)
 	require.Equal(t, 0, sample.Success, "the latest anomalous outcome suppresses latency and success summaries")
@@ -44,7 +44,7 @@ func TestNetworkProbeExcludesUnconfirmedSidecarFromSLACount(t *testing.T) {
 	}
 	rows := []db.NetworkWindow{{SourceUID: source.UID, DestinationUID: destination.UID, WindowEnd: end, ReceivedAt: end,
 		Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}}
-	sample, _, _ := networkProbe(rows, now, time.Minute)
+	sample, _, _ := probeSample(rows, now, time.Minute)
 	require.Equal(t, 5, sample.Settled)
 	require.Equal(t, 5, sample.Success)
 	require.Zero(t, sample.Timeout)
@@ -64,9 +64,24 @@ func TestNetworkProbeReportsUnavailableEchoWorkloadAsUnknown(t *testing.T) {
 	}
 	rows := []db.NetworkWindow{{SourceUID: "source", DestinationUID: destination.UID, WindowEnd: end, ReceivedAt: end,
 		Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}}
-	sample, state, reason := networkProbe(rows, now, time.Minute)
+	sample, state, reason := probeSample(rows, now, time.Minute)
 	require.Equal(t, "unknown", state, "a stopped echo workload is not a network outage")
 	require.Equal(t, string(observability.ProbeTargetUnavailable), *reason)
 	require.Equal(t, 2, sample.Settled)
 	require.Zero(t, sample.Disconnected)
+}
+
+func TestZeroBusinessSampleRemainsPresent(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	end := start.Add(10 * time.Second)
+	row := db.NetworkWindow{Window: observability.Window{
+		Start: start, End: end, Business: &observability.BusinessWindow{},
+	}}
+	if sample := business(row, end); sample == nil || sample.UpBPS != 0 || sample.DownBPS != 0 {
+		t.Fatalf("zero traffic was not represented as a present sample: %#v", sample)
+	}
+	row.Window.Business = nil
+	if sample := business(row, end); sample != nil {
+		t.Fatalf("missing business observation was represented as zero: %#v", sample)
+	}
 }
