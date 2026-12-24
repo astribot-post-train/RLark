@@ -41,18 +41,21 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence stationi
 	status := observationStatus(evidence, observation, members, s.Now())
 	patch, _ := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
 	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
-	if apierrors.IsNotFound(err) {
+	report := func() error {
+		_, err := resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+		return err
+	}
+	if err = report(); apierrors.IsNotFound(err) {
 		// The node's first report: the record is of the Node that was verified.
 		_, err = typedobject.Create(ctx, resource, &v1alpha1.NetworkEnrollment{
 			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NetworkEnrollment"},
 			ObjectMeta: metav1.ObjectMeta{Name: evidence.NodeName, Namespace: namespace},
-			Spec:       v1alpha1.NetworkEnrollmentSpec{ClusterID: evidence.ClusterID, NodeUID: evidence.NodeUID, SystemUUID: evidence.SystemUUID},
+			Spec:       v1alpha1.NetworkEnrollmentSpec{ClusterID: evidence.ClusterID, NodeUID: evidence.NodeUID, SystemUUID: evidence.NodeInfo.SystemUUID},
 		})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create NetworkEnrollment: %w", err)
 		}
-		_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+		err = report()
 	}
 	if err != nil {
 		return fmt.Errorf("patch the observation of NetworkEnrollment: %w", err)
@@ -148,16 +151,12 @@ type namedPeer struct {
 func observationStatus(evidence stationidentity.Evidence, observation stationidentity.Observation, members map[string]string, receivedAt time.Time) observationPatch {
 	info := evidence.NodeInfo
 	status := observationPatch{
-		ReportedAt: receivedAt.UTC(), NodeUID: evidence.NodeUID, SystemUUID: evidence.SystemUUID,
+		ReportedAt: receivedAt.UTC(), NodeUID: evidence.NodeUID, SystemUUID: info.SystemUUID,
 		Identity: observedNodeIdentity(evidence, receivedAt),
 		Hardware: hardwarePatch{Architecture: info.Architecture, OSImage: info.OSImage, KernelVersion: info.KernelVersion},
 		Probes:   append([]v1alpha1.StationProbe{}, observation.Probes...),
-		Gateway:  observation.Gateway, Agent: observation.Agent,
+		BootTime: observation.BootTime, Gateway: observation.Gateway, Agent: observation.Agent,
 		Pressures: append([]string{}, evidence.NodePressures...),
-	}
-	if observation.BootTime != nil {
-		bootTime := observation.BootTime.UTC()
-		status.BootTime = &bootTime
 	}
 	if wireguard := observation.Wireguard; wireguard != nil {
 		peers := make([]namedPeer, 0, len(wireguard.Peers))

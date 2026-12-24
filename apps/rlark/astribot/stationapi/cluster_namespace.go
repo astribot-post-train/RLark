@@ -18,7 +18,8 @@ func agentNamespace(ctx context.Context, management dynamic.Interface, clusterID
 	if err != nil {
 		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
 	}
-	// Node records are named by node alone: in a namespace two Clusters claim, one's nodes would write the other's.
+	// Node records are named by node alone: in a namespace two Clusters claim, which the CRD allows, one's nodes would
+	// write the other's.
 	namespace, claims := "", map[string]int{}
 	for _, cluster := range clusters {
 		claims[cluster.Spec.AgentNamespace]++

@@ -55,7 +55,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	evidence := validEvidence()
 	evidence.ClusterID = "cluster-a"
 	evidence.NodeName = "node-a"
-	evidence.SystemUUID = "system-a"
+	evidence.NodeInfo.SystemUUID = "system-a"
 	evidence.NodeLabels = map[string]string{"rlark.io/node-category": "robot", "rlark.io/robot-model": "s1u"}
 	evidence.NodeInfo.Architecture, evidence.NodeInfo.OSImage, evidence.NodeInfo.KernelVersion = "amd64", "Ubuntu", "6.8"
 	evidence.NodePressures = []string{"DiskPressure"}

@@ -29,12 +29,8 @@ type IdentityReader interface {
 // Evidence is what a verified Pod-bound token says of its caller: the Node its Pod runs on.
 type Evidence struct {
 	ClusterID, NodeName, NodeUID string
-	// SystemUUID is the Node's (status.nodeInfo.systemUUID, the kubelet's
-	// reading of the machine's firmware): it tells a reinstalled machine from
-	// another one, and is evidence only.
-	SystemUUID string
-	// NodeLabels and NodeInfo are read server-side after token verification;
-	// callers cannot submit them as identity evidence.
+	// NodeLabels and NodeInfo are read server-side after token verification: callers cannot submit them. NodeInfo's
+	// systemUUID, the kubelet's reading of the machine's firmware, tells a reinstalled machine from another one.
 	NodeLabels map[string]string
 	NodeInfo   corev1.NodeSystemInfo
 	// NodePressures are the pressure conditions that are True on that Node.
@@ -63,8 +59,7 @@ func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (
 	return string(node.UID), nil
 }
 
-// Authenticate resolves a Pod-bound token with the registered cluster's API to
-// the Node the Pod runs on.
+// Authenticate resolves a Pod-bound token with the registered cluster's API to the Node the Pod runs on.
 func (r registeredReader) Authenticate(ctx context.Context, token string) (Evidence, error) {
 	client, reg := r.client, r.registration
 	review, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
@@ -98,7 +93,7 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	// The Node is in hand for its UID; its system UUID and pressure are stored
 	// with the report it vouches for, so no agent is given a way to read or to state them.
 	return Evidence{
-		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID), SystemUUID: node.Status.NodeInfo.SystemUUID,
+		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID),
 		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: pressuresOf(node),
 	}, nil
 }
