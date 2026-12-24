@@ -1,7 +1,6 @@
 package rlarkctl
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -30,19 +29,14 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 (cp.<…>.rlark.internal), where they declare it, verified as that name. The Gateway does the same for a cluster it makes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			server, serverName, err := writeCredential(cmd.Context(), member)
-			if err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
-				member.cluster, release.CredentialNamespace, release.CredentialName(member.cluster), server, serverName)
-			return nil
+			return writeCredential(cmd, member)
 		},
 	}
 	environmentFlag(cmd, &member.environment)
 	cmd.Flags().StringVar(&member.cluster, "cluster", "", "The member cluster, as the management plane names it")
 	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
-	cmd.Flags().StringVar(&member.tree, "tree", "", "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
+	cmd.Flags().StringVar(&member.tree, "tree", "",
+		"git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
 	requireFlags(cmd, "cluster", "kubeconfig", "tree")
 	return cmd
 }
@@ -70,25 +64,30 @@ func (m memberInstall) open() (opened openInstall, err error) {
 	return opened, err
 }
 
-// writeCredential writes the release's credential for the member, and returns the member's server in it and the name the
+// writeCredential writes the release's credential for the member, and says the member's server in it and the name the
 // server is verified as.
-func writeCredential(ctx context.Context, m memberInstall) (server, serverName string, err error) {
+func writeCredential(cmd *cobra.Command, m memberInstall) error {
 	opened, err := m.open()
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	member, memberDynamic, err := release.Clients(opened.administrator)
 	if err != nil {
-		return "", "", err
+		return err
 	}
-	server, serverName, err = release.ReachedAs(ctx, opened.management, opened.administrator)
+	server, serverName, err := release.ReachedAs(cmd.Context(), opened.management, opened.administrator)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	rbac := []byte(opened.tree.Files["release-member-rbac.yaml"])
-	reached := release.ReachedMember{Cluster: m.cluster, Client: member, Definitions: memberDynamic, Server: server, ServerName: serverName}
-	err = release.IssueMemberCredential(ctx, opened.core, reached, rbac)
-	return server, serverName, err
+	reached := release.ReachedMember{Cluster: m.cluster, Client: member, Definitions: memberDynamic,
+		Server: server, ServerName: serverName}
+	if err := release.IssueMemberCredential(cmd.Context(), opened.core, reached, rbac); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
+		m.cluster, release.CredentialNamespace, release.CredentialName(m.cluster), server, serverName)
+	return nil
 }
 
 func kubectlCommand() *cobra.Command {

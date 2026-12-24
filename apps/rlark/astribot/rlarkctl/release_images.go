@@ -13,53 +13,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-func candidateCommand() *cobra.Command {
-	var basePath, treePath, name, fleet string
-	var images []string
-	cmd := &cobra.Command{
-		Use:   "candidate",
-		Short: "Write the release of a tree: a base release with what the tree pins, the images built from it and its Addon versions.",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			built := map[string]string{}
-			for _, image := range images {
-				component, reference, _ := strings.Cut(image, "=")
-				built[component] = reference
-			}
-			path, err := writeCandidate(basePath, treePath, name, fleet, built)
-			if err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), path)
-			return nil
-		},
-	}
-	cmd.Flags().StringVar(&basePath, "base", "", "The release the candidate is made from (the live environment's)")
-	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the candidate's RLark commit")
-	cmd.Flags().StringVar(&name, "name", "", "The candidate's name; it is written as <name>.yaml beside the base")
-	cmd.Flags().StringVar(&fleet, "fleet", "", "The Fleet commit the candidate's Fleet images are built from")
-	cmd.Flags().StringArrayVar(&images, "image", nil, "<component>=<image by digest>, built from the candidate's commits")
-	requireFlags(cmd, "base", "tree", "name")
-	return cmd
-}
-
-// writeCandidate writes the release of a tree beside its base and returns its path.
-func writeCandidate(basePath, treePath, name, fleet string, built map[string]string) (string, error) {
-	base, err := release.LoadRelease(basePath)
-	if err != nil {
-		return "", err
-	}
-	tree, err := release.ReadTree(treePath)
-	if err != nil {
-		return "", err
-	}
-	candidate, err := release.Candidate(base, tree, name, fleet, built)
-	if err != nil {
-		return "", err
-	}
-	return candidate.Write()
-}
-
 // registryAccess is a registry as flags name it: where this machine reaches it, the CA it is trusted by and the image
 // registry credential of the management plane whose account it takes, read by the identity of a kubeconfig.
 type registryAccess struct {
@@ -70,8 +23,10 @@ type registryAccess struct {
 func (a *registryAccess) flags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&a.Address, "registry-address", "", "Where this machine reaches the registry (http://… or https://…)")
 	cmd.Flags().StringVar(&a.CA, "registry-ca", "", "The CA it is trusted by")
-	cmd.Flags().StringVar(&a.Credential, "registry-credential", "", "The image registry credential of the management plane (ir-…) whose account it takes")
-	cmd.Flags().StringVar(&a.management, "management-kubeconfig", "", "With --registry-credential: the kubeconfig of the identity that reads it (the release's)")
+	cmd.Flags().StringVar(&a.Credential, "registry-credential", "",
+		"The image registry credential of the management plane (ir-…) whose account it takes")
+	cmd.Flags().StringVar(&a.management, "management-kubeconfig", "",
+		"With --registry-credential: the kubeconfig of the identity that reads it (the release's)")
 	requireFlags(cmd, "registry-address")
 	cmd.MarkFlagsRequiredTogether("registry-credential", "management-kubeconfig")
 }
@@ -136,26 +91,7 @@ source), which the clusters that do not pull from the site's read; an image buil
 other way (--to site), which finds its digest.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, images []string) error {
-			if to != "source" && to != "site" {
-				return fmt.Errorf("--to is source or site, not %q", to)
-			}
-			environment, core, _, err := managementClients(environmentPath)
-			if err != nil {
-				return err
-			}
-			name := environment.Registry.Name
-			from, err := registry.NewClient(cmd.Context(), name, environment.Registry.Source, core)
-			if err != nil {
-				return err
-			}
-			into, err := registry.NewClient(cmd.Context(), name, environment.Registry.Site, core)
-			if err != nil {
-				return err
-			}
-			if to == "source" {
-				from, into = into, from
-			}
-			return copyImages(cmd, from, into, name, images)
+			return copyImages(cmd, environmentPath, to, images)
 		},
 	}
 	environmentFlag(cmd, &environmentPath)
@@ -164,8 +100,28 @@ other way (--to site), which finds its digest.`,
 	return cmd
 }
 
-// copyImages copies the images of the registry's name one by one and prints each by its digest.
-func copyImages(cmd *cobra.Command, from, into *registry.Client, name string, images []string) error {
+// copyImages copies images into the environment's registry to (source or site) out of the other, and prints each by its
+// digest.
+func copyImages(cmd *cobra.Command, environmentPath, to string, images []string) error {
+	if to != "source" && to != "site" {
+		return fmt.Errorf("--to is source or site, not %q", to)
+	}
+	environment, core, _, err := managementClients(environmentPath)
+	if err != nil {
+		return err
+	}
+	name := environment.Registry.Name
+	from, err := registry.NewClient(cmd.Context(), name, environment.Registry.Source, core)
+	if err != nil {
+		return err
+	}
+	into, err := registry.NewClient(cmd.Context(), name, environment.Registry.Site, core)
+	if err != nil {
+		return err
+	}
+	if to == "source" {
+		from, into = into, from
+	}
 	for _, image := range images {
 		repository, reference, tag := parseImage(strings.TrimPrefix(image, name+"/"))
 		digest, err := from.Copy(cmd.Context(), into, repository, reference, repository, tag)
@@ -198,26 +154,7 @@ carries one archive per platform (Dockerfile.installer), and a node it makes imp
 before it pulls anything. An image that is not of the platform is not in the archive; the ones that are are printed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			tree, err := release.ReadTree(treePath)
-			if err != nil {
-				return err
-			}
-			client, err := source.client(cmd.Context())
-			if err != nil {
-				return err
-			}
-			var images []string
-			for _, component := range tree.Pinned.Installer {
-				images = append(images, tree.Pinned.Images[component])
-			}
-			held, err := writeArchive(cmd.Context(), client, output, images, platform)
-			if err != nil {
-				return err
-			}
-			for _, image := range held {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), image)
-			}
-			return nil
+			return writeArchive(cmd, source, treePath, platform, output)
 		},
 	}
 	source.flags(cmd)
@@ -228,17 +165,33 @@ before it pulls anything. An image that is not of the platform is not in the arc
 	return cmd
 }
 
-// writeArchive writes the platform's images to the file output and returns them.
-func writeArchive(
-	ctx context.Context, client *registry.Client, output string, images []string, platform string,
-) (held []string, err error) {
+// writeArchive writes the platform's images of the tree's installer to the file output and prints them.
+func writeArchive(cmd *cobra.Command, source registryAccess, treePath, platform, output string) error {
+	tree, err := release.ReadTree(treePath)
+	if err != nil {
+		return err
+	}
+	client, err := source.client(cmd.Context())
+	if err != nil {
+		return err
+	}
+	var images, held []string
+	for _, component := range tree.Pinned.Installer {
+		images = append(images, tree.Pinned.Images[component])
+	}
 	file, err := os.Create(output)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	err = writeWhole(ctx, file, func(ctx context.Context) error {
+	err = writeWhole(cmd.Context(), file, func(ctx context.Context) error {
 		held, err = client.Archive(ctx, file, images, platform)
 		return err
 	})
-	return held, err
+	if err != nil {
+		return err
+	}
+	for _, image := range held {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), image)
+	}
+	return nil
 }

@@ -2,7 +2,6 @@ package rlarkctl
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -11,10 +10,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// releaseRun is release apply as its flags give it: the run, and the files that say where and to what.
+type releaseRun struct {
+	release.Run
+	environmentPath, releasePath, treePath, toPath string
+}
+
 func applyCommand() *cobra.Command {
-	var environmentPath, releasePath, treePath, toPath string
-	var back, dryRun bool
-	var timeout time.Duration
+	run := releaseRun{Run: release.Run{Poll: 5 * time.Second}}
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Bring an environment to its release, stage by stage, reading back each one; stop at the first that does not settle.",
@@ -24,48 +27,57 @@ stage's checks, until they hold or the stage times out. It stops at the first st
 the command that takes the site back. --dry-run prints what each stage would change and does nothing.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			environment, rel, err := release.LoadEnvironment(environmentPath)
-			if err != nil {
-				return err
-			}
-			if releasePath != "" {
-				if rel, err = release.LoadRelease(releasePath); err != nil {
-					return err
-				}
-			}
-			run := &release.Run{
-				Back: back, DryRun: dryRun, Timeout: timeout, Poll: 5 * time.Second, Out: cmd.OutOrStdout(),
-				RollbackCommand: func(before string) string {
-					return fmt.Sprintf("rlarkctl release apply -e %s --to %s --back", environmentPath, before)
-				},
-			}
-			if run.Site, err = environment.Open(cmd.Context()); err != nil {
-				return err
-			}
-			run.Site.VerifyStationOperator = func(ctx context.Context) error {
-				return stationoperator.VerifyMembers(ctx, run.Site.Management, run.Site.Core)
-			}
-			if toPath != "" {
-				err = run.DesireRecorded(toPath)
-			} else {
-				err = run.DesireRelease(cmd.Context(), rel, treePath)
-			}
-			if err != nil {
-				return err
-			}
-			return run.Apply(cmd.Context())
+			run.Out = cmd.OutOrStdout()
+			return run.apply(cmd.Context())
 		},
 	}
-	environmentFlag(cmd, &environmentPath)
-	cmd.Flags().StringVarP(&releasePath, "release", "r", "", "A release file in place of the one the environment names (a release just built, astribot/release)")
-	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the release's RLark commit, whose definitions (CRDs, management RBAC) the run applies")
-	cmd.Flags().StringVar(&toPath, "to", "", "A state a run recorded before it changed anything: the run takes the site back to it")
-	cmd.Flags().BoolVar(&back, "back", false, "Walk the stages in reverse (the server before the agents), as taking a release back does")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what each stage would change and change nothing")
-	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "How long a stage may take to settle (stages.yaml's timeoutFactor times this)")
+	environmentFlag(cmd, &run.environmentPath)
+	flags := cmd.Flags()
+	flags.StringVarP(&run.releasePath, "release", "r", "",
+		"A release file in place of the one the environment names (a release just built, astribot/release)")
+	flags.StringVar(&run.treePath, "tree", "",
+		"git archive of the release's RLark commit, whose definitions (CRDs, management RBAC) the run applies")
+	flags.StringVar(&run.toPath, "to", "",
+		"A state a run recorded before it changed anything: the run takes the site back to it")
+	flags.BoolVar(&run.Back, "back", false,
+		"Walk the stages in reverse (the server before the agents), as taking a release back does")
+	flags.BoolVar(&run.DryRun, "dry-run", false, "Print what each stage would change and change nothing")
+	flags.DurationVar(&run.Timeout, "timeout", 10*time.Minute,
+		"How long a stage may take to settle (stages.yaml's timeoutFactor times this)")
 	cmd.MarkFlagsMutuallyExclusive("to", "tree")
 	cmd.MarkFlagsMutuallyExclusive("to", "release")
 	return cmd
+}
+
+// apply opens the site and brings it to the release, or with toPath to the recorded state.
+func (r *releaseRun) apply(ctx context.Context) error {
+	environment, rel, err := release.LoadEnvironment(r.environmentPath)
+	if err != nil {
+		return err
+	}
+	if r.releasePath != "" {
+		if rel, err = release.LoadRelease(r.releasePath); err != nil {
+			return err
+		}
+	}
+	r.RollbackCommand = func(before string) string {
+		return fmt.Sprintf("rlarkctl release apply -e %s --to %s --back", r.environmentPath, before)
+	}
+	if r.Site, err = environment.Open(ctx); err != nil {
+		return err
+	}
+	r.Site.VerifyStationOperator = func(ctx context.Context) error {
+		return stationoperator.VerifyMembers(ctx, r.Site.Management, r.Site.Core)
+	}
+	if r.toPath != "" {
+		err = r.DesireRecorded(r.toPath)
+	} else {
+		err = r.DesireRelease(ctx, rel, r.treePath)
+	}
+	if err != nil {
+		return err
+	}
+	return r.Apply(ctx)
 }
 
 func stateCommand() *cobra.Command {
@@ -90,9 +102,7 @@ leaves whatever was put in place outside a release as it is.`,
 			if err != nil {
 				return err
 			}
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			encoder.SetIndent("", "  ")
-			return encoder.Encode(state)
+			return printValue(cmd.OutOrStdout(), state, "json")
 		},
 	}
 	environmentFlag(cmd, &environmentPath)
