@@ -1,5 +1,6 @@
+import type { ReactNode } from "react";
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { bilingual, type ZhEn } from "../../i18n";
 import { stationFormatters } from "../../lib/stationFormat";
 import type { stationClusterLabels, StationMember, StationNodeRoute } from "../../lib/stationOverview";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
@@ -16,45 +17,40 @@ function peerReportLabel(path: StationTelemetryPath | undefined, zh: boolean): s
     : t("对端已上报", "Peer reported");
 }
 
+function Reading({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {children}
+        {note && <small>{note}</small>}
+      </dd>
+    </div>
+  );
+}
+
 function SegmentMetrics({ path, zh }: { path?: StationTelemetryPath; zh: boolean }) {
   const t = bilingual(zh);
   const { stamp, bytes, rate } = stationFormatters(zh);
   const { upload, download } = path ? stationLinkRates(path) : {};
+  const total = (count: number | undefined) => `${bytes(count)} ${t("累计", "total")}`;
   return (
     <dl className="station-segment-metrics">
-      <div>
-        <dt>HTTP RTT</dt>
-        <dd>
-          <ProbeReading path={path} zh={zh} />
-        </dd>
-      </div>
-      <div>
-        <dt>{t("上传", "Upload")}</dt>
-        <dd>
-          {rate(upload)}
-          <small>
-            {bytes(path?.sentBytes)} {t("累计", "total")}
-          </small>
-        </dd>
-      </div>
-      <div>
-        <dt>{t("下载", "Download")}</dt>
-        <dd>
-          {rate(download)}
-          <small>
-            {bytes(path?.receivedBytes)} {t("累计", "total")}
-          </small>
-        </dd>
-      </div>
-      <div>
-        <dt>{t("最近握手", "Last handshake")}</dt>
-        <dd>
-          {stamp(path?.latestHandshake)}
-          <small>
-            {t("上报", "Reported")} {stamp(path?.observedAt)}
-          </small>
-        </dd>
-      </div>
+      <Reading label="HTTP RTT">
+        <ProbeReading path={path} zh={zh} />
+      </Reading>
+      <Reading label={t("上传", "Upload")} note={total(path?.sentBytes)}>
+        {rate(upload)}
+      </Reading>
+      <Reading label={t("下载", "Download")} note={total(path?.receivedBytes)}>
+        {rate(download)}
+      </Reading>
+      <Reading
+        label={t("最近握手", "Last handshake")}
+        note={`${t("上报", "Reported")} ${stamp(path?.observedAt)}`}
+      >
+        {stamp(path?.latestHandshake)}
+      </Reading>
     </dl>
   );
 }
@@ -109,27 +105,24 @@ function PairMetrics({ probe, zh }: { probe?: StationTelemetryPath; zh: boolean 
   const connectMs = probe?.stale ? undefined : probe?.connectMs;
   return (
     <dl className="station-pair-metrics">
-      <div>
-        <dt>{t("端到端 HTTP RTT", "End-to-end HTTP RTT")}</dt>
-        <dd>
-          <ProbeReading path={probe} zh={zh} />
-        </dd>
-      </div>
-      <div>
-        <dt>{t("TCP 建连", "TCP connect")}</dt>
-        <dd>{connectMs === undefined ? "—" : rtt(connectMs)}</dd>
-      </div>
-      <div>
-        <dt>{t("丢包率", "Packet loss")}</dt>
-        <dd>{t("未采集", "Not measured")}</dd>
-      </div>
-      <div>
-        <dt>{t("探测时间", "Probe time")}</dt>
-        <dd>{stamp(probe?.observedAt)}</dd>
-      </div>
+      <Reading label={t("端到端 HTTP RTT", "End-to-end HTTP RTT")}>
+        <ProbeReading path={probe} zh={zh} />
+      </Reading>
+      <Reading label={t("TCP 建连", "TCP connect")}>
+        {connectMs === undefined ? "—" : rtt(connectMs)}
+      </Reading>
+      <Reading label={t("丢包率", "Packet loss")}>{t("未采集", "Not measured")}</Reading>
+      <Reading label={t("探测时间", "Probe time")}>{stamp(probe?.observedAt)}</Reading>
     </dl>
   );
 }
+
+const routeNames: Record<StationNodeRoute["kind"], ZhEn> = {
+  direct: ["WireGuard 直连对端", "Direct WireGuard peer"],
+  relay: ["中继两段均有上报", "Both relay segments reported"],
+  partial: ["部分中继分段待确认", "Incomplete relay evidence"],
+  unknown: ["路径待确认", "Path unconfirmed"],
+};
 
 export function RouteDirectionDetail({
   directionSource,
@@ -154,12 +147,6 @@ export function RouteDirectionDetail({
 }) {
   const t = bilingual(zh);
   const { rtt, rate } = stationFormatters(zh);
-  const routeNames: Record<StationNodeRoute["kind"], string> = {
-    direct: t("WireGuard 直连对端", "Direct WireGuard peer"),
-    relay: t("中继两段均有上报", "Both relay segments reported"),
-    partial: t("部分中继分段待确认", "Incomplete relay evidence"),
-    unknown: t("路径待确认", "Path unconfirmed"),
-  };
   return (
     <section className="station-node-detail" aria-label={t("节点路径详情", "Node path details")}>
       <header className="station-node-detail-head">
@@ -171,7 +158,7 @@ export function RouteDirectionDetail({
           </h3>
           <p>
             {labels.cluster(directionSource.cluster)} → {labels.cluster(direction.target.cluster)} ·{" "}
-            {routeNames[direction.kind]}
+            {t(...routeNames[direction.kind])}
           </p>
         </div>
         <button
