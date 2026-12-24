@@ -562,7 +562,7 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
     (root / "var/lib/kubelet").mkdir(parents=True)
     (root / "var/lib/kubelet/cpu_manager_state").write_text('{"policyName":"static"}')
     (tmp_path / "calls").unlink()
-    removed = run("uninstall")
+    removed = run("uninstall_profile")
     assert removed.returncode == 0, removed.stderr
     left = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file() and "backups" not in path.parts)
     assert left == ["etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "var/lib/kubelet/cpu_manager_state"]

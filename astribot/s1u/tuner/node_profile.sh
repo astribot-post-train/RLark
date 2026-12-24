@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The S1U robot x86 follows its node profile (node_profile.env), as root in the host's namespaces, run by the node
 # tuner (node_tuner.py) of the Addon s1u-robot. One profile for every S1U x86: nothing here names a robot.
-#   install             the host's files (kubelet's and its runtime's drop-ins, kubelet's CPU manager and
-#                       reserved memory, the boot units), each change backed up under /var/backups/rlark-s1u; restarts nothing
+#   install             the host's files (kubelet's and its runtime's drop-ins, its CPU manager and reserved memory,
+#                       the boot units), each change backed up under /var/backups/rlark-s1u; restarts nothing
 #   apply               the running host: CPUs, governor, ports, CPU shares, the scheduler, the robot's interface; what
 #                       it found first is kept for park (the boot unit runs it too)
 #   park                the running host as apply found it, the boot unit off: the robot is its vendor's
@@ -16,7 +16,7 @@
 #   reboot              the vendor's restart of the robot (Orin and x86) unless the driver runs or the motors are on
 set -Eeuo pipefail
 
-HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")  # what install takes is beside this script
+HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")  # what install and uninstall take is beside this script
 PROFILE=/etc/rlark/s1u/node_profile.env
 BODIES=/etc/rlark/s1u/bodies.json  # each body's cameras: the one list the device layer and the video read
 SELF=/usr/local/sbin/rlark-s1u-profile
@@ -63,52 +63,6 @@ kubelet() {
 
 started_with_its_configuration() {
   [[ $(sha256sum < $KUBELET_CONFIG) == "$(cat $CPU_MANAGER_STATE.profile 2>/dev/null)" ]]
-}
-
-uninstall() {
-  # Remove everything the current profile installs, keeping a backup under $BACKUP.
-  mkdir -p "$BACKUP"
-  [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
-  systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
-  local path
-  # The last line is an earlier profile version's: the sysctl drop-in, the CPU drop-ins of system.conf.d and slice.d.
-  for path in "$PROFILE" "$BODIES" $UNITS/*.service.d/rlark-s1u-cpu.conf $KUBELET_CONFIG \
-      $UNITS/rlark-s1u-profile.service $UNITS/rlark-s1u-boot-report.service \
-      "$BOOT_REPORT" "$HOST_CPUS" "$LIBRARY"/*.sh "$SELF" $CPU_MANAGER_STATE.profile \
-      /etc/sysctl.d/90-rlark-s1u.conf /etc/systemd/system.conf.d/rlark-s1u.conf $UNITS/*.slice.d/rlark-s1u-cpu.conf; do
-    [[ -f $path ]] || continue
-    install -D -m 600 "$path" "$BACKUP$path"
-    rm "$path"
-    changed+=("$path")
-  done
-  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u "$LIBRARY" $UNITS/*.service.d $UNITS/*.slice.d 2>/dev/null || true
-  rm -rf /var/lib/rlark/s1u
-  restore_grub
-  # kubelet refuses to start without the static policy on the state the static policy left. For its next start
-  # only: the state goes, and this line with it.
-  if [[ -f $CPU_MANAGER_STATE ]] && ! grep -q '"policyName":"none"' $CPU_MANAGER_STATE; then
-    install -D -m 644 /dev/stdin $UNITS/kubelet.service.d/rlark-s1u-cpu.conf <<UNIT
-# Left by rlark-s1u-profile uninstall for kubelet's next start, which removes it.
-[Service]
-ExecStartPre=-/bin/rm -f $CPU_MANAGER_STATE $UNITS/kubelet.service.d/rlark-s1u-cpu.conf
-UNIT
-  fi
-  systemctl daemon-reload
-  rmdir "$BACKUP" 2>/dev/null || true
-  ((${#changed[@]} == 0)) || printf 'removed: %s\n' "${changed[@]}"
-}
-
-restore_grub() {
-  # An earlier profile version set the kernel's command line: the vendor's, where that version backed it up.
-  local backups original
-  backups=(/var/backups/rlark-s1u/*/etc/default/grub)
-  original=${backups[0]}
-  if [[ -f $original ]] && ! cmp -s "$original" /etc/default/grub; then
-    install -D -m 600 /etc/default/grub "$BACKUP/etc/default/grub"
-    install -m 644 "$original" /etc/default/grub
-    update-grub
-    changed+=("/etc/default/grub: $(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub) (from $original)")
-  fi
 }
 
 shares() {  # each unit whose CPU shares the profile sets, with them
@@ -340,7 +294,7 @@ case "${1:-}" in
   park) park ;;
   kubelet) kubelet ;;
   status) source "$LIBRARY/node_status.sh"; status ;;
-  uninstall) uninstall ;;
+  uninstall) source "$HERE/node_install.sh"; uninstall_profile ;;
   facts) source "$LIBRARY/node_facts.sh"; facts ;;
   ssh-keys) source "$LIBRARY/node_facts.sh"; ssh_keys ;;
   up) up "${2:?host or kubelet}" ;;

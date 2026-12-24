@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# node_profile.sh's install, which sources this file from beside itself, where everything it installs is.
+# node_profile.sh's install and uninstall. It sources this file from beside itself, where everything installed is.
 
 write() {  # write PATH MODE: stdin becomes PATH if it differs, the old file backed up first
   local path=$1 mode=$2 new; new=$(cat)
@@ -98,4 +98,50 @@ reserved() {  # every CPU of the host that no Pod may use, as a CPU list
     within "$cpu" "$S1U_SDK_CPUS,$S1U_DEVICE_CPUS,$S1U_KUBERNETES_CPUS" || list+=("$cpu")
   done
   ranges "$(IFS=,; echo "${list[*]}")"
+}
+
+uninstall_profile() {
+  # Remove everything the current profile installs, keeping a backup under $BACKUP.
+  mkdir -p "$BACKUP"
+  [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
+  systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
+  local path
+  # The last line is an earlier profile version's: the sysctl drop-in, the CPU drop-ins of system.conf.d and slice.d.
+  for path in "$PROFILE" "$BODIES" $UNITS/*.service.d/rlark-s1u-cpu.conf $KUBELET_CONFIG \
+      $UNITS/rlark-s1u-profile.service $UNITS/rlark-s1u-boot-report.service \
+      "$BOOT_REPORT" "$HOST_CPUS" "$LIBRARY"/*.sh "$SELF" $CPU_MANAGER_STATE.profile \
+      /etc/sysctl.d/90-rlark-s1u.conf /etc/systemd/system.conf.d/rlark-s1u.conf $UNITS/*.slice.d/rlark-s1u-cpu.conf; do
+    [[ -f $path ]] || continue
+    install -D -m 600 "$path" "$BACKUP$path"
+    rm "$path"
+    changed+=("$path")
+  done
+  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u "$LIBRARY" $UNITS/*.service.d $UNITS/*.slice.d 2>/dev/null || true
+  rm -rf /var/lib/rlark/s1u
+  restore_grub
+  # kubelet refuses to start without the static policy on the state the static policy left. For its next start
+  # only: the state goes, and this line with it.
+  if [[ -f $CPU_MANAGER_STATE ]] && ! grep -q '"policyName":"none"' $CPU_MANAGER_STATE; then
+    install -D -m 644 /dev/stdin $UNITS/kubelet.service.d/rlark-s1u-cpu.conf <<UNIT
+# Left by rlark-s1u-profile uninstall for kubelet's next start, which removes it.
+[Service]
+ExecStartPre=-/bin/rm -f $CPU_MANAGER_STATE $UNITS/kubelet.service.d/rlark-s1u-cpu.conf
+UNIT
+  fi
+  systemctl daemon-reload
+  rmdir "$BACKUP" 2>/dev/null || true
+  ((${#changed[@]} == 0)) || printf 'removed: %s\n' "${changed[@]}"
+}
+
+restore_grub() {
+  # An earlier profile version set the kernel's command line: the vendor's, where that version backed it up.
+  local backups original
+  backups=(/var/backups/rlark-s1u/*/etc/default/grub)
+  original=${backups[0]}
+  if [[ -f $original ]] && ! cmp -s "$original" /etc/default/grub; then
+    install -D -m 600 /etc/default/grub "$BACKUP/etc/default/grub"
+    install -m 644 "$original" /etc/default/grub
+    update-grub
+    changed+=("/etc/default/grub: $(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub) (from $original)")
+  fi
 }
