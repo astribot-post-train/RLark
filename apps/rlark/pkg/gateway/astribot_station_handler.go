@@ -93,9 +93,11 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 		record := &records[i]
 		nodes, read := nodesOf[record.Namespace]
 		if !read {
-			if nodes, err = g.nodesByName(ctx, record.Namespace); err != nil {
+			listed, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, g.rlarkNodes(record.Namespace))
+			if err != nil {
 				return nil, err
 			}
+			nodes = typedobject.IndexBy(listed, func(node *rlarkv1alpha1.Node) string { return node.Name })
 			nodesOf[record.Namespace] = nodes
 		}
 		if node := nodes[record.Name]; node != nil {
@@ -103,18 +105,6 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 		}
 	}
 	return records, nil
-}
-
-func (g *Gateway) nodesByName(ctx context.Context, namespace string) (map[string]*rlarkv1alpha1.Node, error) {
-	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, g.rlarkNodes(namespace))
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]*rlarkv1alpha1.Node, len(nodes))
-	for i := range nodes {
-		byName[nodes[i].Name] = &nodes[i]
-	}
-	return byName, nil
 }
 
 func (g *Gateway) handleFilteredStations(c *gin.Context) {

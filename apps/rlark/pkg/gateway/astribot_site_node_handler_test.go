@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,14 +16,14 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-func siteNodeRequest(t *testing.T, gateway *Gateway, node, query string) (int, siteNode) {
+func siteNodeRequest(t *testing.T, gateway *Gateway, node, query string) (int, stations.SiteNode) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest("GET", "/api/v1/site-nodes/"+node+query, nil)
 	ctx.Params = gin.Params{{Key: "name", Value: node}}
 	gateway.handleGetSiteNode(ctx)
-	var result siteNode
+	var result stations.SiteNode
 	_ = json.Unmarshal(recorder.Body.Bytes(), &result)
 	return recorder.Code, result
 }
@@ -61,12 +62,12 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}}
 
 	code, got := siteNodeRequest(t, gateway, "s1u-01-x86", "?cluster_id=cluster-a")
-	want := siteNode{ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "uid-1", Phase: "Bound", Online: true, DeclaredType: "Robot", DeclaredModel: "s1u", ObservedType: "Robot", ObservedModel: "s1u-v2", IdentityVerified: "False", IdentityReason: "ModelMismatch",
+	want := stations.SiteNode{ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "uid-1", Phase: "Bound", Online: true, DeclaredType: "Robot", DeclaredModel: "s1u", ObservedType: "Robot", ObservedModel: "s1u-v2", IdentityVerified: "False", IdentityReason: "ModelMismatch",
 		LastSeenTime: "2026-11-12T08:00:00Z", RobotID: "s1u-01", Cameras: `{"state":"ok"}`, Link: `{"state":"up","since":1800000000,"restarts":0,"actions":[]}`, Tunnel: "failed", RLarkNode: "unknown", BootTime: "2026-11-12T03:58:58Z", Reboots: 1,
-		Clock: &siteNodeClock{State: "Off", Since: "2026-11-12T07:00:00Z", OffsetMS: -101.16, RoundTripMS: 0.3, MaxOffsetMS: 50, MeasuredAt: "2026-11-12T08:00:00Z"}}
-	if code != 200 || !reflect.DeepEqual(got.Network, &siteNodeNetwork{State: "Enrolled", Site: "lab", Role: "Leaf", Address: "10.254.240.3", TunnelAddress: "10.254.240.3", PublicKey: "key",
+		Clock: &stations.SiteNodeClock{State: "Off", Since: "2026-11-12T07:00:00Z", OffsetMS: -101.16, RoundTripMS: 0.3, MaxOffsetMS: 50, MeasuredAt: "2026-11-12T08:00:00Z"}}
+	if code != 200 || !reflect.DeepEqual(got.Network, &stations.SiteNodeNetwork{State: "Enrolled", Site: "lab", Role: "Leaf", Address: "10.254.240.3", TunnelAddress: "10.254.240.3", PublicKey: "key",
 		LinkSummary: "nothing arrives from this node at any hub it dials since 2026-11-12T07:50:00Z",
-		Links:       []siteNodeLink{{Hub: "dev/cailiang", State: "Silent", Since: "2026-11-12T07:50:00Z", LatestHandshake: "2026-11-12T07:46:00Z"}}}) {
+		Links:       []stations.SiteNodeLink{{Hub: "dev/cailiang", State: "Silent", Since: "2026-11-12T07:50:00Z", LatestHandshake: "2026-11-12T07:46:00Z"}}}) {
 		t.Fatalf("status %d, network %+v", code, got.Network)
 	}
 	if got.Labels["rlark.io/robot-id"] != "s1u-01" {
@@ -78,13 +79,13 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 	}
 
 	// The whole cluster in one call, and by label.
-	list := func(query string) []siteNode {
+	list := func(query string) []stations.SiteNode {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
 		ctx.Request = httptest.NewRequest("GET", "/api/v1/site-nodes"+query, nil)
 		gateway.handleListSiteNodes(ctx)
 		var response struct {
-			Items []siteNode `json:"items"`
+			Items []stations.SiteNode `json:"items"`
 		}
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || recorder.Code != 200 {
 			t.Fatalf("list %s: %d %v", query, recorder.Code, err)

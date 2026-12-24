@@ -32,6 +32,15 @@ func DecodeAll[T any](items []unstructured.Unstructured) ([]T, error) {
 	return typed, nil
 }
 
+// IndexBy is the items by their key, the last of a key.
+func IndexBy[T any](items []T, key func(*T) string) map[string]*T {
+	index := make(map[string]*T, len(items))
+	for i := range items {
+		index[key(&items[i])] = &items[i]
+	}
+	return index
+}
+
 // Encode is a typed object, given by pointer, as the dynamic client writes it.
 func Encode(typed any) (*unstructured.Unstructured, error) {
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(typed)

@@ -34,7 +34,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		respondKubeError(c, "list node joins: "+err.Error(), err)
 		return
 	}
-	joinByNode := indexNodeJoins(joins)
+	joinByNode := typedobject.IndexBy(joins, func(join *rlarkv1alpha1.NodeJoin) string { return join.Spec.NodeName })
 	now := time.Now()
 	items := make([]nodeadmission.View, 0, len(admissions))
 	for i := range admissions {
@@ -56,14 +56,6 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	respondOffsetPage(c, page, items)
-}
-
-func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.NodeJoin {
-	byNode := make(map[string]rlarkv1alpha1.NodeJoin, len(joins))
-	for _, join := range joins {
-		byNode[join.Spec.NodeName] = join
-	}
-	return byNode
 }
 
 // handleIssueNodeAdmission answers POST /api/v1/station/node-admissions: it admits a machine as the named node and
