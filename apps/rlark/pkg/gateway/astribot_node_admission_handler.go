@@ -10,14 +10,13 @@ import (
 	"strconv"
 	"time"
 
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
