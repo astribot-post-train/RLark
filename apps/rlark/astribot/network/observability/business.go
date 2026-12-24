@@ -123,11 +123,16 @@ func (c *BusinessCollector) window(route Route, path *businessPath, start, end t
 	}
 }
 
+// nextBatch starts the batch of the next sequence, without its windows yet.
+func (c *BusinessCollector) nextBatch() Batch {
+	c.sequence++
+	return Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+}
+
 func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sequence++
-	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+	batch := c.nextBatch()
 	for route, path := range c.paths {
 		batch.Windows = append(batch.Windows, c.window(route, path, now.Add(-time.Microsecond), now))
 	}
@@ -137,8 +142,7 @@ func (c *BusinessCollector) announceRoutes(now time.Time) Batch {
 func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sequence++
-	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
+	batch := c.nextBatch()
 	for route, path := range c.paths {
 		if duration := now.Sub(c.start); duration > 0 && duration <= maxWindowDuration {
 			window := c.window(route, path, c.start.UTC(), now.UTC())

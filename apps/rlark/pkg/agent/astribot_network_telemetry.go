@@ -183,9 +183,6 @@ func (t *networkTelemetry) send(ctx context.Context, batch observability.Batch) 
 		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&receipt); err != nil {
 			return 0, fmt.Errorf("decode telemetry receipt: %w", err)
 		}
-		if err := receipt.Validate(len(batch.Windows)); err != nil {
-			return 0, err
-		}
 		return 0, fmt.Errorf("%w: %d destinations' windows (%s)", observability.ErrBatchRejected,
 			len(receipt.RejectedWindows), observability.DestinationUnregistered)
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
