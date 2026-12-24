@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 )
 
 // composeVariables is the variable of the control plane's env file that
@@ -139,10 +141,10 @@ func (c Compose) Write(_ context.Context, compose ComposeFile) error {
 			variables[image] = value
 		}
 	}
-	if err := replaceFile(c.File, []byte(compose.File), 0o644); err != nil {
+	if err := atomicfile.Write(c.File, []byte(compose.File), 0o644); err != nil {
 		return err
 	}
-	return replaceFile(c.Env, envFile(variables), 0o600)
+	return atomicfile.Write(c.Env, envFile(variables), 0o600)
 }
 
 // envFile is an env file of variables, one a line, sorted.
@@ -152,15 +154,6 @@ func envFile(variables map[string]string) []byte {
 		fmt.Fprintf(&out, "%s=%s\n", key, variables[key])
 	}
 	return []byte(out.String())
-}
-
-// replaceFile writes a file whole: whoever reads it reads the old one or the new one.
-func replaceFile(path string, data []byte, mode os.FileMode) error {
-	next := path + ".next"
-	if err := os.WriteFile(next, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(next, path)
 }
 
 func (c Compose) Pull(ctx context.Context, image string) error {
@@ -186,10 +179,10 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		}
 		// Images reads the line of a service without a container.
 		delete(variables, composeVariables[service])
-		return replaceFile(c.Env, envFile(variables), 0o600)
+		return atomicfile.Write(c.Env, envFile(variables), 0o600)
 	}
 	variables[composeVariables[service]] = image
-	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {
+	if err := atomicfile.Write(c.Env, envFile(variables), 0o600); err != nil {
 		return err
 	}
 	if out, err := exec.CommandContext(ctx, "docker", append(compose, "up", "-d", "--quiet-pull", "--no-deps", service)...).CombinedOutput(); err != nil {
