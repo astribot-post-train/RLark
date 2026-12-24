@@ -314,6 +314,8 @@ func (w *podWorker) action(ctx context.Context, c *corev1.Container, spec contai
 	switch {
 	case h.Exec != nil:
 		cmd := command(w.p.cfg, spec, h.Exec.Command)
+		// The handler is over when its command is, with that status, as in start.
+		cmd.Args = slices.Insert(cmd.Args, 1, "--kill-on-exit")
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		// Killing proot alone leaves its tracees running and holding the output

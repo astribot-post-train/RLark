@@ -427,6 +427,22 @@ func TestExecProbeTimeoutEndsTheWholeCommand(t *testing.T) {
 	}
 }
 
+func TestExecHandlerEndsWithItsCommand(t *testing.T) {
+	pod := testPod("main")
+	p, _ := testPods(t, fakeProot(t), pod)
+	w := newWorker(context.Background(), p, pod)
+	spec := containerSpec{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Env: []string{"PATH=" + os.Getenv("PATH")},
+		Log: filepath.Join(t.TempDir(), "0.log")}
+	for script, passes := range map[string]bool{"sleep 5 >/dev/null 2>&1 & exit 0": true, "sleep 5 >/dev/null 2>&1 & exit 3": false} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := w.action(ctx, &corev1.Container{}, spec, corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", script}}})
+		if (err == nil) != passes || ctx.Err() != nil {
+			t.Errorf("%q: %v (%v)", script, err, ctx.Err())
+		}
+		cancel()
+	}
+}
+
 func TestImageUserByNameOrNumber(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {

@@ -18,10 +18,24 @@ import (
 )
 
 // fakeProot drops proot's options and runs the command on the host as its child, so the
-// runtime's process and log handling is tested without proot.
+// runtime's process and log handling is tested without proot. Like proot it waits for what
+// the command leaves behind, unless --kill-on-exit is given: every process of the command
+// holds the write end of a FIFO, which the script reads to its end.
 func fakeProot(t *testing.T) Config {
 	path := filepath.Join(t.TempDir(), "proot")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -r|-w|-b) shift 2;; --kill-on-exit) shift;; *) break;; esac; done\nexec 3<&0\n\"$@\" <&3 3<&- &\nwait $!\n"
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do case "$1" in -r|-w|-b) shift 2;; --kill-on-exit) ends=1; shift;; *) break;; esac; done
+left="$0.$$"
+mkfifo "$left"
+exec 3<&0
+"$@" <&3 3<&- 9>"$left" &
+exec 8<"$left"
+rm "$left"
+wait $!
+status=$?
+[ "$ends" ] || cat <&8
+exit $status
+`
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -85,7 +85,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
     - subPath。
   - **生命周期：**
     - 重启策略，带 CrashLoopBackOff：10 秒起翻倍，最长 5 分钟，连续运行 10 分钟后重置；
-    - 启动、存活、就绪探针（exec、httpGet、tcpSocket）；超时的 exec 探针或 preStop 连同整个进程组一起杀掉；
+    - 启动、存活、就绪探针（exec、httpGet、tcpSocket）；exec 探针或 preStop 的命令一结束就算结束，命令留下的进程随之结束；超时的连同整个进程组一起杀掉；
     - preStop 和优雅终止期；
     - 标准的容器原因、Pod 状况和阶段，以及事件。
   - **删除：** 和 kubelet 一样，先停掉、清理，写入最终状态（所有容器都以 0 退出为 Succeeded，否则为 Failed，容器状态为 Terminated），再以宽限期 0 和 UID 前置条件删除 Pod。带 podFailurePolicy 的 Job 只有在阶段已是终态时才放开它的 Pod。
@@ -120,6 +120,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
   - readiness gate、qosClass；
   - `/stats/summary` 里的按 Pod 统计；
   - WebSocket exec、attach 和 port-forward。
+- **exec 会话会等命令留下的进程。** proot 要等它跟踪的进程全部结束才退出，所以 `kubectl exec <pod> -- sh -c "server & exit 3"` 要到 `server` 结束才返回，返回的是最后一个进程的退出码。
 - **镜像缓存按 kubelet 的规则腾空间。** 每五分钟看一次：磁盘用到 85% 就从最久没用的删起，直到 80%，本节点有容器在用的镜像不删。
 - **代理不是子进程收割者（subreaper）。** 容器里成为孤儿的进程由机器的 PID 1 收割。如果 `container-node` 本身就是 PID 1，要放在 `tini` 这样的 init 下运行。
 
