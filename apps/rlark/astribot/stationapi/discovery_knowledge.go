@@ -1,7 +1,12 @@
 package stationapi
 
 import (
+	"context"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"k8s.io/client-go/dynamic"
 )
 
 // siteKnowledge is what the hosts of a report are judged by, besides the site's Machines.
@@ -16,9 +21,21 @@ type siteKnowledge struct {
 
 type joinedNode struct{ clusterID, name string }
 
-func newSiteKnowledge(
-	site string, enrollments []v1alpha1.NetworkEnrollment, classes []v1alpha1.NodeClass, admissions []v1alpha1.NodeAdmission,
-) siteKnowledge {
+func readSiteKnowledge(ctx context.Context, client dynamic.Interface, site string) (none siteKnowledge, err error) {
+	enrollments, err := typedobject.ListAll[v1alpha1.NetworkEnrollment](
+		ctx, client.Resource(stationidentity.NetworkEnrollmentGVR), "enrolled members")
+	if err != nil {
+		return none, err
+	}
+	classes, err := typedobject.ListAll[v1alpha1.NodeClass](ctx, client.Resource(stationidentity.NodeClassGVR), "NodeClasses")
+	if err != nil {
+		return none, err
+	}
+	admissions, err := typedobject.ListAll[v1alpha1.NodeAdmission](
+		ctx, client.Resource(stationidentity.NodeAdmissionGVR), "NodeAdmissions")
+	if err != nil {
+		return none, err
+	}
 	knowledge := siteKnowledge{
 		members: siteMembers(site, enrollments), classOf: map[string]string{},
 		entryKeyOf: map[joinedNode]string{}, joinedKeys: map[string]bool{},
@@ -37,7 +54,7 @@ func newSiteKnowledge(
 			knowledge.joinedKeys[key] = true
 		}
 	}
-	return knowledge
+	return knowledge, nil
 }
 
 // siteMembers is the addresses of the site's enrolled members: a report of one does not make it a candidate.
@@ -48,9 +65,7 @@ func siteMembers(site string, enrollments []v1alpha1.NetworkEnrollment) map[stri
 			continue
 		}
 		for _, address := range append(enrollment.Spec.Addresses, enrollment.Status.Address) {
-			if address != "" {
-				members[address] = true
-			}
+			members[address] = true
 		}
 	}
 	return members

@@ -340,3 +340,16 @@ func TestDiscoveryKeepsNoMoreUnclassifiedMachinesThanTheLimit(t *testing.T) {
 		t.Fatalf("the known host: %v, %v", kept, err)
 	}
 }
+
+// A group address names no machine, however it is spelled.
+func TestAReportedHardwareAddressIsOfOneMachine(t *testing.T) {
+	for mac, valid := range map[string]bool{
+		"": true, "48:b0:2d:5c:9a:11": true, "4E:B0:2D:5C:9A:11": true,
+		"01:00:5e:00:00:01": false, "4F:b0:2d:5c:9a:11": false, "48-b0-2d-5c-9a-11": false, "48:b0:2d:5c:9a": false,
+	} {
+		host := nodeapi.Host{Address: "192.168.31.56", Port: 22, MAC: mac, HostKey: "SHA256:" + strings.Repeat("f", 43)}
+		if validHost(host) != valid {
+			t.Errorf("%q: valid = %v", mac, !valid)
+		}
+	}
+}

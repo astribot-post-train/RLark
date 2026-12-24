@@ -38,26 +38,16 @@ type discoveryReport struct {
 
 // newDiscoveryReport reads what the site of the scan's hub knows.
 func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingScan) (*discoveryReport, error) {
-	all := metav1.ListOptions{}
-	enrollments, err := typedobject.List[v1alpha1.NetworkEnrollment](ctx, d.Client.Resource(stationidentity.NetworkEnrollmentGVR), all)
+	hub := scan.hub.Status
+	knowledge, err := readSiteKnowledge(ctx, d.Client, hub.Site)
 	if err != nil {
-		return nil, fmt.Errorf("list enrolled members: %w", err)
-	}
-	classes, err := typedobject.List[v1alpha1.NodeClass](ctx, d.Client.Resource(stationidentity.NodeClassGVR), all)
-	if err != nil {
-		return nil, fmt.Errorf("list NodeClasses: %w", err)
-	}
-	admissions, err := typedobject.List[v1alpha1.NodeAdmission](ctx, d.Client.Resource(stationidentity.NodeAdmissionGVR), all)
-	if err != nil {
-		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
+		return nil, err
 	}
 	store := d.Client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
-	machines, err := typedobject.List[v1alpha1.Machine](ctx, store, all)
+	machines, err := typedobject.ListAll[v1alpha1.Machine](ctx, store, "Machines")
 	if err != nil {
-		return nil, fmt.Errorf("list Machines: %w", err)
+		return nil, err
 	}
-	hub := scan.hub.Status
-	knowledge := newSiteKnowledge(hub.Site, enrollments, classes, admissions)
 	return &discoveryReport{
 		site: hub.Site, via: net.JoinHostPort(hub.TunnelAddress, strconv.Itoa(stationnetwork.DiscoveryRelayPort)),
 		scanID: scan.ID, includeUnclassified: scan.discovery.IncludeUnclassified, now: d.Now(),

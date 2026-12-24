@@ -20,7 +20,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	typedcore "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -162,9 +161,9 @@ func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
 func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeAdmission, []v1alpha1.NodeAdmission, error) {
 	hash := digest.Hex([]byte(code))
 	admissions := b.Management.Resource(stationidentity.NodeAdmissionGVR)
-	all, err := typedobject.List[v1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
+	all, err := typedobject.ListAll[v1alpha1.NodeAdmission](ctx, admissions, "NodeAdmissions")
 	if err != nil {
-		return nil, nil, fmt.Errorf("list NodeAdmissions: %w", err)
+		return nil, nil, err
 	}
 	var admission *v1alpha1.NodeAdmission
 	for i := range all {

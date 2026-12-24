@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -182,9 +182,9 @@ func (b *Bootstrap) reclaim(
 // the uplink what the cache is there to spare it. A cluster with no cache waits for none.
 func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) (string, error) {
 	resource := b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID)
-	addons, err := typedobject.List[rlarkv1alpha1.Addon](ctx, resource, metav1.ListOptions{})
+	addons, err := typedobject.ListAll[rlarkv1alpha1.Addon](ctx, resource, "the Addons of "+clusterID)
 	if err != nil {
-		return "", fmt.Errorf("list the Addons of %s: %w", clusterID, err)
+		return "", err
 	}
 	for _, addon := range addons {
 		status, ready := addon.Status, addon.Status.Phase == rlarkv1alpha1.AddonPhaseReady
@@ -205,23 +205,18 @@ func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) 
 // cluster's agents report only such nodes. A machine installed anew under a known name has a management Node already,
 // whose agent would put the labels declared before back, so they are written there too.
 func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeAdmission, clusterID string) (string, error) {
-	labels := map[string]string{}
-	maps.Copy(labels, admission.Spec.Labels)
-	labels["rlark.io/enabled"], labels["rlark.io/cluster-id"] = "true", clusterID
+	declared := labels.Set{}
+	maps.Copy(declared, admission.Spec.Labels)
+	declared["rlark.io/enabled"], declared["rlark.io/cluster-id"] = "true", clusterID
 	if admission.Spec.Machine != nil && admission.Spec.Machine.Category == v1alpha1.MachineCategoryServer {
-		labels[v1alpha1.MachineTypeLabel] = "server"
+		declared[v1alpha1.MachineTypeLabel] = "server"
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": declared}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
 	nodes := b.Management.Resource(stationidentity.RLarkNodeGVR).Namespace(admission.Namespace)
 	_, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("declare the labels on management Node %s/%s: %w", admission.Namespace, admission.Name, err)
 	}
-	pairs := make([]string, 0, len(labels))
-	for key, value := range labels {
-		pairs = append(pairs, key+"="+value)
-	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, ","), nil
+	return declared.String(), nil
 }

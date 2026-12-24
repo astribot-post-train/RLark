@@ -57,6 +57,15 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 	return DecodeAll[T](list.Items)
 }
 
+// ListAll reads every object of the resource; its error says that listing what failed.
+func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface, what string) ([]T, error) {
+	all, err := List[T](ctx, resource, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", what, err)
+	}
+	return all, nil
+}
+
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.
 func Update[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
 	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
