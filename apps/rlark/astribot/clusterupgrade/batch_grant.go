@@ -78,9 +78,9 @@ func (i batchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Clu
 		return BatchTarget{}, ErrNodeImageGrant
 	}
 	strategy := parent.Spec.Strategy
-	matchesPlan := target.ExecutorImage == pinned && child.Spec.Image == pinned && target.DeployConfig == child.Spec.ConfigPatch &&
-		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
-	if !matchesPlan {
+	approvedImage := target.ExecutorImage == pinned && child.Spec.Image == pinned
+	sameStrategy := strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
+	if !approvedImage || !sameStrategy || target.DeployConfig != child.Spec.ConfigPatch {
 		return BatchTarget{}, ErrNodeImageGrant
 	}
 	return target, nil

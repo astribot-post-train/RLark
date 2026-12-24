@@ -37,10 +37,14 @@ type batchConfig struct {
 }
 
 type BatchPlan struct {
-	defaultImage, plainDeployConfig string
-	timeout                         int64
-	batch                           *batchConfig
-	managedImages                   ImagePlan
+	stockImage string
+	timeout    int64
+	// stock and managed are nil when the batch plans nothing for such members.
+	stock         *string
+	managed       *ManagedBatchConfig
+	managedImages ImagePlan
+	// noManaged is why a batch without managed refuses a managed member.
+	noManaged error
 }
 
 // BatchTarget is what the batch plans for one Cluster. Images and GrantLifetime
@@ -63,10 +67,14 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	if err != nil {
 		return BatchPlan{}, err
 	}
-	plan := BatchPlan{defaultImage: spec.Image, plainDeployConfig: spec.ConfigPatch, timeout: spec.Strategy.TimeoutSeconds, batch: batch}
+	plan := BatchPlan{stockImage: spec.Image, timeout: spec.Strategy.TimeoutSeconds, noManaged: errManagedBatchRequired}
 	if batch == nil {
+		// An unsupported field is the more specific reason to report.
+		_, err := ParseImagePlan(spec.ConfigPatch, ClusterOnlyMode)
+		plan.stock, plan.noManaged = &spec.ConfigPatch, cmp.Or(err, errManagedBatchRequired)
 		return plan, nil
 	}
+	plan.stock, plan.managed = batch.Stock, batch.Managed
 	if batch.Stock != nil && *batch.Stock != "" {
 		if err := validateStockConfig(*batch.Stock, "stock batch"); err != nil {
 			return BatchPlan{}, err
@@ -125,23 +133,15 @@ func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 	if err := ValidateStockTarget(cluster); err != nil {
 		return BatchTarget{}, err
 	}
-	if p.batch == nil {
-		return BatchTarget{ExecutorImage: p.defaultImage, DeployConfig: p.plainDeployConfig}, nil
-	}
-	if p.batch.Stock == nil {
+	if p.stock == nil {
 		return BatchTarget{}, errors.New("the batch has no stockDeployConfig for a stock member")
 	}
-	return BatchTarget{ExecutorImage: p.defaultImage, DeployConfig: *p.batch.Stock}, nil
+	return BatchTarget{ExecutorImage: p.stockImage, DeployConfig: *p.stock}, nil
 }
 
 func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
-	if p.batch == nil {
-		// An unsupported field is the more specific error to report.
-		_, err := ParseImagePlan(p.plainDeployConfig, ClusterOnlyMode)
-		return BatchTarget{}, cmp.Or(err, errManagedBatchRequired)
-	}
-	if p.batch.Managed == nil {
-		return BatchTarget{}, errManagedBatchRequired
+	if p.managed == nil {
+		return BatchTarget{}, p.noManaged
 	}
 	optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
 	ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
@@ -157,7 +157,7 @@ func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 		return BatchTarget{}, errors.New("managed upgrade timeout must be between 60 and 3600 seconds")
 	}
 	return BatchTarget{
-		ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig,
+		ExecutorImage: p.managed.ExecutorImage, DeployConfig: p.managed.DeployConfig,
 		Managed: true, Images: p.managedImages,
 		// The Job, its rollback and one Lease handoff.
 		GrantLifetime: time.Duration(2*p.timeout+executorHandoffSeconds) * time.Second,
