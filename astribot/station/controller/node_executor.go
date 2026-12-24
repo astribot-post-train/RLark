@@ -239,38 +239,39 @@ func (e *NodeLifecycleExecutor) deleteMemberNode(ctx context.Context, op *statio
 		return true, nil
 	case string(node.UID) != op.Spec.NodeUID:
 		return false, ErrNodeIdentityChanged
-	case node.DeletionTimestamp != nil:
-		return false, nil
 	}
 	nodes := member.CoreV1().Nodes()
-	ofUID := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &node.UID}}
-	if err := nodes.Delete(ctx, node.Name, ofUID); err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("delete node: %w", err)
-	}
-	_, err = nodes.Get(ctx, node.Name, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("read the deleted node: %w", err)
-	}
-	return err != nil, nil
+	return deleteAndReadAgain(node, "node", func() error {
+		return nodes.Delete(ctx, node.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &node.UID}})
+	}, func() error {
+		_, err := nodes.Get(ctx, node.Name, metav1.GetOptions{})
+		return err
+	})
 }
 
 func (e *NodeLifecycleExecutor) deleteListedNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (gone bool, err error) {
 	listed, err := e.listedNode(ctx, op)
-	switch {
-	case err != nil:
-		return false, err
-	case listed == nil:
-		return true, nil
-	case listed.DeletionTimestamp != nil:
+	if listed == nil || err != nil {
+		return err == nil, err
+	}
+	return deleteAndReadAgain(listed, "Node of the management plane", func() error {
+		return e.Management.Delete(ctx, listed, client.Preconditions{UID: &listed.UID, ResourceVersion: &listed.ResourceVersion})
+	}, func() error {
+		return e.Management.Get(ctx, client.ObjectKeyFromObject(listed), listed)
+	})
+}
+
+// deleteAndReadAgain deletes an object that is not going yet, and says whether a read after that finds none.
+func deleteAndReadAgain(object metav1.Object, what string, remove, read func() error) (gone bool, err error) {
+	if object.GetDeletionTimestamp() != nil {
 		return false, nil
 	}
-	asRead := client.Preconditions{UID: &listed.UID, ResourceVersion: &listed.ResourceVersion}
-	if err := e.Management.Delete(ctx, listed, asRead); err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("delete the management plane's Node: %w", err)
+	if err := remove(); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("delete the %s: %w", what, err)
 	}
-	err = e.Management.Get(ctx, client.ObjectKeyFromObject(listed), listed)
+	err = read()
 	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("read the management plane's Node: %w", err)
+		return false, fmt.Errorf("read the deleted %s: %w", what, err)
 	}
 	return err != nil, nil
 }
