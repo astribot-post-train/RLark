@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/leaserenewal"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,7 +40,7 @@ func (r *Run) hold(ctx context.Context) (context.Context, func(), error) {
 	if err := lease.take(ctx); err != nil {
 		return ctx, nil, err
 	}
-	renewal := clusterupgrade.LeaseRenewal{Duration: leaseSeconds * time.Second, RetryDelay: 5 * time.Second, Renew: lease.renew, Lost: siteLeaseLost}
+	renewal := leaserenewal.Renewal{Duration: leaseSeconds * time.Second, RetryDelay: 5 * time.Second, Renew: lease.renew, Lost: siteLeaseLost}
 	renewing, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {

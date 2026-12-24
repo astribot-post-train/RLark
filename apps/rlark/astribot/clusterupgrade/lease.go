@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/leaserenewal"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -148,7 +149,7 @@ func (g *Guard) markStockMutation(ctx context.Context) error {
 
 func (g *Guard) renew(ctx context.Context, claimed time.Time) {
 	defer close(g.done)
-	renewal := LeaseRenewal{
+	renewal := leaserenewal.Renewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
 		Renew: g.extend, Lost: heldByAnother,
 	}

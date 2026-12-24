@@ -1,4 +1,5 @@
-package clusterupgrade
+// Package leaserenewal keeps a claimed Lease for as long as its holder works.
+package leaserenewal
 
 import (
 	"context"
@@ -6,9 +7,9 @@ import (
 	"time"
 )
 
-// LeaseRenewal keeps a Lease its holder has claimed, and says when the holder may no longer write: another may take
+// Renewal keeps a Lease its holder has claimed, and says when the holder may no longer write: another may take
 // the Lease once Duration has passed since the last renewal that is known to have succeeded.
-type LeaseRenewal struct {
+type Renewal struct {
 	Duration   time.Duration
 	RetryDelay time.Duration
 	Renew      func(context.Context) error
@@ -18,7 +19,7 @@ type LeaseRenewal struct {
 
 // Keep renews every fifth of Duration from claimed on. It returns nil once ctx is done and an error once the Lease is
 // lost or has lapsed.
-func (l LeaseRenewal) Keep(ctx context.Context, claimed time.Time) error {
+func (l Renewal) Keep(ctx context.Context, claimed time.Time) error {
 	period, expires := l.Duration/5, claimed.Add(l.Duration)
 	timer := time.NewTimer(time.Until(claimed.Add(period)))
 	defer timer.Stop()
