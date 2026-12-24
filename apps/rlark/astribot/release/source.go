@@ -36,19 +36,68 @@ type treeEntry struct {
 	data   []byte
 }
 
+// sourceManifest is a tree's OCI artifact: its layers, its time, and the commit and branch it is of.
+type sourceManifest struct {
+	SchemaVersion int                   `json:"schemaVersion"`
+	MediaType     string                `json:"mediaType"`
+	ArtifactType  string                `json:"artifactType"`
+	Config        registry.Descriptor   `json:"config"`
+	Layers        []registry.Descriptor `json:"layers"`
+	Annotations   map[string]string     `json:"annotations"`
+}
+
 // PushSource writes the tree of a branch's head (a `git archive` of the commit, which its header names) under
 // repository:<commit>, and returns the commit.
 func (r *RegistryClient) PushSource(ctx context.Context, repository, branch string, archive []byte) (string, error) {
+	commit, entries, err := readArchive(archive)
+	if err != nil {
+		return "", err
+	}
+	config, err := r.pushDescribed(ctx, repository, "application/vnd.oci.empty.v1+json", []byte("{}"))
+	if err != nil {
+		return "", err
+	}
+	manifest := sourceManifest{
+		SchemaVersion: 2, MediaType: registry.MediaTypeOCIManifest, ArtifactType: sourceArtifact, Config: config,
+		Annotations: map[string]string{"org.opencontainers.image.created": time.Now().UTC().Format(time.RFC3339), branchNote: branch, commitNote: commit},
+	}
+	var groups [][]treeEntry
+	splitTree(entries, 0, &groups)
+	for _, group := range groups {
+		data, err := treeLayer(group)
+		if err != nil {
+			return "", err
+		}
+		layer, err := r.pushDescribed(ctx, repository, sourceLayer, data)
+		if err != nil {
+			return "", err
+		}
+		manifest.Layers = append(manifest.Layers, layer)
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return "", err
+	}
+	return commit, r.putManifest(ctx, repository, commit, registry.MediaTypeOCIManifest, data)
+}
+
+// pushDescribed uploads a blob and returns its entry in a manifest.
+func (r *RegistryClient) pushDescribed(ctx context.Context, repository, mediaType string, data []byte) (registry.Descriptor, error) {
+	digest, err := r.pushBlob(ctx, repository, data)
+	return registry.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, err
+}
+
+// readArchive is the commit a `git archive` is of and its entries by name: whatever order the archive has them in,
+// the same files are the same layers.
+func readArchive(archive []byte) (commit string, entries []treeEntry, err error) {
 	reader := tar.NewReader(bytes.NewReader(archive))
-	var commit string
-	var entries []treeEntry
 	for {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			commit = header.PAXRecords["comment"]
@@ -56,47 +105,15 @@ func (r *RegistryClient) PushSource(ctx context.Context, repository, branch stri
 		}
 		data, err := io.ReadAll(reader)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		entries = append(entries, treeEntry{header: *header, data: data})
 	}
 	if commit == "" {
-		return "", errors.New("the archive names no commit in its header: it is not what `git archive <commit>` writes")
+		return "", nil, errors.New("the archive names no commit in its header: it is not what `git archive <commit>` writes")
 	}
-	// By name, whatever order the archive has them in: the same files are the same layers.
 	slices.SortFunc(entries, func(a, b treeEntry) int { return strings.Compare(a.header.Name, b.header.Name) })
-	var groups [][]treeEntry
-	splitTree(entries, 0, &groups)
-	// An OCI artifact of the layers, with its time and the commit and branch it is of.
-	config := []byte("{}")
-	configDigest, err := r.pushBlob(ctx, repository, config)
-	if err != nil {
-		return "", err
-	}
-	var layers []map[string]any
-	for _, group := range groups {
-		data, err := treeLayer(group)
-		if err != nil {
-			return "", err
-		}
-		digest, err := r.pushBlob(ctx, repository, data)
-		if err != nil {
-			return "", err
-		}
-		layers = append(layers, map[string]any{"mediaType": sourceLayer, "digest": digest, "size": len(data)})
-	}
-	manifest, err := json.Marshal(map[string]any{
-		"schemaVersion": 2,
-		"mediaType":     registry.MediaTypeOCIManifest,
-		"artifactType":  sourceArtifact,
-		"config":        map[string]any{"mediaType": "application/vnd.oci.empty.v1+json", "digest": configDigest, "size": len(config)},
-		"layers":        layers,
-		"annotations":   map[string]string{"org.opencontainers.image.created": time.Now().UTC().Format(time.RFC3339), branchNote: branch, commitNote: commit},
-	})
-	if err != nil {
-		return "", err
-	}
-	return commit, r.putManifest(ctx, repository, commit, registry.MediaTypeOCIManifest, manifest)
+	return commit, entries, nil
 }
 
 // splitTree groups the entries below depth: all of them when they are small enough, each directory's otherwise, and
