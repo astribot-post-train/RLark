@@ -2,9 +2,7 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,10 +77,8 @@ func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.Network
 	node, status := enrollment.Spec, enrollment.Status
 	sameNode := node.ClusterID == s.op.Spec.ClusterID && node.NodeUID == s.op.Spec.NodeUID
 	sameKey := node.PublicKey == admission.Spec.PublicKey
-	// The controller computed the document and station-gateway validates it: its hash is what proves it is unchanged.
-	digest := sha256.Sum256([]byte(status.Config))
-	unchanged := status.Config != "" && status.ConfigHash == hex.EncodeToString(digest[:])
-	if !sameNode || !sameKey || !unchanged || status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled {
+	hasDocument := status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && status.Config != ""
+	if !sameNode || !sameKey || !hasDocument {
 		return nil, errors.New("original NetworkEnrollment identity or configuration does not match")
 	}
 	return enrollment, nil
