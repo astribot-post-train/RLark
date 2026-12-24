@@ -33,10 +33,22 @@ func TestParseImagePlan(t *testing.T) {
 	if _, err := ParseImagePlan(imagesConfig, ManagedNodeMode); err == nil {
 		t.Fatal("a managed node Agent upgrade accepted a missing node image")
 	}
-	_, err := ParseImagePlan(imagesConfig+"  image-pull-secrets: [secret]\n", ClusterOnlyMode)
-	var field *FieldError
-	if !errors.As(err, &field) || field.Field != "kubernetes.image-pull-secrets" {
-		t.Fatalf("unexpected rejected field: %v", err)
+	for name, input := range map[string]string{
+		"kubernetes.image-pull-secrets": imagesConfig + "  image-pull-secrets: [secret]\n",
+		"kubernetes.node-agent-image":   imagesConfig + "  node-agent-image: registry.example/node@" + digest + "\n",
+		"storage":                       imagesConfig + "storage: {}\n",
+	} {
+		_, err := ParseImagePlan(input, ClusterOnlyMode)
+		var field *FieldError
+		if !errors.As(err, &field) || field.Field != name {
+			t.Fatalf("unexpected rejected field instead of %s: %v", name, err)
+		}
+	}
+	for _, input := range []string{imagesConfig + "  \"a secret\": 1\n", imagesConfig + "plane: data\n"} {
+		var field *FieldError
+		if _, err := ParseImagePlan(input, ClusterOnlyMode); err == nil || errors.As(err, &field) || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("a malformed field was accepted or repeated: %v", err)
+		}
 	}
 }
 
