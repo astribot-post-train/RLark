@@ -19,10 +19,7 @@ spec:
       labels:
         app: {{ .AddonName }}
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       containers:
         - name: relay
           image: {{ .Values.image }}

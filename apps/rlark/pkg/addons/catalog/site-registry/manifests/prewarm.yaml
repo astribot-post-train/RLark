@@ -32,10 +32,7 @@ spec:
       labels:
         app: {{ .AddonName }}-prewarm
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       initContainers:
         - name: prewarm
           image: {{ .Values.image }}

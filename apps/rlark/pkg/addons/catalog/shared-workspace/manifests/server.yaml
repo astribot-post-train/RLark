@@ -22,10 +22,7 @@ spec:
       labels:
         app: {{ .AddonName }}-server
     spec:
-      @shared node-selector.yaml
-      @shared on-node-network.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared site-service.yaml
       # The volume is made in the node's own namespaces (the init container).
       hostPID: true
       @shared image-pull-secret.yaml

@@ -1,9 +1,7 @@
 # The Pod of a registry or a cache but for its containers. The manifest's $directory is where the node keeps the content,
 # empty for a registry that keeps it in the object store.
-@shared node-selector.yaml
-@shared on-node-network.yaml
-tolerations:
-  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+@shared site-service.yaml
+  # Its tolerations go on.
   @shared node-pressure-tolerations.yaml
 priorityClassName: system-node-critical
 {{- if $directory }}

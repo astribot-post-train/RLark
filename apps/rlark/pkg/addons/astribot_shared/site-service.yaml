@@ -1,0 +1,7 @@
+# Where a service of the site runs: on the node the site chose, which may be a control plane, on the node's own network.
+@shared node-selector.yaml
+hostNetwork: true
+dnsPolicy: ClusterFirstWithHostNet
+automountServiceAccountToken: false
+tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
