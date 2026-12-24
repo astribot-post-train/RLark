@@ -133,8 +133,6 @@ type MachineClass struct {
 	HasDiscovery        bool                   `json:"hasDiscovery"`
 	HostKeyFingerprints []string               `json:"hostKeyFingerprints,omitempty"`
 	Access              *MachineClassAccess    `json:"access,omitempty"`
-	// RobotModel is the model a Machine of the class is of (NodeClass.Identity); Model is what the class declares.
-	RobotModel string `json:"-"`
 }
 
 type MachineClassAccess struct {
@@ -183,7 +181,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 
 		Join: presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 	}
-	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, spec.NodeClass, classes[spec.NodeClass], view.Join)
+	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, classes[spec.NodeClass], view.Join)
 	// station-controller says status.nodeJoin of a Server only: a robot's progress is its join record's.
 	if status.NodeJoin != nil {
 		view.NodeJoin = &MachineNodeJoin{Phase: status.NodeJoin.Phase, Stage: status.NodeJoin.Stage, Reason: status.NodeJoin.Reason}
@@ -195,18 +193,14 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 }
 
 // machineTypeAndModel is what the administrator admitted the Machine as, or else what its node reports, or else what
-// its join record says; its class names what is left open. A class without a kind is one of robots.
+// its join record says; its class names what is left open.
 func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1alpha1.NodeIdentityObservation,
-	className string, class MachineClass, join *MachineJoin) (machineType, model string) {
-	classKind := "Unknown"
-	if className != "" {
-		classKind = cmp.Or(class.Kind, "Robot")
-	}
-	machineType = cmp.Or(string(admit.Type), observed.Category)
+	class MachineClass, join *MachineJoin) (machineType, model string) {
+	machineType, model = cmp.Or(string(admit.Type), observed.Category), cmp.Or(admit.Model, observed.Model, class.Model)
 	if machineType == "" && join != nil {
-		return cmp.Or(join.MachineType, classKind), join.MachineModel
+		machineType, model = join.MachineType, join.MachineModel
 	}
-	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, class.RobotModel)
+	return cmp.Or(machineType, class.Kind, "Unknown"), model
 }
 
 // admission says whether an administrator's request for the Machine is being acted on, and whether it can be admitted

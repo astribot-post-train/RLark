@@ -295,9 +295,8 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 
 // machineClass is what the list shows of a NodeClass, without its passwords.
 func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
-	kind, model := nc.Identity()
 	class := stations.MachineClass{
-		Kind: string(kind), Model: nc.Spec.Model, RobotModel: model,
+		Kind: string(nc.Spec.Kind), Model: nc.Spec.Model,
 		Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil,
 	}
 	if nc.Spec.Discovery != nil {

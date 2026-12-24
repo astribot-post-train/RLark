@@ -56,8 +56,7 @@ func visitAll[T any](ctx context.Context, resource dynamic.ResourceInterface, vi
 
 func (r RobotModelRoutes) countNodeClasses(ctx context.Context, references robotModelReferences) error {
 	return visitAll(ctx, r.Station.Resource(stationidentity.NodeClassGVR), func(class stationv1alpha1.NodeClass) {
-		_, model := class.Identity()
-		references.of(model).NodeClasses++
+		references.of(class.Spec.Model).NodeClasses++
 	})
 }
 
