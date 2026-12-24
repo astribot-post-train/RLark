@@ -914,8 +914,8 @@ UVCKEEP_MD5 = hashlib.md5(UVCKEEP).hexdigest()
 
 def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.yaml", ntp_names=""):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
-    monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
-    monkeypatch.setattr(orin, "ACCESS", str(tmp_path))
+    monkeypatch.setattr(orin.orin_ssh.tempfile, "mkdtemp", lambda dir: str(tmp_path))
+    monkeypatch.setattr(orin.orin_ssh, "ACCESS", str(tmp_path))
     monkeypatch.setattr(orin.orin_host, "HOST", str(tmp_path))
     monkeypatch.setattr(orin.orin_payloads, "HOST", str(tmp_path))
     monkeypatch.setattr(orin.orin_cameras, "CAMERAS", str(tmp_path))
@@ -926,6 +926,13 @@ def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.y
             (tmp_path / "payloads" / name / file).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "payloads" / name / file).write_text(text)
     return orin.Orin(dict(orin.kube.profile(TUNER / "node_profile.env"), S1U_ORIN_NTP_NAMES=ntp_names), head, UVCKEEP)
+
+
+def orin_facts(**there):
+    """remote/orin_facts.sh's answer: every key, those of an Orin with nothing there but ``there``."""
+    keys = re.findall(r"^emit (\w+) ", (ORIN / "remote/orin_facts.sh").read_text(), re.M)
+    answers = {**dict.fromkeys(keys, ""), "accessory_monitor": "unreached -1 0", **there}
+    return "".join("%s=%s\n" % item for item in answers.items()).encode()
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -959,27 +966,27 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     # presented fingerprint on the Node.
     monkeypatch.setenv("S1U_NODE_WANTED", "installed")
     sent, trusted = [], []
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 NEW", "SHA256:new"))
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 NEW", "SHA256:new"))
     record = {"fingerprint": "SHA256:old", "at": "2026-11-13T00:00:00Z", "how": "first use"}
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 OLD", record))
-    monkeypatch.setattr(robot, "ssh", lambda *arguments, **options: sent.append(arguments) or done())
-    monkeypatch.setattr(robot, "trust", lambda *arguments: trusted.append(arguments) or {"how": arguments[2]})
-    monkeypatch.setattr(orin.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "256 SHA256:old host (ED25519)"})())
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 OLD", record))
+    monkeypatch.setattr(robot.login, "ssh", lambda *arguments, **options: sent.append(arguments) or done())
+    monkeypatch.setattr(robot.trust, "accept", lambda *arguments: trusted.append(arguments) or {"how": arguments[2]})
+    monkeypatch.setattr(orin.orin_ssh.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "256 SHA256:old host (ED25519)"})())
     assert robot.reconcile()["label"] == "no_access" and not sent  # the secret is not mounted
     (tmp_path / "password").write_text("p\n")
     result = robot.reconcile()
     assert result["label"] == "identity_changed" and not sent and not trusted and result["trust"] == record
     assert (result["trusted_fingerprint"], result["presented_fingerprint"]) == ("SHA256:old", "SHA256:new")
-    robot.confirm = robot.rotated = "SHA256:other"
+    robot.trust.confirm = robot.trust.rotated = "SHA256:other"
     assert robot.reconcile()["label"] == "identity_changed" and not trusted
-    robot.confirm = "SHA256:new"
+    robot.trust.confirm = "SHA256:new"
     monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     # Waiting for a person is no failure: the next look is a minute later, not backed off.
     robot.state["failures"] = 0
-    monkeypatch.setattr(orin.orin_payloads, "place", lambda robot, key, steps, result: result.update(payloads={}) or "")
+    monkeypatch.setattr(orin.orin_payloads, "place", lambda robot, key, result: result.update(payloads={}) or ([], None))
     assert robot.reconcile()["label"] == "ok" and trusted == [("ssh-ed25519 NEW", "SHA256:new", "confirmed")]
     # The key RLark gave the Orin at the robot's join is on the Node before the Orin shows it: no person is asked.
-    robot.confirm, robot.rotated = None, "SHA256:new"
+    robot.trust.confirm, robot.trust.rotated = None, "SHA256:new"
     assert robot.reconcile()["label"] == "ok" and trusted[1:] == [("ssh-ed25519 NEW", "SHA256:new", "rotated by RLark")]
     stopped = PROFILE["S1U_ORIN_STOPPED"].strip('"')
     script = "/usr/bin/python3 /home/astribot/astribot_workspace/astribot_device_driver/led_driver/led1.py /dev/ttyLED0"
@@ -1021,13 +1028,13 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
             return done("".join("%s=%s\n" % item for item in on.items()).encode())
         return done()
 
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     # Before the node tuner holds the robot's maintenance lease for it (somebody uses the robot, its wave or its
     # place has not come): the new version goes on the Orin and is installed, not switched to.
     (tmp_path / "rollout").write_text("waiting: in use (fleet-station: the Station serves Run 20261116)\n")
-    result, steps = dict(power_mode="0000", camera_timestamps="patched"), []
-    waiting = orin.orin_payloads.place(robot, "KEY", steps, result)
+    result = dict(power_mode="0000", camera_timestamps="patched")
+    _, waiting = orin.orin_payloads.place(robot, "KEY", result)
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
     # The payload no longer declared goes, by its own removal first; the list on the Orin is the Addon's.
@@ -1037,8 +1044,9 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     (tmp_path / "rollout").write_text("allowed\n")
     sent.clear()
     on["declared"] = "quest-bridge"
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
-    assert "sudo ~/rl/quest-bridge.%s/install restart" % version in sent and result["payloads"] == {
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None
+    assert sent.index("sh -s quest-bridge %s" % version) < sent.index("sudo ~/rl/quest-bridge.%s/install restart" % version)
+    assert result["payloads"] == {
         "quest-bridge": dict(wanted=version, running=version)}
     # One the Orin does not unpack or install (its disk is full): the version before stays, neither switched nor deleted.
     on["quest-bridge"] = "0123456789abcdef"
@@ -1046,27 +1054,27 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
         sent.clear()
         with monkeypatch.context() as broken:
             for way in ("ssh", "sudo"):
-                broken.setattr(robot, way, lambda *arguments, real=getattr(robot, way): (
+                broken.setattr(robot.login, way, lambda *arguments, real=getattr(robot.login, way): (
                     real(*arguments), done(returncode=1))[failing in arguments[1]])
-            orin.orin_payloads.place(robot, "KEY", [], result)
+            orin.orin_payloads.place(robot, "KEY", result)
         assert result["payloads"] == {"quest-bridge": dict(wanted=version, running="0123456789abcdef")}
-        assert not [line for line in sent if "ln -sfn" in line or "install restart" in line]
+        assert not [line for line in sent if line.startswith("sh -s") or "install restart" in line]
     on["quest-bridge"] = ""
     # An Orin out of MAXN (here MODE_30W) is switched, rebooting if it must, only under the same lease.
     result["power_mode"] = "0002"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result).startswith("the MAXN power mode starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", result)[1].startswith("the MAXN power mode starts with the robot's maintenance")
     assert "sudo nvpmodel -m 0 --force" not in sent
     (tmp_path / "rollout").write_text("allowed\n")
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert "sudo nvpmodel -m 0 --force" in sent
     result["power_mode"] = "0000"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
     sent.clear()
-    assert orin.orin_payloads.place(robot, "KEY", [], result).endswith("it starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", result)[1].endswith("it starts with the robot's maintenance")
     on["quest-bridge"] = version
     sent.clear()
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == "" and [line for line in sent if line.startswith("sudo")] == [
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None and [line for line in sent if line.startswith("sudo")] == [
         "sudo " + status_command("quest-bridge")]
 
 
@@ -1077,8 +1085,8 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     monkeypatch.setenv("S1U_NODE_WANTED", "installed")
     (tmp_path / "password").write_text("p\n")
     (tmp_path / "rollout").write_text("allowed\n")
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 K", {}))
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 K", {}))
     monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     on = dict(declared="lamp-bridge quest-bridge", **versions)
     status = {"lamp-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 09:00:00 CST\nage=30000\n",
@@ -1091,8 +1099,8 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
         return done(b"SERIAL" if "serial-number" in remote else b"")
 
     sudo = []
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sudo.append(remote) or done(
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sudo.append(remote) or done(
         "".join("payload=%s\n%s" % (name, status[name]) for names in re.findall("for name in ([^;]*);", remote) for name in names.split()).encode()))
     monkeypatch.setattr(orin.kube, "patch_node", lambda metadata: None)
     result = robot.reconcile()
@@ -1141,11 +1149,11 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     def ssh(key, remote, data=b"", password=False):
         sent.append(remote)
         if remote.startswith("sh -s "):
-            return done("".join("%s=%s\n" % item for item in there.items()).encode())
+            return done(orin_facts(**there))
         return done(b"1000\n" if remote == "id -u" else b"")
 
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
     assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
@@ -1179,26 +1187,82 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
         sent.append(remote)
         return done(b"declared=quest-bridge\n" if remote.startswith("echo declared=") else b"")
 
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 KEY", "SHA256:key"))
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 KEY", "SHA256:key"))
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     monkeypatch.setattr(orin.kube, "patch_node", patched.append)
-    monkeypatch.setattr(robot, "known", lambda: (None, None))
+    monkeypatch.setattr(robot.trust, "known", lambda: (None, None))
     assert robot.reconcile()["label"] == "removed" and not sent and not patched  # never trusted: never touched
     # Without the login: removed where no host key was ever trusted, else it cannot say.
     (tmp_path / "password").unlink()
     assert robot.reconcile()["label"] == "removed" and not sent
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
     assert robot.reconcile()["label"] == "no_access" and not sent
     (tmp_path / "password").write_text("p\n")
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
     (tmp_path / "in-use").mkdir()  # a Run that uses the robot is no reason to wait (user 12-10)
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
     assert "python3 - restore 192.168.0.11 192.168.0.10" in sent  # the vendor's camera files back
-    assert "s/^#s1u-stopped# //' ~/Documents/system_setup.sh" in sent[-1] and "/ s1u-robot$/d" in sent[-1]
-    assert patched == [{"annotations": {orin.HOST_KEY: None, orin.TRUST: None, orin.SERIAL: None}}]
+    assert sent[-1] == "sh -s Documents/system_setup.sh ' rlark-operator:'"  # take_back.sh, which ends the login, last
+    assert patched == [{"annotations": {orin.orin_trust.HOST_KEY: None, orin.orin_trust.TRUST: None, orin.orin_trust.SERIAL: None}}]
+
+
+def on_the_orin(home, program, *arguments, commands={}):
+    """``program`` of orin/remote as Login.run sends it, run by a real shell in ``home``."""
+    (home / "bin").mkdir(exist_ok=True)
+    for name, body in commands.items():
+        (home / "bin" / name).write_text("#!/bin/sh\n%s\n" % body)
+        (home / "bin" / name).chmod(0o755)
+    login = orin.Login("192.168.0.11", "astribot")
+    login.ssh = lambda key, remote, data: subprocess.run(
+        ["sh", "-c", remote], input=data, capture_output=True, cwd=home, env={"PATH": "%s/bin:/usr/bin:/bin" % home, "HOME": str(home)})
+    return login.run("KEY", "remote/" + program, *arguments)
+
+
+def test_what_the_orins_account_runs_does_it_and_is_taken_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(orin.orin_ssh.tempfile, "mkdtemp", lambda dir: str(tmp_path))
+    # The vendor's process ended and commented out of its launcher once; its pattern is no file name for the shell.
+    launcher, pattern = tmp_path / "Documents/system_setup.sh", PROFILE["S1U_ORIN_STOPPED"].strip('"')
+    launcher.parent.mkdir()
+    (tmp_path / "led_driver").mkdir()
+    (tmp_path / "led_driver/led1.py").touch()
+    launcher.write_text("roscore\npython3 led_driver/led1.py /dev/ttyLED0\n")
+    for _ in range(2):
+        ended = on_the_orin(tmp_path, "end_stopped.sh", pattern, "Documents/system_setup.sh",
+                            commands=dict(pkill='printf "%s\\n" "$@" > $HOME/asked; echo "python3 killed (pid 7)"; exit 1'))
+        assert (ended.returncode, ended.stdout, ended.stderr) == (0, b"python3 killed (pid 7)\n", b"")
+        assert launcher.read_text() == "roscore\n#s1u-stopped# python3 led_driver/led1.py /dev/ttyLED0\n"
+        assert (tmp_path / "asked").read_text().splitlines() == ["-e", "-f", "--", pattern]
+    # A payload switched to: the older version goes, a directory from before the versions is kept aside.
+    old, new = "0" * 16, "1" * 16
+    for path in ("bridge", "bridge." + old, "bridge." + new, "bridge-two." + old):
+        (tmp_path / "rl" / path).mkdir(parents=True)
+    (tmp_path / "rl/bridge/mine").touch()
+    assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", new).returncode == 0
+    assert sorted(path.name for path in (tmp_path / "rl").iterdir()) == [
+        "bridge", "bridge-two." + old, "bridge." + new, "bridge.before_" + new]
+    assert os.readlink(tmp_path / "rl/bridge") == "bridge." + new
+    (tmp_path / "rl" / ("bridge." + old)).mkdir()
+    assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", old).returncode == 0
+    assert os.readlink(tmp_path / "rl/bridge") == "bridge." + old and not (tmp_path / "rl" / ("bridge." + new)).exists()
+    # Taken back: the launcher as the vendor had it, only the vendor's key left.
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/authorized_keys").write_text(
+        "ssh-rsa VENDOR vendor\nssh-ed25519 PERSON rlark-operator:desk\nssh-ed25519 SITE s1u-robot\n")
+    (tmp_path / "rl/.rlark-payloads").touch()
+    assert on_the_orin(tmp_path, "take_back.sh", "Documents/system_setup.sh", orin.orin_keys.OPERATOR).returncode == 0
+    assert launcher.read_text() == "roscore\npython3 led_driver/led1.py /dev/ttyLED0\n"
+    assert (tmp_path / ".ssh/authorized_keys").read_text() == "ssh-rsa VENDOR vendor\n"
+    assert not (tmp_path / "rl/.rlark-payloads").exists()
+
+
+def test_facts_that_were_not_read_say_why(tmp_path, monkeypatch):
+    robot = make_orin(tmp_path, monkeypatch)
+    monkeypatch.setattr(robot.login, "ssh", lambda *arguments, **options: done(b"unit=\n", 255, b"Connection reset by peer\n"))
+    with pytest.raises(RuntimeError, match="Connection reset by peer"):
+        orin.orin_host.keep_host(robot, "KEY", {})
 
 
 def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monkeypatch):
@@ -1207,8 +1271,8 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     cameras' rule), of the one device whose serial the vendor's camera_info.json gives the camera."""
     robot = make_orin(tmp_path, monkeypatch)
     sent, answer = [], ["head_rgbd bus 002 dev 008\n", 0]
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {}))
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {}))
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
         answer[0].encode(), answer[1], b"PermissionError: [Errno 13]\n"))
     orin.orin_cameras.camera_pass(robot)
     assert not sent  # no request
@@ -1223,7 +1287,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert len(sent) == 1  # the same request once
     # A restart of the container: the result beside the request says it was done.
     again = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(again, "ssh", lambda *a, **k: sent.append("again") or done())
+    monkeypatch.setattr(again.login, "ssh", lambda *a, **k: sent.append("again") or done())
     orin.orin_cameras.camera_pass(again)
     assert len(sent) == 1 and again.camera["reset"]["id"] == "a" * 32
     # Two cameras asked for, one of them not on the bus: said, and not ok.
@@ -1267,7 +1331,7 @@ class fcntl:
         patch.setattr(orin.orin_cameras, "FOUND_SECONDS", 0.01)
         patch.setattr(orin.orin_cameras.time, "sleep", lambda seconds: None)
         patch.setattr(orin.orin_cameras, "camera_facts", lambda robot: facts)
-        patch.setattr(robot, "sudo", lambda key, remote: done(b"repowered 2-3.3 2-3.4\nunanswering 2-3.3 2-3.4\n"))
+        patch.setattr(robot.login, "sudo", lambda key, remote: done(b"repowered 2-3.3 2-3.4\nunanswering 2-3.3 2-3.4\n"))
         assert orin.orin_cameras.repower(robot, "KEY", ["head_rgbd"], {}) == (
             "repowered 2-3.3 2-3.4, unanswering 2-3.3 2-3.4", [], ["2-3.3"])
     # A reset that did not run says neither: the camera service asks again later.
@@ -1283,7 +1347,7 @@ class fcntl:
         sent.append("hung")
         raise subprocess.TimeoutExpired("ssh", 180)
 
-    monkeypatch.setattr(robot, "ssh", hung)
+    monkeypatch.setattr(robot.login, "ssh", hung)
     orin.orin_cameras.camera_pass(robot)
     orin.orin_cameras.camera_pass(robot)
     result = json.loads((tmp_path / "reset-result").read_text())
@@ -1375,7 +1439,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     # Asked by the camera service: the facts once, a line for each camera, and where each one is for its report.
     robot = make_orin(tmp_path, monkeypatch)
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", *a: sent.append((key, remote, data)) or done(
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", *a: sent.append((key, remote, data)) or done(
         json.dumps(dict(facts, process=True, sdk=dict(color=40, depth=2, timeouts=2))).encode()))
     orin.orin_cameras.camera_pass(robot)
     assert not sent  # no request, and nothing to log in with before the first pass
@@ -1383,7 +1447,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     orin.orin_cameras.camera_pass(robot)
     assert json.loads((tmp_path / "diagnose-result").read_text())["cameras"] == dict.fromkeys(
         ["head_rgbd", "torso_rgbd", "left_wrist_rgbd"], "Orin 没有回答")
-    robot.kept = dict(key="ssh-ed25519 KEY", trust=None, serial=None)
+    robot.trust.kept = dict(key="ssh-ed25519 KEY", trust=None, serial=None)
     (tmp_path / "diagnose-request").write_text(json.dumps({"id": "e" * 32, "cameras": ["head_rgbd", "torso_rgbd", "left_wrist_rgbd"]}))
     orin.orin_cameras.camera_pass(robot)
     assert sent == [("ssh-ed25519 KEY", "python3 -", (ORIN / "remote/camera_facts.py").read_bytes())]
@@ -1402,20 +1466,20 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     # An Orin without the SDK's log: said so, not taken for both streams stopped.
     (tmp_path / "OrbbecSDK.log.txt").unlink()
     assert json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)["sdk"] is None
-    monkeypatch.setattr(robot, "ssh", lambda *a, **k: done(json.dumps(dict(facts, process=True, sdk=None)).encode()))
+    monkeypatch.setattr(robot.login, "ssh", lambda *a, **k: done(json.dumps(dict(facts, process=True, sdk=None)).encode()))
     assert orin.orin_cameras.diagnose_cameras(robot, ["head_rgbd"])["cameras"]["head_rgbd"] == "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑；Orbbec SDK：没有日志"
 
 
 def test_a_trusted_host_key_is_kept_on_the_robot_at_once(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(orin, "KEPT", str(tmp_path / "orin_trust.json"))
+    monkeypatch.setattr(orin.orin_trust, "KEPT", str(tmp_path / "orin_trust.json"))
     calls = []
     monkeypatch.setattr(orin.kube, "patch_node", calls.append)
-    robot.serial = "17"
-    record = robot.trust("ssh-ed25519 NEW", "SHA256:new", "confirmed")
+    robot.trust.serial = "17"
+    record = robot.trust.accept("ssh-ed25519 NEW", "SHA256:new", "confirmed")
     kept = json.loads((tmp_path / "orin_trust.json").read_text())
     assert kept == dict(key="ssh-ed25519 NEW", trust=record, serial="17") and record["how"] == "confirmed"
-    assert calls[0]["annotations"][orin.CONFIRM] is None  # the confirmation is used up
+    assert calls[0]["annotations"][orin.orin_trust.CONFIRM] is None  # the confirmation is used up
 
 
 def test_the_facts_need_no_time_source_variable(tmp_path):
@@ -1908,9 +1972,9 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
     there = dict(unit="x", active="active", forwarding="1", addresses="192.168.31.5", camera="",
                  time_chain="ptp4l phc2sys")
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b"1000\n"))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b"1000\n"))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [line for line in sent if "setsid nohup" in line]
     assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
@@ -1920,7 +1984,7 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
 def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_known_by(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
     keys = tmp_path / "authorized_keys"
-    monkeypatch.setattr(orin, "SSH_KEYS", str(keys))
+    monkeypatch.setattr(orin.orin_keys, "SSH_KEYS", str(keys))
     keys.write_text("ssh-ed25519 BBBB rlark-operator:5090\nssh-ed25519 AAAA rlark-operator:alexfu\n")
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
@@ -1936,9 +2000,9 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
         return done(ran.stdout, ran.returncode, ran.stderr)
 
     (tmp_path / "ssh_host_ed25519_key.pub").write_text("ssh-ed25519 ORINHOST root@orin\n")
-    monkeypatch.setattr(robot, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "ssh", ssh)
     result = {}
-    for step in robot.place_operator_keys("KEY", result):
+    for step in orin.orin_keys.place_operator_keys(robot, "KEY", result):
         assert step.returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == (
         "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\nssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090\n")
@@ -1946,10 +2010,10 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
                                       clients=["ssh-ed25519 ORINCLIENT"])
     # As wanted: nothing is sent but the questions.
     sent.clear()
-    assert robot.place_operator_keys("KEY", {}) == [] and len(sent) == 1
+    assert orin.orin_keys.place_operator_keys(robot, "KEY", {}) == [] and len(sent) == 1
     # Without the secret every key of people goes; the Addon's own login and the vendor's stay.
     keys.unlink()
-    robot.place_operator_keys("KEY", {})
+    orin.orin_keys.place_operator_keys(robot, "KEY", {})
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
 
 
@@ -2067,21 +2131,21 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
             uploaded.append(data)
         return done(b"declared=\n" if remote.startswith("echo declared=") else b"")
 
-    monkeypatch.setattr(robot, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "ssh", ssh)
     result = dict(power_mode="0000", camera_timestamps="vendor")
     (tmp_path / "rollout").write_text("waiting: in use\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == "the camera timestamps start with the robot's maintenance"
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] == "the camera timestamps start with the robot's maintenance"
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None
     assert "python3 - apply rlark_head_color_depth.yaml uvckeep" in sent and locked == [True]
     sent.clear()
     robot.uvckeep = b""  # headStreamKeeper off
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert "python3 - apply rlark_head_color_depth.yaml" in sent and len(uploaded) == 1
     sent.clear()
     result["camera_timestamps"] = "patched"
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert not [line for line in sent if line.startswith("python3")]
 
 
@@ -2104,9 +2168,9 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
 def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head, fact, state):
     robot = make_orin(tmp_path, monkeypatch, head=head)
     there = dict(unit="", active="", forwarding="", addresses="", camera="", camera_library=fact)
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     result = {}
     orin.orin_host.keep_host(robot, "KEY", result)
     assert result["camera_timestamps"] == state
@@ -2131,9 +2195,9 @@ def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not
     robot = make_orin(tmp_path, monkeypatch)
     there = dict(unit="", active="", forwarding="", addresses="", camera="", accessory_monitor=fact)
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [remote for remote in sent if remote == "sh -s 192.168.0.11 192.168.0.10"]
     assert bool(started) == restarted

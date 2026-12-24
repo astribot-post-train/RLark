@@ -75,8 +75,8 @@ def watch_vr(orin, access_dir):
 
 def show_headsets(orin, site_key, shown):
     """One look: what the Node shows after it, ``shown`` where nothing changed or the Orin did not answer."""
-    known, _ = orin.known()
-    answer = known and orin.run(known, "remote/vr_probe.py")
+    known, _ = orin.trust.known()
+    answer = known and orin.login.run(known, "remote/vr_probe.py")
     if not answer or answer.returncode:
         return shown
     view = vr_view(json.loads(answer.stdout), site_key)

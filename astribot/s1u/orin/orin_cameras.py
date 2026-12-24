@@ -55,10 +55,10 @@ def camera_pass(orin):
 def reset_cameras(orin, names):
     """Reset the USB devices of ``names`` as the Orin's account; for any camera missing or refusing the reset, give its
     hub port its power anew and wait for it to return."""
-    known, _ = orin.known()
+    known, _ = orin.trust.known()
     if known is None:
         return dict(ok=False, detail="the Orin's host key is not trusted yet")
-    done = orin.run(known, "remote/usb_reset.py", *names)
+    done = orin.login.run(known, "remote/usb_reset.py", *names)
     if done.returncode:
         return dict(ok=False, detail=done.stderr.decode(errors="replace").strip().splitlines()[-1][-200:])
     lines = done.stdout.decode().splitlines()
@@ -87,9 +87,9 @@ def repower(orin, key, missing, failed):
     to something that still is not on the bus)."""
     before = (camera_facts(orin) or {}).get("cameras", {})
     wedged = {name: before[name] for name in failed if name in before}
-    orin.upload(key, "~/rl/.s1u-usb-repower.py", (HERE / "remote/usb_repower.py").read_bytes())
-    said = orin.sudo(key, "python3 ~%s/rl/.s1u-usb-repower.py %s" % (
-        orin.user, " ".join(camera["path"] for camera in wedged.values())))
+    orin.login.upload(key, "~/rl/.s1u-usb-repower.py", (HERE / "remote/usb_repower.py").read_bytes())
+    said = orin.login.sudo(key, "python3 ~%s/rl/.s1u-usb-repower.py %s" % (
+        orin.login.user, " ".join(camera["path"] for camera in wedged.values())))
     said = said.stdout.decode().strip()
     back, found, until = [], {}, time.monotonic() + FOUND_SECONDS
     while len(back) < len(missing) + len(wedged) and time.monotonic() < until:
@@ -106,9 +106,9 @@ def repower(orin, key, missing, failed):
 def camera_facts(orin):
     """The cameras' facts on the Orin (remote/camera_facts.py), each one's place on the USB, and the head's stops of the
     last hour, written for the camera service; None when the Orin does not answer."""
-    if not orin.kept or not orin.kept["key"]:
+    if not orin.trust.key:
         return None
-    done = orin.run(orin.kept["key"], "remote/camera_facts.py")
+    done = orin.login.run(orin.trust.key, "remote/camera_facts.py")
     if done.returncode:
         return None
     facts = json.loads(done.stdout)
