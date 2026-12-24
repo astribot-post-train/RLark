@@ -37,17 +37,9 @@ func (l robotLogin) close() {
 func (s machineStage) dialRobot(ctx context.Context) (robotLogin, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // the login that is still under way sends no password any more
-	logins, pending := make(chan robotLogin, 2), 2
-	begin := func(dial func(context.Context, classMachine) robotLogin) {
-		robot := s.classMachine
-		robot.accounts = robot.accounts.clone()
-		go func() {
-			login := dial(ctx, robot)
-			login.accounts = robot.accounts
-			logins <- login
-		}()
-	}
-	begin(dialThroughEntry)
+	logins := make(chan robotLogin, 2)
+	pending := 1
+	s.beginLogin(ctx, logins, dialThroughEntry)
 	var failed error
 	select {
 	case login := <-logins:
@@ -59,16 +51,31 @@ func (s machineStage) dialRobot(ctx context.Context) (robotLogin, error) {
 		if !errors.Is(login.err, ErrSSHJumpUnreachable) && !errors.Is(login.err, ErrSSHRelayUnreachable) {
 			return robotLogin{}, login.err
 		}
-		failed, pending = login.err, 1
+		failed, pending = login.err, 0
 	case <-time.After(entryHeadStart):
 	}
-	begin(s.dialThroughTunnel)
+	s.beginLogin(ctx, logins, s.dialThroughTunnel)
+	return firstLogin(logins, pending+1, failed)
+}
+
+// beginLogin dials on its own, with accounts of its own, and sends what came of it to logins.
+func (s machineStage) beginLogin(ctx context.Context, logins chan<- robotLogin, dial func(context.Context, classMachine) robotLogin) {
+	robot := s.classMachine
+	robot.accounts = robot.accounts.clone()
+	go func() {
+		login := dial(ctx, robot)
+		login.accounts = robot.accounts
+		logins <- login
+	}()
+}
+
+// firstLogin is the first of the pending logins that gets in; those after it are closed as they end. When none does,
+// the error is the one that says most of the robot; failed is that of a login that ended before.
+func firstLogin(logins <-chan robotLogin, pending int, failed error) (robotLogin, error) {
 	for ; pending > 0; pending-- {
 		login := <-logins
 		if login.err == nil {
-			if pending == 2 {
-				go func() { (<-logins).close() }()
-			}
+			go closeLogins(logins, pending-1)
 			return login, nil
 		}
 		login.close()
@@ -78,6 +85,12 @@ func (s machineStage) dialRobot(ctx context.Context) (robotLogin, error) {
 		}
 	}
 	return robotLogin{}, failed
+}
+
+func closeLogins(logins <-chan robotLogin, pending int) {
+	for range pending {
+		(<-logins).close()
+	}
 }
 
 // dialThroughEntry logs in to the computer behind the entry device.

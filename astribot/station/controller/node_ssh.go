@@ -236,9 +236,31 @@ func askRelay(conn net.Conn, address string) (string, error) {
 	return answer, nil
 }
 
+// hostKeyPin holds a host to the key it is known by, or learns the one it shows (NodeSSHConfig.LearnedHostKey).
+type hostKeyPin struct {
+	known   string
+	learned *string
+	// shown is whether the host showed a key at all, mismatch that it was another than the known one.
+	shown    bool
+	mismatch *SSHHostKeyMismatchError
+}
+
+func (p *hostKeyPin) check(_ string, _ net.Addr, key ssh.PublicKey) error {
+	actual := ssh.FingerprintSHA256(key)
+	p.shown = true
+	if p.known == "" {
+		*p.learned = actual
+		return nil
+	}
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(p.known)) != 1 {
+		p.mismatch = &SSHHostKeyMismatchError{Received: actual}
+		return p.mismatch
+	}
+	return nil
+}
+
 func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*ssh.Client, error) {
-	learns := cfg.HostKeyFingerprint == "" && cfg.Jump != nil && cfg.LearnedHostKey != nil
-	if cfg.HostKeyFingerprint == "" && !learns {
+	if learns := cfg.Jump != nil && cfg.LearnedHostKey != nil; cfg.HostKeyFingerprint == "" && !learns {
 		_ = conn.Close()
 		return nil, errors.New("a verified SSH host key fingerprint is required")
 	}
@@ -247,34 +269,20 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	var mismatch *SSHHostKeyMismatchError
-	shown := false
-	pinHostKey := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		actual := ssh.FingerprintSHA256(key)
-		shown = true
-		if learns {
-			*cfg.LearnedHostKey = actual
-			return nil
-		}
-		if subtle.ConstantTimeCompare([]byte(actual), []byte(cfg.HostKeyFingerprint)) != 1 {
-			mismatch = &SSHHostKeyMismatchError{Received: actual}
-			return mismatch
-		}
-		return nil
-	}
+	pin := &hostKeyPin{known: cfg.HostKeyFingerprint, learned: cfg.LearnedHostKey}
 	transport, channels, requests, err := ssh.NewClientConn(conn, cfg.Address, &ssh.ClientConfig{
 		User:              cfg.User,
 		Auth:              []ssh.AuthMethod{ssh.Password(string(cfg.Password))},
 		HostKeyAlgorithms: cfg.HostKeyAlgorithms,
-		HostKeyCallback:   pinHostKey,
+		HostKeyCallback:   pin.check,
 	})
 	if err != nil {
 		stop()
 		_ = conn.Close()
 		switch {
-		case mismatch != nil:
-			return nil, mismatch
-		case shown && ctx.Err() == nil && strings.Contains(err.Error(), "unable to authenticate"):
+		case pin.mismatch != nil:
+			return nil, pin.mismatch
+		case pin.shown && ctx.Err() == nil && strings.Contains(err.Error(), "unable to authenticate"):
 			return nil, ErrSSHCredentialRejected
 		}
 		return nil, fmt.Errorf("SSH handshake: %w", err)
