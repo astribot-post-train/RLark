@@ -33,6 +33,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -207,31 +208,38 @@ func requireNodes(spec *corev1.PodSpec, selector map[string]string) {
 	for _, key := range slices.Sorted(maps.Keys(selector)) {
 		requirements = append(requirements, corev1.NodeSelectorRequirement{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{selector[key]}})
 	}
-	if spec.Affinity == nil {
-		spec.Affinity = &corev1.Affinity{}
+	terms := requiredNodeTerms(spec)
+	for i := range terms {
+		terms[i].MatchExpressions = withRequirements(terms[i].MatchExpressions, requirements)
 	}
-	if spec.Affinity.NodeAffinity == nil {
-		spec.Affinity.NodeAffinity = &corev1.NodeAffinity{}
-	}
-	required := spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	if required == nil {
-		required = &corev1.NodeSelector{}
-		spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution = required
-	}
+}
+
+// requiredNodeTerms are the terms of the Pod's required node affinity, one
+// empty term when it has none.
+func requiredNodeTerms(spec *corev1.PodSpec) []corev1.NodeSelectorTerm {
+	spec.Affinity = cmp.Or(spec.Affinity, &corev1.Affinity{})
+	spec.Affinity.NodeAffinity = cmp.Or(spec.Affinity.NodeAffinity, &corev1.NodeAffinity{})
+	nodes := spec.Affinity.NodeAffinity
+	nodes.RequiredDuringSchedulingIgnoredDuringExecution = cmp.Or(nodes.RequiredDuringSchedulingIgnoredDuringExecution, &corev1.NodeSelector{})
+	required := nodes.RequiredDuringSchedulingIgnoredDuringExecution
 	if len(required.NodeSelectorTerms) == 0 {
 		required.NodeSelectorTerms = []corev1.NodeSelectorTerm{{}}
 	}
-	for i := range required.NodeSelectorTerms {
-		term := &required.NodeSelectorTerms[i]
-		for _, requirement := range requirements {
-			same := func(have corev1.NodeSelectorRequirement) bool {
-				return have.Key == requirement.Key && have.Operator == requirement.Operator && slices.Equal(have.Values, requirement.Values)
-			}
-			if !slices.ContainsFunc(term.MatchExpressions, same) {
-				term.MatchExpressions = append(term.MatchExpressions, requirement)
-			}
+	return required.NodeSelectorTerms
+}
+
+// withRequirements adds to have the requirements it lacks: two volumes of one
+// storage ask for the same nodes.
+func withRequirements(have, requirements []corev1.NodeSelectorRequirement) []corev1.NodeSelectorRequirement {
+	for _, requirement := range requirements {
+		same := func(other corev1.NodeSelectorRequirement) bool {
+			return equality.Semantic.DeepEqual(other, requirement)
+		}
+		if !slices.ContainsFunc(have, same) {
+			have = append(have, requirement)
 		}
 	}
+	return have
 }
 
 // podSpecPaths locates the Pod spec in the workload kinds an Addon renders.
