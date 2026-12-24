@@ -28,9 +28,10 @@
 # Authentication
 #   The script logs in to rlark-gateway as "admin" using the admin-password in
 #   the KCP secret rlark-ui-auth (namespace "default"), and reads the KCP admin
-#   kubeconfig from the rlark-kcp-kubeconfig ConfigMap (falling back to
-#   deploy/kcp:/.kcp/admin.kubeconfig). It only needs kubectl, curl and python3
-#   against the host cluster.
+#   kubeconfig from /.kcp/admin.kubeconfig in the running kcp Pod (label app=kcp),
+#   falling back to the rlark-kcp-kubeconfig ConfigMap. kcp writes that file anew
+#   at every start, so the ConfigMap may hold the credential of an earlier start.
+#   It only needs kubectl, curl and python3 against the host cluster.
 #
 # Usage
 #   ./hack/cleanup-orphan-nodes.sh --kubeconfig ~/.kube/dev-adm --namespace rlark-system-qa
@@ -154,24 +155,26 @@ forward_and_wait() {
 
 # ───────────────────────── KCP kubeconfig ─────────────────────────
 bootstrap_kcp() {
-    log "reading KCP admin kubeconfig from $INSTALL_NS/rlark-kcp-kubeconfig"
-    local raw="$TMP_DIR/kcp-admin.kubeconfig" attempt
+    log "reading /.kcp/admin.kubeconfig from the kcp Pod in $INSTALL_NS"
+    local raw="$TMP_DIR/kcp-admin.kubeconfig" attempt pod
     for attempt in 1 2 3; do
-        kc-host -n "$INSTALL_NS" get configmap rlark-kcp-kubeconfig \
-            -o go-template='{{index .data "admin.kubeconfig"}}' > "$raw" 2>/dev/null || true
+        pod="$(kc-host -n "$INSTALL_NS" get pod -l app=kcp --field-selector=status.phase=Running \
+            -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+        kc-host -n "$INSTALL_NS" exec "$pod" -- cat /.kcp/admin.kubeconfig > "$raw" 2>/dev/null || true
         grep -q 'apiVersion' "$raw" && break
         [[ "$attempt" -lt 3 ]] && sleep 2
     done
     if ! grep -q 'apiVersion' "$raw"; then
-        log "configmap unavailable, reading /.kcp/admin.kubeconfig from the kcp Deployment"
+        log "cannot read it from a running kcp Pod, reading the rlark-kcp-kubeconfig ConfigMap"
         for attempt in 1 2 3; do
-            kc-host -n "$INSTALL_NS" exec deploy/kcp -- cat /.kcp/admin.kubeconfig > "$raw" 2>/dev/null || true
+            kc-host -n "$INSTALL_NS" get configmap rlark-kcp-kubeconfig \
+                -o go-template='{{index .data "admin.kubeconfig"}}' > "$raw" 2>/dev/null || true
             grep -q 'apiVersion' "$raw" && break
             [[ "$attempt" -lt 3 ]] && sleep 2
         done
     fi
     if ! grep -q 'apiVersion' "$raw"; then
-        err "cannot read the KCP admin kubeconfig from $INSTALL_NS (no rlark-kcp-kubeconfig ConfigMap and no deploy/kcp); is that an RLark installation namespace?"
+        err "cannot read the KCP admin kubeconfig from $INSTALL_NS (no running kcp Pod and no rlark-kcp-kubeconfig ConfigMap); is that an RLark installation namespace?"
         exit 1
     fi
     chmod 600 "$raw"

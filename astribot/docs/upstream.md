@@ -50,6 +50,7 @@
 | 生成物（protobuf） | `sdks/embodied-runtime-go/gen/cameracontroller/v1/camera.pb.go` | 只差注释的缩进和空行，`.proto` 没改；下次 `make proto` 时以生成的为准 |
 | 代理说明 | `AGENTS.md` → `CLAUDE.md` | 改动：官方的 `AGENTS.md` 改名为 `CLAUDE.md`，`AGENTS.md` 换成指向它的符号链接（Claude 和 Codex 读同一份）；加了“Astribot extensions”“Code standards”“团队开发记录与上线”三节。合入官方时把官方对 `AGENTS.md` 的改动合进 `CLAUDE.md` |
 | 可执行示例 | `apps/rlark/docs/examples/` 的 `deploy-data-plane.yaml`（去掉 `containerd-socket`）、`quickstart-cp.sh`、`update-kcp-crds.sh`（读 kcp Pod 本次启动写的 `/.kcp/admin.kubeconfig`） | 随行为改 |
+| 清理脚本 | `hack/cleanup-orphan-nodes.sh` | 改动：先从标签 `app=kcp` 的运行中 Pod 读 `/.kcp/admin.kubeconfig`，读不到才用 `rlark-kcp-kubeconfig` ConfigMap（rlarkadm 不再写它，旧安装留下的可能过期） |
 
 ## rclone CSI 节点插件的补丁
 
