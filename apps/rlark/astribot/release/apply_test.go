@@ -1731,12 +1731,66 @@ esac
 	}
 }
 
+func TestComposeSetRemovesOnlyOwnedOrphans(t *testing.T) {
+	directory := t.TempDir()
+	composeFile := filepath.Join(directory, "compose.yaml")
+	envFile := filepath.Join(directory, "env")
+	if err := os.WriteFile(composeFile, []byte("services:\n  rlark-ui: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFile, []byte("ASTRIBOT_IAM_IMAGE=iam\nR=/tmp/rlark\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docker := filepath.Join(directory, "docker")
+	logFile := filepath.Join(directory, "docker.log")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  compose) printf 'rlark-ui\n' ;;
+  inspect) printf '%s astribot-iam\n' "$FAKE_DOCKER_PROJECT" ;;
+  rm) exit 0 ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_DOCKER_LOG", logFile)
+	compose := Compose{Project: "rlark", File: composeFile, Env: envFile}
+
+	t.Setenv("FAKE_DOCKER_PROJECT", "rlark")
+	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err != nil {
+		t.Fatalf("remove owned orphan: %v", err)
+	}
+	log, err := os.ReadFile(logFile)
+	if err != nil || !strings.Contains(string(log), "rm -f astribot-iam") {
+		t.Fatalf("owned orphan was not removed, docker log %q, err %v", log, err)
+	}
+	if env, err := os.ReadFile(envFile); err != nil || string(env) != "R=/tmp/rlark\n" {
+		t.Fatalf("the removed service's image is still in the env file: %q, %v", env, err)
+	}
+
+	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_DOCKER_PROJECT", "another-project")
+	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err == nil || !strings.Contains(err.Error(), "refuse to remove container") {
+		t.Fatalf("foreign container removal error = %v", err)
+	}
+	log, err = os.ReadFile(logFile)
+	if err != nil || strings.Contains(string(log), "rm -f astribot-iam") {
+		t.Fatalf("foreign container removal was attempted, docker log %q, err %v", log, err)
+	}
+}
+
 // A service is started with its image in the env file, then the services that depend on it are restarted, and no other.
 func TestComposeSetStartsTheServiceAndRestartsItsDependents(t *testing.T) {
 	directory := t.TempDir()
 	script := `#!/bin/sh
 printf '%s\n' "${*##*--env-file "$FAKE_ENV" }" >> "$FAKE_DOCKER_LOG"
 case "$*" in
+  *"config --services") echo rlark-gateway ;;
   *"config --format json") echo '{"services":{"rlark-gateway":{},"rlark-ui":{"depends_on":{"rlark-gateway":{}}},"station-api":{}}}' ;;
 esac
 `
@@ -1757,7 +1811,7 @@ esac
 	if env, want := mustReadFile(t, compose.Env), "R=/tmp/rlark\nRLARK_GATEWAY_IMAGE=new\n"; env != want {
 		t.Errorf("the env file: %q", env)
 	}
-	want := "up -d --quiet-pull --no-deps rlark-gateway\nconfig --format json\nrestart rlark-ui\n"
+	want := "config --services\nup -d --quiet-pull --no-deps rlark-gateway\nconfig --format json\nrestart rlark-ui\n"
 	if log := mustReadFile(t, logFile); log != want {
 		t.Errorf("docker compose ran %q", log)
 	}

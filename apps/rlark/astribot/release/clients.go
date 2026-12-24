@@ -175,6 +175,18 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 	if err != nil {
 		return err
 	}
+	services, err := c.docker(ctx, "config", "--services")
+	if err != nil {
+		return fmt.Errorf("docker compose config --services: %w", err)
+	}
+	if !slices.Contains(strings.Fields(services), service) {
+		if err := c.removeOrphan(ctx, service); err != nil {
+			return err
+		}
+		// Images reads the line of a service without a container.
+		delete(variables, composeVariables[service])
+		return replaceFile(c.Env, envFile(variables), 0o600)
+	}
 	variables[composeVariables[service]] = image
 	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {
 		return err
@@ -208,6 +220,21 @@ func (c Compose) restartDependents(ctx context.Context, service string) error {
 		if _, err := c.docker(ctx, "restart", name); err != nil {
 			return fmt.Errorf("docker compose restart %s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+func (c Compose) removeOrphan(ctx context.Context, service string) error {
+	format := `{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}`
+	got, found, err := inspect(ctx, format, service)
+	if err != nil || !found {
+		return err
+	}
+	if want := c.Project + " " + service; got != want {
+		return fmt.Errorf("refuse to remove container %s: compose ownership is %q, want %q", service, got, want)
+	}
+	if _, err := docker(ctx, "rm", "-f", service); err != nil {
+		return fmt.Errorf("docker rm orphan %s: %w", service, err)
 	}
 	return nil
 }
