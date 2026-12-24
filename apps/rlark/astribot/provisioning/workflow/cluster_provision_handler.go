@@ -136,7 +136,8 @@ func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionR
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
 	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
 	if err == nil {
-		return exists(fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over", req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
+		return exists(fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over",
+			req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
@@ -221,7 +222,9 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 
 // resumeProvision goes on with a stopped making from its stage, logging in as the request's user from now on when it
 // gives one.
-func (g *Service) resumeProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest) (*rlarkv1alpha1.ClusterProvision, error) {
+func (g *Service) resumeProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req retryClusterProvisionRequest,
+) (*rlarkv1alpha1.ClusterProvision, error) {
 	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil && user != p.Spec.Machine.User {
 		p.Spec.Machine.User = user
 		var err error

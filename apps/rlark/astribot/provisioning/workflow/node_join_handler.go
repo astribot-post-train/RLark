@@ -113,7 +113,9 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 }
 
 // recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine.
-func (g *Service) recordNodeJoin(ctx context.Context, actor string, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string) (*rlarkv1alpha1.NodeJoin, error) {
+func (g *Service) recordNodeJoin(
+	ctx context.Context, actor string, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string,
+) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
 		return nil, &refusal{http.StatusBadRequest, "NodeName", "node_name must be a DNS subdomain"}
@@ -154,7 +156,10 @@ func (g *Service) recordNodeJoin(ctx context.Context, actor string, request crea
 func (g *Service) loginNodeJoin(ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	probe := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}}}
+	probe := &rlarkv1alpha1.NodeJoin{
+		ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)},
+		Spec:       rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}},
+	}
 	machine, hostKey, err := g.dialNodeJoinMachine(login, probe, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {
@@ -208,7 +213,8 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:
-			return conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over", request.NodeName, other.Status.Phase, other.Status.Stage))
+			return conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over",
+				request.NodeName, other.Status.Phase, other.Status.Stage))
 		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && sameMachine:
 			return conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
 		}
@@ -347,7 +353,9 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 }
 
 // resumeNodeJoin goes on with a stopped join from its stage, logging in as user from now on when one is given.
-func (g *Service) resumeNodeJoin(ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, user string, password, sudoPassword []byte) (*rlarkv1alpha1.NodeJoin, error) {
+func (g *Service) resumeNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, user string, password, sudoPassword []byte,
+) (*rlarkv1alpha1.NodeJoin, error) {
 	if user = strings.TrimSpace(user); user != "" && user != j.Spec.Machine.User {
 		j.Spec.Machine.User = user
 		var err error

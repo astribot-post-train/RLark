@@ -255,7 +255,8 @@ func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 	if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
 		reachNeighbors(network, p, management)
 	}
-	provisioning.WithHub(network, provisioning.HubEntry(p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
+	provisioning.WithHub(network, provisioning.HubEntry(
+		p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
 	return nil
 }
 

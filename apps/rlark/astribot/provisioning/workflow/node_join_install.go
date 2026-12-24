@@ -79,7 +79,9 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	}
 	request := &stationidentity.IssueAdmissionRequest{ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent}
 	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
-		stationidentity.AdmissionSSHLoginAnnotation: joinLogin(j), stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey, stationidentity.SSHJoinUIDAnnotation: string(j.UID),
+		stationidentity.AdmissionSSHLoginAnnotation:   joinLogin(j),
+		stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey,
+		stationidentity.SSHJoinUIDAnnotation:          string(j.UID),
 	})
 	if refused != nil {
 		return fmt.Errorf("issue the join code: %w", refused)
@@ -153,7 +155,8 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 		failure = strings.ToValidUTF8(failure[:1000], "")
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure}}})
-	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace).Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace)
+	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
 	}
 }

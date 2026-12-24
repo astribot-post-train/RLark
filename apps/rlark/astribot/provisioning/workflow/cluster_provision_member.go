@@ -56,7 +56,8 @@ type provisionRelease struct {
 func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) {
 	record, err := g.rawClient.CoreV1().ConfigMaps(release.RecordNamespace).Get(ctx, release.RecordName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return provisionRelease{}, fmt.Errorf("there is no release record (%s/%s): a cluster is made at the release the site is at, which the release command records", release.RecordNamespace, release.RecordName)
+		return provisionRelease{}, fmt.Errorf("there is no release record (%s/%s): a cluster is made at the release the site is at, which the release command records",
+			release.RecordNamespace, release.RecordName)
 	}
 	if err != nil {
 		return provisionRelease{}, fmt.Errorf("read the release record: %w", err)
@@ -148,7 +149,8 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err := r.g.checkProvisionCluster(ctx, p, clusterUID); err != nil {
 		return readback, err
 	}
-	if err := release.IssueMemberCredential(ctx, m.Client, m.Dynamic, r.g.rawClient, p.Name, admin.Host, p.Status.Facts.ControlPlaneName, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
+	if err := release.IssueMemberCredential(ctx, m.Client, m.Dynamic, r.g.rawClient, p.Name, admin.Host, p.Status.Facts.ControlPlaneName,
+		[]byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
 		return readback, fmt.Errorf("the release's credential: %w", err)
 	}
 	return readback + "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil

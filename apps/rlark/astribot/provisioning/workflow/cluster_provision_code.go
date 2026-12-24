@@ -41,7 +41,8 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	facts := p.Status.Facts
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		g.respondProvisionError(c, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage "+stageControlPlane+"): this is "+p.Status.Stage))
+		g.respondProvisionError(c, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage "+
+			stageControlPlane+"): this is "+p.Status.Stage))
 		return
 	}
 	// The admission stands where the cluster's agent will be.
@@ -93,19 +94,28 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 			continue
 		}
 		lastCode = time.Now()
-		view := stationidentity.AdmissionView(object, time.Now())
-		switch view.State {
-		case "Expired":
-			return "", errors.New("the code expired or was withdrawn before a machine redeemed it: give out another, then retry")
-		case "Pending":
-			r.line(ctx, stageControlPlane, "waiting for the machine to redeem the code, until "+view.ExpiresAt)
-		default:
-			if redeemed, _ := time.Parse(time.RFC3339, view.RedeemedAt); time.Since(redeemed) > codeMachineWithin {
-				return "", fmt.Errorf("the machine redeemed the code at %s and has not become the control plane in %s: see the installer's output on it, then retry, or give out another code first to run the line again", view.RedeemedAt, codeMachineWithin)
-			}
-			r.line(ctx, stageControlPlane, "the machine redeemed the code at "+view.RedeemedAt+" and becomes the control plane: its output is on the machine")
+		waiting, err := codeProgress(object)
+		if err != nil {
+			return "", err
 		}
+		r.line(ctx, stageControlPlane, waiting)
 	}
+}
+
+// codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.
+func codeProgress(admission *unstructured.Unstructured) (string, error) {
+	view := stationidentity.AdmissionView(admission, time.Now())
+	switch view.State {
+	case "Expired":
+		return "", errors.New("the code expired or was withdrawn before a machine redeemed it: give out another, then retry")
+	case "Pending":
+		return "waiting for the machine to redeem the code, until " + view.ExpiresAt, nil
+	}
+	if redeemed, _ := time.Parse(time.RFC3339, view.RedeemedAt); time.Since(redeemed) > codeMachineWithin {
+		return "", fmt.Errorf("the machine redeemed the code at %s and has not become the control plane in %s: "+
+			"see the installer's output on it, then retry, or give out another code first to run the line again", view.RedeemedAt, codeMachineWithin)
+	}
+	return "the machine redeemed the code at " + view.RedeemedAt + " and becomes the control plane: its output is on the machine", nil
 }
 
 // takeControlPlane records what the machine handed over, once its API is reached.
@@ -116,7 +126,8 @@ func (r *provisionRun) takeControlPlane(ctx context.Context, p *rlarkv1alpha1.Cl
 	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("the machine of the code is the control plane; %s; the API answers at %s:6443 through the tunnel", provisioning.DescribeGPUs(facts.GPUs), facts.TunnelAddress), nil
+	return fmt.Sprintf("the machine of the code is the control plane; %s; the API answers at %s:6443 through the tunnel",
+		provisioning.DescribeGPUs(facts.GPUs), facts.TunnelAddress), nil
 }
 
 // forgetControlPlane deletes what the machine handed over: RLark has accounts of its own in the cluster.

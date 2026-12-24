@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -18,7 +19,9 @@ import (
 // DialFunc logs in to the machine with its password; sudoPassword is what its sudo asks for. A hostKey (SHA256
 // fingerprint) or hostKeyAlgorithm that is not empty is what the machine must show; an empty hostKey takes the key it
 // shows, which is answered.
-type DialFunc func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string) (provisioning.Machine, string, error)
+type DialFunc func(
+	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string,
+) (provisioning.Machine, string, error)
 
 func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
 	machine, err := r.needMachine(ctx)
@@ -30,7 +33,7 @@ func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterPro
 	if err != nil {
 		return readback, err
 	}
-	if facts.NodeName == "" || len(facts.NodeName) > 63 || strings.ContainsAny(facts.NodeName, "._ ") || strings.Trim(facts.NodeName, "-") != facts.NodeName {
+	if len(validation.IsDNS1123Label(facts.NodeName)) > 0 {
 		return readback, fmt.Errorf("the machine's hostname %q is not a node name (lower-case letters, digits and -)", facts.NodeName)
 	}
 	if taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
@@ -86,8 +89,9 @@ func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvi
 	if err != nil {
 		return "", err
 	}
-	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, p.Status.Facts.BundleSHA256, func(line string) { r.line(ctx, stageBundle, line) })
 	facts := &p.Status.Facts
+	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, facts.BundleSHA256,
+		func(line string) { r.line(ctx, stageBundle, line) })
 	facts.BundleSHA256, facts.PublicKey, facts.RegistryCA = installed.SHA256, installed.PublicKey, installed.RegistryCA
 	return readback, err
 }
@@ -118,8 +122,11 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 		return "", err
 	}
 	var seen rlarkv1alpha1.NodeJoinFacts
-	tunnel, err := tunnelWait{g: r.g, machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint, since: joinClock(), facts: &seen,
-		say: func(message string) { r.line(ctx, stageControlPlane, message) }}.await(ctx)
+	wait := tunnelWait{
+		g: r.g, machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint,
+		since: joinClock(), facts: &seen, say: func(message string) { r.line(ctx, stageControlPlane, message) },
+	}
+	tunnel, err := wait.await(ctx)
 	if err != nil {
 		return tunnel, err
 	}
@@ -144,7 +151,8 @@ func (r *provisionRun) installControlPlane(ctx context.Context, machine provisio
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return "", fmt.Errorf("bind the installer to this making: %w", err)
 	}
-	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(p.Status.Facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
+	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(p.Status.Facts), strings.NewReader(document),
+		func(line string) { r.line(ctx, stageControlPlane, line) })
 	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
 	_, recordErr := machine.Run(ctx, provisionHostScript(p.UID, "record_host_cluster"), nil, nil)
 	if err == nil && recordErr != nil {

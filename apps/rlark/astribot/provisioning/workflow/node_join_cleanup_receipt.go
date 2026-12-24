@@ -59,7 +59,9 @@ func (g *Service) storeJoinAdmissionCleanup(ctx context.Context, j *rlark.NodeJo
 // retireJoinAdmission deletes the join's unredeemed Admission in steps a clear can go on from: it is marked and expired,
 // so that nothing redeems it any more, its UID and version are recorded on the join, it is deleted at that version, and
 // it is seen gone before its Hub is cleared.
-func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup) error {
+func (g *Service) retireJoinAdmission(
+	ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
+) error {
 	facts := j.Status.Facts
 	if facts.DeclaredHub && (facts.PublicKey == "" || facts.TunnelAddress == "") {
 		return admissionCleanupConflict(j, "the Hub declaration has no verified key or address for cleanup")
@@ -94,7 +96,9 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 
 // fenceAdmission marks the Admission as retired by the join and expires it, unless an earlier clear has; it answers the
 // version that holds both.
-func fenceAdmission(ctx context.Context, resource dynamic.ResourceInterface, j *rlark.NodeJoin, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup) (string, error) {
+func fenceAdmission(
+	ctx context.Context, resource dynamic.ResourceInterface, j *rlark.NodeJoin, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
+) (string, error) {
 	marker := admission.Annotations[stationidentity.AdmissionCleanupAnnotation]
 	begun := receipt.AdmissionUID != "" || marker != ""
 	switch {

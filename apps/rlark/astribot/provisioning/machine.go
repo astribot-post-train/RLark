@@ -54,7 +54,8 @@ func ReadMachine(ctx context.Context, machine Machine, floor int64) (rlarkv1alph
 	if fault := seen["gpufault"]; fault != "" {
 		gpus += " (" + fault + ")"
 	}
-	readback := fmt.Sprintf("%s, %s, kernel %s; %s; /var/lib %s free; private address %s", facts.NodeName, facts.OS, facts.Kernel, gpus, facts.DiskFree, facts.PrivateAddress)
+	readback := fmt.Sprintf("%s, %s, kernel %s; %s; /var/lib %s free; private address %s",
+		facts.NodeName, facts.OS, facts.Kernel, gpus, facts.DiskFree, facts.PrivateAddress)
 	var missing []string
 	for key, what := range requirements {
 		if _, found := seen[key]; !found {

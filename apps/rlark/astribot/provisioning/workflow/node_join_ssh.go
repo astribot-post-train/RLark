@@ -45,7 +45,8 @@ func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.Node
 	}
 	endpoint, token, err := g.machineRelay(ctx, name)
 	if err != nil {
-		return nil, "", &nodessh.Error{Reason: nodeJoinRelayUnavailable, Err: fmt.Errorf("the machine is unreachable directly, and its site relay is unavailable: %v", err)}
+		return nil, "", &nodessh.Error{Reason: nodeJoinRelayUnavailable,
+			Err: fmt.Errorf("the machine is unreachable directly, and its site relay is unavailable: %v", err)}
 	}
 	return provisioning.DialMachineRelay(ctx, machine, password, sudoPassword, hostKey, algorithm, endpoint, token)
 }

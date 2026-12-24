@@ -90,14 +90,17 @@ func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlark
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
-		return &refusal{http.StatusBadRequest, g.http.CodeInvalidRequest, "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
+		return &refusal{http.StatusBadRequest, g.http.CodeInvalidRequest,
+			"the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
 	}
 	return nil
 }
 
 // clearProvision releases verified host and management state, then removes
 // the original Cluster and provisioning record with delete preconditions.
-func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, reached bool, password []byte) ([]string, error) {
+func (g *Service) clearProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, reached bool, password []byte,
+) ([]string, error) {
 	network, _, err := g.getSiteNetwork(ctx)
 	if err != nil {
 		return nil, err
@@ -120,7 +123,8 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	}
 	steps = append(steps, step)
 	if cluster != nil {
-		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, *metav1.NewPreconditionDeleteOptions(string(cluster.UID))); err != nil && !apierrors.IsNotFound(err) {
+		reserved := *metav1.NewPreconditionDeleteOptions(string(cluster.UID))
+		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, reserved); err != nil && !apierrors.IsNotFound(err) {
 			return steps, fmt.Errorf("delete the Cluster the making listed: %w", err)
 		}
 		steps = append(steps, "deleted the cluster "+p.Name+" this making created")
@@ -169,7 +173,8 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		return "machine " + p.Spec.NodeName + ": its code and what it handed over are deleted; if it already is the control plane, run sudo " +
 			provisioning.BootstrapDir + "/station-bootstrap control-plane undo on it", nil
 	case untouched && !reached:
-		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): the making had begun no control plane on it; RLark's login key may be in root's authorized_keys", nil
+		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): the making had begun no control plane on it; " +
+			"RLark's login key may be in root's authorized_keys", nil
 	case untouched:
 		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): undo its old control plane on it before using it again", nil
 	}
@@ -179,7 +184,8 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 	}
 	defer func() { _ = machine.Close() }()
 	if !reached {
-		return "machine " + p.Spec.Machine.Address + ": removed RLark's login key; the making had begun no control plane on it, and its installer stays", provisioning.ForgetLoginKey(ctx, machine)
+		return "machine " + p.Spec.Machine.Address + ": removed RLark's login key; the making had begun no control plane on it, and its installer stays",
+			provisioning.ForgetLoginKey(ctx, machine)
 	}
 	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
 	out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)

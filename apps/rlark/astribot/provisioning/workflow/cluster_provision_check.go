@@ -42,7 +42,9 @@ func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*r
 				Workload: rlarkv1alpha1.TaskWorkloadSpec{
 					Kind: "rlinf.io/ray", Version: "v1", Parameters: apiextensionsv1.JSON{Raw: parameters},
 					// A replicated carrier states its parameters; without them the cluster's agent cannot decode the Task.
-					Carrier:  rlarkv1alpha1.TaskWorkloadCarrier{Type: "rlinf.io/kubernetes-deployment", Version: "v1", Parameters: apiextensionsv1.JSON{Raw: []byte(`{"replicas":1}`)}},
+					Carrier: rlarkv1alpha1.TaskWorkloadCarrier{
+						Type: "rlinf.io/kubernetes-deployment", Version: "v1", Parameters: apiextensionsv1.JSON{Raw: []byte(`{"replicas":1}`)},
+					},
 					Template: &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{container}}},
 				},
 			}}},

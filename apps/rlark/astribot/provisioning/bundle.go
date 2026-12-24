@@ -54,7 +54,8 @@ func SendInstaller(
 		if out, err = machine.Run(ctx, unpackInstaller(registry, want), sent, nil); err != nil {
 			return installed, "", err
 		}
-		readback = fmt.Sprintf("installer sha256 %s… sent (%s in %s)", ShortDigest(OutputValues(out)["sha256"]), megabytes(sent.count), time.Since(sent.started).Round(time.Second))
+		readback = fmt.Sprintf("installer sha256 %s… sent (%s in %s)",
+			ShortDigest(OutputValues(out)["sha256"]), megabytes(sent.count), time.Since(sent.started).Round(time.Second))
 	}
 	values := OutputValues(out)
 	ca, _ := base64.StdEncoding.DecodeString(values["ca"])

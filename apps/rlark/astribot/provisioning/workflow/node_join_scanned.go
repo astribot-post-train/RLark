@@ -113,7 +113,8 @@ func (g *Service) claimScannedMachine(ctx context.Context, candidate *stationv1a
 			RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
 		}},
 	})
-	if _, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	if _, err := machines.Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return changed
 	}
 	join.Labels[nodeJoinMachineAnnotation] = candidate.Name

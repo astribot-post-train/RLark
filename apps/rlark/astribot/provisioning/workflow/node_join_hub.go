@@ -41,7 +41,8 @@ func (r *nodeJoinRun) bundle(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 		return "", err
 	}
 	facts := &j.Status.Facts
-	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, facts.BundleSHA256, func(line string) { r.line(ctx, stageBundle, line) })
+	installed, readback, err := provisioning.SendInstaller(ctx, r.g.stationBootstrap, machine, release.Registry, facts.BundleSHA256,
+		func(line string) { r.line(ctx, stageBundle, line) })
 	facts.BundleSHA256, facts.PublicKey = installed.SHA256, installed.PublicKey
 	return readback, err
 }
@@ -55,7 +56,8 @@ func (r *nodeJoinRun) retireEarlierRecord(ctx context.Context, node string) erro
 		return err
 	}
 	patch := fmt.Sprintf(`{"metadata":{"resourceVersion":%q},"spec":{"retired":true}}`, enrollment.ResourceVersion)
-	if _, err := r.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(r.namespace).Patch(ctx, node, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+	enrollments := r.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(r.namespace)
+	if _, err := enrollments.Patch(ctx, node, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("retire the earlier record of %s: %w", node, err)
 	}
 	r.line(ctx, stageDeclare, "retired the earlier record of "+node+" (key "+enrollment.Spec.PublicKey+")")
@@ -98,5 +100,6 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	}
 	addTiming(facts, "status.declared", time.Now())
 	sum := sha256.Sum256([]byte(document))
-	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)", readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil
+	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)",
+		readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil
 }
