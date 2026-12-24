@@ -22,11 +22,11 @@ func signIn(ctx context.Context, address, user, password string) (config, error)
 	if err != nil {
 		return config{}, err
 	}
-	session := config{URL: address, Token: text(answer, "token"), User: user, Role: text(answer, "role"), ExpiresAt: text(answer, "expiresAt")}
-	if session.Token == "" {
+	session, err := typed[struct{ Token, Role, ExpiresAt string }](answer)
+	if err != nil || session.Token == "" {
 		return config{}, fmt.Errorf("%s did not answer with a session: is it the console's address?", address)
 	}
-	return session, nil
+	return config{URL: address, Token: session.Token, User: user, Role: session.Role, ExpiresAt: session.ExpiresAt}, nil
 }
 
 func loginCommand(t *target) *cobra.Command {
@@ -109,7 +109,7 @@ func signInAtTerminal(cmd *cobra.Command, t *target) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	password, err := askSecret(cmd, "password", "")
+	password, err := askSecret(cmd, "password")
 	if err != nil {
 		return config{}, err
 	}

@@ -56,14 +56,14 @@ func readSecret(cmd *cobra.Command, p parameter, file string) (string, error) {
 	if !p.required {
 		return "", nil
 	}
-	return askSecret(cmd, p.path, "--"+p.fileFlag())
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", fmt.Errorf("%s is typed at a terminal, or comes from --%s", p.path, p.fileFlag())
+	}
+	return askSecret(cmd, p.path)
 }
 
-// askSecret reads what is typed without showing it.
-func askSecret(cmd *cobra.Command, name, instead string) (string, error) {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return "", fmt.Errorf("%s is typed at a terminal, or comes from %s", name, instead)
-	}
+// askSecret reads what is typed at the terminal without showing it.
+func askSecret(cmd *cobra.Command, name string) (string, error) {
 	fmt.Fprint(cmd.ErrOrStderr(), name+": ")
 	typed, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(cmd.ErrOrStderr())
