@@ -11,7 +11,10 @@ disk() {
   new_kib=0 made=
   for volume in $(declared_volumes); do
     [ -e "$(volume_image "$volume")" ] || new_kib=$((new_kib + $(volume_bytes "$volume") / 1024))
-    volume_path_is_free "$volume"
+    path=${volume#*:}
+    mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
+      fail "$path holds data and is not the volume ${volume%%=*}: move that data away first, a volume" \
+        "is mounted over an empty directory only"
     made=" once the node's volumes are made ($NODE_VOLUMES)"
   done
   avail=$(df -P -k /var/lib | awk 'NR == 2 {print $4}')
@@ -29,26 +32,32 @@ disk() {
       "disk space available to the node"
   fi
 }
-# volume_path_is_free VOLUME: its path is empty, or the volume already.
-volume_path_is_free() {
-  path=$(volume_path "$1")
-  mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
-    fail "$path holds data and is not the volume ${1%%=*}: move that data away first, a volume" \
-      "is mounted over an empty directory only"
-}
 # volume_at PATH: NODE_VOLUMES declares a volume there.
 volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
 
 # volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as fallocate
 # reads it: 80G), each a file /var/lib/rlark/volumes/NAME.img mounted at PATH now and on
 # every boot (disk has refused a path that holds data of its own). A volume is never
-# resized nor removed: a person's call.
+# resized nor removed: a person's call. One in use is left as it is, its directory's mode too.
 volumes() {
   for volume in $(declared_volumes); do
-    volume_make "$volume"
-    path=$(volume_path "$volume")
-    mount_unit "RLark node volume ${volume%%=*}" "$(volume_image "$volume")" "$path" loop ||
-      fail "mount the volume ${volume%%=*} at $path: journalctl -u $(systemd-escape --path --suffix=mount "$path")"
+    volume_name=${volume%%=*} path=${volume#*:} image=$(volume_image "$volume")
+    if [ ! -e "$image" ]; then
+      make_volume_image "$volume_name" "$(volume_bytes "$volume")" "$image" ||
+        fail "make the volume $volume_name in /var/lib/rlark/volumes"
+      stamp "volume $volume_name: $(volume_size "$volume") in $image"
+    elif [ "$(stat -c %s "$image")" != "$(volume_bytes "$volume")" ]; then
+      fail "the volume $volume_name is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared" \
+        "$(volume_size "$volume"): a volume is not resized"
+    fi
+    unit=$(systemd-escape --path --suffix=mount "$path")
+    if ! mountpoint -q "$path"; then
+      install -d "$path"
+    elif grep -sqxF "What=$image" "/etc/systemd/system/$unit" && systemctl is-enabled -q "$unit"; then
+      continue
+    fi
+    mount_unit "RLark node volume $volume_name" "$image" "$path" loop ||
+      fail "mount the volume $volume_name at $path: journalctl -u $unit"
   done
 }
 # volumes_kept: the volumes the kubelet's data and its runtime's are in already,
@@ -62,16 +71,3 @@ volumes_kept() {
 volume_size() { echo "${1#*=}" | cut -d: -f1; }
 volume_bytes() { numfmt --from=iec "$(volume_size "$1")"; }
 volume_image() { echo "/var/lib/rlark/volumes/${1%%=*}.img"; }
-volume_path() { echo "${1#*:}"; }
-# volume_make VOLUME: its file with a filesystem, where there is none.
-volume_make() {
-  image=$(volume_image "$1")
-  if [ -e "$image" ]; then
-    [ "$(stat -c %s "$image")" = "$(volume_bytes "$1")" ] ||
-      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared" \
-        "$(volume_size "$1"): a volume is not resized"
-    return 0
-  fi
-  make_volume_image "${1%%=*}" "$(volume_bytes "$1")" "$image" || fail "make the volume ${1%%=*} in /var/lib/rlark/volumes"
-  stamp "volume ${1%%=*}: $(volume_size "$1") in $image"
-}

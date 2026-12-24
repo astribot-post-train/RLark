@@ -20,5 +20,6 @@ else
     fail "no room for $size in $volumes: $(df -h --output=avail "$volumes" | tail -1) free"
   echo "volume $name: $size in $image"
 fi
+install -d "$path"
 mount_unit "RLark node volume $name" "$image" "$path" loop
 echo "$path: volume $name mounted"

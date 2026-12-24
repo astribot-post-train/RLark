@@ -330,6 +330,16 @@ func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
 		strings.Count(h.calls(), "mkfs.ext4 ") != 1 || !strings.Contains(h.calls(), "systemctl start data.mount\n") {
 		t.Fatalf("%s\n%s", unit, h.calls())
 	}
+	// In use, it is left alone: its directory keeps its mode, and systemd has nothing to read again.
+	h.command("mountpoint", "")
+	if err := os.Chmod(h.path("data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reloads := strings.Count(h.calls(), "daemon-reload")
+	output, err := volumes()
+	if data, _ := os.Stat(h.path("data")); err != nil || data.Mode().Perm() != 0o700 || strings.Count(h.calls(), "daemon-reload") != reloads {
+		t.Fatalf("a mounted volume was touched (%v): %v\n%s", data.Mode(), err, output)
+	}
 	h.write("size", "8\n")
 	if output, err := volumes(); err == nil || !strings.Contains(output, "a volume is not resized") {
 		t.Fatalf("at another size: %v\n%s", err, output)
