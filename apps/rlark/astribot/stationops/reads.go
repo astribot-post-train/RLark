@@ -23,6 +23,7 @@ func (h ReadRoutes) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/station/stations", h.stations)
 	mux.HandleFunc("GET /api/v1/station/summary", h.summary)
 	mux.HandleFunc("GET /api/v1/station/stations/{name}/body-state", h.body)
+	mux.HandleFunc("GET "+nodesPath, h.stations) // rlarkctl finds a camera command's namespace in it
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras", h.camera)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}", h.camera)
 	mux.HandleFunc("GET "+nodesPath+"/{name}/cameras/{view}/stream", h.cameraStream)
@@ -97,8 +98,7 @@ func requestedTarget(r *http.Request) Target {
 	return Target{ClusterID: query.Get("cluster_id"), Name: r.PathValue("name"), NodeUID: query.Get("node_uid")}
 }
 
-// lookup verifies the station a request names. The camera requests (the console's lib/cameraRequests.ts, one for the
-// Gateway and for here) name its cluster by the agent namespace, which is that cluster's alone.
+// lookup verifies the station a request names; camera requests name its cluster by the agent namespace, unique to it.
 func (h ReadRoutes) lookup(r *http.Request) (Station, error) {
 	target, namespace := requestedTarget(r), r.URL.Query().Get("namespace")
 	for _, name := range []string{cmp.Or(target.ClusterID, namespace), target.Name, target.NodeUID} {
