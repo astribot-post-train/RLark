@@ -21,7 +21,7 @@ func siteOf(declared *tunneldoc.Discovery) *site {
 		address := network.Addr()
 		local := address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
 		if !ok || !local {
-			s.badRange = fmt.Errorf("discovery range %q is not an IPv4 prefix of /22 or smaller", text)
+			s.badRange = fmt.Errorf("discovery range %q is not a private IPv4 prefix of /22 or smaller", text)
 			break
 		}
 		s.ranges = append(s.ranges, network)
