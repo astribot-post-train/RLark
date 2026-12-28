@@ -42,6 +42,7 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 	nodes.PUT("/:name/robot-pose", requireOperator, r.setPose)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
+	nodes.PUT("/:name/robot-place", requireOperator, r.setPlace)
 	nodes.PUT("/:name/robot-claim", r.notHeld, r.claim)
 	nodes.DELETE("/:name/robot-claim", r.release)
 }

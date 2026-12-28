@@ -45,11 +45,25 @@
   container-name: stations-frame;
 }
 
-/* Robot tiles: fixed four tracks that fill the row (no orphan track on wide screens). */
+/* Robot tiles: five tracks, as the robots stand five to a row in the hall. */
 .stations-page .stations-card-grid.is-robot-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
+
+/* A place without a robot keeps its cell, so that the others stay where they stand. */
+.stations-page .station-empty-place {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 120px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+}
+
+.stations-page .station-empty-place strong { font-size: 18px; }
 
 /* Phase tabs: quiet underline tabs, left aligned, not a stretched pill bar. */
 .stations-page .stations-phase-tabs {
@@ -99,9 +113,16 @@
 
 .stations-page .stations-toolbar .page-toolbar { margin-inline-end: auto; }
 
-/* Column counts follow the frame's real width (sidebar and zoom included), not the window's. */
-@container stations-frame (max-width: 1160px) {
+/* Column counts follow the frame's real width (sidebar and zoom included), not the window's. Below five to a row the
+   cells are no longer where the robots stand, and the empty ones go. */
+/* Five narrow tiles: the name, the state and the buttons stay, the model and camera lines are in the details. */
+@container stations-frame (max-width: 1480px) {
+  .stations-page .is-robot-grid .station-tile-name small { display: none; }
+}
+
+@container stations-frame (max-width: 1080px) {
   .stations-page .stations-card-grid.is-robot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stations-page .station-empty-place { display: none; }
 }
 
 @container stations-frame (max-width: 720px) {

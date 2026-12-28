@@ -620,7 +620,7 @@ test("the offline recovery line explains the robot boundary and keeps an explici
 });
 
 test("robots keep their places whoever holds them, in a fixed order, and are wanted home together", () => {
-  assert.match(page, /useState<StationFilterValues>\(\{[\s\S]*?sort: "name",\s*\}\)/);
+  assert.match(page, /useState<StationFilterValues>\(\{[\s\S]*?sort: "place",\s*\}\)/);
   assert.match(page, /robots = workers\.filter\(isRobotPlace\)/);
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);

@@ -7,6 +7,7 @@ import {
   robotSelfCheckFailures, robotSelfCheckLabel, robotSelfCheckState,
 } from "../lib/robotHealth";
 import { robotRepair, robotRepairTag } from "../lib/robotRepair";
+import { robotPlace } from "../lib/robotPlace";
 import type { RobotVersions } from "../lib/robotVersions";
 import {
   admissionStateClass, admissionStateLabel, stationModel, type NodeAdmission, type SiteNode,
@@ -41,6 +42,7 @@ export function StationTileOverlay({ card, tile, facts, versions, camera, measur
   const { station, node, zh, chosen, expanded, onChoose } = card;
   const t = bilingual(zh);
   const { name } = station.metadata;
+  const place = robotPlace(card.labels);
   return (
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
@@ -51,7 +53,10 @@ export function StationTileOverlay({ card, tile, facts, versions, camera, measur
         />
         <div className="station-tile-name">
           <div className="station-tile-title">
-            <h3 id={stationCardNameID(station)}><NodeName node={node} /></h3>
+            <h3 id={stationCardNameID(station)}>
+              {place && <span className="station-tile-place" title={t("位置（排-号）", "Place (row-number)")}>{place}</span>}
+              <NodeName node={node} />
+            </h3>
             <small className="station-tile-camera">{camera}</small>
           </div>
           <TileModelLine card={card} siteNode={facts.siteNode} />

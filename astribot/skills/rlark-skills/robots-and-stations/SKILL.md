@@ -66,6 +66,17 @@ rlarkctl robot mark <节点> --mark=                   # 清掉
 rlarkctl robot station <节点> 336
 ```
 
+## 位置标签（AprilTag）
+
+标签按「排-号」对应位置，不对应机器人；贴在站在那里的机器人夹爪上，左右手不同，看到标签就知道它在哪。机器人换了位置要换贴。打印选 100%，不要“适应页面”。
+
+```bash
+rlarkctl robot place-tags                            # 每个位置左右手的 ID；--rows 排数（默认 13）
+rlarkctl robot place-tags-pdf --rows 12 --out grippers.pdf
+rlarkctl robot place <节点> 2-3                      # 记下机器人站在 2 排 3 号；"" 清掉；场站页按它排
+rlarkctl robot desk-pdf --out desk.pdf               # 桌面标定板，一页，所有位置共用
+```
+
 ## 场站记录
 
 ```bash

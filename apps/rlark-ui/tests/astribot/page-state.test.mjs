@@ -16,6 +16,7 @@ import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as paging from "../../dist/test/astribot/lib/paging.js";
 import * as readAllPages from "../../dist/test/astribot/lib/readAllPages.js";
 import * as robotHealth from "../../dist/test/astribot/lib/robotHealth.js";
+import * as robotPlace from "../../dist/test/astribot/lib/robotPlace.js";
 import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
@@ -495,7 +496,7 @@ test("the cluster name can be emptied: the default is a hint, not its value", ()
 
 test("the failed self-check items are listed in the console's language", () => {
   const { StationTileOverlay } = loadPage("StationTileOverlay.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotRepair": robotRepair,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotPlace": robotPlace, "../lib/robotRepair": robotRepair,
     "../lib/nodeNetwork": { vendorPageURL: () => "" }, "../lib/siteNodeDisplay": siteNodeDisplay,
     "../lib/stationDisplay": stationDisplay, "../lib/stationElementIDs": stationElementIDs,
   });

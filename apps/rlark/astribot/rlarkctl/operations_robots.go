@@ -6,6 +6,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 )
 
+const placeTags = "/api/v1/place-tags"
+
 // rollCallRobot is the one robot of a roll call, by its name, namespace and node_uid.
 func rollCallRobot(args []string) []robotbatch.Ref {
 	return []robotbatch.Ref{{Name: args[0], Namespace: args[1], NodeUID: args[2]}}
@@ -16,7 +18,8 @@ var robotGroups = []group{
 		{verb: "list", method: http.MethodGet, path: nodes, short: "List robots with their holder, power and claim",
 			query: optional("namespace"),
 			answer: answerForm{kind: listAnswer, columns: []column{
-				{"NAME", "metadata.name"}, {"DISPLAY", "spec.displayName"}, {"MODEL", "metadata.labels[rlark.io/robot-model]"},
+				{"NAME", "metadata.name"}, {"DISPLAY", "spec.displayName"}, {"PLACE", "metadata.labels[rlark.io/robot-place]"},
+				{"MODEL", "metadata.labels[rlark.io/robot-model]"},
 				{"HOLDER", "metadata.labels[rlark.io/robot-holder]"}, {"POWER", "metadata.labels[rlark.io/power-state]"},
 				{"DESIRED", "metadata.labels[rlark.io/power-desired]"}, {"CLAIM", "metadata.labels[rlark.io/robot-claim]"},
 				{"NAMESPACE", "metadata.namespace"},
@@ -78,6 +81,9 @@ var robotGroups = []group{
 		{verb: "station", arguments: takes("name", "station"), method: http.MethodPut, path: nodes + "/{name}/station",
 			short: "Set the station number a robot stands at", query: inNodeNamespace,
 			body: bodyForm{own: func(args []string) object { return object{"station": args[1]} }}},
+		{verb: "place", arguments: takes("name", "place"), method: http.MethodPut, path: nodes + "/{name}/robot-place",
+			short: `Set where in the hall a robot stands, row-number as 2-3 ("" clears it)`, query: inNodeNamespace,
+			body: bodyForm{own: func(args []string) object { return object{"place": args[1]} }}},
 		{verb: "hardware-history", arguments: takes("name"), method: http.MethodGet, path: nodes + "/{name}/hardware-history",
 			short: "Hardware trend for one robot (admin)",
 			query: []parameter{nodeNamespace, {path: "metric", required: true}, {path: "hours", required: true}}},
@@ -95,6 +101,13 @@ var robotGroups = []group{
 		{verb: "known-hosts", method: http.MethodGet, path: "/api/v1/robot-ssh",
 			short: "The known_hosts lines of every node and robot's Orin, by the names robot ssh-config gives them",
 			query: []parameter{{path: "format", value: "known_hosts"}}, answer: answerForm{kind: rawAnswer}},
+		{verb: "place-tags", method: http.MethodGet, path: placeTags,
+			short: "The AprilTags (36h11) of every place (row-number), left and right gripper: a robot that has one stands there",
+			query: optional("rows"), answer: listOf([]column{{"PLACE", "name"}, {"LEFT", "left[*].id"}, {"RIGHT", "right[*].id"}})},
+		{verb: "place-tags-pdf", method: http.MethodGet, path: placeTags, short: "The place tags to print, a line per place, to --out",
+			query: []parameter{{path: "rows"}, {path: "format", value: "pdf"}}, answer: answerForm{kind: rawAnswer}},
+		{verb: "desk-pdf", method: http.MethodGet, path: placeTags, short: "The one-page desk sheet, the same everywhere, to --out",
+			query: []parameter{{path: "format", value: "desk"}}, answer: answerForm{kind: rawAnswer}},
 		{verb: "cameras", arguments: takes("name"), method: http.MethodGet, path: nodes + "/{name}/cameras",
 			short: "A robot's cameras and their state", query: inNodeNamespace},
 		{verb: "camera", arguments: takes("name", "view"), method: http.MethodGet, path: nodes + "/{name}/cameras/{view}.jpg",

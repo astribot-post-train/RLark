@@ -13,7 +13,7 @@ export function useStationFilters() {
     zone: "",
     powerFilter: "all",
     occupancy: "all",
-    sort: "name",
+    sort: "place",
   });
   const setter =
     <Key extends keyof StationFilterValues>(key: Key) =>

@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
 import type { ClusterSummary, CRDNode } from "../../types";
@@ -7,6 +7,7 @@ import type { StationItem } from "../api";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import { outstandingRestart } from "../lib/nodeRestart";
+import { placeCells, robotPlace } from "../lib/robotPlace";
 import { stationCameraCells } from "../lib/stationCameras";
 import type { FleetStation } from "../lib/stationFleet";
 import { StationCardItem, StationInventoryRow } from "./StationListParts";
@@ -87,6 +88,17 @@ export function StationsTable({
   );
 }
 
+// A place no robot of this page stands at: nobody's, or that of a robot on another page.
+function EmptyPlace({ place, robot, zh }: { place: string; robot?: string; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-empty-place">
+      <strong>{place}</strong>
+      <small>{robot ? t(`${robot} 在另一页`, `${robot} is on another page`) : t("空位", "Empty")}</small>
+    </div>
+  );
+}
+
 // One cluster's part of the current card page: control plane, robots, then the other nodes as rows.
 export function StationCardGroup({
   heading,
@@ -99,7 +111,7 @@ export function StationCardGroup({
   heading: Omit<ComponentProps<typeof StationGroup>, "children">;
   // The cluster's stations; the current card page holds some of them.
   items: FleetStation[];
-  fleet: Pick<StationFleet, "cardKeys" | "labelsOf" | "isRobotPlace">;
+  fleet: Pick<StationFleet, "cardKeys" | "labelsOf" | "isRobotPlace" | "layByPlace">;
   card: Pick<ComponentProps<typeof StationCardItem>, "actions" | "liveEnabled" | "covered">;
   admissionsRead: boolean;
   stationOf: StationOf;
@@ -113,6 +125,9 @@ export function StationCardGroup({
   const workers = pageItems.filter((item) => !isControlPlane(item));
   const robots = workers.filter(isRobotPlace);
   const others = workers.filter((item) => !isRobotPlace(item));
+  const placeOf = (item: FleetStation) => robotPlace(fleet.labelsOf(item));
+  const places = fleet.layByPlace ? placeCells(robots, items.filter(isRobotPlace), placeOf) : undefined;
+  const robotCard = (item: FleetStation) => <StationCardItem {...card} station={stationOf(item)} variant="robot" />;
   return (
     <StationGroup {...heading}>
       {controls.map((item) => (
@@ -120,10 +135,16 @@ export function StationCardGroup({
       ))}
       {robots.length > 0 && (
         <CardGrid
-          items={robots}
+          items={places ? places.rest : robots}
           className="is-robot-grid"
-          renderCard={(item) => <StationCardItem {...card} station={stationOf(item)} variant="robot" />}
-        />
+          renderCard={robotCard}
+        >
+          {places?.cells.map(({ place, item, elsewhere }) =>
+            item ? <Fragment key={place}>{robotCard(item)}</Fragment> : (
+              <EmptyPlace key={place} place={place} robot={elsewhere?.metadata.name} zh={heading.zh} />
+            ),
+          )}
+        </CardGrid>
       )}
       {others.length > 0 && (
         <div className="stations-inv-list">

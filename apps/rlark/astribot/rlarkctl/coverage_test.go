@@ -160,6 +160,9 @@ var sharedRequests = []struct{ args, sent string }{
 	{"robot ssh-keys", `GET /api/v1/robot-ssh`},
 	{"robot ssh-config", `GET /api/v1/robot-ssh?format=ssh_config`},
 	{"robot known-hosts", `GET /api/v1/robot-ssh?format=known_hosts`},
+	{"robot place-tags --rows 2", `GET /api/v1/place-tags?rows=2`},
+	{"robot place-tags-pdf --out -", `GET /api/v1/place-tags?format=pdf`},
+	{"robot desk-pdf --out -", `GET /api/v1/place-tags?format=desk`},
 	{"robot roll-call-status s1u-1 agent-a uid-1", `POST ` + crds + `robots/pose {"action":"roll_call_status","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}]}`},
 	{"robot stop-roll-call s1u-1 agent-a uid-1 773576a1-5984-42d7-9db1-bad01837fd25", `POST ` + crds + `robots/pose {"action":"roll_call_stop","request_id":"ID","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}]}`},
 	{"job get j", `GET ` + crds + `jobs/j`},
@@ -183,7 +186,7 @@ func TestOperationsOfOneRequestAreToldApart(t *testing.T) {
 		f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster, "PATCH " + node1: `{}`, "PATCH " + node1 + "/patch-labels": `{}`,
 			"PATCH " + crds + "jobs/j": `{}`, "PATCH " + crds + "workflows/w": `{}`, "POST /api/v1/cluster-provisions": `{}`,
 			"GET " + crds + "jobs/j": `{}`, "POST " + crds + "jobs/j/start": `{}`, "POST /api/v1/station/node-operations": `{}`, "PUT " + siteNetwork + "/spec": `{}`,
-			"GET /api/v1/storage/storageclass/s/object/f": `{}`, "PUT /api/iam/users/u1": `{}`, "POST " + crds + "robots/pose": `[]`, "GET /api/v1/robot-ssh": `{"items":[]}`})
+			"GET /api/v1/storage/storageclass/s/object/f": `{}`, "PUT /api/iam/users/u1": `{}`, "POST " + crds + "robots/pose": `[]`, "GET /api/v1/robot-ssh": `{"items":[]}`, "GET /api/v1/place-tags": `{"items":[]}`})
 		if _, err := run(strings.Fields(strings.ReplaceAll(test.args, "PASSWORD", password))...); err != nil {
 			t.Error(test.args, err)
 		} else if sent := id.ReplaceAllString(now.ReplaceAllString(f.asked[len(f.asked)-1], "NOW"), "ID"); sent != test.sent {

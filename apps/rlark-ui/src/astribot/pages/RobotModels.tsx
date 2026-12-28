@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Activity, Box, Camera, RefreshCw, Trash2 } from "lucide-react";
 import { robotModelsApi, type RobotModelItem } from "../joiningApi";
+import { PlaceTagsPanel } from "../components/PlaceTagsPanel";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { useAction } from "../components/useAction";
@@ -277,6 +278,7 @@ export function RobotModelsPage({
           ))}
         </div>
       )}
+      <PlaceTagsPanel zh={zh} />
     </section>
   );
 }

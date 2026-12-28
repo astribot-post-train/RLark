@@ -48,6 +48,7 @@ const occupancyOptions: LabelledOption<FleetOccupancyFilter>[] = [
   ["occupied", ["占用中", "Occupied"]],
 ];
 const sortOptions: LabelledOption<FleetSortKey>[] = [
+  ["place", ["按位置", "By place"]],
   ["name", ["按名称", "By name"]],
   ["alert", ["异常优先", "Alerts first"]],
 ];

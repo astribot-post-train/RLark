@@ -220,6 +220,8 @@ export function useStationFleet({
     ...pageFleet({ fleet, groupedItems, visibleRobots, isRobotItem, isRobotPlace, layout }),
     metrics,
     robotPlaces,
+    // Every place has a cell only where no filter hides the robot that stands there.
+    layByPlace: filters.sort === "place" && visible.length === fleet.length,
     visible,
     models: distinct(metas.map((meta) => meta.model)),
     zones: distinct(metas.map((meta) => meta.zone)),

@@ -1103,6 +1103,22 @@ paths:
         '200': {description: '{items: [{name, namespace, displayName, address, x86, orin, vr}]}, or the text asked for'}
         '400': {description: Unknown format}
         '403': {description: Operator or administrator role required}
+  /api/v1/place-tags:
+    get:
+      tags: [Station]
+      summary: The AprilTags of every place in the hall, as JSON or the sheets to print (any signed-in account)
+      description: >-
+        By one tag (family 36h11) a camera knows a place, "row-number" with five to a row, and which gripper it is on. The
+        tags of a place are stuck on the robot that stands there. Each hand has three tags, L1/R1 28 mm, L2/R2 20 mm and
+        L3/R3 14 mm (the black square's edge), with the IDs 20, 200 and 380 + 2 x ((row - 1) x 5 + number - 1), and one
+        more on the right hand. pdf has a line for each place, each tag in a cut outline with its name; desk is one page,
+        the tags 0-11 at 40 mm, the same everywhere.
+      parameters:
+        - {name: rows, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 18, default: 13}}
+        - {name: format, in: query, required: false, schema: {type: string, enum: [json, pdf, desk], default: json}}
+      responses:
+        '200': {description: '{items: [{name, left: [{name, id, size_mm}], right}]}, or the PDF asked for'}
+        '400': {description: Unknown format or rows out of range}
   /api/v1/station/node-classes/{name}/naming:
     put:
       tags: [Station]
@@ -1952,6 +1968,32 @@ paths:
         '403': {description: Caller is not an administrator or cannot access the Node tenant}
         '404': {description: Node or enrolled station member not found}
         '409': {description: Node changed, is not an eligible S1U, is held by its vendor, or has a restart request that rlark.io/restart-request-state does not record as done or failed}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-place:
+    put:
+      tags: [Node]
+      summary: Set where in the hall a robot stands (administrator or operator; audited with its actor)
+      description: >-
+        The label rlark.io/robot-place, "row-number" as 2-3 (18 rows of five, the places of GET /api/v1/place-tags), one
+        robot to a place in its cluster; an empty string takes it off. The console lays the robots out by it. The Node's
+        PATCH and PUT refuse a body that would change the label.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [place]
+              properties:
+                place: {type: string, description: 1-1 to 18-5, or empty}
+      responses:
+        '200': {description: The Node}
+        '400': {description: Not a place, or the node is not a robot}
+        '403': {description: Operator or administrator role required}
+        '404': {description: Node not found}
+        '409': {description: Another robot stands there, or the Node changed meanwhile}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
     put:
       tags: [Node]
@@ -2349,7 +2391,7 @@ components:
       description: >-
         What a robot's Node carries for its users besides the official fields. Labels: rlark.io/robot-id,
         rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (336, …; PUT
-        nodes/{name}/station); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
+        nodes/{name}/station); rlark.io/robot-place, where in the hall that is (2-3, …; PUT nodes/{name}/robot-place); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
         rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, contested: more than one phc2sys sets the system clock, no_source, unreachable, no_hardware_clock).
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart, pose}),
         rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-claim-set,

@@ -189,6 +189,8 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	// logging in still takes a key on the SSH key page. A machine people share refreshes its ssh_config with a
 	// service account of role user, not with someone's operator login (astribot/s1u/robot_ssh.sh --refresh).
 	api.GET("/robot-ssh", g.handleRobotSSH)
+	// Any signed-in account: whatever reads a camera needs to know which place's tag it sees.
+	api.GET("/place-tags", g.handlePlaceTags)
 	api.GET("/site-nodes", g.handleListSiteNodes)
 	api.GET("/site-nodes/:name", g.handleGetSiteNode)
 

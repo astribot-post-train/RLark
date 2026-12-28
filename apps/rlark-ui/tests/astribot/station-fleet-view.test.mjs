@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
 import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
+import { placeCells } from "../../dist/test/astribot/lib/robotPlace.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as stationCameras from "../../dist/test/astribot/lib/stationCameras.js";
 import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
@@ -114,4 +115,23 @@ test("the camera alert and the camera cells read the same report: the Node's, el
   };
   assert.deepEqual(shown({ [keyOf(item)]: node }), [true, "failed"]);
   assert.deepEqual(shown({}), [false, "online"]);
+});
+
+test("robots are laid out as they stand, five to a row, and a place without a robot stays empty", () => {
+  const at = (name, place) => station(name, "b", "Bound", place ? { ...robotLabels, "rlark.io/robot-place": place } : robotLabels);
+  const robots = [at("s1u-1", ""), at("s1u-2", "10-1"), at("s1u-3", "2-3"), at("s1u-4", "1-2")];
+  const meta = new Map(robots.map((item) => [keyOf(item), extractStationMeta(item)]));
+  const sorted = filterFleet({ fleet: robots, nodesByKey: {}, metaByKey: meta, robotPlaces: new Set(), filters: { ...filters, sort: "place" } });
+  assert.deepEqual(names(sorted), ["s1u-4", "s1u-3", "s1u-2", "s1u-1"]);
+
+  const placeOf = (item) => item.labels["rlark.io/robot-place"] ?? "";
+  const shown = ({ cells }) => cells.filter((cell) => cell.item || cell.elsewhere).map((cell) => [cell.place, Boolean(cell.item)]);
+  const first = placeCells([sorted[0], sorted[1], sorted[3]], sorted, placeOf);
+  assert.equal(first.cells.length, 10);
+  assert.deepEqual(shown(first), [["1-2", true], ["2-3", true]]);
+  assert.deepEqual(names(first.rest), ["s1u-1"]);
+  // A later page begins at the row of its first robot and says of a robot on another page that it is there.
+  const later = placeCells([sorted[2]], [...sorted, at("s1u-5", "10-4")], placeOf);
+  assert.deepEqual([later.cells[0].place, later.cells.length], ["10-1", 5]);
+  assert.deepEqual(shown(later), [["10-1", true], ["10-4", false]]);
 });

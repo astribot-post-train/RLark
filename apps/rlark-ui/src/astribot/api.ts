@@ -180,6 +180,10 @@ export const stationsApi = {
   setRobotPose(node: string, namespace: string, desired: "" | "home") {
     return request(withQuery(`${nodePath(node)}/robot-pose`, { namespace }), { method: "PUT", body: { desired } });
   },
+  // Where in the hall a robot stands (rlark.io/robot-place), "row-number"; "" takes it off. 409: another robot is there.
+  setRobotPlace(node: string, namespace: string, place: string) {
+    return request(withQuery(`${nodePath(node)}/robot-place`, { namespace }), { method: "PUT", body: { place } });
+  },
   // A whole-machine restart is a one-shot Node label, not a command: the Gateway writes it once it has checked the
   // robot's holder, enrollment and member Node; the robot's node tuner runs it once per value, under its node-profile,
   // emergency-stop and fault guards, and reports the outcome in rlark.io/restart-request-state. Only this label is written; the claim holder's rlark.io/robot-restart annotation is
@@ -259,6 +263,14 @@ export const robotSSHApi = {
   },
   async text(format: "ssh_config" | "known_hosts", signal?: AbortSignal) {
     return (await request(withQuery("/api/v1/robot-ssh", { format }), { signal })).text();
+  },
+};
+
+// The sheets of the place tags to print (GET /api/v1/place-tags): the gripper tags of the first rows (pdf), or the desk
+// sheet (desk).
+export const placeTagsApi = {
+  async sheet(format: "pdf" | "desk", rows: number) {
+    return (await request(withQuery("/api/v1/place-tags", { format, rows }))).blob();
   },
 };
 

@@ -328,3 +328,8 @@
 .stations-page .station-detail-metadata[open] > summary { border-bottom: 1px solid var(--line); }
 .stations-page .station-detail-metadata[open] > summary > svg { transform: rotate(180deg); }
 .stations-page .station-detail-metadata > :not(summary) { margin: 13px; }
+
+/* Where the robot stands, to set by hand. */
+.stations-page .station-place-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stations-page .station-place-editor label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.stations-page .station-place-editor input { width: 80px; }

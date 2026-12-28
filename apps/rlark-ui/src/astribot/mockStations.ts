@@ -133,6 +133,12 @@ const station = (
   },
 });
 
+// The demo's robots as they stand in the hall; 1-3 and 2-1 are empty.
+const mockPlaces: Record<string, string> = {
+  "s1u-01-x86": "1-2", "s1u-02-x86": "1-1", "s1u-03-x86": "1-4", "s1u-04-x86": "1-5", "s1u-05-x86": "2-2",
+  "s1u-06-x86": "2-4", "s1u-07-x86": "2-3",
+};
+
 const site = (
   cluster_id: string,
   node_name: string,
@@ -143,7 +149,7 @@ const site = (
   cluster_id,
   node_name,
   online: true,
-  labels,
+  labels: mockPlaces[node_name] ? { ...labels, "rlark.io/robot-place": mockPlaces[node_name] } : labels,
   network: { public_key: publicKey(index), links: [], link_summary: "" },
   ...extra,
 });

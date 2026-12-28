@@ -100,7 +100,7 @@ export function groupFleet(
   const groupedItems = [...visible].sort(
     (a, b) =>
       Number(robotClusterIDs.has(groupOf(b))) - Number(robotClusterIDs.has(groupOf(a))) ||
-      (sort === "name" ? groupOf(a).localeCompare(groupOf(b)) : 0),
+      (sort === "name" || sort === "place" ? groupOf(a).localeCompare(groupOf(b)) : 0),
   );
   const groups = new Map<string, FleetGroup>();
   for (const item of groupedItems) {

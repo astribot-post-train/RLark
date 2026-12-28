@@ -1,7 +1,8 @@
+import { placeIndex, robotPlace } from "./robotPlace.js";
 import { groupNameOf, groupOf, type FleetStation, type StationFleetMeta } from "./stationFleet.js";
 
 export type FleetViewMode = "table" | "cards" | "wall";
-export type FleetSortKey = "alert" | "name" | "heartbeat" | "restarts";
+export type FleetSortKey = "place" | "alert" | "name" | "heartbeat" | "restarts";
 export type FleetPowerFilter = "all" | "running" | "powered" | "off" | "alert";
 export type FleetOccupancyFilter = "all" | "occupied" | "idle";
 export interface FleetFilters {
@@ -44,8 +45,8 @@ function matchesQuery(item: FleetStation, meta: StationFleetMeta, more: SearchTe
   return texts.some((text) => text?.toLocaleLowerCase().includes(query));
 }
 
-// What a sort puts first; the name sort has no rank.
-const fleetRanks: Record<Exclude<FleetSortKey, "name">, (meta: StationFleetMeta) => number> = {
+// What a sort puts first; the sorts by place and by name have no rank.
+const fleetRanks: Record<Exclude<FleetSortKey, "place" | "name">, (meta: StationFleetMeta) => number> = {
   alert: (meta) => meta.alertSeverity,
   heartbeat: (meta) => meta.heartbeatMs,
   restarts: (meta) => meta.restarts,
@@ -55,8 +56,13 @@ function fleetOrder(
   sort: FleetSortKey,
   metaOf: (item: FleetStation) => StationFleetMeta,
 ): (a: FleetStation, b: FleetStation) => number {
-  if (sort === "name")
-    return (a, b) => a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
+  const byName = (a: FleetStation, b: FleetStation) =>
+    a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
+  if (sort === "name") return byName;
+  if (sort === "place") {
+    const index = (item: FleetStation) => placeIndex(robotPlace(item.labels)) ?? Number.MAX_SAFE_INTEGER;
+    return (a, b) => index(a) - index(b) || byName(a, b);
+  }
   const rank = (item: FleetStation) => fleetRanks[sort](metaOf(item));
   return (a, b) =>
     rank(b) - rank(a) ||

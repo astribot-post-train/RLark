@@ -31,13 +31,17 @@ export function CardGrid<T extends StationItem>({
   items,
   className,
   renderCard,
+  children,
 }: {
   items: T[];
   className: string;
   renderCard: (item: T) => ReactNode;
+  // Cells before the items.
+  children?: ReactNode;
 }) {
   return (
     <div className={`stations-card-grid ${className}`}>
+      {children}
       {items.map((item) => (
         <Fragment key={keyOf(item)}>{renderCard(item)}</Fragment>
       ))}
