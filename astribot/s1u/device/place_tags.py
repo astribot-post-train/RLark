@@ -9,7 +9,7 @@ import kube
 from camera_frames import decoded
 
 PLACE = "rlark.io/place"
-PLACES_PER_ROW, FIRST_TAG, LAST_TAG = 5, 20, 199
+PLACES_PER_ROW, FIRST_TAG, LAST_TAG = 5, 20, 259
 LOOK_SECONDS = 30.0
 SCALE = 3  # an 18 mm tag is some twenty pixels wide in the head's picture, which the detector often misses as it is
 cv2.setNumThreads(1)  # each thread of the detector keeps memory of its own: with them the container outgrows its limit

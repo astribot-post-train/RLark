@@ -1113,7 +1113,7 @@ paths:
         20 + 2 x ((row - 1) x 5 + number - 1), the right hand's one more. pdf has a line for each row of the hall, each tag
         in a cut outline with its place and hand under it; desk is one page, the tags 0-11 at 40 mm, the same everywhere.
       parameters:
-        - {name: rows, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 18, default: 12}}
+        - {name: rows, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 24, default: 24}}
         - {name: format, in: query, required: false, schema: {type: string, enum: [json, pdf, desk], default: json}}
       responses:
         '200': {description: '{items: [{name, left: {id, size_mm}, right}]}, or the PDF asked for'}
@@ -1973,7 +1973,7 @@ paths:
       summary: Set where in the hall a robot stands (administrator or operator; audited with its actor)
       description: >-
         For a robot that has not read its place off its hands (label rlark.io/place, which goes first). The label
-        rlark.io/robot-place, "row-number" as 2-3 (18 rows of five, the places of GET /api/v1/place-tags), one
+        rlark.io/robot-place, "row-number" as 2-3 (24 rows of five, the places of GET /api/v1/place-tags), one
         robot to a place in its cluster; an empty string takes it off. The console lays the robots out by it. The Node's
         PATCH and PUT refuse a body that would change the label.
       parameters:
@@ -1987,7 +1987,7 @@ paths:
               type: object
               required: [place]
               properties:
-                place: {type: string, description: 1-1 to 18-5, or empty}
+                place: {type: string, description: 1-1 to 24-5, or empty}
       responses:
         '200': {description: The Node}
         '400': {description: Not a place, or the node is not a robot}

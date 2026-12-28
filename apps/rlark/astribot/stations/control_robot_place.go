@@ -19,7 +19,7 @@ const (
 )
 
 // robotPlacePattern is a place that has tags: placetags.MaxRows rows of five.
-var robotPlacePattern = regexp.MustCompile(`^(1[0-8]|[1-9])-[1-5]$`)
+var robotPlacePattern = regexp.MustCompile(`^(2[0-4]|1[0-9]|[1-9])-[1-5]$`)
 
 // setPlace answers PUT nodes/{name}/robot-place: where a robot stands, one robot to a place in its cluster; "" takes it off.
 func (r ControlRoutes) setPlace(c *gin.Context) {
@@ -28,7 +28,7 @@ func (r ControlRoutes) setPlace(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Place == nil ||
 		*request.Place != "" && !robotPlacePattern.MatchString(*request.Place) {
-		r.RespondError(c, refuse.Malformed("place must be row-number, 1-1 to 18-5, or an empty string"))
+		r.RespondError(c, refuse.Malformed("place must be row-number, 1-1 to 24-5, or an empty string"))
 		return
 	}
 	place := *request.Place

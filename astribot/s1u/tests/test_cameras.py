@@ -909,7 +909,7 @@ def test_the_place_is_the_one_both_hands_bear():
     left, right = (150, 600), (1050, 630)
     assert place_tags.place_in(hands((20, *left), (21, *right))) == "1-1"
     assert place_tags.place_in(hands((34, *left), (35, *right))) == "2-3"
-    assert place_tags.place_in(hands((148, *left), (149, *right))) == "13-5"
+    assert place_tags.place_in(hands((258, *left), (259, *right))) == "24-5"
     assert place_tags.place_in(hands((34, *left))) is None  # one hand
     assert place_tags.place_in(hands((34, *left), (37, *right))) is None  # tags of two places
     assert place_tags.place_in(hands((34, 150, 100), (35, 1050, 100))) is None  # a robot across the table

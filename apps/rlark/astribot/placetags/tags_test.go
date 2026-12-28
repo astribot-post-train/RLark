@@ -25,7 +25,7 @@ func TestEveryTagHasAnIDOfItsOwn(t *testing.T) {
 }
 
 func TestSixRowsArePrintedToAPageAndTheDeskOnOne(t *testing.T) {
-	for sheet, pages := range map[string]int{string(GripperSheets(Places(12))): 2, string(DeskSheet()): 1} {
+	for sheet, pages := range map[string]int{string(GripperSheets(Places(24))): 4, string(DeskSheet()): 1} {
 		if found := bytes.Count([]byte(sheet), []byte("/Type /Page ")); found != pages {
 			t.Errorf("%d pages, not %d", found, pages)
 		}

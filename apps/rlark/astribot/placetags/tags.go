@@ -8,7 +8,7 @@ import "fmt"
 const (
 	placesPerRow = 5
 	// MaxRows is how many rows have places.
-	MaxRows = 18
+	MaxRows = 24
 
 	deskTags          = 12
 	deskMillimeter    = 40

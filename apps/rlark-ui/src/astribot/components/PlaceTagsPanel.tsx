@@ -8,7 +8,7 @@ import "./placeTagsPanel.css";
 // The sheets of the tags that say where a robot stands, to print.
 export function PlaceTagsPanel({ zh }: { zh: boolean }) {
   const t = bilingual(zh);
-  const [rows, setRows] = useState(12);
+  const [rows, setRows] = useState(24);
   const download = useAction();
   const save = (format: "pdf" | "desk", file: string) =>
     void download.run(async () => {
@@ -35,7 +35,7 @@ export function PlaceTagsPanel({ zh }: { zh: boolean }) {
         <span className="place-tags-actions">
           <label>
             {t("排数", "Rows")}
-            <input type="number" min={1} max={18} value={rows} onChange={(event) => setRows(event.target.valueAsNumber || 1)} />
+            <input type="number" min={1} max={24} value={rows} onChange={(event) => setRows(event.target.valueAsNumber || 1)} />
           </label>
           <button type="button" className="secondary-button" disabled={download.pending} onClick={() => save("pdf", "grippers.pdf")}>
             <Printer size={15} aria-hidden="true" />
