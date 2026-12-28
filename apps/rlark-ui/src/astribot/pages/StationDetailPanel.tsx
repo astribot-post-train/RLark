@@ -16,6 +16,7 @@ import {
   StationDetailHeader,
   type StationDetailHeaderProps,
 } from "./StationDetailHeader";
+import { RobotCalibrationPanel } from "./RobotCalibrationPanel";
 import { RobotPlaceEditor } from "./RobotPlaceEditor";
 import { StationHardware } from "./StationHardware";
 import { StationMetadataColumns } from "./StationMetadataColumns";
@@ -107,6 +108,7 @@ function StationOverview({ view, refreshError, cameraActive, onPower, onRefresh 
     <>
       <StationNotices view={view} refreshError={refreshError} onRefresh={onRefresh} />
       {robot && <RobotPlaceEditor view={view} onSaved={onRefresh} />}
+      {robot && <RobotCalibrationPanel view={view} onSaved={onRefresh} />}
       {robot && <StationRobotSection view={view} cameraActive={cameraActive} onPower={onPower} />}
       {robot && bodyStateClusterID && (
         <StationBodyStatePanel

@@ -6,6 +6,7 @@ import {
   robotMaintenanceLabel, robotMaintenanceState,
   robotSelfCheckFailures, robotSelfCheckLabel, robotSelfCheckState,
 } from "../lib/robotHealth";
+import { calibratedOn } from "../lib/robotCalibration";
 import { robotRepair, robotRepairTag } from "../lib/robotRepair";
 import { robotPlace } from "../lib/robotPlace";
 import type { RobotVersions } from "../lib/robotVersions";
@@ -161,6 +162,7 @@ function TileTags({ card, tile, facts, versions }: {
     : "";
   const maintenance = robotMaintenanceState(labels);
   const repairTag = robotRepairTag(robotRepair(annotations?.["rlark.io/repair"]), zh);
+  const calibrated = calibratedOn(labels);
   const lastReport = tile.offline ? "muted" : undefined;
   return (
     <div className="station-tile-tags">
@@ -173,6 +175,11 @@ function TileTags({ card, tile, facts, versions }: {
         <Tag tone={lastReport ?? selfCheckTones[selfCheck] ?? "good"} title={failures || undefined}>
           {t("自检", "Self-check ")}{robotSelfCheckLabel(selfCheck, zh)}
           {failures && `${t("：", ": ")}${failures}`}
+        </Tag>
+      )}
+      {calibrated && (
+        <Tag tone={lastReport ?? "good"} title={t(`相机标定于 ${calibrated}`, `Cameras calibrated on ${calibrated}`)}>
+          {t("已标定", "Calibrated")}
         </Tag>
       )}
       {maintenance && (

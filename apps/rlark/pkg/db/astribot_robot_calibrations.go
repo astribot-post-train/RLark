@@ -2,10 +2,14 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/uptrace/bun"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // RobotCalibration is one round of measuring a robot's cameras, kept under the serial of its body. Record is the result,
@@ -45,22 +49,41 @@ type robotCalibrationPicture struct {
 	JPEG          []byte `bun:"jpeg"`
 }
 
+// errAnotherBody keeps a robot from writing into a round whose ID it knows but which is of another robot.
+var errAnotherBody = refuse.Conflict("the round is of another robot's body")
+
 // CalibrationsShown is how many rounds of a robot are listed, the newest first.
 const CalibrationsShown = 50
 
-// AddCalibrationPose keeps a pose and its JPEG pictures, and the round with its first. A pose sent again changes nothing.
+// AddCalibrationPose keeps a pose and its JPEG pictures, and the round with its first. A pose sent again changes nothing,
+// and a finished round takes no new one: its result was judged by those it had.
 func (d *DB) AddCalibrationPose(ctx context.Context, round *RobotCalibration, pose *RobotCalibrationPose, pictures map[string][]byte) error {
 	return d.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewInsert().Model(round).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return err
 		}
-		pose.CalibrationID = round.ID
-		if _, err := tx.NewInsert().Model(pose).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
+		var kept RobotCalibration
+		err := tx.NewSelect().Model(&kept).Where("id = ? AND body_serial = ?", round.ID, round.BodySerial).For("UPDATE").Scan(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAnotherBody
+		}
+		if err != nil {
 			return err
+		}
+		pose.CalibrationID = round.ID
+		inserted, err := tx.NewInsert().Model(pose).On("CONFLICT DO NOTHING").Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if count, _ := inserted.RowsAffected(); count == 0 {
+			return nil
+		}
+		if kept.FinishedAt != nil {
+			return refuse.Conflict("the round is finished and takes no more poses")
 		}
 		for name, jpeg := range pictures {
 			picture := &robotCalibrationPicture{CalibrationID: round.ID, Pose: pose.Number, Name: name, JPEG: jpeg}
-			if _, err := tx.NewInsert().Model(picture).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
+			if _, err := tx.NewInsert().Model(picture).Exec(ctx); err != nil {
 				return err
 			}
 		}
@@ -84,7 +107,11 @@ func (d *DB) FinishCalibration(ctx context.Context, round *RobotCalibration, com
 			Exec(ctx); err != nil {
 			return err
 		}
-		return tx.NewSelect().Model(&kept).WherePK().Scan(ctx)
+		err := tx.NewSelect().Model(&kept).WherePK().Where("body_serial = ?", round.BodySerial).Scan(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAnotherBody // which takes the update back
+		}
+		return err
 	})
 	return kept, err
 }

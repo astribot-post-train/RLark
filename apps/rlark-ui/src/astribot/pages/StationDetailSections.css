@@ -86,7 +86,8 @@
   font-size: 12px;
 }
 
-.station-images-table :is(th, td) {
+#root .station-images-table :is(th, td) {
+  height: auto;
   padding: 8px;
   border-bottom: 1px solid var(--line);
   text-align: start;

@@ -2,6 +2,7 @@
 // states to exercise the cards, the full-row detail and the camera preview without a backend.
 import type { Cluster } from "../data";
 import type { StationItem } from "./api";
+import type { CalibrationPose, CalibrationRecord, CalibrationRound } from "./lib/robotCalibration";
 import type { CameraReport, CameraView } from "./lib/cameras";
 import type { NodeAdmission, SiteNode } from "./lib/siteNodeDisplay";
 
@@ -267,6 +268,60 @@ export const mockAdmissions: NodeAdmission[] = [
   admission(robotCluster, "s1u-02-x86", 6),
   admission(robotCluster, "s1u-03-x86", 7, robot, "Redeemed"),
   ...wall.map(({ name, index }) => admission(robotCluster, name, index)),
+];
+
+const correction = (x: number, y: number, z: number, turn: number) => [
+  [Math.cos(turn), -Math.sin(turn), 0, x],
+  [Math.sin(turn), Math.cos(turn), 0, y],
+  [0, 0, 1, z],
+  [0, 0, 0, 1],
+];
+const passedRecord: CalibrationRecord = {
+  date: "2026-12-28",
+  cameras: {
+    head: { correction: correction(0.003, 0.002, 0.002, 0.028), residual_mm: 0.7 },
+    left_wrist: { correction: correction(0.002, 0.001, -0.004, 0.017), residual_mm: 1.3 },
+    right_wrist: { correction: correction(-0.002, 0.002, -0.004, 0.019), residual_mm: 2.6 },
+  },
+  rejected: {},
+};
+const calibrationRound = (n: number, record: CalibrationRecord | null): CalibrationRound => ({
+  id: `5f0c1d2${n}-7a41-4c55-9d0e-2b7c9e6f1a0${n}`,
+  place: "1-2", holder: "mock-run", episode: `mock-episode-${n}`, code: "mock",
+  method: "the tags on the hands for the head, the desk sheet for the wrists", created_by: "fleet-runner",
+  started_at: ago(n * 3600), finished_at: record && ago(n * 3600 - 180),
+  passed: record !== null && !Object.keys(record.rejected ?? {}).length, record,
+});
+
+// The rounds of the robots whose cameras the demo tells of, the newest first: one that passed, one whose last finished
+// round failed a camera and whose newest has no result yet, and one never calibrated.
+export const mockCalibrations: Record<string, CalibrationRound[]> = {
+  "s1u-01-x86": [calibrationRound(1, passedRecord)],
+  "s1u-04-x86": [
+    calibrationRound(2, null),
+    calibrationRound(3, { ...passedRecord, rejected: { right_wrist: "off by 8.4 mm where it was tested, over 5 mm" } }),
+  ],
+  "s1u-05-x86": [],
+};
+
+const target = { left: { xyz: [0.42, 0.18, 0.95], rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } };
+export const mockCalibrationPoses: CalibrationPose[] = [
+  {
+    number: 1,
+    record: {
+      tries: [{
+        target,
+        action: Array.from({ length: 40 }, (_, step) => Array.from({ length: 29 }, (_, i) => Math.sin(step / 40 + i))),
+        state: Array.from({ length: 29 }, (_, i) => Math.sin(1 + i)),
+        measured: Array.from({ length: 29 }, (_, i) => Math.sin(1.002 + i)),
+        joints: Array.from({ length: 18 }, (_, i) => Math.cos(i)),
+        tags: { head: [{ id: 20, pixels: [[612.4, 388.1], [655.9, 390.2], [653.7, 433.8], [610.2, 431.6]] }], left_wrist: [] },
+      }],
+      read: ["head read the left tag"],
+    },
+    pictures: ["head_1", "left_wrist_1", "right_wrist_1"],
+  },
+  { number: 2, record: { tries: [{ target, refused: "the left arm stops 3 cm short" }], read: [] }, pictures: [] },
 ];
 
 export const mockStationCameraReport = (nodeName: string) => {

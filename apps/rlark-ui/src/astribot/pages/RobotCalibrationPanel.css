@@ -1,0 +1,26 @@
+.station-calibration { min-width: 0; }
+.station-calibration > .station-detail-note { margin: 8px 0; }
+.station-calibration details { padding: 6px 0; font-size: 12px; }
+.station-calibration summary { cursor: pointer; }
+.station-calibration > details > summary { font-weight: 650; }
+.station-calibration-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 8px 0 8px 16px; }
+.station-calibration-body > details { border-top: 1px solid var(--line); }
+.station-calibration-round { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.station-calibration-round small { color: var(--muted); overflow-wrap: anywhere; }
+.station-calibration-facts { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.station-calibration-pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.station-calibration-pictures figure { min-width: 0; margin: 0; }
+.station-calibration-pictures img { display: block; width: 100%; border-radius: 6px; }
+.station-calibration-pictures figcaption { margin-top: 4px; color: var(--muted); font-size: 11px; }
+.station-calibration-try h5 { margin: 8px 0 0; font-size: 12px; }
+
+.station-calibration-try pre {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 11px;
+}

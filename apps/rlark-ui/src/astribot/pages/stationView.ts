@@ -47,6 +47,8 @@ function stationReport(
     powerNote: fleet.powerNoteOf(key),
     // The robot's repair pipeline (repair.py).
     repairNote: node?.metadata.annotations?.["rlark.io/repair"],
+    // The camera calibration in force, a CalibrationRecord.
+    calibrationNote: node?.metadata.annotations?.["rlark.io/calibration"],
     restartObservation: fleet.restartObservationOf(item),
   };
 }

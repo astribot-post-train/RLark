@@ -1994,6 +1994,162 @@ paths:
         '403': {description: Operator or administrator role required}
         '404': {description: Node not found}
         '409': {description: Another robot stands there, or the Node changed meanwhile}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibrations:
+    get:
+      tags: [Node]
+      summary: The newest 50 rounds of a robot's camera calibration, the newest first
+      description: >-
+        Kept in the Gateway's database under the serial of the robot's body, so they follow the body to another node name.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      responses:
+        '200':
+          description: The rounds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/RobotCalibration'}}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: The serial of the robot's body (annotation rlark.io/body-serial) is not known}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibrations/{id}:
+    get:
+      tags: [Node]
+      summary: One round of a robot's camera calibration with its poses
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "The round, a UUID its writer made"}
+      responses:
+        '200':
+          description: The round and its poses; their pictures are read one by one
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [round, poses]
+                properties:
+                  round: {$ref: '#/components/schemas/RobotCalibration'}
+                  poses:
+                    type: array
+                    items:
+                      type: object
+                      required: [number, record, pictures]
+                      properties:
+                        number: {type: integer}
+                        record: {type: object, additionalProperties: true, description: What the robot did and read at the pose}
+                        pictures: {type: array, items: {type: string}, description: The names of its pictures}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: The serial of the robot's body (annotation rlark.io/body-serial) is not known}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibrations/{id}/poses/{number}:
+    put:
+      tags: [Node]
+      summary: Keep what a robot did and saw at one pose of a calibration (the Run that holds the robot, or an operator)
+      description: >-
+        The first write of a round starts it. A pose sent again changes nothing, and a finished round takes no new one. The caller is the one that made the
+        robot's claim, whose holder is the body's, or an administrator or operator. Up to 16 MiB.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "The round, a UUID its writer made"}
+        - {name: number, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 999}, description: The pose}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RobotCalibrationWrite'
+                - type: object
+                  required: [record]
+                  properties:
+                    record: {type: object, additionalProperties: true}
+                    pictures:
+                      type: object
+                      additionalProperties: {type: string, format: byte}
+                      description: JPEGs in base64 by their names, each 1 to 40 of a-z, 0-9 and _
+      responses:
+        '200': {description: "The pose is kept: id, pose"}
+        '400': {description: "No UUID, method, started_at or record, a pose not from 1 to 999, a picture that is no JPEG, or a body over 16 MiB"}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: "ROBOT_CLAIM_BUSY: the robot is not held by holder for the caller (details.current: its claim, null: none); the serial of its body is not known; the round is of another robot's body; or it is finished and the pose is new"}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibrations/{id}/poses/{number}/pictures/{picture}:
+    get:
+      tags: [Node]
+      summary: One picture of a calibration's pose
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "The round, a UUID its writer made"}
+        - {name: number, in: path, required: true, schema: {type: integer, minimum: 1, maximum: 999}, description: The pose}
+        - {name: picture, in: path, required: true, schema: {type: string}, description: The picture's name}
+      responses:
+        '200':
+          description: The JPEG, which never changes
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: The serial of the robot's body (annotation rlark.io/body-serial) is not known}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibrations/{id}/result:
+    put:
+      tags: [Node]
+      summary: Finish a round of a robot's camera calibration and put its result in force (the Run that holds the robot, or an operator)
+      description: >-
+        Written on the Node as annotation rlark.io/calibration (the record with the round's id). Label
+        rlark.io/calibrated, the record's date, is set only when head, left_wrist and right_wrist all have a
+        correction, rejected is empty and the round has poses; otherwise it is taken off. The first result stands: one
+        sent again only puts that in force again. The Node's PATCH and PUT refuse a body that would change either. Up to
+        32 KiB.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "The round, a UUID its writer made"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RobotCalibrationWrite'
+                - type: object
+                  required: [record]
+                  properties:
+                    record: {$ref: '#/components/schemas/RobotCalibrationRecord'}
+      responses:
+        '200': {description: The Node}
+        '400': {description: "No UUID, method or started_at, a record without a date or cameras or with a correction that is no 4x4 matrix, a node that is not a robot, or a body over 32 KiB"}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: "ROBOT_CLAIM_BUSY: the robot is not held by holder for the caller; the serial of its body is not known; the round is of another robot's body; or the Node changed meanwhile"}
+  /api/v1/rlinf.io/v1alpha1/nodes/{name}/calibration:
+    put:
+      tags: [Node]
+      summary: Put a finished round of a robot's camera calibration in force again, or none (administrator or operator; audited with its actor)
+      description: >-
+        Writes annotation rlark.io/calibration and label rlark.io/calibrated as the round's result did; an empty id takes
+        both off. Clear it when a camera was changed or knocked: RLark does not notice that by itself. A Node made anew
+        has neither, and its robot's last round can be put back here.
+      parameters:
+        - $ref: '#/components/parameters/namespace'
+        - $ref: '#/components/parameters/name'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: "A finished round of this robot, or empty"}
+      responses:
+        '200': {description: The Node}
+        '400': {description: "No id, or the node is not a robot"}
+        '403': {description: Operator or administrator role required}
+        '404': {description: "No such node or calibration; NOT_CONFIGURED: the Gateway has no database"}
+        '409': {description: "The round has no result or is of another robot's body, the serial of the body is not known, or the Node changed meanwhile"}
   /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
     put:
       tags: [Node]
@@ -2391,14 +2547,64 @@ components:
       description: >-
         What a robot's Node carries for its users besides the official fields. Labels: rlark.io/robot-id,
         rlark.io/robot-body, rlark.io/robot-model; rlark.io/station, the Station it stands at (336, …; PUT
-        nodes/{name}/station); rlark.io/place, where in the hall that is (2-3, …), as the robot reads it off the tags on its hands, and rlark.io/robot-place, as people set it (PUT nodes/{name}/robot-place); rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
+        nodes/{name}/station); rlark.io/place, where in the hall that is (2-3, …), as the robot reads it off the tags on its hands, and rlark.io/robot-place, as people set it (PUT nodes/{name}/robot-place); rlark.io/calibrated, the day its cameras were calibrated, while the calibration in force passed; rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
         rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, contested: more than one phc2sys sets the system clock, no_source, unreachable, no_hardware_clock).
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart, pose}),
-        rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-claim-set,
+        rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/calibration (the camera calibration in force: a RobotCalibrationRecord with its round's id), rlark.io/robot-claim-set,
         rlark.io/station-mark-set, rlark.io/cameras, rlark.io/self-check, rlark.io/clock-report ({offset_ms: the robot
         ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, and surplus: how many copies of the vendor's time chain a repair would end now, in place of offset_ms). On every node kind, rlark.io/link: the node's own
         record of its tunnel (see link of GET /api/v1/site-nodes/{name}), which Station API alone writes. status.addresses: the address of type InternalIP is the one the node reaches its cluster at,
         for a robot its WireGuard tunnel address (10.254.240.x), at which its device layer and vendor page answer.
+    RobotCalibrationWrite:
+      type: object
+      description: What every write of a round says of it, so that whichever comes first starts it
+      required: [method, started_at]
+      properties:
+        holder: {type: string, description: The Run that holds the robot (its claim's holder); an operator may leave it out}
+        episode: {type: string}
+        code: {type: string, description: The version of the program that calibrates}
+        method: {type: string, description: "What the cameras were measured against, in words"}
+        started_at: {type: string, format: date-time}
+    RobotCalibrationRecord:
+      type: object
+      description: A round's result. RLark reads date, cameras and rejected; the rest is kept for the applications.
+      required: [date, cameras]
+      additionalProperties: true
+      properties:
+        date: {type: string, format: date}
+        cameras:
+          type: object
+          description: The corrections by camera (head, left_wrist, right_wrist)
+          additionalProperties:
+            type: object
+            required: [correction]
+            additionalProperties: true
+            properties:
+              correction:
+                type: array
+                description: "A 4x4 matrix C, lengths in metres: the camera's true pose is its designed pose times C"
+                items: {type: array, items: {type: number}}
+              residual_mm: {type: number, description: How far off the camera was in the pictures it was tested on}
+        rejected: {type: object, additionalProperties: {type: string}, description: "The cameras that failed this round, with why"}
+    RobotCalibration:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        body_serial: {type: string}
+        namespace: {type: string}
+        node: {type: string}
+        place: {type: string, description: Where the robot stood}
+        holder: {type: string}
+        episode: {type: string}
+        code: {type: string}
+        method: {type: string}
+        created_by: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time, nullable: true, description: "null: the round has no result"}
+        passed: {type: boolean, description: "All three cameras corrected, none rejected, and its poses kept"}
+        record:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/RobotCalibrationRecord'}]
     SiteNetworkLists:
       type: object
       required: [resourceVersion]

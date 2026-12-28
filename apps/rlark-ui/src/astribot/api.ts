@@ -3,6 +3,7 @@
 import { request, requestJson, withQuery } from "../api.js";
 import type { CRDNode } from "../types.js";
 import type { StationBodyState } from "./lib/bodyCapabilities.js";
+import type { CalibrationPose, CalibrationRound } from "./lib/robotCalibration.js";
 import type { RobotHolder } from "./lib/robotHolder.js";
 import type { RobotPowerDesired } from "./lib/robotPower.js";
 import type { RobotVR } from "./lib/robotVR.js";
@@ -183,6 +184,25 @@ export const stationsApi = {
   // Where in the hall a robot stands (rlark.io/robot-place), "row-number"; "" takes it off. 409: another robot is there.
   setRobotPlace(node: string, namespace: string, place: string) {
     return request(withQuery(`${nodePath(node)}/robot-place`, { namespace }), { method: "PUT", body: { place } });
+  },
+  // The newest rounds of a robot's camera calibration. 409: the serial of its body is not known; 404 NOT_CONFIGURED: the
+  // Gateway has no database.
+  calibrations(node: string, namespace: string, signal: AbortSignal) {
+    return requestJson<{ items: CalibrationRound[] }>(withQuery(`${nodePath(node)}/calibrations`, { namespace }), { signal });
+  },
+  calibration(node: string, namespace: string, id: string, signal: AbortSignal) {
+    return requestJson<{ round: CalibrationRound; poses: CalibrationPose[] }>(
+      withQuery(`${nodePath(node)}/calibrations/${encodeURIComponent(id)}`, { namespace }),
+      { signal },
+    );
+  },
+  async calibrationPicture(node: string, namespace: string, id: string, pose: number, picture: string, signal: AbortSignal) {
+    const path = `${nodePath(node)}/calibrations/${encodeURIComponent(id)}/poses/${pose}/pictures/${encodeURIComponent(picture)}`;
+    return (await request(withQuery(path, { namespace }), { signal })).blob();
+  },
+  // The finished round that is in force; "" is none, for a camera that was changed or knocked.
+  setCalibration(node: string, namespace: string, id: string) {
+    return request(withQuery(`${nodePath(node)}/calibration`, { namespace }), { method: "PUT", body: { id } });
   },
   // A whole-machine restart is a one-shot Node label, not a command: the Gateway writes it once it has checked the
   // robot's holder, enrollment and member Node; the robot's node tuner runs it once per value, under its node-profile,

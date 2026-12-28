@@ -31,7 +31,7 @@
 }
 
 /* The only overlay: identity and state on a top gradient. The picture's lower edge stays free; the hardware controls
-   live in the dock under it. It lets clicks through to the picture except on its own controls. */
+   live in the dock under it. It lets clicks through to the picture except on its own controls and what tells more on hover. */
 .stations-page .station-tile-overlay.is-top {
   position: absolute;
   inset: 0 0 auto;
@@ -44,7 +44,7 @@
   pointer-events: none;
 }
 
-.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps) { pointer-events: auto; }
+.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps, .station-tile-tag[title]) { pointer-events: auto; }
 
 /* The top line wraps instead of squeezing the state label: identity keeps a usable width, and the camera line
    drops below the robot's name on a narrow card. */

@@ -115,9 +115,11 @@
 
 /* Column counts follow the frame's real width (sidebar and zoom included), not the window's. Below five to a row the
    cells are no longer where the robots stand, and the empty ones go. */
-/* Five narrow tiles: the name, the state and the buttons stay, the model and camera lines are in the details. */
+/* Five narrow tiles: the name, the state and the buttons stay, the model and camera lines are in the details. The name
+   shares the checkbox's line, so that the tags under the buttons still fit on the picture. */
 @container stations-frame (max-width: 1480px) {
   .stations-page .is-robot-grid .station-tile-name small { display: none; }
+  .stations-page .is-robot-grid .station-tile-name { flex-basis: 60px; }
 }
 
 @container stations-frame (max-width: 1080px) {

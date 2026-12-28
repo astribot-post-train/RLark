@@ -10,6 +10,8 @@ import { conflict, json, notFound, refusal, type MockState, type Route } from ".
 import { siteNetworkRoute } from "./mockSiteNetwork.js";
 import {
   mockAdmissions,
+  mockCalibrationPoses,
+  mockCalibrations,
   mockSiteNodes,
   mockStationCameraFrame,
   mockStationCameraReport,
@@ -135,16 +137,35 @@ function restartAnnotations({ requestID, startedAt }: MockRestart): Record<strin
   };
 }
 
+// The round in force on each robot, by node name.
+const calibrationsInForce = new Map(
+  Object.entries(mockCalibrations).map(([name, rounds]) => [name, rounds.find((round) => round.record)]),
+);
+
+function calibrationMetadata(name: string) {
+  const round = calibrationsInForce.get(name);
+  if (!round) return {};
+  return {
+    labels: round.passed ? { "rlark.io/calibrated": round.record!.date } : {},
+    annotations: { "rlark.io/calibration": JSON.stringify({ ...round.record, id: round.id }) },
+  };
+}
+
 function mockStationNode({ metadata, spec }: StationItem) {
   const restart = mockRestarts.get(metadata.name);
+  const calibration = calibrationMetadata(metadata.name);
   return {
     apiVersion: "rlinf.io/v1alpha1",
     kind: "Node",
     metadata: {
       name: metadata.name,
       namespace: metadata.namespace,
-      labels: restart ? { [RESTART_REQUEST_LABEL]: restart.requestID } : {},
-      annotations: restart ? restartAnnotations(restart) : {},
+      labels: {
+        ...mockSiteNodes.find((node) => node.node_name === metadata.name)?.labels,
+        ...calibration.labels,
+        ...(restart ? { [RESTART_REQUEST_LABEL]: restart.requestID } : {}),
+      },
+      annotations: { ...calibration.annotations, ...(restart ? restartAnnotations(restart) : {}) },
       resourceVersion: restart ? `mock-${restart.startedAt}` : "mock-0",
     },
     spec: {},
@@ -189,6 +210,25 @@ const cameraRoute: Route = async (method, path) => {
   const [, node, view] = route;
   if (!view) return json(mockStationCameraReport(decodeURIComponent(node)));
   return new Response(mockStationCameraFrame(view), { headers: { "Content-Type": "image/svg+xml" } });
+};
+
+// The robots of mockCalibrations have a Node in the list, which carries their calibration.
+const calibrationRoute: Route = async (method, path, request, state) => {
+  if (method === "GET" && path === "/api/v1/rlinf.io/v1alpha1/nodes")
+    return json({ items: [...state.nodes, ...mockStations.filter(({ metadata }) => metadata.name in mockCalibrations).map(mockStationNode)] });
+  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/calibration(s)?(?:\/([^/]+))?(?:\/poses\/\d+\/pictures\/([^/]+))?$/);
+  if (!route) return;
+  const [, node, many, id, picture] = route;
+  const rounds = mockCalibrations[node] ?? [];
+  if (method === "PUT" && !many) {
+    const { id: chosen } = await request.json();
+    calibrationsInForce.set(node, rounds.find((round) => round.id === chosen));
+    return json({});
+  }
+  if (method !== "GET") return;
+  if (picture) return new Response(mockStationCameraFrame(picture), { headers: { "Content-Type": "image/svg+xml" } });
+  if (!id) return json({ items: rounds });
+  return json({ round: rounds.find((round) => round.id === id), poses: mockCalibrationPoses });
 };
 
 const robotCommandRoute: Route = async (_method, path, request) => {
@@ -278,7 +318,7 @@ const registryRoute: Route = async (method, path, _request, state) => {
 // The answer to a request on one of our routes; undefined for RLark's own. unavailableRoute is last: it refuses the
 // rest of the station routes.
 const routes = [
-  siteNetworkRoute, stationNodeRoute, rejoinRoute, admissionRoute, stationRoute, cameraRoute, robotCommandRoute,
+  siteNetworkRoute, stationNodeRoute, rejoinRoute, admissionRoute, stationRoute, cameraRoute, calibrationRoute, robotCommandRoute,
   provisionRoute, clusterNameRoute, nodeNameRoute, registryRoute, unavailableRoute,
 ];
 export async function astribotMockRoute(method: string, path: string, request: Request, state: MockState) {

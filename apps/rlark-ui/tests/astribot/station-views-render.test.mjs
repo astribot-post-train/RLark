@@ -85,6 +85,28 @@ test("the link list names the sites in the order of the other views", () => {
   assert.match(html, /<span>b<\/span><span>a<\/span>/);
 });
 
+test("a calibrated robot's card says so with the day on hover, muted while it is offline", () => {
+  globalThis.document = { hidden: false };
+  const card = (labels, state) => renderToStaticMarkup(React.createElement(GuestStationTile, {
+    card: {
+      station: { metadata: { name: "s1u-001", namespace: "ns" }, spec: { nodeUID: "uid" }, status: { node: { state } } },
+      node: { metadata: { name: "s1u-001" } },
+      labels: { "rlark.io/node-category": "robot", "rlark.io/robot-place": "2-3", ...labels },
+      zh: false, expanded: false, chosen: false, liveEnabled: false, fps: 10, power: { pending: false, press() {} },
+    },
+    guest: { mediaClient: {}, nodeUID: "uid" },
+  }));
+  const calibrated = { "rlark.io/calibrated": "2026-12-28" };
+  const live = card(calibrated, "Bound");
+  const offline = card(calibrated, "Offline");
+  const never = card({}, "Bound");
+  delete globalThis.document;
+  assert.match(live, /is-good" title="Cameras calibrated on 2026-12-28">Calibrated</);
+  assert.match(live, /<h3[^>]*><span[^>]*>2-3<\/span><\/h3>/);
+  assert.match(offline, /is-muted" title="Cameras calibrated on 2026-12-28">Calibrated</);
+  assert.doesNotMatch(never, /Calibrated/);
+});
+
 test("the robot operator's card has power, driver and the page's own buttons, and nothing of the administrator's", () => {
   globalThis.document = { hidden: false };
   const html = renderToStaticMarkup(React.createElement(GuestStationTile, {

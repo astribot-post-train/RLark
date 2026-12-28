@@ -53,6 +53,12 @@ api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-holder,allow
 api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/station,allow
 api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/station-mark,allow
 api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-place,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibrations,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibrations/:id,allow
+api,operator viewer,GET HEAD,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibrations/:id/poses/:number/pictures/:picture,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibrations/:id/poses/:number,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibrations/:id/result,allow
+api,operator,PUT,/api/v1/rlinf.io/v1alpha1/nodes/:name/calibration,allow
 api,operator,POST,/api/v1/rlinf.io/v1alpha1/nodes/:name/robot-restart,allow
 api,operator,GET,/api/v1/rlinf.io/v1alpha1/nodes/:name/station-logs,allow
 api,operator,GET,/api/v1/rlinf.io/v1alpha1/nodes/:name/vendor-page,allow

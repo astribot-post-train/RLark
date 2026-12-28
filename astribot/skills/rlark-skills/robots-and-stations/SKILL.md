@@ -77,6 +77,18 @@ rlarkctl robot place <节点> 2-3                      # 只给认不出标签�
 rlarkctl robot desk-pdf --out desk.pdf               # 桌面标定板，一页，所有位置共用
 ```
 
+## 相机标定
+
+标定由占着机器人的 Run 做（Fleet 的 `robot.calibrate()`），会动手臂。合格的机器人 `robot list` 的 CALIBRATED 有日期。
+
+```bash
+rlarkctl robot calibrations <节点>                   # 最近 50 轮
+rlarkctl robot calibration <节点> <id> -o json       # 一轮的结果和每个姿势
+rlarkctl robot calibration-picture <节点> <id> <姿势> <图名> --out x.jpg
+rlarkctl robot set-calibration <节点> ""             # 换过或碰过相机：清掉，机器人算没标定
+rlarkctl robot set-calibration <节点> <id>           # 让以前的一轮重新生效
+```
+
 ## 场站记录
 
 ```bash

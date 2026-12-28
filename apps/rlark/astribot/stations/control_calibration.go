@@ -240,14 +240,22 @@ func (r ControlRoutes) putInForce(c *gin.Context, round *db.RobotCalibration) {
 type calibrationResult struct {
 	Date    string `json:"date"`
 	Cameras map[string]struct {
-		Correction [4][4]float64 `json:"correction"`
+		Correction [][]float64 `json:"correction"`
 	} `json:"cameras"`
 	Rejected map[string]string `json:"rejected"`
 }
 
 func calibrationResultOf(record json.RawMessage) (calibrationResult, error) {
 	var result calibrationResult
-	if err := json.Unmarshal(record, &result); err != nil {
+	err := json.Unmarshal(record, &result)
+	shaped := err == nil && result.Cameras != nil
+	for _, camera := range result.Cameras {
+		shaped = shaped && len(camera.Correction) == 4
+		for _, row := range camera.Correction {
+			shaped = shaped && len(row) == 4
+		}
+	}
+	if !shaped {
 		return result, errors.New("a result has a date, cameras with their 4x4 correction, and the rejected ones with why")
 	}
 	if _, err := time.Parse(time.DateOnly, result.Date); err != nil {

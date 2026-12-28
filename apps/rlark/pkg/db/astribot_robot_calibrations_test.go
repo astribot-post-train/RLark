@@ -52,6 +52,12 @@ func TestRobotCalibrationsPostgres(t *testing.T) {
 	require.JSONEq(t, `{"a": 1}`, string(poses[0].Record))
 	require.Empty(t, poses[1].Pictures)
 
+	other := *shown // another robot that writes under the ID of this round
+	other.BodySerial, other.Record = "SN-"+uuid.NewString(), json.RawMessage(`{"date": "2026-12-01"}`)
+	require.ErrorIs(t, database.AddCalibrationPose(ctx, &other, &RobotCalibrationPose{Number: 3, Record: json.RawMessage(`{}`)}, nil), errAnotherBody)
+	_, err = database.FinishCalibration(ctx, &other, true)
+	require.ErrorIs(t, err, errAnotherBody)
+
 	shown.Record = json.RawMessage(`{"date": "2026-12-28"}`)
 	finished, err := database.FinishCalibration(ctx, shown, true)
 	require.NoError(t, err)
@@ -62,6 +68,14 @@ func TestRobotCalibrationsPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, again.Passed)
 	require.JSONEq(t, `{"date": "2026-12-28"}`, string(again.Record), "the first result stands")
+
+	// The first pose sent again with something else, and a pose that comes after the result.
+	require.NoError(t, database.AddCalibrationPose(ctx, shown, &RobotCalibrationPose{Number: 1, Record: json.RawMessage(`{"b": 2}`)},
+		map[string][]byte{"late": []byte("late")}))
+	require.ErrorContains(t, database.AddCalibrationPose(ctx, shown, &RobotCalibrationPose{Number: 3, Record: json.RawMessage(`{}`)}, nil), "finished")
+	_, unchanged, err := database.RobotCalibration(ctx, serial, shown.ID)
+	require.NoError(t, err)
+	require.Equal(t, poses, unchanged)
 
 	bare := round(started.Add(-time.Hour))
 	bare.Record = json.RawMessage(`{"date": "2026-12-23"}`)
