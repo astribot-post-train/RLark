@@ -11,7 +11,7 @@ from camera_frames import decoded
 PLACE = "rlark.io/place"
 PLACES_PER_ROW, FIRST_TAG, LAST_TAG = 5, 20, 259
 LOOK_SECONDS = 30.0
-SCALE = 3  # an 18 mm tag is some twenty pixels wide in the head's picture, which the detector often misses as it is
+SCALE = 4  # a 16 mm tag is some twenty pixels wide in the head's picture, which the detector often misses as it is
 cv2.setNumThreads(1)  # each thread of the detector keeps memory of its own: with them the container outgrows its limit
 FAMILY = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
 

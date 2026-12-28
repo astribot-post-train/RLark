@@ -13,7 +13,7 @@ const (
 	deskTags          = 12
 	deskMillimeter    = 40
 	firstPlaceTag     = 20 // 12 to 19 are free
-	gripperMillimeter = 18
+	gripperMillimeter = 16 // 18 with the white around it, which is what a gripper has room for
 )
 
 // Tag is one printed tag; SizeMM is the edge of its black square.

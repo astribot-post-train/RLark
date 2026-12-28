@@ -1109,7 +1109,7 @@ paths:
       summary: The AprilTags of every place in the hall, as JSON or the sheets to print (any signed-in account)
       description: >-
         By one tag (family 36h11) a camera knows a place, "row-number" with five to a row, and which gripper it is on. The
-        tags of a place are stuck on the robot that stands there. A tag's black square is 18 mm; the left hand's ID is
+        tags of a place are stuck on the robot that stands there. A tag's black square is 16 mm, 18 mm with the white it is cut out with; the left hand's ID is
         20 + 2 x ((row - 1) x 5 + number - 1), the right hand's one more. pdf has a line for each row of the hall, each tag
         in a cut outline with its place and hand under it; desk is one page, the tags 0-11 at 40 mm, the same everywhere.
       parameters:

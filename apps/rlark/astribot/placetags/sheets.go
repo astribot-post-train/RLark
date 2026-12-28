@@ -45,14 +45,14 @@ func (p *page) text(left, baseline, points float64, text string) {
 	fmt.Fprintf(p, "0 g BT /F %.4f Tf %.4f %.4f Td (%s) Tj ET\n", points*25.4/72, left, p.height-baseline, text)
 }
 
-// tag draws the tag with the corner of its white margin (one cell wide) at left, top.
+// tag draws the tag with the corner of its black square at left, top.
 func (p *page) tag(left, top float64, tag Tag) {
 	cell := float64(tag.SizeMM) / 8
-	p.rect(left+cell, top+cell, 8*cell, 8*cell, 0)
+	p.rect(left, top, 8*cell, 8*cell, 0)
 	bits, _ := strconv.ParseUint(codes[tag.ID], 16, 64)
 	for i := range 36 {
 		if bits>>(35-i)&1 == 1 {
-			p.rect(left+float64(2+i%6)*cell, top+float64(2+i/6)*cell, cell, cell, 1)
+			p.rect(left+float64(1+i%6)*cell, top+float64(1+i/6)*cell, cell, cell, 1)
 		}
 	}
 }
@@ -64,11 +64,11 @@ const (
 	rightHand = "383 850 m 372 794 358 736 341 679 c 57 679 l 57 562 l 299 562 l 238 416 150 283 22 197 c 46 173 84 129 101 101 c 160 144 212 194 257 251 c 257 -91 l 377 -91 l 377 -35 l 750 -35 l 750 -86 l 876 -86 l 876 400 l 355 400 l 383 452 408 506 429 562 c 945 562 l 945 679 l 469 679 l 484 728 497 777 509 826 c h 377 81 m 377 284 l 750 284 l 750 81 l h"
 )
 
-// cutTag draws the tag in a dashed cut outline, and outside it, under the tag, its place and hand.
+// cutTag draws the tag in a dashed cut outline with a millimeter of white around it, and outside it, under the tag, its place and hand.
 func (p *page) cutTag(left, top float64, tag Tag, place, hand string) {
 	const points, em = 9.0, 9.0 * 25.4 / 72
-	width := float64(tag.SizeMM) * 10 / 8
-	p.tag(left, top, tag)
+	width := float64(tag.SizeMM) + 2
+	p.tag(left+1, top+1, tag)
 	fmt.Fprintf(p, "0.6 G 0.15 w [1.4 1] 0 d %.4f %.4f %.4f %.4f re S\n", left, p.height-top-width, width, width)
 	baseline, label := top+width+4, place+"-"
 	p.text(left, baseline, points, label)
@@ -82,7 +82,7 @@ func (p *page) cutTag(left, top float64, tag Tag, place, hand string) {
 func DeskSheet() []byte {
 	p := newPage("Desk sheet, the same everywhere: keep it whole", pageShort, pageLong)
 	for id := range deskTags {
-		p.tag(margin+float64(id%3)*65, 18+float64(id/3)*68, Tag{ID: id, SizeMM: deskMillimeter})
+		p.tag(margin+5+float64(id%3)*65, 23+float64(id/3)*68, Tag{ID: id, SizeMM: deskMillimeter})
 	}
 	return pdf([]*page{p})
 }
@@ -97,7 +97,7 @@ func GripperSheets(places []Place) []byte {
 		}
 		p, left, top := pages[len(pages)-1], margin+column*54, 16+float64(line)*31
 		p.cutTag(left, top, place.Left, place.Name, leftHand)
-		p.cutTag(left+24.5, top, place.Right, place.Name, rightHand)
+		p.cutTag(left+22, top, place.Right, place.Name, rightHand)
 	}
 	return pdf(pages)
 }
