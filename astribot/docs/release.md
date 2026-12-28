@@ -127,6 +127,7 @@ addons:
 - `storage-relay` v0.1.4：只简化模板里 `readOnly` 的比较，渲染出的对象不变。
 - `site-registry` v0.3.2、`fleet-episode-relay` v0.1.2、`shared-workspace` v0.1.1：建卷和挂载的脚本与节点安装器共用（`astribot_shared/volume-image.sh`、`mount-unit.sh`），做出的卷不变；`node-volumes.sh` 已删，目录里已有数据时的报错改为先把数据挪开。`site-registry` 和 `fleet-episode-relay` 填了 `volumeSize` 时，`dataDir`、`cacheDir` 上已有的挂载如果就在节点自己的盘上（例如从根盘 bind mount），初始化容器会以 `is not a volume of its own` 失败；以前只要是挂载点就接受，升级前先看一眼。清单里重复的片段也改用 `astribot_shared/`，所以升级时三个 Addon 的 Pod 都会换一次，包括不建卷的 `site-registry` `role: mirror`（配置注解的写法变了）和 `shared-workspace` `role: mount`（循环和就绪检查重写）。
 - `csi-driver-nodepath` v0.1.3、`csi-driver-rclone` v0.2.2、`node-ingress-shaping` v0.1.1、`node-kernel` v0.1.2、`node-ssh-keys` v0.1.5、`nvidia-gpu` v0.1.3、`package-proxy` v0.1.1、`rdma-device-plugin` v0.3.1、`registry-trust` v0.2.5、`storage-relay` v0.1.5：清单里重复的片段和脚本改用 `astribot_shared/` 里的一份。`registry-trust` 不再有机器人专用的 `registry-trust-robot`（机器人用安装包的运行时，不改也不重启）。
+- `s1u-robot` v1.10.23（和这棵树构建的 `rlark/s1u-robot` 镜像、Fleet 新的 `lamp-bridge` 镜像一起上线，先后不限：旧灯桥收到位置只是不念工位号）：呼叫、点名和工位播报按机器人的位置喊，如“四排一号”。换的时候每台机器人的设备层重启一次。
 - `s1u-robot` v1.10.22（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：左右手的位置标签贴反也认。换的时候每台机器人的设备层重启一次。
 - `s1u-robot` v1.10.21（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：位置标签在 OpenCV 4.2 上读得稳，一只手的标签就够，连续两次看到同一位置才写。换的时候每台机器人的设备层重启一次。
 - `s1u-robot` v1.10.20（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`video` 容器认出双手上的位置标签，写节点标签 `rlark.io/place`。换的时候每台机器人的设备层重启一次。

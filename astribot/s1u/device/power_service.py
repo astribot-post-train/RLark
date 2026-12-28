@@ -36,7 +36,9 @@ HARDWARE_TOPIC, DRIVER_TOPIC = "/astribot_error_code/device_driver", "/astribot_
 HARDWARE_SERVICE = "/hardware_request_service"
 PIDFD_OPEN = 434  # the system call (Python 3.8 has no os.pidfd_open)
 CONTROL_PORT = 5143  # the vendor's control process
-STATION, CALL_MUTE = "rlark.io/station", "rlark.io/robot-call-mute"
+# Where the robot stands, read off the tags on its hands or set by people, and its Station's name.
+PLACE, PLACE_SET, STATION = "rlark.io/place", "rlark.io/robot-place", "rlark.io/station"
+CALL_MUTE = "rlark.io/robot-call-mute"
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -50,7 +52,9 @@ def power_report(power):
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
     return dict(robot.monitor.state(), restart=power.restart.now, desired=robot.desired.state,
-                waiting=power.convergence.waiting, station=labels.get(STATION),
+                waiting=power.convergence.waiting,
+                # What the robot is called by aloud (Fleet's lamp bridge).
+                station=labels.get(PLACE) or labels.get(PLACE_SET) or labels.get(STATION),
                 station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
