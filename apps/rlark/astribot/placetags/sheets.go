@@ -81,8 +81,8 @@ func (p *page) cutTag(left, top float64, tag Tag, place, hand string) {
 // DeskSheet is the one page that lies on the table while cameras are calibrated, wherever that is.
 func DeskSheet() []byte {
 	p := newPage("Desk sheet, the same everywhere: keep it whole", pageShort, pageLong)
-	for id := range deskTags {
-		p.tag(margin+5+float64(id%3)*65, 23+float64(id/3)*68, Tag{ID: id, SizeMM: deskMillimeter})
+	for i := range deskTags {
+		p.tag(margin+float64(i%deskColumns)*37.5, 22+float64(i/deskColumns)*37.5, Tag{ID: firstDeskTag + i, SizeMM: deskMillimeter})
 	}
 	return pdf([]*page{p})
 }

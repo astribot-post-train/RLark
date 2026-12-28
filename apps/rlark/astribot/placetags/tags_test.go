@@ -7,8 +7,8 @@ import (
 
 func TestEveryTagHasAnIDOfItsOwn(t *testing.T) {
 	owner := map[int]string{}
-	for id := range deskTags {
-		owner[id] = "desk"
+	for i := range deskTags {
+		owner[firstDeskTag+i] = "desk"
 	}
 	for _, place := range Places(MaxRows) {
 		for hand, tag := range map[string]Tag{"left": place.Left, "right": place.Right} {

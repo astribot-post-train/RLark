@@ -10,9 +10,13 @@ const (
 	// MaxRows is how many rows have places.
 	MaxRows = 24
 
-	deskTags          = 12
-	deskMillimeter    = 40
-	firstPlaceTag     = 20 // 12 to 19 are free
+	// The desk sheet's tags, after the last place's: as many as a page holds at a size the head camera reads from its table.
+	firstDeskTag   = 300
+	deskColumns    = 5
+	deskTags       = 7 * deskColumns
+	deskMillimeter = 30
+
+	firstPlaceTag     = 20
 	gripperMillimeter = 16 // 18 with the white around it, which is what a gripper has room for
 )
 
