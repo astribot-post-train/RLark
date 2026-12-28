@@ -17,8 +17,9 @@ FAMILY = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
 
 
 def place_in(jpeg):
-    """The place of the tags on the robot's own hands, or None: in the lower half of the head's picture, the left tag on
-    the left and the right one on the right. One hand is enough, as a shiny tape often hides the other's tag."""
+    """The place of the tags on the robot's own hands, in the lower half of the head's picture, or None when there is no
+    tag or tags of two places. One hand is enough, as a shiny tape often hides the other's tag, and the left and the
+    right tag may be swapped."""
     image = decoded(jpeg, cv2.IMREAD_GRAYSCALE)
     if image is None:
         return None
@@ -26,13 +27,13 @@ def place_in(jpeg):
     # A cell is about two pixels: with less of its blurred edge left out (the default) OpenCV 4.2 misses most tags.
     reading = cv2.aruco.DetectorParameters_create()
     reading.perspectiveRemoveIgnoredMarginPerCell = 0.25
-    corners, tags, _ = cv2.aruco.detectMarkers(hands, FAMILY, parameters=reading)
-    places = set()
-    for corner, tag in zip(corners, [] if tags is None else numpy.ravel(tags)):
-        place, right = divmod(int(tag) - FIRST_TAG, 2)
-        if FIRST_TAG <= tag <= LAST_TAG and right == (corner[..., 0].mean() > hands.shape[1] / 2):
-            places.add("%d-%d" % (place // PLACES_PER_ROW + 1, place % PLACES_PER_ROW + 1))
-    return places.pop() if len(places) == 1 else None
+    _, tags, _ = cv2.aruco.detectMarkers(hands, FAMILY, parameters=reading)
+    seen = [] if tags is None else numpy.ravel(tags)
+    places = {(int(tag) - FIRST_TAG) // 2 for tag in seen if FIRST_TAG <= tag <= LAST_TAG}
+    if len(places) != 1:
+        return None
+    row, number = divmod(places.pop(), PLACES_PER_ROW)
+    return "%d-%d" % (row + 1, number + 1)
 
 
 def follow_place(cameras, published):
