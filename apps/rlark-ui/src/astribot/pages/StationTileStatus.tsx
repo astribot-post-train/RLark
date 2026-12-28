@@ -103,7 +103,7 @@ function LocateCallButton({ commands, disabled, zh }: {
       aria-pressed={calling} disabled={commands.callPending || disabled}
       title={calling
         ? t("停止呼叫定位，恢复正常灯色", "Stop locate call")
-        : t("呼叫机器人：亮红灯并每 10 秒播报本机编号", "Locate robot: red lamp and voice alert every 10 s")}
+        : t("呼叫机器人：亮红灯并每 10 秒喊一次它的位置，如“四排一号”", "Locate robot: red lamp, and its place said every 10 s")}
       onClick={() => void commands.toggleCall()}
     >
       {calling ? t("呼叫中", "Calling") : t("呼叫", "Call")}

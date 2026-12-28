@@ -177,6 +177,10 @@ def test_the_service_answers_on_its_unix_socket_only(tmp_path):
     service.robot.node.annotations = {"rlark.io/station-mark-set": json.dumps(mark)}
     body = call("GET", "/power")[1]
     assert (body["waiting"], body["station"], body["station_mark"]) == ("emergency stop", "S03", mark)
+    service.robot.node.labels = {"rlark.io/station": "S03", "rlark.io/robot-place": "4-2"}
+    assert call("GET", "/power")[1]["station"] == "4-2"
+    service.robot.node.labels["rlark.io/place"] = "4-1"
+    assert call("GET", "/power")[1]["station"] == "4-1"
     service.robot.node.labels = {}
     service.robot.node.annotations = {}  # the mark cleared, the Station taken off
     body = call("GET", "/power")[1]

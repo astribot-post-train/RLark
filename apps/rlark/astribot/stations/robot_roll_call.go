@@ -20,7 +20,7 @@ type rollCallResult struct {
 	Phase     string `json:"phase,omitempty"`
 }
 
-// rollCallRequest is what the robot's power service is asked. RobotID is what its speaker says, Before the permit a
+// rollCallRequest is what the robot's power service is asked. RobotID is the number it checks as its own, Before the permit a
 // check gave.
 type rollCallRequest struct {
 	Action    poseAction      `json:"action"`
@@ -84,7 +84,7 @@ func (r RobotRoutes) startRollCall(
 	if refused := undriven(node); refused != nil {
 		return refusedAnswer(refused)
 	}
-	// Use the registered robot number. A caller cannot choose text for the speaker.
+	// The registered robot number: a caller cannot choose text for the speaker.
 	if request.RobotID = node.Labels[RobotIDLabel]; request.RobotID == "" {
 		return refusedAnswer(refuse.Conflict("missing_robot_id"))
 	}
