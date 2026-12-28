@@ -34,6 +34,19 @@ const fleet = [station("gpu-1", "a", "Bound", {}), station("s1u-2", "b"), statio
 const metaByKey = new Map(fleet.map((item) => [keyOf(item), extractStationMeta(item)]));
 const names = (items) => items.map((item) => item.metadata.name);
 
+// The page's fleet hook over the libraries it uses.
+const fleetPage = () => {
+  const { react, render } = hookRuntime();
+  const { useStationFleet } = loadPage("useStationFleet.ts", {
+    react,
+    "../lib/controlledRobot": controlledRobot, "../lib/nodeRestart": {}, "../lib/robotHolder": robotHolder,
+    "../lib/robotPower.js": robotPower, "../lib/stationCameras": stationCameras, "../lib/stationDisplay": stationDisplay,
+    "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
+    "../lib/stationSummary": stationSummary, "../lib/cameraWallLayout": { WALL_PAGE_SIZE: 9 },
+  });
+  return { render, useStationFleet };
+};
+
 test("the page's stop reaches every robot that is not retired, by its Node or by the public list", () => {
   const node = (name) => ({ metadata: { name, namespace: "ns-b", labels: robotLabels } });
   const nodesByKey = { "ns-b/s1u-3": node("s1u-3"), "ns-b/s1u-9": node("s1u-9"), "ns-b/s1u-2": node("s1u-2") };
@@ -97,14 +110,7 @@ test("the camera alert and the camera cells read the same report: the Node's, el
   const siteNodes = { "b/s1u-2": { cameras: report("ok") } };
   const node = { metadata: { ...item.metadata, labels: robotLabels, annotations: { "rlark.io/cameras": report("absent") } } };
   const shown = (nodesByKey) => {
-    const { react, render } = hookRuntime();
-    const { useStationFleet } = loadPage("useStationFleet.ts", {
-      react,
-      "../lib/controlledRobot": controlledRobot, "../lib/nodeRestart": {}, "../lib/robotHolder": robotHolder,
-      "../lib/robotPower.js": robotPower, "../lib/stationCameras": stationCameras, "../lib/stationDisplay": stationDisplay,
-      "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
-      "../lib/stationSummary": stationSummary, "../lib/cameraWallLayout": { WALL_PAGE_SIZE: 9 },
-    });
+    const { render, useStationFleet } = fleetPage();
     const { fleetByKey, metaByKey } = render(() => useStationFleet({
       data: { items: [item], clusters, nodesByKey, siteNodes }, admissionsByKey: new Map(), holderMachines: {},
       publicInventory: false, filters, chosen: new Set(),
@@ -115,6 +121,20 @@ test("the camera alert and the camera cells read the same report: the Node's, el
   };
   assert.deepEqual(shown({ [keyOf(item)]: node }), [true, "failed"]);
   assert.deepEqual(shown({}), [false, "online"]);
+});
+
+test("a filter that hides servers alone leaves the empty places, one that hides a robot does not", () => {
+  const { render, useStationFleet } = fleetPage();
+  const items = [station("gpu-1", "b", "Bound", {}), station("s1u-1", "b"), station("s1u-2", "b", "Offline")];
+  const layByPlace = (patch) => render(() => useStationFleet({
+    data: { items, clusters: [{ id: "b", name: "b", agentNamespace: "ns-b" }], nodesByKey: {},
+      siteNodes: { "b/s1u-1": { labels: robotLabels }, "b/s1u-2": { labels: robotLabels } } },
+    admissionsByKey: new Map(), holderMachines: {}, publicInventory: false, chosen: new Set(),
+    filters: { ...filters, sort: "place", ...patch },
+    layout: { collapsed: new Set(), cardPage: 1, cardPageSize: 9, wallKeys: new Set(), wallPage: 1 },
+  })).layByPlace;
+  assert.deepEqual([layByPlace({}), layByPlace({ summaryFilter: "robots" })], [true, true]);
+  assert.deepEqual([layByPlace({ phase: "Offline" }), layByPlace({ sort: "name" })], [false, false]);
 });
 
 test("robots are laid out as they stand, five to a row, and a place without a robot stays empty", () => {
