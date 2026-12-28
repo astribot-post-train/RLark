@@ -19,6 +19,8 @@ var controlFields = []struct {
 	{true, RobotClaimSetAnnotation, robotClaimRefused},
 	{true, RobotRestartAnnotation, robotRestartRefused},
 	{false, RobotPlaceLabel, robotPlaceRefused},
+	{false, CalibratedLabel, calibrationRefused},
+	{true, CalibrationAnnotation, calibrationRefused},
 	{false, StationMarkLabel, stationMarkRefused},
 	{true, StationMarkAnnotation, stationMarkRefused},
 	{false, stationv1alpha1.StationLabel, stationLabelRefused},

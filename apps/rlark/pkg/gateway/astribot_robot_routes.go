@@ -39,9 +39,14 @@ func (g *Gateway) nodeStore() stations.NodeStore {
 }
 
 func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
+	var calibrations stations.CalibrationStore
+	if g.dbClient != nil {
+		calibrations = g.dbClient
+	}
 	return stations.ControlRoutes{
-		NodeStore:  g.nodeStore(),
-		Admissions: g.nodeAdmissions,
+		NodeStore:    g.nodeStore(),
+		Calibrations: calibrations,
+		Admissions:   g.nodeAdmissions,
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},

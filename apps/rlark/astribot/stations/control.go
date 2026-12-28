@@ -27,6 +27,8 @@ type NodeStore struct {
 // ControlRoutes binds what is asked of one robot's Node to the Gateway's node store and authorization.
 type ControlRoutes struct {
 	NodeStore
+	// Calibrations is nil on a Gateway without a database.
+	Calibrations  CalibrationStore
 	Admissions    func(string) dynamic.ResourceInterface
 	AuthorizeNode func(*gin.Context, string, string) bool
 	Actor         func(*gin.Context) string
@@ -45,6 +47,7 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 	nodes.PUT("/:name/robot-place", requireOperator, r.setPlace)
 	nodes.PUT("/:name/robot-claim", r.notHeld, r.claim)
 	nodes.DELETE("/:name/robot-claim", r.release)
+	r.registerCalibrations(nodes, requireOperator)
 }
 
 // RobotIDLabel is a robot's number on its Node, next to its model (stationv1alpha1.RobotModelLabel); a node without a
