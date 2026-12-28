@@ -127,6 +127,7 @@ addons:
 - `storage-relay` v0.1.4：只简化模板里 `readOnly` 的比较，渲染出的对象不变。
 - `site-registry` v0.3.2、`fleet-episode-relay` v0.1.2、`shared-workspace` v0.1.1：建卷和挂载的脚本与节点安装器共用（`astribot_shared/volume-image.sh`、`mount-unit.sh`），做出的卷不变；`node-volumes.sh` 已删，目录里已有数据时的报错改为先把数据挪开。`site-registry` 和 `fleet-episode-relay` 填了 `volumeSize` 时，`dataDir`、`cacheDir` 上已有的挂载如果就在节点自己的盘上（例如从根盘 bind mount），初始化容器会以 `is not a volume of its own` 失败；以前只要是挂载点就接受，升级前先看一眼。清单里重复的片段也改用 `astribot_shared/`，所以升级时三个 Addon 的 Pod 都会换一次，包括不建卷的 `site-registry` `role: mirror`（配置注解的写法变了）和 `shared-workspace` `role: mount`（循环和就绪检查重写）。
 - `csi-driver-nodepath` v0.1.3、`csi-driver-rclone` v0.2.2、`node-ingress-shaping` v0.1.1、`node-kernel` v0.1.2、`node-ssh-keys` v0.1.5、`nvidia-gpu` v0.1.3、`package-proxy` v0.1.1、`rdma-device-plugin` v0.3.1、`registry-trust` v0.2.5、`storage-relay` v0.1.5：清单里重复的片段和脚本改用 `astribot_shared/` 里的一份。`registry-trust` 不再有机器人专用的 `registry-trust-robot`（机器人用安装包的运行时，不改也不重启）。
+- `s1u-robot` v1.10.20（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`video` 容器认出双手上的位置标签，写节点标签 `rlark.io/place`。换的时候每台机器人的设备层重启一次。
 - `s1u-robot` v1.10.19（和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：包含上面 v1.10.18 的全部内容（`h264` 容器；现网取值里有 `cameraRTSPPrefix`、`cameraSourceSecret` 就先删掉；换完马上换 Fleet Dashboard 和控制台），顺序也照[相机直播设计](camera/relay-design.zh-CN.md) §10。另外：接管和归还机器人的脚本（`bootstrap/handover/`）重写，`release-entry.sh` 改由 `orin.py` 生成；ClusterRole 去掉对 Node 的 `list`，上线前确认没有机器人（包括关着机的）还带着 v1.10.3 或更早的 Pod，那种 Pod 开机后读不到 Node、不会上电。
 
 ## 提高文档级别的改动（分两次 apply）

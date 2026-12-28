@@ -8,7 +8,7 @@ import "./placeTagsPanel.css";
 // The sheets of the tags that say where a robot stands, to print.
 export function PlaceTagsPanel({ zh }: { zh: boolean }) {
   const t = bilingual(zh);
-  const [rows, setRows] = useState(13);
+  const [rows, setRows] = useState(12);
   const download = useAction();
   const save = (format: "pdf" | "desk", file: string) =>
     void download.run(async () => {
@@ -27,8 +27,8 @@ export function PlaceTagsPanel({ zh }: { zh: boolean }) {
           <strong>{t("位置标签", "Place tags")}</strong>
           <small>
             {t(
-              "按「排-号」编号的 AprilTag（36h11），每排 5 个位置，左右夹爪不同。贴在站在那个位置的机器人夹爪上，看到标签就知道它在哪；机器人换了位置要换贴。每只手三个尺寸 28 / 20 / 14 mm，贴得下哪个贴哪个。桌面标定板所有位置共用一页。按 100% 打印，不要“适应页面”。",
-              "AprilTags (36h11) numbered row-place, five places to a row, different for the left and right gripper. Stick them on the robot that stands there: a tag in view tells where it is, and a robot that moves gets the tags of its new place. Each hand has three sizes, 28 / 20 / 14 mm: stick whichever fits. The desk sheet is one page for all places. Print at 100%, not fit to page.",
+              "按「排-号」编号的 AprilTag（36h11），每排 5 个位置，左右夹爪不同。贴在站在那个位置的机器人夹爪上，它用头部相机自己认出位置；换了位置要换贴。黑框边长 18 mm，PDF 里一行就是场地的一排。桌面标定板所有位置共用一页。按 100% 打印，不要“适应页面”。",
+              "AprilTags (36h11) numbered row-place, five places to a row, different for the left and right gripper. Stick them on the robot that stands there: its head camera reads the place off them, and a robot that moves gets the tags of its new place. The black square is 18 mm, and a line of the PDF is a row of the hall. The desk sheet is one page for all places. Print at 100%, not fit to page.",
             )}
           </small>
         </div>

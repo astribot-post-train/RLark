@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	// RobotPlaceLabel is where in the hall a robot stands, "row-number" as 2-3: the place whose tags (placetags) it bears.
+	// RobotPlaceLabel is where in the hall a robot stands, "row-number" as 2-3, set by people for a robot that cannot
+	// read it off the tags on its hands (placetags; the Addon s1u-robot writes that as rlark.io/place).
 	RobotPlaceLabel   = "rlark.io/robot-place"
 	robotPlaceRefused = "a robot's place is set through PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-place"
 )

@@ -23,6 +23,7 @@ import camera_orin  # noqa: E402
 import camera_reasons  # noqa: E402
 import camera_h264  # noqa: E402
 import camera_recovery  # noqa: E402
+import place_tags  # noqa: E402
 
 BODIES = json.loads((Path(__file__).resolve().parents[1] / "tuner/bodies.json").read_text())
 
@@ -892,3 +893,24 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     # The hourly one, and once its blank outlasted the settle time one for the silence: then frames, and nothing more.
     assert robot.restarts == [retried, retried + 36] and robot.said()["state"] == "stuck"
     assert robot.recovery.retried_at == retried
+
+
+def hands(*tags):
+    """The head's picture with a tag of 23 pixels on each hand: (ID, x, y)."""
+    picture = numpy.full((720, 1280), 150, numpy.uint8)
+    for tag, x, y in tags:
+        printed = cv2.copyMakeBorder(cv2.aruco.drawMarker(place_tags.FAMILY, tag, 80), 10, 10, 10, 10, cv2.BORDER_CONSTANT, value=255)
+        picture[y:y + 29, x:x + 29] = cv2.resize(printed, (29, 29), interpolation=cv2.INTER_AREA)
+    return cv2.imencode(".jpg", cv2.GaussianBlur(picture, (0, 0), 0.7))[1].tobytes()
+
+
+@pytest.mark.skipif(not hasattr(cv2.aruco, "detectMarkers"), reason="the robot's OpenCV (4.2) has another interface")
+def test_the_place_is_the_one_both_hands_bear():
+    left, right = (150, 600), (1050, 630)
+    assert place_tags.place_in(hands((20, *left), (21, *right))) == "1-1"
+    assert place_tags.place_in(hands((34, *left), (35, *right))) == "2-3"
+    assert place_tags.place_in(hands((148, *left), (149, *right))) == "13-5"
+    assert place_tags.place_in(hands((34, *left))) is None  # one hand
+    assert place_tags.place_in(hands((34, *left), (37, *right))) is None  # tags of two places
+    assert place_tags.place_in(hands((34, 150, 100), (35, 1050, 100))) is None  # a robot across the table
+    assert place_tags.place_in(b"not a picture") is None

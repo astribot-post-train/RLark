@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
 import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
-import { placeCells } from "../../dist/test/astribot/lib/robotPlace.js";
+import { placeCells, robotPlace } from "../../dist/test/astribot/lib/robotPlace.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as stationCameras from "../../dist/test/astribot/lib/stationCameras.js";
 import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
@@ -134,4 +134,9 @@ test("robots are laid out as they stand, five to a row, and a place without a ro
   const later = placeCells([sorted[2]], [...sorted, at("s1u-5", "10-4")], placeOf);
   assert.deepEqual([later.cells[0].place, later.cells.length], ["10-1", 5]);
   assert.deepEqual(shown(later), [["10-1", true], ["10-4", false]]);
+  // Of two robots that say one place the second comes after the grid.
+  const twice = [at("s1u-6", "1-1"), at("s1u-7", "1-1")];
+  assert.deepEqual([shown(placeCells(twice, twice, placeOf)), names(placeCells(twice, twice, placeOf).rest)], [[["1-1", true]], ["s1u-7"]]);
+  // What the robot read off its hands goes before what people set.
+  assert.equal(robotPlace({ "rlark.io/place": "3-1", "rlark.io/robot-place": "1-1" }), "3-1");
 });

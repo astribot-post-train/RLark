@@ -13,7 +13,7 @@ import (
 // handlePlaceTags answers GET /place-tags: the gripper tags of every place of the first ?rows= rows, as JSON (the default)
 // or as the sheets to print (format=pdf); format=desk is the desk sheet, the same everywhere.
 func (g *Gateway) handlePlaceTags(c *gin.Context) {
-	rows, err := strconv.Atoi(c.DefaultQuery("rows", "13"))
+	rows, err := strconv.Atoi(c.DefaultQuery("rows", "12"))
 	if err != nil || rows < 1 || rows > placetags.MaxRows {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, fmt.Sprintf("rows is 1 to %d", placetags.MaxRows))
 		return

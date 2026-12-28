@@ -23,6 +23,7 @@ from camera_frames import Cameras  # noqa: E402
 from camera_http import SILENT_SECONDS, handler, report  # noqa: E402
 from camera_orin import VENDOR  # noqa: E402
 from camera_recovery import SETTLE_SECONDS, Recovery  # noqa: E402
+from place_tags import PLACE, follow_place  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
 TOPIC = "/astribot_camera/%s/color_compress/compressed"
@@ -132,6 +133,7 @@ def main():
         rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg,
                          lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
+    vital(follow_place, cameras, metadata["labels"].get(PLACE))
     vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.driver.last_at)
     capabilities = json.loads(Path(__file__).with_name("capabilities.json").read_text())  # the image's (Dockerfile)
     body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
