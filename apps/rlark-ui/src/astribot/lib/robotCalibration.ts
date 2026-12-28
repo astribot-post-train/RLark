@@ -1,7 +1,7 @@
 import type { ApiError } from "../../api.js";
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 
-// A round's result as the application that calibrates wrote it. On a robot's Node (annotation rlark.io/calibration) it
+// A round's result as the application that calibrates wrote it. On a robot's Node (annotation rlark.io/robot-calibration) it
 // is the calibration in force, with the round's id.
 export interface CalibrationRecord {
   id?: string;

@@ -24,8 +24,8 @@ const (
 	// CalibratedLabel is on a robot's Node while the calibration in force passed: the day it was made.
 	CalibratedLabel = "rlark.io/calibrated"
 	// CalibrationAnnotation is the calibration in force, a round's result with its id: what applications correct the
-	// robot's cameras by.
-	CalibrationAnnotation = "rlark.io/calibration"
+	// robot's cameras by. An agent keeps the robot-* ones of a management Node and removes others its node lacks.
+	CalibrationAnnotation = "rlark.io/robot-calibration"
 	// bodySerialAnnotation is the SN of a robot's body as the robot's tuner reads it.
 	bodySerialAnnotation = "rlark.io/body-serial"
 

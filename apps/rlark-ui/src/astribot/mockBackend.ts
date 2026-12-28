@@ -147,7 +147,7 @@ function calibrationMetadata(name: string) {
   if (!round) return {};
   return {
     labels: round.passed ? { "rlark.io/calibrated": round.record!.date } : {},
-    annotations: { "rlark.io/calibration": JSON.stringify({ ...round.record, id: round.id }) },
+    annotations: { "rlark.io/robot-calibration": JSON.stringify({ ...round.record, id: round.id }) },
   };
 }
 

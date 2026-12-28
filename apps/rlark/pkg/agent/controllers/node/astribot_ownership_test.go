@@ -1,6 +1,10 @@
 package node
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+)
 
 func TestManagementOwnedNodeLabels(t *testing.T) {
 	t.Cleanup(func() { siteOwnedLabels = nil })
@@ -37,6 +41,11 @@ func TestRobotAnnotationsStayTheManagementPlanes(t *testing.T) {
 		map[string]string{"rlark.io/robot-power-set": "not the cluster's to say"},
 	)
 	if merged["rlark.io/robot-power-set"] != set {
+		t.Fatalf("annotations = %v", merged)
+	}
+	// The cameras' calibration in force is written there and nowhere else: a report without it does not remove it.
+	calibration := map[string]string{stations.CalibrationAnnotation: `{"id":"a"}`}
+	if merged := mergeManagementAnnotations(calibration, map[string]string{}); merged[stations.CalibrationAnnotation] != `{"id":"a"}` {
 		t.Fatalf("annotations = %v", merged)
 	}
 	// What a robot says of itself is carried up: its cameras' state (s1u-robot's video container).

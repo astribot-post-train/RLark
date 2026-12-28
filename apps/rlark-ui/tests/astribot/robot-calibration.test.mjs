@@ -207,5 +207,5 @@ test("the mock answers the panel's requests and takes a cleared calibration off 
   assert.equal((await robot()).labels["rlark.io/calibrated"], "2026-12-28");
   await stationsApi.setCalibration("s1u-01-x86", "ns", "");
   const { labels, annotations } = await robot();
-  assert.equal(labels["rlark.io/calibrated"] ?? annotations["rlark.io/calibration"], undefined);
+  assert.equal(labels["rlark.io/calibrated"] ?? annotations["rlark.io/robot-calibration"], undefined);
 });

@@ -2099,7 +2099,7 @@ paths:
       tags: [Node]
       summary: Finish a round of a robot's camera calibration and put its result in force (the Run that holds the robot, or an operator)
       description: >-
-        Written on the Node as annotation rlark.io/calibration (the record with the round's id). Label
+        Written on the Node as annotation rlark.io/robot-calibration (the record with the round's id). Label
         rlark.io/calibrated, the record's date, is set only when head, left_wrist and right_wrist all have a
         correction, rejected is empty and the round has poses; otherwise it is taken off. The first result stands: one
         sent again only puts that in force again. The Node's PATCH and PUT refuse a body that would change either. Up to
@@ -2129,7 +2129,7 @@ paths:
       tags: [Node]
       summary: Put a finished round of a robot's camera calibration in force again, or none (administrator or operator; audited with its actor)
       description: >-
-        Writes annotation rlark.io/calibration and label rlark.io/calibrated as the round's result did; an empty id takes
+        Writes annotation rlark.io/robot-calibration and label rlark.io/calibrated as the round's result did; an empty id takes
         both off. Clear it when a camera was changed or knocked: RLark does not notice that by itself. A Node made anew
         has neither, and its robot's last round can be put back here.
       parameters:
@@ -2550,7 +2550,7 @@ components:
         nodes/{name}/station); rlark.io/place, where in the hall that is (2-3, …), as the robot reads it off the tags on its hands, and rlark.io/robot-place, as people set it (PUT nodes/{name}/robot-place); rlark.io/calibrated, the day its cameras were calibrated, while the calibration in force passed; rlark.io/robot-claim; rlark.io/station-mark; rlark.io/robot-power (desired),
         rlark.io/power-state; rlark.io/clock-state (the clock container: locked within 50 ms of the site's time source, slewing, contested: more than one phc2sys sets the system clock, no_source, unreachable, no_hardware_clock).
         Annotations: rlark.io/power ({desired, used_by_a_run, state, waiting, recovered, errors, restart, pose}),
-        rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/calibration (the camera calibration in force: a RobotCalibrationRecord with its round's id), rlark.io/robot-claim-set,
+        rlark.io/power.restart (the last restart asked for, POST nodes/{name}/robot-restart), rlark.io/robot-calibration (the camera calibration in force: a RobotCalibrationRecord with its round's id), rlark.io/robot-claim-set,
         rlark.io/station-mark-set, rlark.io/cameras, rlark.io/self-check, rlark.io/clock-report ({offset_ms: the robot
         ahead of the source, frequency_ppm, source, device, at}; while contested, contested: how many phc2sys, and surplus: how many copies of the vendor's time chain a repair would end now, in place of offset_ms). On every node kind, rlark.io/link: the node's own
         record of its tunnel (see link of GET /api/v1/site-nodes/{name}), which Station API alone writes. status.addresses: the address of type InternalIP is the one the node reaches its cluster at,
