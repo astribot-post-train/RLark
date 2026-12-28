@@ -54,8 +54,8 @@ export function StationTileOverlay({ card, tile, facts, versions, camera, measur
         <div className="station-tile-name">
           <div className="station-tile-title">
             <h3 id={stationCardNameID(station)}>
-              {place && <span className="station-tile-place" title={t("位置（排-号）", "Place (row-number)")}>{place}</span>}
-              <NodeName node={node} />
+              {/* A robot with a place goes by it; its own name is on hover. */}
+              <NodeName node={place ? { ...node, spec: { displayName: place } } : node} />
             </h3>
             <small className="station-tile-camera">{camera}</small>
           </div>

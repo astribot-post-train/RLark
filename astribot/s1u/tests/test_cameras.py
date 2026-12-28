@@ -905,12 +905,13 @@ def hands(*tags):
 
 
 @pytest.mark.skipif(not hasattr(cv2.aruco, "detectMarkers"), reason="the robot's OpenCV (4.2) has another interface")
-def test_the_place_is_the_one_both_hands_bear():
+def test_the_place_is_the_one_the_hands_bear():
     left, right = (150, 600), (1050, 630)
     assert place_tags.place_in(hands((20, *left), (21, *right))) == "1-1"
     assert place_tags.place_in(hands((34, *left), (35, *right))) == "2-3"
     assert place_tags.place_in(hands((258, *left), (259, *right))) == "24-5"
-    assert place_tags.place_in(hands((34, *left))) is None  # one hand
+    assert place_tags.place_in(hands((34, *left))) == "2-3"  # the other hand's is not read
+    assert place_tags.place_in(hands((35, *left))) is None  # a right hand's on the left is not the robot's own
     assert place_tags.place_in(hands((34, *left), (37, *right))) is None  # tags of two places
     assert place_tags.place_in(hands((34, 150, 100), (35, 1050, 100))) is None  # a robot across the table
     assert place_tags.place_in(b"not a picture") is None

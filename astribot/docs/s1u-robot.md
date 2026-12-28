@@ -93,8 +93,8 @@ and annotation `rlark.io/cameras`.
 ## Place (`device/place_tags.py`)
 
 Each gripper bears the tag of the place the robot stands at (`GET /api/v1/place-tags`). Every 30 s the camera service looks
-for them in the lower half of the head's picture, enlarged four times; the left and the right tag of one place, both in
-view, set the label `rlark.io/place` (`2-3`). No motion is made for it: at its table the head sees both hands. While the
+for them in the lower half of the head's picture, enlarged twice: a left tag on the left, a right one on the right. One of
+them is enough; a place seen in two looks in a row sets the label `rlark.io/place` (`2-3`). No motion is made for it: at its table the head sees both hands. While the
 hands are out of view or the head camera is away the label stays.
 
 ## H.264 (`device/camera_h264.py`)
