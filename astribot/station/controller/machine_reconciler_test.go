@@ -1198,9 +1198,9 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	}
 }
 
-// A robot whose Machine was made anew meets an earlier operation under the name of its return,
-// or its last operation is gone; either way it changes hands, with no record touched by hand.
-func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(t *testing.T) {
+// A robot whose Machine was made anew meets an earlier operation under the name of its return, or its last operation is
+// gone, or its Machine names none; in each case it changes hands, with no record touched by hand.
+func TestARobotIsReturnedWhateverIsLeftOfItsOperations(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, c client.Client, stored *stationv1alpha1.Machine, joined *stationv1alpha1.NodeOperation)
@@ -1220,6 +1220,13 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 		}},
 		{"its last operation gone", func(t *testing.T, c client.Client, _ *stationv1alpha1.Machine, joined *stationv1alpha1.NodeOperation) {
 			if err := c.Delete(context.Background(), joined); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"no operation named, as after a withdrawn change of hands", func(t *testing.T, c client.Client, stored *stationv1alpha1.Machine, _ *stationv1alpha1.NodeOperation) {
+			// Its entry device shows a key of its own: with the factory's the machine is looked at anew, which hides this.
+			stored.Status.Operation, stored.Status.Entry.HostKeyFingerprint = "", "SHA256:own"
+			if err := c.Status().Update(context.Background(), stored); err != nil {
 				t.Fatal(err)
 			}
 		}},

@@ -158,16 +158,19 @@ func (p machinePass) nextOfJoined(ctx context.Context, setUpAnew bool) (joinedSt
 // holderOf is who holds a joined machine: whom its last operation gave it to, or else who its NodeAdmission says;
 // empty for one that does not change hands.
 func (p machinePass) holderOf(ctx context.Context) (string, error) {
-	if admit := p.machine.Spec.Admit; admit == nil || admit.Holder == "" || p.machine.Status.Operation == "" {
+	if admit := p.machine.Spec.Admit; admit == nil || admit.Holder == "" {
 		return "", nil
 	}
-	operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, p.machine.Status.Operation))
-	if err != nil {
-		return "", err
-	}
-	// An operation that is gone (its record cleaned up) says nothing of who holds the robot: its NodeAdmission does.
-	if operation != nil && operation.Spec.Holder != "" {
-		return operation.Spec.Holder, nil
+	// The Machine names no operation once it was found anew to be the node it is, as after a withdrawn change of hands,
+	// and may name one whose record was cleaned up: neither says who holds the robot, its NodeAdmission does.
+	if name := p.machine.Status.Operation; name != "" {
+		operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, name))
+		if err != nil {
+			return "", err
+		}
+		if operation != nil && operation.Spec.Holder != "" {
+			return operation.Spec.Holder, nil
+		}
 	}
 	if p.node.admission == nil {
 		return "", fmt.Errorf("NodeAdmission %s of joined Machine %s is missing", p.machine.Status.NodeName, p.machine.Name)
