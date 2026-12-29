@@ -19,7 +19,8 @@ if [ -n "$running" ]; then
 fi
 dpkg -i "$nodes"/debs/*.deb
 mkdir -p /mnt/xc_kpfs "$(dirname $log)"
-ln -sfn /kpfs-regular /mnt/xc_kpfs/regular
+# Each site mounts its own KPFS (/kpfs-regular, /qy-kpfs-regular): link the one this file is on.
+ln -sfn "/$(cut -d/ -f2 <<< "$nodes")" /mnt/xc_kpfs/regular
 # The GPU keepalive's Python (config.yaml), on the image's torch.
 /usr/local/bin/python3 -m venv --without-pip --system-site-packages /opt/fleet
 # An image saved on another node brings that node's tunnel with it.
