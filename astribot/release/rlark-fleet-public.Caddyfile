@@ -136,3 +136,27 @@ https://36.103.180.169:51821 {
 		respond 404
 	}
 }
+
+# The team's Overleaf (Fleet's configs/placements/office.yaml, overleaf.public_address), at a port of its own: it takes
+# the console's session, and as another origin its pages cannot call the console's.
+https://36.103.180.169:51822 {
+	import public_https
+	header Referrer-Policy strict-origin-when-cross-origin
+	@foreign_origin {
+		header Origin *
+		not header Origin https://36.103.180.169:51822
+	}
+	# People sign in with AstriLoop accounts alone.
+	@password {
+		method POST
+		path /login /register /user/password/*
+	}
+	route {
+		respond @foreign_origin 403
+		respond @password 404
+		reverse_proxy http://10.254.240.1:33335 {
+			header_up Cookie "astribot_session={http.request.cookie.__Host-Http-astribot_session}; overleaf.sid={http.request.cookie.overleaf.sid}"
+			header_down Set-Cookie "^(overleaf\.sid=.*)$" "$1; Secure"
+		}
+	}
+}
