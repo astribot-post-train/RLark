@@ -115,7 +115,7 @@ export function StationsFleetFilters({
   const t = bilingual(zh);
   return (
     <div className="stations-fleet-filters">
-      <div className="stations-kpis" role="group" aria-label={t("机群态势", "Fleet summary")}>
+      <div className="stations-kpis" role="group" aria-label={t("机群态势", "Site summary")}>
         {filters.kpis.map(({ id, label, count }) => (
           <button
             type="button"

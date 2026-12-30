@@ -15,7 +15,7 @@ export const machineJoinSteps: Stage[] = [
   { name: "Push", zh: "发送安装包", en: "Installer sent" },
   { name: "Install", zh: "安装并入网", en: "Installed" },
   { name: "VerifyNode", zh: "节点 Ready", en: "Node Ready" },
-  { name: "VerifyRLark", zh: "RLark 登记", en: "Known to RLark" },
+  { name: "VerifyRLark", zh: "AstriGuard 登记", en: "Known to AstriGuard" },
   { name: "VerifyAddons", zh: "插件就绪", en: "Addons ready" },
   {
     name: "RotateEntryHostKey",
@@ -27,10 +27,10 @@ export const machineJoinSteps: Stage[] = [
 // The problems of a machine that is not admitted yet which go away by themselves, and how often RLark tries again:
 // one the machine does not answer, every 5 minutes; a fault of the site's hub or of the login, after a wait that
 // grows to about 16 minutes (station-controller's retry).
-const retryEveryFive: ZhEn = ["RLark 每 5 分钟再试", "RLark tries again every 5 minutes"];
+const retryEveryFive: ZhEn = ["AstriGuard 每 5 分钟再试", "AstriGuard tries again every 5 minutes"];
 const retryBackingOff: ZhEn = [
-  "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
-  "RLark tries again, waiting longer each time, up to about 16 minutes",
+  "AstriGuard 自动再试，间隔逐渐拉长到约 16 分钟",
+  "AstriGuard tries again, waiting longer each time, up to about 16 minutes",
 ];
 const retriedProblems: Record<string, ZhEn> = {
   EntryUnreachable: retryEveryFive,

@@ -261,8 +261,8 @@ export function AdminNodeRowMenu({
                     : "No running jobs on the node"
                   : !cordoned
                     ? zh
-                      ? "请先对该节点执行暂停调度，停止放置新的 RLark 任务"
-                      : "Pause scheduling on the node first to stop placing new RLark tasks"
+                      ? "请先对该节点执行暂停调度，停止放置新的 AstriGuard 任务"
+                      : "Pause scheduling on the node first to stop placing new AstriGuard tasks"
                     : undefined
               }
             >
@@ -279,8 +279,8 @@ export function AdminNodeRowMenu({
                 ? undefined
                 : !cordoned
                   ? zh
-                    ? "请先对该节点执行暂停调度，停止放置新的 RLark 任务后再取消纳管"
-                    : "Pause scheduling on the node first to stop placing new RLark tasks before unmanaging"
+                    ? "请先对该节点执行暂停调度，停止放置新的 AstriGuard 任务后再取消纳管"
+                    : "Pause scheduling on the node first to stop placing new AstriGuard tasks before unmanaging"
                   : zh
                     ? "节点上还有运行中的任务，请等待任务完成或先驱逐任务"
                     : "There are still running jobs on the node. Wait for them to complete or drain first"

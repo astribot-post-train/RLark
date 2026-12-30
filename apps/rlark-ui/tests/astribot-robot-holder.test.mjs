@@ -8,7 +8,7 @@ const node = (holder) => ({ metadata: { name: "s1u-314", labels: holder ? { "rla
 test("a robot says who holds it, what it is changing to and why that stopped", () => {
   assert.equal(robotHolderState(node(), undefined, true), undefined);
   assert.deepEqual(robotHolderState(node("vendor"), { holder: "vendor", phase: "Joined" }, true), { holder: "vendor", desired: "vendor", phase: "settled", text: "已归还厂商" });
-  assert.equal(robotHolderState(node("rlark"), undefined, true).text, "RLark 使用");
+  assert.equal(robotHolderState(node("rlark"), undefined, true).text, "AstriGuard 使用");
   // Asked, not begun yet; under way; stopped.
   assert.equal(robotHolderState(node("vendor"), { holder: "rlark", phase: "Joined" }, true).text, "接管中 · 结束遥操作");
   assert.equal(robotHolderState(node("rlark"), { holder: "rlark", phase: "Admitted", join: { stage: "Uplink" } }, true).text, "接管中 · 发送安装包");

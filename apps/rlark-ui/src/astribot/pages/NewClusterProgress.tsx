@@ -108,8 +108,8 @@ function clearTexts(succeeded: boolean, zh: boolean) {
   }
   return {
     clearNote: t(
-      "不想从这一步重试：撤销这次新建。RLark 撤掉机器上建到一半的控制面和隧道，删掉未完成的集群与凭据并清理场地声明。",
-      "To abandon this attempt, clear it. RLark removes the partial control plane and tunnel, the unfinished cluster and credentials, and the site declarations.",
+      "不想从这一步重试：撤销这次新建。AstriGuard 撤掉机器上建到一半的控制面和隧道，删掉未完成的集群与凭据并清理场地声明。",
+      "To abandon this attempt, clear it. AstriGuard removes the partial control plane and tunnel, the unfinished cluster and credentials, and the site declarations.",
     ),
     clearLabel: t("撤销这次新建，清掉重来", "Clear this creation and start over"),
   };

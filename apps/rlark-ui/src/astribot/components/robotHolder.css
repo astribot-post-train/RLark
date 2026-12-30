@@ -1,4 +1,4 @@
-/* Who holds a robot: a slider in its row, RLark to the right, the vendor to the left. */
+/* Who holds a robot: a slider in its row, AstriGuard to the right, the vendor to the left. */
 .robot-holder {
   display: inline-flex;
   align-items: center;
@@ -33,8 +33,8 @@
 }
 
 .robot-holder-switch[aria-checked="true"] {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
 }
 
 .robot-holder-switch[aria-checked="true"] i {

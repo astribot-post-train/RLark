@@ -10,9 +10,9 @@ const screenStyle: CSSProperties = {
   gap: 16,
   minHeight: "100vh",
   padding: 24,
-  background: "#f6f4fc",
-  color: "#403773",
-  font: "500 15px/1.5 system-ui, sans-serif",
+  background: "var(--bg)",
+  color: "var(--text)",
+  font: '500 15px/1.5 Inter, "Noto Sans SC", system-ui, sans-serif',
   textAlign: "center",
 };
 

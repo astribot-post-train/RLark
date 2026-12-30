@@ -72,8 +72,8 @@ function joinStoppedText(admission: RejoinAdmission): ZhEn {
   const { reason } = admission;
   const [zhWhy, enWhy] = reason ? [`原因：${reason}。`, `Reason: ${reason}.`] : ["", ""];
   return [
-    `机器人的入网已兑换但还没完成。${zhWhy}它走 Machine 与 NodeClass 入网，机型凭据保存在 RLark，不需要在这里输入口令；但重新发起会新建一次接入，不能当成幂等重连盲目触发。请到“加入节点 → 扫描发现”按机器行里的问题处理后重新加入，或在入网记录里重发入网码。`,
-    `The robot's join was redeemed but did not finish. ${enWhy}It joins through a Machine and its NodeClass, whose credentials RLark already stores, so no password is entered here; but asking again starts a new join and must not be treated as an idempotent reconnect. Fix the problem shown on the machine row in Add node → Scan for machines and join it again, or reissue its join code from the admission records.`,
+    `机器人的入网已兑换但还没完成。${zhWhy}它走 Machine 与 NodeClass 入网，机型凭据保存在 AstriGuard，不需要在这里输入口令；但重新发起会新建一次接入，不能当成幂等重连盲目触发。请到“加入节点 → 扫描发现”按机器行里的问题处理后重新加入，或在入网记录里重发入网码。`,
+    `The robot's join was redeemed but did not finish. ${enWhy}It joins through a Machine and its NodeClass, whose credentials AstriGuard already stores, so no password is entered here; but asking again starts a new join and must not be treated as an idempotent reconnect. Fix the problem shown on the machine row in Add node → Scan for machines and join it again, or reissue its join code from the admission records.`,
   ];
 }
 
@@ -90,7 +90,7 @@ const expiredText: ZhEn = [
 function healedText(admission: RejoinAdmission): ZhEn {
   const healed = admission.self_healed;
   return healed
-    ? [` RLark 已自动处理过：${healed}。`, ` RLark already corrected this by itself: ${healed}.`]
+    ? [` AstriGuard 已自动处理过：${healed}。`, ` AstriGuard already corrected this by itself: ${healed}.`]
     : ["", ""];
 }
 

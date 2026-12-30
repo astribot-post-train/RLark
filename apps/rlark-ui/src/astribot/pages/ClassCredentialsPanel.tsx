@@ -69,8 +69,8 @@ function ClassPasswordForm({ form, zh }: { form: ReturnType<typeof useClassPassw
       </div>
       <small className="muted">
         {t(
-          "每个机型填一次，存进 RLark 的密钥，之后只显示有没有、不显示内容。没填之前 RLark 不登录这个机型的机器，它们也不能勾选。",
-          "Entered once for the class and kept as an RLark secret; afterwards only whether it is there is shown. Until then RLark logs in to no machine of the class and none can be ticked.",
+          "每个机型填一次，存进 AstriGuard 的密钥，之后只显示有没有、不显示内容。没填之前 AstriGuard 不登录这个机型的机器，它们也不能勾选。",
+          "Entered once for the class and kept as an AstriGuard secret; afterwards only whether it is there is shown. Until then AstriGuard logs in to no machine of the class and none can be ticked.",
         )}
       </small>
       <ErrorNotice message={error} />

@@ -108,7 +108,7 @@ function ClearForm({ zh, view, pending, showSudo, typed, type, note, label, reac
           <label className="provision-clear-gone">
             <input type="checkbox" checked={typed.machineGone} onChange={(event) => type({ machineGone: event.target.checked })} />
             <span>
-              {t(`机器已经不在了${goneWhy}：只清 RLark 里的记录`, `The machine is gone${goneWhy}: clear RLark's records only`)}
+              {t(`机器已经不在了${goneWhy}：只清 AstriGuard 里的记录`, `The machine is gone${goneWhy}: clear AstriGuard's records only`)}
             </span>
           </label>
         )}

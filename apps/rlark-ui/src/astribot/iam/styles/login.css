@@ -227,15 +227,15 @@
 }
 
 .iam-login-submit {
-  min-height: 48px;
+  min-height: 44px;
   justify-content: space-between;
   margin-top: 2px;
   padding-inline: 16px;
   border: 0;
-  border-radius: 10px;
-  background: linear-gradient(100deg, #5b4bc4, #7163cf);
-  color: #fff;
-  box-shadow: 0 8px 18px #5b4bc42a;
+  border-radius: 8px;
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  box-shadow: none;
   font-size: 14px;
 }
 

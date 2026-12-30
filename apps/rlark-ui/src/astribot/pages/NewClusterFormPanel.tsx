@@ -268,8 +268,8 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
             [
               "ssh",
               t(
-                "RLark 经 SSH 登录（机器有能连到的地址）",
-                "RLark logs in over SSH (the machine has an address)",
+                "AstriGuard 经 SSH 登录（机器有能连到的地址）",
+                "AstriGuard logs in over SSH (the machine has an address)",
               ),
             ],
             [

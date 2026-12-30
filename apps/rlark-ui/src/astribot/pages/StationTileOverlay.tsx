@@ -135,8 +135,8 @@ function VersionTags({ versions, tone, zh }: { versions: RobotVersions; tone?: s
         <Tag
           tone={tone}
           title={t(
-            "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：RLark 的 s1u-robot 和应用的设备层",
-            "The images this robot's Pod runs (first 8 digest digits): RLark's s1u-robot and the application's device layer",
+            "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：AstriGuard 的 s1u-robot 和应用的设备层",
+            "The images this robot's Pod runs (first 8 digest digits): AstriGuard's s1u-robot and the application's device layer",
           )}
         >
           {versions.images}

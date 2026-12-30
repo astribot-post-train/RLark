@@ -41,7 +41,7 @@ test("passes the language into the terminal and login pages", async () => {
 
   const login = await read("../src/pages/Login.tsx");
   assert.match(login, /const zh = lang === "zh";/);
-  assert.match(login, /rlark-logo-\$\{zh \? "zh" : "en"\}-light\.png/);
+  assert.match(login, /astriguard-wordmark\.svg/);
 
   const app = await read("../src/App.tsx");
   assert.match(app, /<UserLogin\s+lang=\{lang\}/);

@@ -385,7 +385,7 @@ export function nodeConditionMessage(
     DeviceReady: "设备可用性来自 Agent 上报的 Kubernetes 节点就绪状态。",
     ResourcePressure: "资源压力来自 Agent 上报的 Kubernetes 磁盘压力。",
     KubernetesCordoned:
-      "cordon 状态是 Agent 观测到的 Kubernetes 节点 spec.unschedulable。RLark 不管理该字段，因此被 cordon 的节点会阻止其上所有 Pod；它不改变 RLark 的可调度性。",
+      "cordon 状态是 Agent 观测到的 Kubernetes 节点 spec.unschedulable。AstriGuard 不管理该字段，因此被 cordon 的节点会阻止其上所有 Pod；它不改变 AstriGuard 的可调度性。",
     Draining: "排空状态反映当前的节点排空请求与 Task 观测结果。",
     Ready:
       "就绪状态由 Agent 连接、Kubernetes 节点就绪、排空状态，以及运行时、网络、设备可用性共同决定；资源压力不影响就绪。",

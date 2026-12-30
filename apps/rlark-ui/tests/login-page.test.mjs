@@ -11,15 +11,12 @@ const adminLoginSource = await readFile(
   "utf8",
 );
 
-test("user login shows the RLark brand logo", () => {
+test("user login shows the AstriGuard brand logo", () => {
+  assert.match(loginSource, /src="\/astriguard-wordmark\.svg"/);
+  assert.match(loginSource, /"AstriGuard 物理机器人集群控制面"/);
   assert.match(
     loginSource,
-    /src=\{`\/rlark-logo-\$\{zh \? "zh" : "en"\}-light\.png`\}/,
-  );
-  assert.match(loginSource, /"RLark 具身智能云原生纳管平台"/);
-  assert.match(
-    loginSource,
-    /"RLark cloud-native embodied intelligence platform"/,
+    /"AstriGuard physical fleet control plane"/,
   );
 });
 

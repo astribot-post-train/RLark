@@ -22,10 +22,16 @@ const submitLabel = element("submit-label");
 function writeLabels() {
   if (!zh) {
     document.documentElement.lang = "en";
-    document.title = "Astribot Post-Training RL Platform";
-    element<HTMLImageElement>("rlark-logo").src = "rlark-logo-en-light.png";
+    document.title = "Sign in · AstriGuard";
+    element("hero-title").innerHTML = "Physical Fleet<br />Control Plane";
+    element("hero-desc").textContent =
+      "SN-bound identity, clock synchronization, declarative drivers, and stepped self-healing.";
   }
-  element("title").textContent = t("登陆", "Sign in");
+  element("title").textContent = t("登录 AstriGuard", "Sign in to AstriGuard");
+  element("subtitle").textContent = t(
+    "使用你的 AstriGuard 账号登录，与 AstriLoop 互通。",
+    "Use your AstriGuard account (shared with AstriLoop).",
+  );
   element("username-label").textContent = t("用户名", "Username");
   element("password-label").textContent = t("密码", "Password");
 }
@@ -116,6 +122,18 @@ async function submit(event: Event) {
   }
 }
 
+// Keep the sign-in portal aligned with the console's stored appearance without importing React.
+function applyStoredTheme() {
+  try {
+    const raw = (localStorage.getItem("astriguard-theme") ?? localStorage.getItem("rlark-theme") ?? "").replace(/"/g, "").trim();
+    const dark = raw === "dark" || (raw === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  } catch {
+    document.documentElement.dataset.theme = "light";
+  }
+}
+
+applyStoredTheme();
 writeLabels();
 updatePasswordToggle();
 showBusy(false);

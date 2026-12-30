@@ -178,7 +178,7 @@ export function ApiPage({ copy: c }: { copy: Copy }) {
               </span>
               <div>
                 <strong>
-                  {zh ? "RLark Gateway API" : "RLark Gateway API"}
+                  {zh ? "AstriGuard Gateway API" : "AstriGuard Gateway API"}
                 </strong>
                 <p>{activeSection.description[lang]}</p>
               </div>

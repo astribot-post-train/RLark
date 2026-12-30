@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, CircleDot, CloudCog } from "lucide-react";
+import { Check } from "lucide-react";
 import type { Job } from "./data";
-import { copy, type Lang, type Theme } from "./i18n";
-import { navItems } from "./constants";
+import { copy, type Lang } from "./i18n";
 import type { Page } from "./types";
 import { hasTerminalSession, parseRoute, useIsAdminPath } from "./utils/route";
 import { withWebBase } from "./astribot/lib/webBase";
-import { Logo, Header, PlatformFooter } from "./components/shared";
+import { formatPageTitle } from "./astribot/consoleBrand";
+import { useAstriGuardTheme } from "./astribot/lib/theme";
+import { AstriGuardHeader, USER_TOP_TABS } from "./astribot/components/AstriGuardShell";
+import { PlatformFooter } from "./components/shared";
 import { TerminalPage } from "./components/terminal";
 import { Overview } from "./pages/Overview";
 import { ClustersPage } from "./pages/Clusters";
@@ -38,10 +40,6 @@ export default function App({ iamState }: AppProps = {}) {
   const isAdmin = useIsAdminPath();
   const isTerminal = window.location.pathname === "/terminal";
   const [{ page, sub }, setRoute] = useState(parseRoute);
-  const [collapsed, setCollapsed] = usePersistentState(
-    "rlark-sidebar-collapsed",
-    false,
-  );
   const [createOpen, setCreateOpen] = useState(false);
   const [storageCreateOpen, setStorageCreateOpen] = useState(() => {
     const route = parseRoute();
@@ -53,7 +51,11 @@ export default function App({ iamState }: AppProps = {}) {
   const [restartAfterEdit, setRestartAfterEdit] = useState(false);
   const [jobSubmitNotice, setJobSubmitNotice] = useState("");
   const [lang, setLang] = usePersistentState<Lang>("rlark-language", "zh");
-  const [theme, setTheme] = usePersistentState<Theme>("rlark-theme", "light");
+  const {
+    preference: themePreference,
+    resolved: theme,
+    setPreference: setThemePreference,
+  } = useAstriGuardTheme();
   const [userLoggedIn, setUserLoggedIn] = useState(
     () =>
       import.meta.env.DEV ||
@@ -73,20 +75,12 @@ export default function App({ iamState }: AppProps = {}) {
   const pageTitle = useMemo(() => c.nav[page], [c, page]);
 
   useEffect(() => {
-    document.title = isTerminal
-      ? "WebTerminal · RLark"
-      : isAdmin
-        ? lang === "zh"
-          ? "RLark 管理后台"
-          : "RLark Admin Console"
-        : lang === "zh"
-          ? "RLark具身智能云原生纳管平台"
-          : "RLark Cloud-Native Embodied Intelligence Platform";
+    document.title = formatPageTitle(pageTitle, { isAdmin, isTerminal, lang });
     const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
     if (favicon) {
-      favicon.href = withWebBase("/favicon.png");
+      favicon.href = withWebBase("/astriguard-favicon.svg");
     }
-  }, [isAdmin, isTerminal, lang]);
+  }, [isAdmin, isTerminal, lang, pageTitle]);
 
   const navigate = (
     next: Page,
@@ -176,115 +170,30 @@ export default function App({ iamState }: AppProps = {}) {
   }
 
   return (
-    <div
-      className={
-        "app-shell theme-" + theme + (collapsed ? " sidebar-collapsed" : "")
-      }
-    >
-      <aside className="sidebar">
-        <Logo lang={lang} />
-        <nav>
-          <span className="nav-label">{c.nav.workspace}</span>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isParent = item.children && item.children.length > 0;
-            const itemLabel = isParent ? c.nav.clustersParent : c.nav[item.id];
-            const isActive =
-              page === item.id ||
-              (item.id === "storageClass" && page === "files");
-            const isChildActive = isParent
-              ? item.children!.some((ch) => ch.id === page)
-              : false;
-            const expanded = isParent && (isChildActive || isActive);
-
-            return (
-              <div key={item.id} className={isParent ? "nav-parent" : ""}>
-                <button
-                  aria-label={itemLabel}
-                  title={itemLabel}
-                  className={
-                    (isParent
-                      ? isChildActive
-                        ? "nav-parent-expanded"
-                        : isActive
-                          ? "active"
-                          : ""
-                      : isActive
-                        ? "active"
-                        : "") + (isParent ? " nav-parent-btn" : "")
-                  }
-                  onClick={() =>
-                    isParent
-                      ? navigate(item.children![0].id)
-                      : navigate(item.id)
-                  }
-                >
-                  <Icon size={18} />
-                  <span>{itemLabel}</span>
-                </button>
-                {isParent && expanded && (
-                  <div className="nav-children">
-                    {item.children!.map((ch) => {
-                      const ChIcon = ch.icon;
-                      const childLabel = c.nav[ch.id];
-                      return (
-                        <button
-                          key={ch.id}
-                          aria-label={childLabel}
-                          title={childLabel}
-                          className={page === ch.id ? "active" : ""}
-                          onClick={() => navigate(ch.id)}
-                        >
-                          <ChIcon size={16} />
-                          <span>{childLabel}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          {isMockMode && (
-            <div className="environment-card">
-              <span>
-                <CloudCog size={16} />
-              </span>
-              <div>
-                <small>{c.common.env}</small>
-                <strong>
-                  {lang === "zh" ? "Mock 环境" : "Mock environment"}
-                </strong>
-                <b className="env-meta">{c.common.envMeta}</b>
-              </div>
-              <i />
-            </div>
-          )}
-          <button onClick={() => setCollapsed(!collapsed)}>
-            <CircleDot size={17} />
-            <span>{c.common.collapse}</span>
-          </button>
-        </div>
-      </aside>
+    <div className={"app-shell theme-" + theme}>
+      <AstriGuardHeader
+        tabs={USER_TOP_TABS}
+        activeId={page === "files" ? "storageClass" : page}
+        lang={lang}
+        themePreference={themePreference}
+        userName={userName}
+        roleLabel={lang === "zh" ? "普通用户 · AstriGuard" : "User · AstriGuard"}
+        isMockMode={isMockMode}
+        createLabel={c.common.createJob}
+        onCreate={() => setCreateOpen(true)}
+        onHome={() => navigate("overview")}
+        onSelect={(tab) => navigate(tab.id as Page)}
+        onLangChange={setLang}
+        onThemeChange={setThemePreference}
+        onLogout={() => {
+          if (portal) return portal.signOut();
+          clearAuthSession();
+          setUserLoggedIn(false);
+        }}
+        switchHref={portal?.admin ? withWebBase("/admin") : undefined}
+        switchLabel={portal?.admin ? (lang === "zh" ? "进入管理后台" : "Admin Console") : undefined}
+      />
       <main className="main-area">
-        <Header
-          title={pageTitle}
-          lang={lang}
-          theme={theme}
-          copy={c}
-          onLangChange={setLang}
-          onThemeChange={setTheme}
-          showMockEnvironment={isMockMode}
-          userName={userName}
-          onCreate={() => setCreateOpen(true)}
-          onLogout={() => {
-            if (portal) return portal.signOut();
-            clearAuthSession();
-            setUserLoggedIn(false);
-          }}
-        />
         {jobSubmitNotice && (
           <div
             className="job-action-notice app-job-submit-notice"

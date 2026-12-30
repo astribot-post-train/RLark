@@ -66,11 +66,11 @@ export function UserLogin({
             <div className="user-login-brand">
               <img
                 className="user-login-brand-logo"
-                src={`/rlark-logo-${zh ? "zh" : "en"}-light.png`}
+                src="/astriguard-wordmark.svg"
                 alt={
                   zh
-                    ? "RLark 具身智能云原生纳管平台"
-                    : "RLark cloud-native embodied intelligence platform"
+                    ? "AstriGuard 物理机器人集群控制面"
+                    : "AstriGuard physical fleet control plane"
                 }
               />
             </div>

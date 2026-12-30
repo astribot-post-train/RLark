@@ -33,7 +33,7 @@ export function robotVersions(
   const orin = parseJSON<OrinReport>(annotations["s1u.rlark.io/orin"], {});
   const images = parseJSON<PodImages>(annotations["rlark.io/images"], {});
   const imageLabels = [
-    [t("RLark 镜像", "RLark image"), shortDigest(images.robot)],
+    [t("AstriGuard 镜像", "AstriGuard image"), shortDigest(images.robot)],
     [t("设备层镜像", "Device image"), shortDigest(images.device)],
   ];
 

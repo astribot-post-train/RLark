@@ -1,0 +1,413 @@
+/*
+ * AstriGuard 56px single-row sticky topbar & contextual sub-tabs.
+ * Replaces the legacy 256px sidebar + 68px double topbar to match AstriLoop.
+ */
+
+html,
+body,
+#root {
+  height: auto;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body {
+  background: var(--bg);
+}
+
+#root .app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  height: auto;
+  overflow: visible;
+  grid-template-columns: none;
+  background: var(--bg);
+  color: var(--text);
+}
+
+#root .main-area {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+#root .main-area > .page-content {
+  flex: 1;
+  overflow: visible;
+  padding: 18px 24px 36px;
+  max-width: none;
+}
+
+#root .ag-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--nav-h, 56px);
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#root .ag-brand {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 14px;
+  border: 0;
+  padding: 4px 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+#root .ag-brand img {
+  display: block;
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+
+#root .ag-brand .brand-logo-dark {
+  display: none;
+}
+
+#root .theme-dark .ag-brand .brand-logo-light {
+  display: none;
+}
+
+#root .theme-dark .ag-brand .brand-logo-dark {
+  display: block;
+}
+
+#root .ag-tabs {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#root .ag-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+#root .ag-tabs button {
+  flex: none;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 13px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+#root .ag-tabs button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .ag-tabs button.active {
+  background: var(--astribot-soft);
+  color: color-mix(in srgb, var(--astribot) 78%, var(--text));
+  font-weight: 600;
+}
+
+#root .ag-tabs .group-start {
+  position: relative;
+  margin-left: 19px;
+}
+
+#root .ag-tabs .group-start::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 10px;
+  width: 1px;
+  height: 16px;
+  background: var(--border-strong);
+}
+
+#root .ag-header-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .ag-mock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  border-radius: 999px;
+  padding: 0 10px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .ag-header-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+#root .ag-header-link:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .ag-account {
+  position: relative;
+  flex: none;
+}
+
+#root .ag-account-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 8px 0 4px;
+  background: transparent;
+  color: var(--text);
+}
+
+#root .ag-account-open:hover {
+  background: var(--surface-2);
+}
+
+#root .ag-account-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--astribot-soft);
+  color: var(--astribot);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#root .ag-account-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+#root .ag-account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 80;
+  width: 256px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+#root .ag-account-head {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 6px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+#root .ag-account-head strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+#root .ag-account-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#root .ag-menu-label {
+  padding: 4px 10px 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+#root .ag-menu-seg {
+  display: flex;
+  gap: 2px;
+  margin: 2px 4px 6px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+#root .ag-menu-seg button {
+  flex: 1;
+  min-height: 28px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+#root .ag-menu-seg button.active {
+  background: var(--elevated);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+#root .ag-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+#root .ag-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: left;
+  text-decoration: none;
+}
+
+#root .ag-menu-item:hover {
+  background: var(--surface-2);
+}
+
+#root .ag-subtabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#root .ag-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+#root .ag-subtabs button {
+  flex: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#root .ag-subtabs button:hover {
+  color: var(--text);
+}
+
+#root .ag-subtabs button.active {
+  color: var(--accent);
+  font-weight: 650;
+  border-bottom-color: var(--accent-solid);
+}
+
+/* Footer brand alignment */
+#root .platform-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+#root .platform-footer-sep {
+  color: var(--muted);
+}
+
+#root .platform-footer-powered {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+@media (max-width: 1100px) {
+  #root .ag-header {
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  #root .ag-brand {
+    margin-inline-end: auto;
+  }
+  #root .ag-tabs {
+    order: 2;
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  #root .ag-header {
+    padding-inline: 14px;
+  }
+  #root .ag-subtabs {
+    padding-inline: 14px;
+  }
+  #root .main-area > .page-content {
+    padding: 14px 14px 28px;
+  }
+  #root .ag-account-name,
+  #root .ag-header-link {
+    display: none;
+  }
+  #root .ag-tabs button {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  #root .ag-tabs .group-start {
+    margin-left: 11px;
+  }
+  #root .ag-tabs .group-start::before {
+    left: -6px;
+  }
+}

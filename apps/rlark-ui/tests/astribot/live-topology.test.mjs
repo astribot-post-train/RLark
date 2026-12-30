@@ -45,13 +45,13 @@ test("Station is the only page topology and stays reachable when Pod metrics are
   assert.doesNotMatch(admin, /setNetworkObsDisabled|networkObservabilityApi/);
   assert.match(canvasStyles, /prefers-reduced-motion:\s*reduce/);
   assert.match(canvasStyles, /animation-play-state:\s*paused/);
-  assert.match(theme, /--canvas:\s*#f7f7f5/);
-  assert.match(theme, /#root \.theme-dark \{[\s\S]*--canvas:\s*#0b1320/);
-  assert.match(theme, /#root \.theme-dark \{[\s\S]*--panel:\s*#152233/);
-  assert.match(theme, /#root \.theme-dark \{[\s\S]*--blue:\s*#7ee8d4/);
-  assert.match(theme, /#root \.theme-dark \{[\s\S]*--blue-bg:\s*#143840/);
-  assert.match(theme, /--red:\s*#ff8d9c/);
-  assert.match(theme, /--orange:\s*#f0c27a/);
+  assert.match(theme, /--bg:\s*#fafafa/);
+  assert.match(theme, /--bg:\s*#0d0d12/);
+  assert.match(theme, /--surface:\s*#181820/);
+  assert.match(theme, /--accent-solid:\s*#7746ff/);
+  assert.match(theme, /--accent:\s*#b7a6ff/);
+  assert.match(theme, /--danger:\s*#f87171/);
+  assert.match(theme, /--warning:\s*#fbbf24/);
 });
 
 test("Station link labels paint above the hit areas of crossing wires", async () => {

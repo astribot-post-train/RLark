@@ -23,7 +23,7 @@ function DesiredHomeButton({ commands, desiredPose, disabled, zh }: {
       aria-pressed={wantsHome} disabled={commands.homePending || disabled}
       title={wantsHome
         ? `${desiredPose?.text ?? ""}${t("。点击取消期望回位（允许任意姿势）", ". Click to allow any pose")}`
-        : t("点击设为期望回位：RLark 检测到未回位时自动回位", "Set desired pose to HOME: RLark automatically homes when idle and away")}
+        : t("点击设为期望回位：AstriGuard 检测到未回位时自动回位", "Set desired pose to HOME: AstriGuard automatically homes when idle and away")}
       onClick={() => void commands.toggleHome()}
     >
       {wantsHome ? (desiredPose?.short ?? wantHome) : wantHome}

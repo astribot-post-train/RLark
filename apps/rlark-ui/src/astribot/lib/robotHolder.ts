@@ -59,7 +59,7 @@ const giveBack: Record<string, ZhEn> = {
 const holderTexts: Record<RobotHolderState["phase"], Record<RobotHolder, ZhEn>> = {
   stopped: { rlark: ["接管停住", "Takeover stopped"], vendor: ["归还停住", "Return stopped"] },
   changing: { rlark: ["接管中", "Taking over"], vendor: ["归还中", "Returning"] },
-  settled: { rlark: ["RLark 使用", "RLark"], vendor: ["已归还厂商", "Held by vendor"] },
+  settled: { rlark: ["AstriGuard 使用", "AstriGuard"], vendor: ["已归还厂商", "Held by vendor"] },
 };
 
 // Where the change of hands of a robot stands: the step under way, or why it stopped.
@@ -97,12 +97,12 @@ export function robotHolderState(
 // What an administrator confirms before RLark takes robots over or returns them.
 const holderQuestions: Record<RobotHolder, (list: string) => ZhEn> = {
   rlark: (list) => [
-    `RLark 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
-    `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
+    `AstriGuard 接管 ${list}？\n\n会结束正在开着的官方遥操作（归还时按原样再启动），请先确认没人在用。\n不动电源和驱动，不重启；第一次接管要先装节点组件，要几分钟。`,
+    `Let AstriGuard take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
   ],
   vendor: (list) => [
-    `把 ${list} 归还厂商？\n\n有任务在用的机器人会停住、不归还：先把它从任务里移出，再点重试。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
-    `Return ${list} to the vendor?\n\nThe return of a robot a Run uses stops: take the robot out of the Run, then retry. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
+    `把 ${list} 归还厂商？\n\n有任务在用的机器人会停住、不归还：先把它从任务里移出，再点重试。\n停掉 AstriGuard 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
+    `Return ${list} to the vendor?\n\nThe return of a robot a Run uses stops: take the robot out of the Run, then retry. AstriGuard's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
   ],
 };
 
@@ -119,8 +119,8 @@ export const returnsOffline = (machine: Machine | undefined) =>
 
 export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
   return bilingual(zh)(
-    `${name} 不应答，离线归还？\n\n马上从 RLark 移出、算作厂商的；机器人上要做的交接（停掉 RLark 的节点组件、再启动官方遥操作）记下来，机器人重新应答时自动做完。`,
-    `${name} does not answer. Return it offline?\n\nIt leaves RLark and is the vendor's at once; the handover on the robot (RLark's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`,
+    `${name} 不应答，离线归还？\n\n马上从 AstriGuard 移出、算作厂商的；机器人上要做的交接（停掉 AstriGuard 的节点组件、再启动官方遥操作）记下来，机器人重新应答时自动做完。`,
+    `${name} does not answer. Return it offline?\n\nIt leaves AstriGuard and is the vendor's at once; the handover on the robot (AstriGuard's node stopped, the vendor's teleoperation started again) is done by itself once it answers again.`,
   );
 }
 

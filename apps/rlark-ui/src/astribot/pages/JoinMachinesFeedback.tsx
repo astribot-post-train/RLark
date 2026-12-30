@@ -9,11 +9,11 @@ function passwordNote(machineType: MachineKindChoice, zh: boolean): string {
   const notes = {
     Unknown: "",
     Robot: t(
-      "口令保存为该机型的凭据；RLark 只显示是否已录入，不显示内容。下次同机型可留空。",
-      "The password is saved as the class credential. RLark only shows whether it is stored, never its value. Later joins of the class can leave it empty.",
+      "口令保存为该机型的凭据；AstriGuard 只显示是否已录入，不显示内容。下次同机型可留空。",
+      "The password is saved as the class credential. AstriGuard only shows whether it is stored, never its value. Later joins of the class can leave it empty.",
     ),
     Server: t(
-      "SSH 口令仅用于此次远程入网，RLark 不会保存。",
+      "SSH 口令仅用于此次远程入网，AstriGuard 不会保存。",
       "The SSH password is used for this join only and is not stored.",
     ),
   };

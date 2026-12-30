@@ -34,16 +34,15 @@ test("IAM controls preserve the shared dropdown indicator", () => {
   assert.doesNotMatch(controls, /\bbackground\s*:/);
 });
 
-test("the Astribot edition places RLark in the footer and Astribot in the sidebar", () => {
+test("the AstriGuard brand renders the wordmark and attributes RLark Open Source in the footer", () => {
   const logo = shared.slice(shared.indexOf("export function Logo("), shared.indexOf("export function StatusBadge("));
   assert.match(logo, /const brand = consoleBrand\(lang\)/);
   assert.match(logo, /src=\{brand\.lightLogo\}[\s\S]+alt=\{brand\.name\}[\s\S]+src=\{brand\.darkLogo\}/);
-  assert.match(consoleBrand, /if \(!iamPortalEnabled\(\)\)\s+return \{ name: "RLark"/);
-  assert.match(consoleBrand, /name: "Astribot",\s+lightLogo: astribotLight,\s+darkLogo: astribotDark,\s+sidebarClass: "brand brand-astribot",\s+footerClass: "platform-footer platform-footer-astribot"/);
+  assert.match(consoleBrand, /name: "AstriGuard"/);
+  assert.match(consoleBrand, /astriguard-wordmark\.svg/);
+  assert.match(consoleBrand, /astriguard-wordmark-dark\.svg/);
   assert.match(shared, /<footer className=\{consoleBrand\(lang\)\.footerClass\}>\s+<div className="platform-footer-links">\s+<FooterBrand lang=\{lang\} \/>/);
-  assert.match(footer, /if \(!iamPortalEnabled\(\)\) return <strong>RLark Open Source<\/strong>/);
-  assert.match(footer, /platform-footer-logo brand-logo-light[\s\S]+platform-footer-logo brand-logo-dark[\s\S]+RLark Open Source/);
+  assert.match(footer, /AstriGuard/);
+  assert.match(footer, /RLark Open Source/);
   assert.match(edition, /\.platform-footer-astribot \.platform-footer-links\s*\{[^}]+flex-wrap: wrap/);
-  assert.match(edition, /\.sidebar-collapsed \.brand-astribot\s*\{[^}]+--edition-logo-fit: cover/);
-  assert.match(edition, /@media \(max-width: 780px\)\s*\{\s*\.sidebar \.brand-astribot\s*\{[^}]+--edition-logo-fit: cover/);
 });

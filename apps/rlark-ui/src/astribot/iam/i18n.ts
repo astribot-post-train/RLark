@@ -209,8 +209,8 @@ const messages = {
   passwordUpdated: ["密码已更新。", "Password updated."],
   samePassword: ["新密码需与当前密码不同。", "Choose a different password."],
   ordinaryUserNote: [
-    "普通用户请前往 RLark 平台控制台处理业务。/iam 是身份与访问管理控制台。",
-    "Use the RLark platform console for your work. /iam is the Identity & Access administration console.",
+    "普通用户请前往 AstriGuard 平台控制台处理业务。/iam 是身份与访问管理控制台。",
+    "Use the AstriGuard platform console for your work. /iam is the Identity & Access administration console.",
   ],
   showPassword: ["显示密码", "Show password"],
   hidePassword: ["隐藏密码", "Hide password"],

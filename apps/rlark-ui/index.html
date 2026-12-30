@@ -1,13 +1,40 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f6f3" />
+    <meta name="theme-color" content="#fafafa" />
     <meta name="rlark-web-base" content="/" />
     <meta name="rlark-edition" content="full" />
-    <link id="app-favicon" rel="icon" type="image/png" href="/favicon.png" />
-    <title>RLark具身智能云原生纳管平台</title>
+    <script>
+      (() => {
+        try {
+          const pref =
+            localStorage.getItem("astriguard-theme") ||
+            localStorage.getItem("rlark-theme");
+          let mode = pref ? pref.replace(/^"|"$/g, "") : "light";
+          if (mode !== "light" && mode !== "dark" && mode !== "system") {
+            mode = "light";
+          }
+          const resolved =
+            mode === "system"
+              ? matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light"
+              : mode;
+          document.documentElement.dataset.theme = resolved;
+        } catch {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
+    <link
+      id="app-favicon"
+      rel="icon"
+      type="image/svg+xml"
+      href="/astriguard-favicon.svg"
+    />
+    <title>AstriGuard · 物理机器人集群控制面</title>
   </head>
   <body>
     <div id="root"></div>

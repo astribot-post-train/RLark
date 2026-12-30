@@ -83,8 +83,8 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: HolderNode; mac
         type="button"
         role="switch"
         aria-checked={right}
-        aria-label={t("RLark 接管", "RLark holds the robot")}
-        title={right ? t("滑回左边：归还厂商", "Slide left: return to the vendor") : t("滑到右边：RLark 接管", "Slide right: RLark takes over")}
+        aria-label={t("AstriGuard 接管", "AstriGuard holds the robot")}
+        title={right ? t("滑回左边：归还厂商", "Slide left: return to the vendor") : t("滑到右边：AstriGuard 接管", "Slide right: AstriGuard takes over")}
         className={`robot-holder-switch is-${state.phase}`}
         disabled={pending || state.phase === "changing"}
         onClick={() => setAsking(right ? "vendor" : "rlark")}
@@ -148,7 +148,7 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
         {all ? t("取消全选", "Choose none") : t("全选机器人", "Choose all robots")}
       </button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("rlark")}>
-        {t("RLark 接管", "RLark takes over")}
+        {t("AstriGuard 接管", "AstriGuard takes over")}
       </button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("vendor")}>
         {t("归还厂商", "Return to vendor")}

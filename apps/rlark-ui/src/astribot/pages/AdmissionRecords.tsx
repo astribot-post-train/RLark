@@ -50,7 +50,7 @@ function AdmissionState({ admission, zh }: { admission: NodeAdmission; zh: boole
       {state !== "Joined" && reason && <small className="muted station-admission-step">{reason}</small>}
       {admission.self_healed && (
         <small className="station-admission-healed">
-          {t("已自动处理：", "Put right by RLark: ")}
+          {t("已自动处理：", "Put right by AstriGuard: ")}
           {admission.self_healed}
         </small>
       )}

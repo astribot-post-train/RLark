@@ -19,7 +19,7 @@ function SSHJoinGuide({ zh }: { zh: boolean }) {
       steps={[
         t("登录并预检 x86", "Log in and pre-check the computer"),
         t("安装组件、建立隧道", "Install components and bring up the tunnel"),
-        t("节点 Ready 并登记到 RLark", "Node Ready and known to RLark"),
+        t("节点 Ready 并登记到 AstriGuard", "Node Ready and known to AstriGuard"),
       ]}
       notes={[
         {
@@ -149,8 +149,8 @@ export function SSHJoin({ zh, clusterID, initial, selectedOperation }: SSHJoinPr
     <MethodPanel
       title={t("SSH 入网", "SSH join")}
       description={t(
-        "提供地址和 SSH 凭据，由 RLark 远程完成入网。支持 S1U 机器人、普通电脑和 GPU 服务器。",
-        "Provide an address and SSH credentials for RLark to join remotely. Works for S1U robots, ordinary computers and GPU servers.",
+        "提供地址和 SSH 凭据，由 AstriGuard 远程完成入网。支持 S1U 机器人、普通电脑和 GPU 服务器。",
+        "Provide an address and SSH credentials for AstriGuard to join remotely. Works for S1U robots, ordinary computers and GPU servers.",
       )}
       records={records}
     >

@@ -62,11 +62,11 @@ test("a stopped robot join names the Machine/NodeClass path and does not pretend
   const result = assess(admission("Redeemed", { reason: "3 分钟后节点还不是 Ready" }));
   assert.equal(result.kind, "join-stopped");
   assert.match(result.message, /Machine 与 NodeClass 入网/);
-  assert.match(result.message, /机型凭据保存在 RLark/);
+  assert.match(result.message, /机型凭据保存在 AstriGuard/);
   assert.match(result.message, /不能当成幂等重连盲目触发/);
   assert.match(result.message, /原因：3 分钟后节点还不是 Ready/);
   assert.equal(assess(admission("Redeemed", { stuck: true })).kind, "join-stopped");
-  assert.match(assess(admission("Redeemed", { self_healed: "节点移除后又以同一个 Node 入网" })).message, /RLark 已自动处理过：节点移除后又以同一个 Node 入网/);
+  assert.match(assess(admission("Redeemed", { self_healed: "节点移除后又以同一个 Node 入网" })).message, /AstriGuard 已自动处理过：节点移除后又以同一个 Node 入网/);
 });
 
 test("a code still waiting or expired points at reissue, not at an automatic command", () => {

@@ -36,7 +36,7 @@ function IAMBrandPanel({ zh, mock }: { zh: boolean; mock: boolean }) {
       <div className="iam-brand-top">
         <div className="iam-login-brand">
           <img src={astribotLight} alt="Astribot" />
-          <img src={zh ? "/rlark-logo-zh-light.png" : "/rlark-logo-en-light.png"} alt="RLark" />
+          <img src="/astriguard-wordmark.svg" alt="AstriGuard" />
         </div>
         {mock && <span className="iam-mock-badge"><i />{text(zh, "mockBadge")}</span>}
       </div>
@@ -120,7 +120,7 @@ export default function IAMStandaloneLogin({ zh, signIn }: { zh: boolean; signIn
           <div className="iam-form-cobrand">
             <img src={astribotLight} alt="Astribot" className="iam-cobrand-light" />
             <img src={astribotDark} alt="Astribot" className="iam-cobrand-dark" />
-            <span>for RLark</span>
+            <span>for AstriGuard</span>
           </div>
         </div>
       </div>

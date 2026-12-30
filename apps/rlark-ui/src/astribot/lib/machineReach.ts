@@ -57,11 +57,11 @@ export function machineReach(
   const problem = machine.problem ?? "";
   const label = machineStateLabel(machine, zh);
   if (notLoggedIn.includes(problem)) {
-    const untried: Reach = { state: "unknown", reason: label + t("，RLark 不登录", "; RLark does not log in") };
+    const untried: Reach = { state: "unknown", reason: label + t("，AstriGuard 不登录", "; AstriGuard does not log in") };
     return { orin: untried, x86: untried };
   }
-  const readAgain = label + t("，RLark 自动再试", "; RLark tries again");
-  const notRead = t("RLark 还没登录读取", "Not read by RLark yet");
+  const readAgain = label + t("，AstriGuard 自动再试", "; AstriGuard tries again");
+  const notRead = t("AstriGuard 还没登录读取", "Not read by AstriGuard yet");
   const checking: Reach = { state: "checking", reason: problem === "InspectFailed" ? readAgain : notRead };
   const orin = entryReach(machine, checking, zh);
   return { orin, x86: nodeReach(machine, orin, zh) };
@@ -100,6 +100,6 @@ export function machineNotTickable(machine: Machine, zh: boolean): string {
   if (orin.state === "fail") return `Orin ${unreachable}${orin.reason}`;
   if (x86.state === "fail") return `x86 ${unreachable}${x86.reason}`;
   if (notLoggedIn.includes(machine.problem ?? "")) return orin.reason;
-  if (orin.state === "checking") return t("等 RLark 登录读取完", "Waiting for RLark to read it");
+  if (orin.state === "checking") return t("等 AstriGuard 登录读取完", "Waiting for AstriGuard to read it");
   return machineStateLabel(machine, zh);
 }

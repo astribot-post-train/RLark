@@ -54,8 +54,8 @@ function tileStateNote(tile: StationTileState, { node, zh }: TileCard): string {
     robotPowerStateNote(tile.power, zh),
     // RLark is bound by no Run: its controls stay usable and interrupt the Run that holds the robot.
     tile.claimed && t(
-      "Run 占用中，RLark 的上下电、驱动和回位会打断它",
-      "A Run holds the robot; RLark's power, driver and home controls interrupt it",
+      "Run 占用中，AstriGuard 的上下电、驱动和回位会打断它",
+      "A Run holds the robot; AstriGuard's power, driver and home controls interrupt it",
     ),
     vendorCodeNote(tile, node.metadata.annotations?.["rlark.io/power"], zh),
   ].filter(Boolean).join(t("；", "; "));

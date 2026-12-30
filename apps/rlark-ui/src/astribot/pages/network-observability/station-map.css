@@ -21,19 +21,19 @@
 }
 
 .theme-dark .station-map {
-  --station-map-accent: #83cce7;
-  --station-map-good: #71e2be;
-  --station-map-down: #ff7885;
-  --station-map-partial: #f3c36d;
-  --station-map-stale: #90aecb;
-  --station-map-unknown: #909aa9;
-  --station-map-border: #304154;
-  --station-map-text: #e7eff6;
-  --station-map-muted: #a8bacb;
-  --station-map-card: #172638;
-  --station-map-canvas: #101d2b;
-  --station-egress: #73cce8;
-  --station-ingress: #c4adf2;
+  --station-map-accent: var(--accent);
+  --station-map-good: var(--success);
+  --station-map-down: var(--danger);
+  --station-map-partial: var(--warning);
+  --station-map-stale: var(--info);
+  --station-map-unknown: var(--muted);
+  --station-map-border: var(--border);
+  --station-map-text: var(--text);
+  --station-map-muted: var(--muted);
+  --station-map-card: var(--surface);
+  --station-map-canvas: var(--bg);
+  --station-egress: var(--info);
+  --station-ingress: var(--accent);
 }
 
 .station-map-toolbar,

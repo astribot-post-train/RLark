@@ -247,11 +247,11 @@ test("a sub-page entry of the admin navigation is current on its own address onl
   assert.equal(isCurrentPage(addons, "addons", "any"), true);
 });
 
-test("the footer carries RLark's name without a logo outside the portal", async () => {
+test("the brand renders AstriGuard wordmark and attributes RLark Open Source in the footer", async () => {
   const { Logo, PlatformFooter } = await vite.ssrLoadModule("/src/components/shared.tsx");
   const markup = [Logo, PlatformFooter].map((part) => renderToStaticMarkup(createElement(part, { lang: "en" })));
-  assert.match(markup[0], /<div class="brand"><img src="\/rlark-logo-en-light\.png" alt="RLark"/);
-  assert.match(markup[1], /<footer class="platform-footer"><div class="platform-footer-links"><strong>RLark Open Source<\/strong>/);
+  assert.match(markup[0], /src="\/astriguard-wordmark\.svg" alt="AstriGuard"/);
+  assert.match(markup[1], /AstriGuard[\s\S]+Powered by RLark Open Source/);
 });
 
 test("a hidden diagnostic overlay blanks every column of its probe", async () => {

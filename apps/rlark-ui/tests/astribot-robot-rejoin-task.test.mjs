@@ -112,7 +112,7 @@ test("the accept sketch is not a phase, and a stage change does not change the p
   const preflight = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Preflight", requestID: "rejoin-card" });
   const verify = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card" });
   assert.equal(rejoinCoarseKey({ track, operation: preflight }), rejoinCoarseKey({ track, operation: verify }));
-  assert.match(rejoinObservation({ track, operation: verify }, true).text, /RLark 登记/);
+  assert.match(rejoinObservation({ track, operation: verify }, true).text, /AstriGuard 登记/);
   assert.equal(rejoinBusy({ track }), true);
   assert.equal(rejoinBusy({ track, operation: verify }), true);
   assert.equal(rejoinBusy({ error: "重接没有提交：没有 Machine" }), false);

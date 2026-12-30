@@ -180,7 +180,7 @@ function mockNodeConditions(phase: string): MockNodeCondition[] {
       phase === "Offline"
         ? "KubernetesCordonUnobserved"
         : "KubernetesNotCordoned",
-      "Cordon state is the Agent-observed Kubernetes Node spec.unschedulable. RLark does not manage that field, but a cordoned Node blocks every Pod on it, so it makes the Node unschedulable for RLark placement as well.",
+      "Cordon state is the Agent-observed Kubernetes Node spec.unschedulable. AstriGuard does not manage that field, but a cordoned Node blocks every Pod on it, so it makes the Node unschedulable for AstriGuard placement as well.",
     ),
     condition(
       "Draining",

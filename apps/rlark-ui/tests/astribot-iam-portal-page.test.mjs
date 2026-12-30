@@ -131,8 +131,8 @@ test("the password toggle updates its visual and accessible labels", () => {
   assert.equal(toggle.textContent, "Show");
 });
 
-test("the sign-in heading uses the short label in both languages", () => {
-  for (const [language, label] of [["zh-CN", "登陆"], ["en", "Sign in"]]) {
+test("the sign-in heading uses the AstriGuard label in both languages", () => {
+  for (const [language, label] of [["zh-CN", "登录 AstriGuard"], ["en", "Sign in to AstriGuard"]]) {
     const { getElementById: get } = startLoginPage(undefined, language);
     assert.equal(get("title").textContent, label);
   }

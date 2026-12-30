@@ -223,8 +223,8 @@ function RemovalNotices({ node, target, zh }: { node: CRDNode; target: RemovalTa
           )}
         >
           {t(
-            "集群中存在同名 Node 时会移除该对象；否则清理 RLark 保留的同名入网、场站节点和管理面记录。",
-            "A matching Node in the cluster will be removed. Otherwise, RLark will clear its retained join, site-node, and management records for this name.",
+            "集群中存在同名 Node 时会移除该对象；否则清理 AstriGuard 保留的同名入网、场站节点和管理面记录。",
+            "A matching Node in the cluster will be removed. Otherwise, AstriGuard will clear its retained join, site-node, and management records for this name.",
           )}
         </RemovalNotice>
       )}

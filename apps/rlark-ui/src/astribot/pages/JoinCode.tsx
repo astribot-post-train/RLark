@@ -137,7 +137,7 @@ function IssueForm({ joinCode, zh }: { joinCode: ReturnType<typeof useJoinCode>;
 function JoinCodeGuide({ robot, zh }: { robot: boolean; zh: boolean }) {
   const t = bilingual(zh);
   const notes = [
-    { icon: <KeyRound size={14} />, text: t("RLark 只保存入网码的哈希。", "Only the code's hash is kept.") },
+    { icon: <KeyRound size={14} />, text: t("AstriGuard 只保存入网码的哈希。", "Only the code's hash is kept.") },
     {
       icon: <RefreshCw size={14} />,
       text: t("同名节点再发码会替换原来的入网记录。", "A new code for a node replaces its admission."),
@@ -165,7 +165,7 @@ function JoinCodeGuide({ robot, zh }: { robot: boolean; zh: boolean }) {
       steps={[
         t("生成一次性入网码", "Generate a one-time code"),
         t("在机器上执行一行命令", "Run one command on the machine"),
-        t("节点 Ready 并登记到 RLark", "Node Ready and known to RLark"),
+        t("节点 Ready 并登记到 AstriGuard", "Node Ready and known to AstriGuard"),
       ]}
       notes={notes}
     />

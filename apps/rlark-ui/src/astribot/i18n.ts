@@ -32,7 +32,7 @@ const storageClass = {
     profiles: "挂载档位",
     usage: "在 Job / Addon 中引用",
     usageHint:
-      "卷写存储名字，可选档位（profile）和只读（readOnly）；容器里用 volumeMounts 的 subPath 挂子目录。RLark 按 Task 所在集群把它换成对应的 StorageClass 或节点目录。",
+      "卷写存储名字，可选档位（profile）和只读（readOnly）；容器里用 volumeMounts 的 subPath 挂子目录。AstriGuard 按 Task 所在集群把它换成对应的 StorageClass 或节点目录。",
     host: "服务器地址",
     share: "共享名",
     subPath: "子路径",
@@ -109,7 +109,7 @@ const storageClass = {
     profiles: "Mount profiles",
     usage: "Use in a Job or Addon",
     usageHint:
-      "A volume names the storage, optionally a profile and readOnly; containers mount a directory of it with volumeMounts subPath. RLark turns it into the StorageClass or node directory of the Task's cluster.",
+      "A volume names the storage, optionally a profile and readOnly; containers mount a directory of it with volumeMounts subPath. AstriGuard turns it into the StorageClass or node directory of the Task's cluster.",
     host: "Server",
     share: "Share",
     subPath: "Sub path",

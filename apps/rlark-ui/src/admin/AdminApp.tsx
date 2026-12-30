@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   ArrowRight,
-  CircleDot,
-  CloudCog,
   Eye,
   EyeOff,
 } from "lucide-react";
@@ -21,16 +19,24 @@ import { AddonsPage } from "./Addons";
 import { UpgradeJobsPage } from "./UpgradeJobs";
 import { AdminPage } from "./AdminPage";
 import { AdminDashboard } from "./AdminDashboard";
-import { Header, Logo, PlatformFooter } from "../components/shared";
+import { PlatformFooter } from "../components/shared";
+import {
+  ADMIN_SUB_TABS,
+  ADMIN_TOP_TABS,
+  AstriGuardHeader,
+  AstriGuardSubTabs,
+  resolveAdminGroup,
+  resolveAdminSubTabId,
+} from "../astribot/components/AstriGuardShell";
+import { useAstriGuardTheme } from "../astribot/lib/theme";
+import { formatPageTitle } from "../astribot/consoleBrand";
 import { useBackendMode, usePersistentState } from "../hooks";
 import { SSHKeysPage } from "../pages/SSHKeys";
 import { ImageRegistriesPage } from "../pages/ImageRegistries";
 import { AstribotAdminPages } from "../astribot/AdminPages";
-import { bilingual } from "../astribot/i18n";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
-import { isCurrentPage, navTarget } from "../astribot/lib/adminNav";
 import { withWebBase } from "../astribot/lib/webBase";
 import {
   clearAuthSession,
@@ -112,13 +118,13 @@ export function AdminLogin({
           >
             <div className="user-login-brand admin-login-card-brand">
               <img
-                src={`/rlark-logo-${lang}-light.png`}
-                alt="RLark"
+                src="/astriguard-wordmark.svg"
+                alt="AstriGuard"
                 className="user-login-brand-logo brand-logo-light"
               />
               <img
-                src={`/rlark-logo-${lang}-dark.svg`}
-                alt="RLark"
+                src="/astriguard-wordmark-dark.svg"
+                alt="AstriGuard"
                 className="user-login-brand-logo brand-logo-dark"
               />
               <span className="admin-login-badge">ADMIN</span>
@@ -213,7 +219,11 @@ export function AdminLogin({
 
 export function AdminApp({ portal }: { portal?: PortalGate }) {
   const [lang, setLang] = usePersistentState<Lang>("rlark-language", "zh");
-  const [theme, setTheme] = usePersistentState<Theme>("rlark-theme", "light");
+  const {
+    preference: themePreference,
+    resolved: theme,
+    setPreference: setThemePreference,
+  } = useAstriGuardTheme();
   // Behind the portal the server session has already decided the role, and a
   // native admin form is never an option: no session means leave for /login.
   const [loggedIn, setLoggedIn] = useState(
@@ -227,10 +237,6 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
   );
   const userName = portal?.userName ?? standaloneUserName;
   const { isMockMode } = useBackendMode();
-  const [collapsed, setCollapsed] = usePersistentState(
-    "rlark-sidebar-collapsed",
-    false,
-  );
   const [storageRefreshKey, setStorageRefreshKey] = useState(0);
   const initialRoute = parseAdminRoute();
   const [adminPage, setAdminPage] = useState(initialRoute.page);
@@ -244,6 +250,12 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
       .find((navItem) => navItem.id === adminPage);
     return item ? (zh ? item.zh : item.en) : "";
   }, [adminPage, zh]);
+
+  useEffect(() => {
+    document.title = formatPageTitle(adminPageTitle, { isAdmin: true, lang });
+    const favicon = document.querySelector<HTMLLinkElement>("#app-favicon");
+    if (favicon) favicon.href = withWebBase("/astriguard-favicon.svg");
+  }, [adminPageTitle, lang]);
 
   const navigate = (id: string, sub?: string) => {
     setAdminPage(id);
@@ -275,7 +287,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
         lang={lang}
         onLangChange={setLang}
         theme={theme}
-        onThemeChange={setTheme}
+        onThemeChange={(next) => setThemePreference(next)}
         onLogin={(name) => {
           setUserName(name);
           setLoggedIn(true);
@@ -284,117 +296,45 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
     );
   }
 
+  const activeGroup = resolveAdminGroup(adminPage);
+  const subTabs = ADMIN_SUB_TABS[activeGroup];
+
   return (
     <RemovalProgressShell
-      className={
-        "app-shell theme-" + theme + (collapsed ? " sidebar-collapsed" : "")
-      }
+      className={"app-shell theme-" + theme}
       zh={zh}
       compact={adminPage !== "clusters-nodes"}
     >
-      <aside className="sidebar">
-        <Logo lang={lang} />
-        <nav>
-          <span className="nav-label">{zh ? "管理后台" : "Admin"}</span>
-          {adminNavItems.map((item) => {
-            const Icon = item.icon;
-            const itemLabel = zh ? item.zh : item.en;
-            const isParent = item.children && item.children.length > 0;
-            const isActive =
-              adminPage === item.id ||
-              (item.id === "storageClass" && adminPage === "files");
-            const isChildActive = isParent
-              ? item.children!.some((ch) => isCurrentPage(ch, adminPage, adminSub))
-              : false;
-            const expanded = isParent && (isChildActive || isActive);
-            return (
-              <div key={item.id} className={isParent ? "nav-parent" : ""}>
-                <button
-                  aria-label={itemLabel}
-                  title={itemLabel}
-                  className={
-                    (isParent
-                      ? isChildActive
-                        ? "nav-parent-expanded"
-                        : isActive
-                          ? "active"
-                          : ""
-                      : isActive
-                        ? "active"
-                        : "") + (isParent ? " nav-parent-btn" : "")
-                  }
-                  onClick={() =>
-                    isParent
-                      ? navigate(item.landing ?? item.children![0].id)
-                      : navigate(item.id)
-                  }
-                >
-                  <Icon size={18} />
-                  <span>{itemLabel}</span>
-                </button>
-                {isParent && expanded && (
-                  <div className="nav-children">
-                    {item.children!.map((ch) => {
-                      const ChIcon = ch.icon;
-                      const childLabel = zh ? ch.zh : ch.en;
-                      return (
-                        <button
-                          key={ch.id}
-                          aria-label={childLabel}
-                          title={childLabel}
-                          className={isCurrentPage(ch, adminPage, adminSub) ? "active" : ""}
-                          onClick={() => navigate(...navTarget(ch))}
-                        >
-                          <ChIcon size={16} />
-                          <span>{childLabel}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          {isMockMode && (
-            <div className="environment-card">
-              <span>
-                <CloudCog size={16} />
-              </span>
-              <div>
-                <small>{c.common.env}</small>
-                <strong>{zh ? "Mock 环境" : "Mock environment"}</strong>
-                <b className="env-meta">ADMIN · Mock</b>
-              </div>
-              <i />
-            </div>
-          )}
-          <button onClick={() => setCollapsed(!collapsed)}>
-            <CircleDot size={17} />
-            <span>{c.common.collapse}</span>
-          </button>
-        </div>
-      </aside>
-      <main className="main-area">
-        <Header
-          title={adminPageTitle}
+      <AstriGuardHeader
+        tabs={ADMIN_TOP_TABS}
+        activeId={activeGroup}
+        lang={lang}
+        themePreference={themePreference}
+        userName={userName}
+        roleLabel={zh ? "平台管理员 · AstriGuard IAM" : "Admin · AstriGuard IAM"}
+        isMockMode={isMockMode}
+        onHome={() => navigate("dashboard")}
+        onSelect={(tab) => navigate(...(tab.target ?? [tab.id]))}
+        onLangChange={setLang}
+        onThemeChange={setThemePreference}
+        onLogout={() => {
+          if (portal) return portal.signOut();
+          if (signOutOfOpenIamPage()) return;
+          clearAuthSession();
+          setLoggedIn(false);
+        }}
+        switchHref={withWebBase("/")}
+        switchLabel={zh ? "切换到用户工作台" : "User Console"}
+      />
+      {subTabs && (
+        <AstriGuardSubTabs
+          tabs={subTabs}
+          activeId={resolveAdminSubTabId(adminPage, adminSub)}
           lang={lang}
-          theme={theme}
-          copy={c}
-          onLangChange={setLang}
-          onThemeChange={setTheme}
-          showMockEnvironment={isMockMode}
-          userName={userName}
-          onCreate={() => navigate("create-cluster")}
-          onLogout={() => {
-            if (portal) return portal.signOut();
-            if (signOutOfOpenIamPage()) return;
-            clearAuthSession();
-            setLoggedIn(false);
-          }}
-          createLabel={bilingual(zh)("新建集群", "New Cluster")}
+          onSelect={(tab) => navigate(...(tab.target ?? [tab.id]))}
         />
+      )}
+      <main className="main-area">
         {adminPage === "dashboard" && (
           <AdminDashboard copy={c} onNavigate={navigate} />
         )}

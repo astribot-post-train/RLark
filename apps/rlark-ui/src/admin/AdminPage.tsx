@@ -632,8 +632,8 @@ export function NodeDetailPanel({
                     ? {
                         level: "warn",
                         text: zh
-                          ? "修改该标签可能影响 RLark 平台任务"
-                          : "Modifying this label may affect RLark platform tasks",
+                          ? "修改该标签可能影响 AstriGuard 平台任务"
+                          : "Modifying this label may affect AstriGuard platform tasks",
                       }
                     : null;
                 return (
@@ -1261,8 +1261,8 @@ export function AdminPage({
     if (
       !confirm(
         zh
-          ? `确认取消纳管节点"${node.metadata.name}"？该节点的 RLark Node 资源将被删除，agent 不再为其上报状态。此操作不会删除 K8s 节点或其中的运行任务。`
-          : `Unmanage node "${node.metadata.name}"? The RLark Node resource will be removed and the agent will stop reporting status. This will not delete the K8s node or running tasks.`,
+          ? `确认取消纳管节点"${node.metadata.name}"？该节点的 AstriGuard Node 资源将被删除，agent 不再为其上报状态。此操作不会删除 K8s 节点或其中的运行任务。`
+          : `Unmanage node "${node.metadata.name}"? The AstriGuard Node resource will be removed and the agent will stop reporting status. This will not delete the K8s node or running tasks.`,
       )
     )
       return;

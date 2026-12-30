@@ -228,10 +228,11 @@
 .iam-password-card .iam-profile-save {
   width: max-content;
   min-width: 170px;
-  min-height: 43px;
-  background: linear-gradient(105deg, #5b4bc4, #7163cf);
+  min-height: 40px;
+  border-radius: 8px;
+  background: var(--accent-solid);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .iam-security-card {

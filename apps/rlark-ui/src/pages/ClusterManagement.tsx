@@ -66,8 +66,8 @@ const clusterActionDescriptions: Record<
     en: "Resume scheduling new tasks to this cluster",
   },
   drain: {
-    zh: "停止集群内所有运行中的 RLark 任务",
-    en: "Stop all running RLark tasks in this cluster",
+    zh: "停止集群内所有运行中的 AstriGuard 任务",
+    en: "Stop all running AstriGuard tasks in this cluster",
   },
   undrain: {
     zh: "取消排空并恢复排空前的调度状态",
@@ -422,8 +422,8 @@ export function ClusterManagementPage({
       !confirm(
         willCordon
           ? zh
-            ? `确认对节点"${node.metadata.name}"执行暂停调度吗？执行后将停止把新的 RLark 任务调度到该节点，节点上的其他工作负载不受影响，已运行任务也不会被终止。`
-            : `Pause scheduling on node "${node.metadata.name}"? New RLark tasks will stop being scheduled to it. Other workloads on the node are unaffected and running tasks remain active.`
+            ? `确认对节点"${node.metadata.name}"执行暂停调度吗？执行后将停止把新的 AstriGuard 任务调度到该节点，节点上的其他工作负载不受影响，已运行任务也不会被终止。`
+            : `Pause scheduling on node "${node.metadata.name}"? New AstriGuard tasks will stop being scheduled to it. Other workloads on the node are unaffected and running tasks remain active.`
           : zh
             ? `确认对节点"${node.metadata.name}"执行恢复调度吗？仅恢复向该节点调度新任务；被排空停止的任务需先取消驱逐才会恢复。`
             : `Resume scheduling on node "${node.metadata.name}"? This only allows new tasks to be scheduled to it; tasks stopped by a drain resume only after you cancel the drain.`,
@@ -891,8 +891,8 @@ export function ClusterManagementPage({
                                         ? "无运行中任务"
                                         : "No running tasks"
                                       : zh
-                                        ? "驱逐任务：停止集群内所有运行中的 RLark 任务"
-                                        : "Drain: stop all running RLark tasks in the cluster"
+                                        ? "驱逐任务：停止集群内所有运行中的 AstriGuard 任务"
+                                        : "Drain: stop all running AstriGuard tasks in the cluster"
                                   }
                                   onClick={() =>
                                     handleClusterAction(cluster, "drain")
@@ -1296,8 +1296,8 @@ function DataPlaneNodesPanel({
     if (
       !confirm(
         zh
-          ? `确认纳管节点 "${nodeName}"？纳管后 agent 将为其创建 RLark Node 资源并开始上报状态。`
-          : `Manage node "${nodeName}"? The agent will create an RLark Node resource and start reporting status.`,
+          ? `确认纳管节点 "${nodeName}"？纳管后 agent 将为其创建 AstriGuard Node 资源并开始上报状态。`
+          : `Manage node "${nodeName}"? The agent will create an AstriGuard Node resource and start reporting status.`,
       )
     )
       return;
@@ -1334,8 +1334,8 @@ function DataPlaneNodesPanel({
           <strong>{zh ? "未纳管节点" : "Unmanaged nodes"}</strong>
           <small>
             {zh
-              ? "以下 K8s Node 未携带 rlark.io/enabled=true 标签，添加后 agent 会自动创建 RLark Node 资源"
-              : "The K8s Nodes below lack the rlark.io/enabled=true label; once labeled, the agent will create RLark Node resources automatically"}
+              ? "以下 K8s Node 未携带 rlark.io/enabled=true 标签，添加后 agent 会自动创建 AstriGuard Node 资源"
+              : "The K8s Nodes below lack the rlark.io/enabled=true label; once labeled, the agent will create AstriGuard Node resources automatically"}
           </small>
         </div>
         <span>

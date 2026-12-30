@@ -34,8 +34,8 @@ export const clusterActions: Record<ClusterAction, ActionSpec> = {
   },
   drain: {
     label: ["驱逐任务", "Drain"],
-    title: ["驱逐任务：停止集群内所有运行中的 RLark 任务", "Drain: stop all running RLark tasks in the cluster"],
-    description: ["停止集群内所有运行中的 RLark 任务", "Stop all running RLark tasks in this cluster"],
+    title: ["驱逐任务：停止集群内所有运行中的 AstriGuard 任务", "Drain: stop all running AstriGuard tasks in the cluster"],
+    description: ["停止集群内所有运行中的 AstriGuard 任务", "Stop all running AstriGuard tasks in this cluster"],
   },
   undrain: {
     label: ["取消驱逐", "Cancel drain"],

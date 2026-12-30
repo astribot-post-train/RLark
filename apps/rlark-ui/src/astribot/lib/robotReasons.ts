@@ -23,7 +23,7 @@ const reasons: Record<string, ZhEn> = {
   repairing: ["正在自动修复", "being repaired"],
   joints_not_read: ["读不到关节", "the joints are not read"],
   claimed: ["被 Run 占着", "held by a Run"],
-  taken: ["RLark 正在接管，Run 暂不能上电", "RLark is taking it over; a Run brings nothing up"],
+  taken: ["AstriGuard 正在接管，Run 暂不能上电", "AstriGuard is taking it over; a Run brings nothing up"],
   in_use: ["正在被使用", "in use"],
   maintenance: ["在做维护", "under maintenance"],
   moving: ["正在移动", "moving"],

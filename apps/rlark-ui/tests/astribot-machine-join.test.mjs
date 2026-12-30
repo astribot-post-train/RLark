@@ -54,8 +54,8 @@ test("each admitted machine says the step it has reached, and the batch how many
   assert.deepEqual([of("named").done, of("named").text], [1, `第 2/${steps} 步：登录 x86 预检`]);
   assert.deepEqual([of("pushing").done, of("pushing").text], [3, `第 4/${steps} 步：发送安装包`]);
   assert.deepEqual([of("joined").done, of("joined").text], [steps, "已加入，节点 s1u-05-x86"]);
-  assert.equal(of("gone").text, "Hub 连不到这台机器，上次看到是 11-18 11:53；RLark 每 5 分钟再试");
-  assert.equal(of("waiting long").text, "场地的 Hub 不应答，上次看到这台机器是 11-17 09:00；RLark 自动再试，间隔逐渐拉长到约 16 分钟");
+  assert.equal(of("gone").text, "Hub 连不到这台机器，上次看到是 11-18 11:53；AstriGuard 每 5 分钟再试");
+  assert.equal(of("waiting long").text, "场地的 Hub 不应答，上次看到这台机器是 11-17 09:00；AstriGuard 自动再试，间隔逐渐拉长到约 16 分钟");
   assert.equal(of("blocked").done, 4);
   assert.match(of("blocked").text, /^停在第 5\/9 步「安装并入网」：入网停住了：the installer failed。勾选它再点加入/);
 });

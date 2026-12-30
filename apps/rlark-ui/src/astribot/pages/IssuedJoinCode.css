@@ -50,9 +50,9 @@
 
 .join-node-block {
   overflow: hidden;
-  border: 1px solid #253247;
-  border-radius: 12px;
-  background: #0d1522;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--terminal-bg);
 }
 
 .join-node-block-head {
@@ -61,8 +61,8 @@
   align-items: center;
   gap: 12px;
   padding: 10px 13px;
-  border-bottom: 1px solid #253247;
-  background: #142033;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--terminal-bg) 88%, #ffffff);
 }
 
 .join-node-block-head > div,
@@ -82,7 +82,7 @@
   max-height: 460px;
   margin: 0;
   padding: 14px 16px;
-  color: #cbd5e1;
+  color: var(--terminal-text);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.6;

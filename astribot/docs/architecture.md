@@ -1,4 +1,6 @@
-# 架构
+# 架构（AstriGuard · 基于开源 RLark）
+
+> 对外品牌命名：**AstriGuard**（物理集群控制面，基于开源 RLark 分支构建）与 **AstriLoop**（异步学习管理面，底层包名 `fleet`）。为兼容现网集群，CRD Group（`rlark.io/v1alpha1`）、标签/注解（`rlark.io/*`）、服务名、`/rlark/` 路由与命令行工具 `rlarkctl` 仍保留原技术标识。
 
 ```
 管理机 192.168.60.173（数采场的 5090，节点名 server008）

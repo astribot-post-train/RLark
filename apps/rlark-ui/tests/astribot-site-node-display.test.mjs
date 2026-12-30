@@ -123,7 +123,7 @@ test("the list says whether RLark got through to each machine's Orin and x86, an
   assert.equal(machineNotTickable(read, true), "");
   // Not read yet, or read again after a fault that is not the machine's.
   assert.deepEqual(states({ ...read, inspected_at: undefined, admissible: false }), ["checking", "checking"]);
-  assert.equal(machineNotTickable({ ...read, inspected_at: undefined, admissible: false }, true), "等 RLark 登录读取完");
+  assert.equal(machineNotTickable({ ...read, inspected_at: undefined, admissible: false }, true), "等 AstriGuard 登录读取完");
   assert.deepEqual(states({ ...read, problem: "InspectFailed", admissible: false }), ["checking", "checking"]);
   // The Orin is not reached: nothing is known of the x86.
   for (const problem of ["EntryUnreachable", "HubUnreachable", "CredentialRejected", "HostKeyChanged"]) {
@@ -141,7 +141,7 @@ test("the list says whether RLark got through to each machine's Orin and x86, an
   for (const machine of [{ ...read, problem: "AccessUnconfigured", admissible: false }, { name: "n", phase: "Discovered", problem: "ClassIncomplete", admissible: false }]) {
     assert.deepEqual(states(machine), ["unknown", "unknown"], machine.problem);
   }
-  assert.equal(machineNotTickable({ ...read, problem: "AccessUnconfigured", admissible: false }, true), "该机型的口令未配置，RLark 不登录");
+  assert.equal(machineNotTickable({ ...read, problem: "AccessUnconfigured", admissible: false }, true), "该机型的口令未配置，AstriGuard 不登录");
   // Both answer, and something else holds it back.
   assert.equal(machineNotTickable({ ...read, problem: "DuplicateSerial", admissible: false }, true), "序列号重复");
 });

@@ -10,7 +10,7 @@ const conditionNames: Record<string, ZhEn> = {
   Observed: ["已观测", "Observed"],
   IdentityMatched: ["身份匹配", "Identity matched"],
   NetworkVerified: ["网络已验证", "Network verified"],
-  RLarkLinked: ["RLark 已连接", "RLark linked"],
+  RLarkLinked: ["AstriGuard 已连接", "AstriGuard linked"],
   Rebooted: ["已重启", "Rebooted"],
 };
 
