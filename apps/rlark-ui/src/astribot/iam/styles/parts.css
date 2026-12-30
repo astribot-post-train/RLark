@@ -1,9 +1,9 @@
-/* The small parts several tabs share: tiles, avatars, pills, forms, fact lists and sessions. */
+/* Shared IAM parts: stat strips, avatars, pills, forms, facts, and sessions. */
 
 .iam-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 11px;
+  gap: 12px;
 }
 
 .iam-stat {
@@ -12,30 +12,31 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .iam-stat-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 10px;
-  background: var(--panel-2);
+  border-radius: 8px;
+  background: var(--surface-2);
   color: var(--muted);
 }
 
 .iam-stat-icon.success {
-  background: var(--green-soft);
-  color: var(--green-ink);
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .iam-stat-icon.accent {
-  background: var(--blue-bg);
-  color: var(--blue);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .iam-stat-icon.danger {
@@ -44,61 +45,60 @@
 }
 
 .iam-stat-icon.muted {
-  background: var(--panel-2);
-  color: var(--soft);
+  background: var(--surface-2);
+  color: var(--muted);
 }
 
 .iam-stat-copy {
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: 2px;
 }
 
 .iam-stat-copy small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .iam-stat-copy strong {
-  color: var(--ink);
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 
 .iam-avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex: none;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--panel-2);
-  color: var(--ink-2);
-  font-size: 11px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 700;
 }
 
 .iam-avatar.is-large {
-  width: 48px;
-  height: 48px;
-  background: var(--blue-bg);
-  color: var(--blue);
-  font-size: 14px;
+  width: 46px;
+  height: 46px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 15px;
 }
 
 .iam-avatar.is-small {
-  width: 26px;
-  height: 26px;
-  font-size: 9px;
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
 }
 
-/* The pills of every tab: their shape and tones. The profile's and the matrix's own sizes are with their tabs. */
 .iam-pill,
 .iam-self-pill,
 .iam-profile-role,
@@ -107,34 +107,34 @@
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
+  background: var(--surface-2);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .iam-pill,
 .iam-self-pill {
-  min-height: 23px;
+  min-height: 22px;
   width: max-content;
   max-width: 100%;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 650;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .iam-pill.is-admin,
 .iam-profile-role.admin,
 .iam-access-chip.full {
-  background: var(--blue-bg);
-  color: var(--blue);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .iam-pill.is-active,
 .iam-profile-status,
 .iam-profile-result,
 .iam-access-chip.write {
-  background: var(--green-soft);
-  color: var(--green-ink);
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .iam-pill.is-disabled,
@@ -148,9 +148,9 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -160,11 +160,11 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--soft);
+  background: var(--muted);
 }
 
 .iam-status.active i {
-  background: var(--green);
+  background: var(--lamp-green);
 }
 
 .iam-status.disabled i,
@@ -173,7 +173,7 @@
 }
 
 .iam-state {
-  min-height: 210px;
+  min-height: 200px;
   display: grid;
   justify-items: center;
   align-content: center;
@@ -184,29 +184,35 @@
 }
 
 .iam-state > strong {
-  color: var(--ink);
+  color: var(--text);
   font-size: 15px;
 }
 
 .iam-state p {
   max-width: 500px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .iam-card-icon {
   width: 34px;
   height: 34px;
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: var(--blue-bg);
-  color: var(--blue);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.iam-card-icon.is-success {
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .iam-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 10px;
+  gap: 14px 12px;
   margin: 0;
 }
 
@@ -218,14 +224,15 @@
 
 .iam-facts dt {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .iam-facts dd {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  color: var(--text);
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -240,18 +247,14 @@
 }
 
 .iam-card-heading h2 {
-  margin: 1px 0 3px;
+  margin: 0 0 3px;
+  color: var(--text);
 }
 
 .iam-card-heading p {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.45;
-}
-
-.iam-card-icon.is-success {
-  background: var(--green-soft);
-  color: var(--green-ink);
 }
 
 .iam-form {
@@ -263,13 +266,13 @@
   display: grid;
   gap: 5px;
   min-width: 0;
-  color: var(--ink-2);
-  font-size: 11px;
-  font-weight: 650;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .iam-field input[readonly] {
-  background: var(--panel-2);
+  background: var(--surface-2);
   color: var(--muted);
 }
 
@@ -277,25 +280,25 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
 }
 
 .iam-check input {
   width: 16px;
   height: 16px;
-  accent-color: var(--blue);
+  accent-color: var(--accent-solid);
 }
 
 .iam-warning {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 9px 10px;
+  padding: 9px 11px;
   border-radius: 8px;
-  background: var(--amber-bg);
-  color: var(--amber-ink);
-  font-size: 11px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -313,13 +316,14 @@
 .iam-session-heading strong,
 .iam-session-heading h3 {
   margin: 0;
-  font-size: 12px;
-  font-weight: 700;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .iam-session-heading > span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .iam-session-list {
@@ -329,7 +333,7 @@
 
 .iam-session-list > p {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12.5px;
 }
 
 .iam-session-row,
@@ -337,20 +341,20 @@
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: center;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .iam-session-row {
   gap: 9px;
-  padding: 8px 0;
+  padding: 9px 0;
 }
 
 .iam-session-dot {
-  background: var(--green);
+  background: var(--lamp-green);
 }
 
 .iam-session-dot.is-revoked {
-  background: var(--soft);
+  background: var(--muted);
 }
 
 .iam-session-row > span:nth-child(2) {
@@ -360,18 +364,15 @@
 }
 
 .iam-session-row strong {
-  font-size: 10px;
+  color: var(--text);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-.iam-session-row small {
-  color: var(--muted);
-  font-size: 9px;
-}
-
+.iam-session-row small,
 .iam-session-row em {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12px;
   font-style: normal;
 }
 
@@ -383,17 +384,12 @@
 
 @media (max-width: 620px) {
   .iam-stats {
-    gap: 7px;
+    gap: 8px;
   }
 
   .iam-stat {
-    gap: 8px;
-    padding: 10px;
-  }
-
-  .iam-stat-icon {
-    width: 31px;
-    height: 31px;
+    gap: 9px;
+    padding: 12px;
   }
 
   .iam-stat-copy strong {

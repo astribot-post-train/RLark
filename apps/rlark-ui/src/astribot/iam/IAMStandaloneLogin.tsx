@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
+import { astriGuardLogos } from "../consoleBrand";
+import { withWebBase } from "../lib/webBase";
 import { iamText as text } from "./i18n";
 import { loadDemoAccounts, type DemoAccount } from "./demoAccounts";
 import { useLoginForm, type LoginForm, type PageSignIn } from "./useLoginForm";
@@ -31,19 +33,32 @@ function IAMDemoAccounts({
 }
 
 function IAMBrandPanel({ zh, mock }: { zh: boolean; mock: boolean }) {
+  const logos = astriGuardLogos();
   return (
     <div className="iam-login-brand-panel">
       <div className="iam-brand-top">
         <div className="iam-login-brand">
-          <img src={astribotLight} alt="Astribot" />
-          <img src="/astriguard-wordmark.svg" alt="AstriGuard" />
+          <img src={withWebBase(logos.lightLogo)} alt="AstriGuard" className="iam-logo-light" />
+          <img src={withWebBase(logos.darkLogo)} alt="AstriGuard" className="iam-logo-dark" />
         </div>
         {mock && <span className="iam-mock-badge"><i />{text(zh, "mockBadge")}</span>}
       </div>
+      <div className="iam-brand-copy">
+        <h3>{zh ? "身份与权限控制面" : "Identity & Access Control"}</h3>
+        <p>
+          {zh
+            ? "集中管理 AstriGuard 账号、角色矩阵、会话与操作审计。"
+            : "Manage AstriGuard accounts, role permissions, sessions, and audit logs."}
+        </p>
+        <div className="iam-brand-tags">
+          <span>AstriGuard</span>
+          <span>{zh ? "AstriLoop 互通" : "AstriLoop SSO"}</span>
+        </div>
+      </div>
       <div className="iam-brand-foot">
         <div className="iam-brand-links">
-          <a href="https://www.astribot.com/">{text(zh, "astribotWebsite")} ↗</a>
-          <a href="https://github.com/RLinf/RLark">{text(zh, "rlarkOnGithub")} ↗</a>
+          <a href="https://www.astribot.com/" target="_blank" rel="noreferrer">{text(zh, "astribotWebsite")} ↗</a>
+          <a href="https://github.com/RLinf/RLark" target="_blank" rel="noreferrer">{text(zh, "rlarkOnGithub")} ↗</a>
         </div>
       </div>
     </div>
@@ -106,24 +121,26 @@ export default function IAMStandaloneLogin({ zh, signIn }: { zh: boolean; signIn
     login.setPassword(password);
   };
   return (
-    <section className="iam-login-screen" aria-label={text(zh, "loginTitle")}>
-      <IAMBrandPanel zh={zh} mock={mock} />
-      <div className="iam-login-form-panel">
-        <div className="iam-login-card">
-          <div className="iam-login-heading">
-            <span className="iam-eyebrow">{text(zh, "signInEyebrow")}</span>
-            <h2>{text(zh, "loginTitle")}</h2>
-            <p>{text(zh, "loginHelp")}</p>
-          </div>
-          <IAMLoginForm zh={zh} login={login} />
-          {mock && <IAMDemoAccounts zh={zh} accounts={demoAccounts} onFill={fill} />}
-          <div className="iam-form-cobrand">
-            <img src={astribotLight} alt="Astribot" className="iam-cobrand-light" />
-            <img src={astribotDark} alt="Astribot" className="iam-cobrand-dark" />
-            <span>for AstriGuard</span>
+    <div className="iam-login-frame">
+      <section className="iam-login-screen" aria-label={text(zh, "loginTitle")}>
+        <IAMBrandPanel zh={zh} mock={mock} />
+        <div className="iam-login-form-panel">
+          <div className="iam-login-card">
+            <div className="iam-login-heading">
+              <span className="iam-eyebrow">{text(zh, "signInEyebrow")}</span>
+              <h2>{text(zh, "loginTitle")}</h2>
+              <p>{text(zh, "loginHelp")}</p>
+            </div>
+            <IAMLoginForm zh={zh} login={login} />
+            {mock && <IAMDemoAccounts zh={zh} accounts={demoAccounts} onFill={fill} />}
+            <div className="iam-form-cobrand">
+              <img src={astribotLight} alt="Astribot" className="iam-logo-light" />
+              <img src={astribotDark} alt="Astribot" className="iam-logo-dark" />
+              <span>· Powered by RLark Open Source</span>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

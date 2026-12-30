@@ -1,10 +1,10 @@
-/* The roles tab: the role cards and the permission matrix. */
+/* IAM roles rail and permission matrix — AstriLoop tokens. */
 
 .iam-role-workspace {
   display: grid;
   grid-template-columns: minmax(225px, 270px) minmax(0, 1fr);
   align-items: start;
-  gap: 13px;
+  gap: 14px;
 }
 
 .iam-role-rail {
@@ -14,38 +14,44 @@
 
 .iam-role-card {
   width: 100%;
-  min-height: 100px;
+  min-height: 92px;
   display: grid;
-  grid-template-columns: 39px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: start;
   justify-content: stretch;
   gap: 11px;
   padding: 13px;
-  border-color: var(--line);
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
   text-align: left;
   white-space: normal;
+  box-shadow: var(--shadow-card);
+}
+
+.iam-role-card:hover:not(:disabled) {
+  background: var(--surface-2);
 }
 
 .iam-role-card.is-selected {
-  border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
-  background: color-mix(in srgb, var(--blue-bg) 48%, var(--panel));
-  box-shadow: inset 2px 0 var(--blue);
+  border-color: color-mix(in srgb, var(--accent-solid) 52%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+  box-shadow: inset 2px 0 var(--accent-solid);
 }
 
 .iam-role-icon {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
-  background: var(--panel-2);
+  border-radius: 8px;
+  background: var(--surface-2);
   color: var(--muted);
 }
 
 .iam-role-card.is-selected .iam-role-icon {
-  background: var(--blue-bg);
-  color: var(--blue);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .iam-role-copy {
@@ -55,21 +61,22 @@
 }
 
 .iam-role-copy strong {
-  color: var(--ink);
-  font-size: 13px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
 }
 
 .iam-role-copy small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 1.4;
 }
 
 .iam-role-copy em {
   margin-top: 2px;
-  color: var(--soft);
-  font-size: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
   font-style: normal;
 }
 
@@ -81,17 +88,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 8px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: var(--blue-bg);
-  color: var(--blue);
-  font-size: 11px;
-  font-weight: 650;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .iam-matrix-scroll {
-  max-height: calc(100vh - 400px);
-  min-height: 340px;
+  max-height: calc(100vh - 380px);
+  min-height: 320px;
   overflow: auto;
 }
 
@@ -100,14 +107,14 @@
   min-width: 625px;
   border-collapse: collapse;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .iam-compare-table th,
 .iam-compare-table td {
-  height: 40px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
 }
 
 .iam-compare-table thead {
@@ -117,11 +124,11 @@
 }
 
 .iam-compare-table thead th {
-  height: 42px;
-  background: color-mix(in srgb, var(--panel-2) 82%, var(--panel));
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
+  height: 44px;
+  background: var(--table-header-bg);
+  color: var(--table-header-text);
+  font-size: 12.5px;
+  font-weight: 650;
 }
 
 .iam-compare-table thead th:not(:first-child),
@@ -131,21 +138,21 @@
 
 .iam-compare-table thead th.is-selected,
 .iam-compare-table td.is-selected {
-  background: color-mix(in srgb, var(--blue-bg) 35%, var(--panel));
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--surface));
 }
 
 .iam-compare-table tbody th {
   width: 33%;
-  font-weight: 550;
+  color: var(--text);
+  font-weight: 500;
 }
 
 .iam-group-row th {
-  height: 30px;
-  background: color-mix(in srgb, var(--panel-2) 43%, var(--panel));
+  height: 32px;
+  background: var(--surface-2);
   color: var(--muted);
-  font-size: 10px;
-  /* The console's own #root th rule sets a weight. */
-  font-weight: 700 !important;
+  font-size: 11px;
+  font-weight: 650 !important;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -163,9 +170,9 @@
 .iam-access-chip {
   gap: 5px;
   min-height: 24px;
-  padding: 3px 8px;
-  font-size: 10px;
-  font-weight: 650;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .iam-access-chip i {
@@ -176,11 +183,11 @@
 }
 
 .iam-access-chip.read {
-  color: var(--ink-2);
+  color: var(--text-secondary);
 }
 
 .iam-access-chip.none {
-  color: var(--soft);
+  color: var(--muted);
   background: transparent;
 }
 
@@ -189,51 +196,53 @@
   align-items: flex-start;
   gap: 8px;
   margin: 0;
-  padding: 12px 15px;
-  border-top: 1px solid var(--line);
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
 .iam-note > span {
-  color: var(--blue);
+  color: var(--accent);
 }
 
 .iam-iam-permissions {
   grid-column: 2;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: 34px minmax(0, 1fr);
   align-items: start;
   gap: 12px;
-  padding: 14px 16px;
-  box-shadow: none;
+  padding: 14px 18px;
 }
 
 .iam-iam-permissions h2 {
   margin: 0 0 3px;
-  font-size: 13px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
 }
 
 .iam-iam-permissions p {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
 .iam-iam-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   margin-top: 9px;
 }
 
 .iam-iam-tags span {
-  padding: 3px 8px;
-  border: 1px solid var(--line);
+  padding: 2px 9px;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
-  color: var(--muted);
-  font-size: 10px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 @media (max-width: 1150px) {
@@ -248,12 +257,7 @@
   }
 
   .iam-role-rail {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .iam-role-card {
-    min-height: 124px;
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .iam-compare-panel,
@@ -265,11 +269,6 @@
 @media (max-width: 620px) {
   .iam-role-rail {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .iam-role-card {
-    min-height: 0;
-    grid-template-columns: 36px minmax(0, 1fr);
   }
 
   .iam-compare-table {

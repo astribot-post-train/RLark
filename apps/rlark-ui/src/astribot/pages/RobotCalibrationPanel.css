@@ -1,10 +1,16 @@
-.station-calibration { min-width: 0; }
-.station-calibration > .station-detail-note { margin: 8px 0; }
-.station-calibration details { padding: 6px 0; font-size: 12px; }
-.station-calibration summary { cursor: pointer; }
-.station-calibration > details > summary { font-weight: 650; }
-.station-calibration-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 8px 0 8px 16px; }
-.station-calibration-body > details { border-top: 1px solid var(--line); }
+.station-calibration {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.station-calibration > .station-detail-note { margin: 8px 0 0; }
+.station-calibration details { padding: 4px 0; font-size: 12px; }
+.station-calibration summary { cursor: pointer; color: var(--text); }
+.station-calibration > details > summary { font-size: 13px; font-weight: 600; }
+.station-calibration-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 8px 0 4px 14px; }
+.station-calibration-body > details { border-top: 1px solid var(--border); }
 .station-calibration-round { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .station-calibration-round small { color: var(--muted); overflow-wrap: anywhere; }
 .station-calibration-facts { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }

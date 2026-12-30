@@ -784,18 +784,155 @@
   background: color-mix(in srgb, var(--bg) 96%, var(--accent-solid));
 }
 
-#root .admin-login-card {
-  background: var(--surface);
+#root .admin-login-page::before {
+  display: none;
+}
+
+#root .admin-login-body {
+  padding: clamp(16px, 4vw, 56px);
+}
+
+#root .admin-login-panel {
+  width: min(100%, 950px);
+}
+
+#root .admin-login-shell {
+  display: grid;
+  grid-template-columns: 1.16fr 1fr;
+  width: 100%;
+  min-height: 490px;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 18px;
+  background: var(--surface);
   box-shadow: var(--shadow-pop);
+}
+
+#root .admin-login-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  overflow: hidden;
+  padding: clamp(28px, 4vw, 40px);
+  background-color: var(--accent-soft);
+  background-position: right center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  color: rgb(28 23 48);
+}
+
+#root .admin-login-hero::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(243, 240, 250, 0.96) 0%,
+    rgba(243, 240, 250, 0.84) 42%,
+    rgba(243, 240, 250, 0.12) 68%,
+    transparent 100%
+  );
+  content: "";
+}
+
+#root .admin-login-hero-copy,
+#root .admin-login-hero-tags {
+  position: relative;
+  z-index: 1;
+}
+
+#root .admin-login-hero-logo {
+  display: block;
+  height: 36px;
+  width: auto;
+  max-width: 220px;
+}
+
+#root .admin-login-hero-logo.brand-logo-dark {
+  display: none;
+}
+
+#root .admin-login-hero-copy h1 {
+  margin: 28px 0 10px;
+  font-size: clamp(26px, 2.9vw, 34px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.03em;
+  color: rgb(28 23 48);
+}
+
+#root .admin-login-hero-copy p {
+  margin: 0;
+  max-width: 260px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgb(72 64 102);
+}
+
+#root .admin-login-hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#root .admin-login-hero-tags span {
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgb(255 255 255 / 78%);
+  color: rgb(70 50 138);
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+
+#root .admin-login-card {
+  justify-content: center;
+  align-items: stretch;
+  gap: 6px;
+  padding: 36px clamp(26px, 4vw, 42px) 28px;
+  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   backdrop-filter: none;
 }
 
+#root .user-login-heading {
+  margin-bottom: 18px;
+  text-align: left;
+}
+
+#root .admin-login-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .admin-login-badge {
+  position: static;
+  flex: none;
+  padding: 3px 7px;
+  border-color: color-mix(in srgb, var(--accent-solid) 30%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 #root .admin-login-card h2 {
+  margin: 0 0 6px;
   color: var(--text);
-  font-size: 24px;
+  font-size: 26px;
   letter-spacing: -0.025em;
+}
+
+#root .admin-login-card .muted {
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+#root .admin-login-field {
+  margin-bottom: 10px;
 }
 
 #root .admin-login-field label {
@@ -805,6 +942,7 @@
 }
 
 #root .admin-login-field input {
+  height: 40px;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -816,6 +954,91 @@
   background: var(--surface);
   border-color: var(--accent-solid);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#root .admin-login-btn {
+  height: 42px;
+  margin-top: 6px;
+  border: 1px solid var(--accent-solid);
+  border-radius: 8px;
+  background: var(--accent-solid);
+  box-shadow: none;
+}
+
+#root .admin-login-btn:not(:disabled):hover {
+  transform: none;
+  border-color: var(--accent-solid-hover);
+  background: var(--accent-solid-hover);
+  box-shadow: none;
+}
+
+#root .admin-login-back {
+  align-self: flex-start;
+  margin-top: 12px;
+}
+
+#root .admin-login-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:root[data-theme="dark"] #root .admin-login-hero,
+#root .theme-dark .admin-login-hero {
+  background-color: rgb(24 22 40);
+  color: var(--text);
+}
+
+:root[data-theme="dark"] #root .admin-login-hero::before,
+#root .theme-dark .admin-login-hero::before {
+  background: linear-gradient(
+    90deg,
+    rgba(20, 18, 34, 0.96) 0%,
+    rgba(20, 18, 34, 0.84) 44%,
+    rgba(20, 18, 34, 0.34) 74%,
+    rgba(20, 18, 34, 0.18) 100%
+  );
+}
+
+:root[data-theme="dark"] #root .admin-login-hero-logo.brand-logo-light,
+#root .theme-dark .admin-login-hero-logo.brand-logo-light {
+  display: none;
+}
+
+:root[data-theme="dark"] #root .admin-login-hero-logo.brand-logo-dark,
+#root .theme-dark .admin-login-hero-logo.brand-logo-dark {
+  display: block;
+}
+
+:root[data-theme="dark"] #root .admin-login-hero-copy h1,
+#root .theme-dark .admin-login-hero-copy h1 {
+  color: var(--text);
+}
+
+:root[data-theme="dark"] #root .admin-login-hero-copy p,
+#root .theme-dark .admin-login-hero-copy p {
+  color: var(--text-secondary);
+}
+
+:root[data-theme="dark"] #root .admin-login-hero-tags span,
+#root .theme-dark .admin-login-hero-tags span {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (max-width: 780px) {
+  #root .admin-login-shell {
+    grid-template-columns: 1fr;
+  }
+
+  #root .admin-login-hero {
+    min-height: 220px;
+  }
 }
 
 /* ---------- dashboard & overview semantic icon badges ---------- */
@@ -1054,4 +1277,433 @@
   #root .iam-modal {
     border-radius: 0;
   }
+}
+
+/* ---------- Scheme A: neutralize legacy RLark blue-dark cascade & unify User Console ---------- */
+#root .section-heading {
+  margin-bottom: 14px;
+}
+
+#root .panel,
+#root .table-panel,
+#root .metric-card,
+#root .form-section,
+#root .hero-strip,
+#root .hero-health,
+#root .master-detail,
+#root .node-layout,
+#root .cluster-card,
+#root .cluster-detail-hero,
+#root .cluster-detail-stats > div,
+#root .node-resource-card,
+#root .node-resource-detail,
+#root .api-overview-hero,
+#root .api-overview-facts > div,
+#root .api-overview-resources,
+#root .api-overview-flow,
+#root .api-content,
+#root .api-endpoint-stack article,
+#root .role-config-card,
+#root .role-worker-group,
+#root .worker-access-card,
+#root .config-section,
+#root .config-kv-card,
+#root .time-series-card,
+#root .public-config-card,
+#root .job-detail-summary-card,
+#root .job-observe-panel,
+#root .worker-primary-panel {
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+#root .modal-card,
+#root .drawer-panel,
+#root .create-job-modal {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+#root .cluster-card-grid .cluster-card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+#root .cluster-card.selected {
+  border-color: var(--accent-solid);
+  box-shadow: 0 0 0 1px var(--accent-solid);
+}
+
+#root .cluster-card-head > span.cloud {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+#root .cluster-card-head > span.embodied {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .create-stepper,
+#root .sub-tabs,
+#root .subpage-tabs {
+  border-color: var(--border);
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+
+#root .create-stepper button.active,
+#root .sub-tabs button.active,
+#root .subpage-tabs button.active,
+#root .role-config-tabs button.active,
+#root .role-runtime-tabs button.active,
+#root .role-template.selectable button.active,
+#root .metrics-scope-toggle button.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-solid) 38%, var(--border));
+  color: var(--accent);
+}
+
+#root .role-config-tabs button,
+#root .role-runtime-tabs button,
+#root .subpage-tabs button,
+#root .node-filter-bar button,
+#root .dag-actions button {
+  border-radius: 8px;
+}
+
+#root .workflow-symbol.running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .workflow-symbol.succeeded {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+#root .workflow-symbol.failed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+#root .workflow-list > button {
+  border-color: var(--border);
+}
+
+#root .workflow-list > button:hover {
+  background: var(--row-hover);
+}
+
+/* Kill remaining legacy blue-dark theme leaks */
+#root .theme-dark .master-list,
+#root .theme-dark .node-list,
+#root .theme-dark .hero-health,
+#root .theme-dark .gauge,
+#root .theme-dark .gpu-card,
+#root .theme-dark .node-map,
+#root .theme-dark .dag-canvas,
+#root .theme-dark .detail-stats,
+#root .theme-dark .machine,
+#root .theme-dark .master-detail,
+#root .theme-dark .node-layout,
+#root .theme-dark .cluster-map,
+#root .theme-dark .cluster-detail-hero,
+#root .theme-dark .cluster-detail-stats > div,
+#root .theme-dark .cluster-card,
+#root .theme-dark .selected-cluster-panel .cluster-detail-header,
+#root .theme-dark .cluster-management-table-head,
+#root .theme-dark .node-resource-card,
+#root .theme-dark .node-resource-detail,
+#root .theme-dark .robot-endpoints > div,
+#root .theme-dark .map-pin,
+#root .theme-dark .api-overview-hero,
+#root .theme-dark .api-overview-facts > div,
+#root .theme-dark .api-overview-resources,
+#root .theme-dark .api-overview-flow,
+#root .theme-dark .api-content,
+#root .theme-dark .api-endpoint-stack article,
+#root .theme-dark .api-category-bar,
+#root .theme-dark .node-insight-hero,
+#root .theme-dark .node-insight-section,
+#root .theme-dark .node-insight-facts,
+#root .theme-dark .node-capacity-card,
+#root .theme-dark .node-task-callout,
+#root .theme-dark .node-category-tabs,
+#root .theme-dark .node-resource-table-panel,
+#root .theme-dark .admin-node-actionbar,
+#root .theme-dark .admin-node-labels,
+#root .theme-dark .storage-create-form .form-section,
+#root .theme-dark .storage-cluster-select,
+#root .theme-dark .storage-cluster-dropdown,
+#root .theme-dark .role-worker-group,
+#root .theme-dark .worker-access-card,
+#root .theme-dark .config-section,
+#root .theme-dark .config-kv-card,
+#root .theme-dark .config-value-list,
+#root .theme-dark .role-config-card,
+#root .theme-dark .role-runtime-config,
+#root .theme-dark .role-runtime-facts,
+#root .theme-dark .role-runtime-summary,
+#root .theme-dark .worker-table,
+#root .theme-dark .job-worker-main,
+#root .theme-dark .job-worker-side,
+#root .theme-dark .job-detail-summary-card,
+#root .theme-dark .job-detail-summary-section,
+#root .theme-dark .worker-role-strip > div,
+#root .theme-dark .worker-primary-panel,
+#root .theme-dark .job-observe-panel,
+#root .theme-dark .worker-detail-grid > div,
+#root .theme-dark .pod-subtable,
+#root .theme-dark .worker-ssh-access,
+#root .theme-dark .empty-inline,
+#root .theme-dark .worker-metric-card,
+#root .theme-dark .time-series-card,
+#root .theme-dark .public-config-card,
+#root .theme-dark .task-summary-metric,
+#root .theme-dark .public-command-card,
+#root .theme-dark .public-basic-config-card,
+#root .theme-dark .public-compact-config-card,
+#root .theme-dark .role-runtime-command-card,
+#root .theme-dark .role-runtime-table-card,
+#root .theme-dark .role-runtime-selector-card,
+#root .theme-dark .worker-ssh-inline,
+#root .theme-dark .worker-sticky-header-col,
+#root .theme-dark .worker-sticky-actions,
+#root .theme-dark .create-stepper,
+#root .theme-dark .resource-row,
+#root .theme-dark .cluster-models > div,
+#root .theme-dark .robot-state-list > div,
+#root .theme-dark .role-template,
+#root .theme-dark .job-config-summary > div,
+#root .theme-dark .ssh-key-select-list,
+#root .theme-dark .role-edit-row,
+#root .theme-dark .worker-cluster-options,
+#root .theme-dark .selector-dropdown,
+#root .theme-dark .form-section {
+  background: var(--surface);
+  background-image: none;
+  border-color: var(--border);
+  color: var(--text);
+}
+
+#root .theme-dark .storage-create-form,
+#root .theme-dark .create-job-body,
+#root .theme-dark .api-endpoint-detail,
+#root .theme-dark .api-overview-resource-grid button,
+#root .theme-dark .master-list button.selected,
+#root .theme-dark .node-list button.selected,
+#root .theme-dark .gauge > div::after,
+#root .theme-dark .cluster-node-table thead th,
+#root .theme-dark .cluster-list-table thead th,
+#root .theme-dark .node-category-table-head,
+#root .theme-dark .node-resource-table-head,
+#root .theme-dark .node-batch-selection-actions,
+#root .theme-dark .node-category-tab b,
+#root .theme-dark .node-task-callout > span,
+#root .theme-dark .node-label-section .label-chip,
+#root .theme-dark .node-kind-chip,
+#root .theme-dark .label-chip,
+#root .theme-dark .admin-label-editor .label-edit-row,
+#root .theme-dark .admin-label-empty,
+#root .theme-dark .selector-chips-area,
+#root .theme-dark .selector-value-chip,
+#root .theme-dark .selector-matched-inline,
+#root .theme-dark .storage-cluster-picker-search,
+#root .theme-dark .storage-cluster-select-all,
+#root .theme-dark .storage-cluster-picker-options label,
+#root .theme-dark .storage-create-form input:not([type="checkbox"]),
+#root .theme-dark .storage-create-form textarea,
+#root .theme-dark .storage-create-form .form-grid > label:has(> input[type="checkbox"]),
+#root .theme-dark .cluster-pill,
+#root .theme-dark .worker-chip,
+#root .theme-dark .worker-total-count,
+#root .theme-dark .worker-filter-bar,
+#root .theme-dark .worker-table-actions .icon-button,
+#root .theme-dark .worker-access-meta span,
+#root .theme-dark .worker-cluster-trigger,
+#root .theme-dark .job-worker-side code,
+#root .theme-dark .worker-resource-cell span,
+#root .theme-dark .pod-subtable th,
+#root .theme-dark .pod-subtable .inline-code,
+#root .theme-dark .role-runtime-tabs button,
+#root .theme-dark .role-runtime-meta span,
+#root .theme-dark .role-runtime-image code,
+#root .theme-dark .role-runtime-command-card > span,
+#root .theme-dark .role-runtime-table-card th,
+#root .theme-dark .role-runtime-selector-card > span,
+#root .theme-dark .role-runtime-selector-card p,
+#root .theme-dark .role-runtime-selector-card code,
+#root .theme-dark .public-basic-config-list div,
+#root .theme-dark .public-compact-config-table th,
+#root .theme-dark .public-config-table th,
+#root .theme-dark .config-value-list code,
+#root .theme-dark .metrics-scope-toggle,
+#root .theme-dark .metrics-integration-state,
+#root .theme-dark .metrics-integration-icon,
+#root .theme-dark .sub-tabs,
+#root .theme-dark .subpage-tabs button,
+#root .theme-dark .role-template.selectable button,
+#root .theme-dark .mount-field-box,
+#root .theme-dark .mount-field-box > span,
+#root .theme-dark .mount-row input,
+#root .theme-dark .env-row input,
+#root .theme-dark .device-row input,
+#root .theme-dark .placement-field input,
+#root .theme-dark .label-edit-row input,
+#root .theme-dark .label-add-row input,
+#root .theme-dark .selector-text-input,
+#root .theme-dark .log-list,
+#root .theme-dark .log-list-head,
+#root .theme-dark .log-search-field,
+#root .theme-dark .log-loading-state,
+#root .theme-dark .stream-toggle,
+#root .theme-dark .copyable-code-block,
+#root .theme-dark .command-code-block,
+#root .theme-dark .command-code-block .icon-button,
+#root .theme-dark .public-card-head a,
+#root .theme-dark .job-config-summary code,
+#root .theme-dark .job-config-summary pre,
+#root .theme-dark .yaml-preview,
+#root .theme-dark .inline-code,
+#root .theme-dark .api-endpoint-count,
+#root .theme-dark .api-category-tabs button:hover,
+#root .theme-dark .cluster-picker,
+#root .theme-dark .secondary-button,
+#root .theme-dark .icon-button,
+#root .theme-dark .segmented-control,
+#root .theme-dark .view-switch,
+#root .theme-dark .dag-actions,
+#root .theme-dark .dag-actions button,
+#root .theme-dark .live-chip,
+#root .theme-dark .map-live,
+#root .theme-dark .node-filter-bar button,
+#root .theme-dark .search-field kbd {
+  background: var(--surface-2);
+  background-image: none;
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+/* Keep <select> arrow background-image intact */
+#root .theme-dark .storage-create-form select,
+#root .theme-dark .mount-row select,
+#root .theme-dark .env-row select,
+#root .theme-dark .device-row select,
+#root .theme-dark .placement-field select,
+#root .theme-dark .metrics-filter-bar select,
+#root .theme-dark .worker-filter-bar select {
+  background-color: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+#root .theme-dark .code-block,
+#root .theme-dark .yaml-preview pre,
+#root .theme-dark .channel-screen,
+#root .theme-dark .log-stream,
+#root .theme-dark .system-config-ssh-preview,
+#root .theme-dark .cluster-yaml-card,
+#root .theme-dark .cluster-yaml-card .cert-yaml-head {
+  background: var(--terminal-bg);
+  border-color: var(--border);
+  color: var(--terminal-text);
+}
+
+#root .theme-dark .signed-cluster-detail {
+  background: var(--bg);
+}
+
+#root .theme-dark .cluster-list-table tbody tr:hover,
+#root .theme-dark .cluster-node-table tbody tr:hover,
+#root .theme-dark .workflow-list > button:hover,
+#root .theme-dark .master-list button:hover,
+#root .theme-dark .api-endpoint-summary:hover,
+#root .theme-dark .api-endpoint-stack article.expanded .api-endpoint-summary,
+#root .theme-dark .api-overview-resource-grid button:hover {
+  background: var(--row-hover);
+}
+
+#root .theme-dark .cluster-list-table tbody tr.selected,
+#root .theme-dark .sub-tabs button.active,
+#root .theme-dark .subpage-tabs button.active,
+#root .theme-dark .role-runtime-tabs button.active,
+#root .theme-dark .metrics-scope-toggle button.active,
+#root .theme-dark .api-category-tabs button.active,
+#root .theme-dark .segmented-control button.active,
+#root .theme-dark .view-switch button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .theme-dark .cluster-list-table tbody tr.selected td,
+#root .theme-dark .cluster-list-table tbody tr.selected .cluster-list-name strong {
+  color: var(--text);
+}
+
+#root .theme-dark .cluster-list-rate i {
+  background: var(--elevated);
+}
+
+#root .theme-dark .cluster-node-table-wrap,
+#root .theme-dark .cluster-list-scroll {
+  scrollbar-color: var(--border-strong) var(--surface);
+}
+
+#root .theme-dark .status-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+#root .theme-dark .worker-sticky-header-col,
+#root .theme-dark .worker-sticky-actions {
+  box-shadow: -1px 0 0 var(--border);
+}
+
+#root .theme-dark .role-runtime-selector-card b,
+#root .theme-dark .role-runtime-resource-summary strong,
+#root .theme-dark .public-basic-config-list span {
+  color: var(--text);
+}
+
+#root .theme-dark .overview-china-panel .overview-map-stats button,
+#root .theme-dark .overview-china-panel .overview-city-summary button {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+#root .theme-dark .overview-china-panel .overview-map-stats button:hover,
+#root .theme-dark .overview-china-panel .overview-city-summary button:hover {
+  background: var(--elevated);
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border));
+  color: var(--text);
+}
+
+#root .theme-dark .cluster-detail-stats span,
+#root .theme-dark .cluster-detail-stats small,
+#root .theme-dark .cluster-card > small,
+#root .theme-dark .cluster-card-foot span,
+#root .theme-dark .selected-cluster-panel .cluster-detail-meta {
+  color: var(--muted);
+}
+
+#root .theme-dark .cluster-detail-stats strong,
+#root .theme-dark .cluster-card > strong,
+#root .theme-dark .selected-cluster-panel .cluster-detail-title strong,
+#root .theme-dark .cluster-list-table .cluster-list-name strong,
+#root .theme-dark .cluster-node-table td strong {
+  color: var(--text);
+}
+
+#root .theme-dark .grid-lines line {
+  stroke: var(--border);
+}
+
+#root .theme-dark .canvas-grid {
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
 }

@@ -1,7 +1,9 @@
 .station-body {
   min-width: 0;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
 }
 .station-body-heading {
   display: flex;
@@ -13,13 +15,14 @@
 .station-body-heading h4 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
 }
 .station-body-heading h4 svg {
-  color: var(--blue);
+  color: var(--accent);
 }
 .station-body-heading p {
   display: flex;
@@ -45,18 +48,18 @@
 .station-body-table-wrap {
   max-width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
 }
 .station-body-table-wrap:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent-solid);
   outline-offset: 2px;
 }
 
 #root .station-body-table {
-  --body-thead: color-mix(in srgb, var(--blue) 4%, var(--panel));
-  --body-rule: color-mix(in srgb, var(--line) 70%, var(--panel));
+  --body-thead: var(--surface-2);
+  --body-rule: var(--border);
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;

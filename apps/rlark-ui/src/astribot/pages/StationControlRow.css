@@ -1,19 +1,26 @@
-/* A cluster's control plane: a compact row instead of a robot's card. */
+/* A cluster's control plane: a compact AstriLoop row aligned with robot cards. */
 .stations-page .station-control-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 10px 12px;
   width: 100%;
-  max-width: 920px;
+  max-width: none;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  transition: border-color 140ms ease;
 }
 
-.stations-page .station-control-row.is-expanded { border-color: color-mix(in srgb, var(--blue) 46%, var(--line)); }
+.stations-page .station-control-row:hover {
+  border-color: var(--border-strong);
+}
+
+.stations-page .station-control-row.is-expanded {
+  border-color: var(--accent-solid);
+}
 
 .stations-page .station-control-name {
   display: grid;
@@ -24,15 +31,27 @@
 
 .stations-page .station-control-name h3 {
   margin: 0;
-  color: var(--ink);
-  font-size: 14px;
+  color: var(--text);
+  font-size: 13.5px;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
-.stations-page .station-control-name small { color: var(--muted); font-size: 11px; }
+.stations-page .station-control-name small {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
 .stations-page .station-control-row > .status { flex: none; }
-.stations-page .station-control-row .station-expand { flex: none; margin-left: auto; }
+.stations-page .station-control-row .station-expand {
+  flex: none;
+  margin-left: auto;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
 
 .stations-page .station-expand {
   display: inline-flex;

@@ -185,22 +185,24 @@ export function StationRobotSection({
   const poseRobot = { key: `${namespace}/${name}`, node: name, namespace, labels, powerNote };
   return (
     <section className="station-detail-robot" aria-label={t("机器人", "Robot")}>
-      <div className="station-detail-robot-head">
-        <h4>
-          <Power size={14} aria-hidden="true" />
-          {t("机器人电源", "Robot power")}
-        </h4>
-        <RobotPowerFacts labels={labels} zh={zh} />
+      <div className="station-drawer-card station-robot-controls-card">
+        <div className="station-detail-robot-head">
+          <h4>
+            <Power size={14} aria-hidden="true" />
+            {t("机器人电源", "Robot power")}
+          </h4>
+          <RobotPowerFacts labels={labels} zh={zh} />
+        </div>
+        <RobotActions poseRobot={poseRobot} zh={zh} onPower={onPower} />
+        {repair && repair.phase !== "idle" && <RobotRepairHistory repair={repair} zh={zh} />}
+        {powerNote && (
+          <p className="station-detail-power-note">
+            <strong>{t("电源服务：", "Power service: ")}</strong>
+            {powerNote}
+          </p>
+        )}
+        <PowerRules zh={zh} />
       </div>
-      <RobotActions poseRobot={poseRobot} zh={zh} onPower={onPower} />
-      {repair && repair.phase !== "idle" && <RobotRepairHistory repair={repair} zh={zh} />}
-      {powerNote && (
-        <p className="station-detail-power-note">
-          <strong>{t("电源服务：", "Power service: ")}</strong>
-          {powerNote}
-        </p>
-      )}
-      <PowerRules zh={zh} />
       <NodeCameras
         node={name}
         namespace={namespace}

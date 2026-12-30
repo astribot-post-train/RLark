@@ -1,4 +1,5 @@
-import { AlertTriangle, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, ChevronDown, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
@@ -93,11 +94,36 @@ function drawerIP(view: StationView): string {
   return (addresses.find((item) => item.type === "InternalIP") ?? addresses[0])?.address ?? "";
 }
 
-function StationRecordActions({ view, record, onRefresh }: Omit<StationDetailHeaderProps, "onDismiss">) {
+// Compact drawer header actions: [重新检测] + [⋯ 记录操作 ▾] popover + [✕ 关闭].
+function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDetailHeaderProps) {
   const { item: station, zh } = view;
   const t = bilingual(zh);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const menuID = useId();
   const reasonID = (action: RecordAction) => `${stationDetailsID(station)}-${action.id}-reason`;
   const actions = recordActions(view, record);
+  const closeLabel = t("关闭详情", "Close details");
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
   return (
     <div className="station-detail-actions">
       <div
@@ -105,35 +131,72 @@ function StationRecordActions({ view, record, onRefresh }: Omit<StationDetailHea
         role="group"
         aria-label={t("记录操作", "Record actions")}
       >
-        <button type="button" className="secondary-button" onClick={onRefresh}>
+        <button type="button" className="secondary-button station-detail-recheck" onClick={onRefresh}>
+          <RefreshCw size={13} aria-hidden="true" />
           {t("重新检测", "Re-check")}
         </button>
-        {actions.map((action) => (
+        <div ref={wrapRef} className="station-record-menu-wrap">
           <button
-            key={action.id}
             type="button"
-            className={`secondary-button${action.danger ? " danger" : ""}`}
-            disabled={action.disabled}
-            aria-describedby={action.reason ? reasonID(action) : undefined}
-            onClick={action.onClick}
+            className="secondary-button station-record-menu-btn"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuID}
+            onClick={() => setMenuOpen((value) => !value)}
           >
-            {action.label}
+            <MoreHorizontal size={14} aria-hidden="true" />
+            {t("记录操作", "Actions")}
+            <ChevronDown size={12} aria-hidden="true" />
           </button>
-        ))}
+          {menuOpen && (
+            <div
+              id={menuID}
+              className="station-record-menu"
+              role="menu"
+              aria-label={t("记录操作", "Record actions")}
+            >
+              {actions.map((action) => (
+                <div key={action.id} className="station-record-menu-item">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`station-record-menu-action${action.danger ? " is-danger" : ""}`}
+                    disabled={action.disabled}
+                    aria-describedby={action.reason ? reasonID(action) : undefined}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      action.onClick();
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                  {action.reason && (
+                    <small id={reasonID(action)} className="station-detail-reason">
+                      {action.reason}
+                    </small>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className="secondary-button station-detail-dismiss"
+          onClick={onDismiss}
+          aria-label={closeLabel}
+          title={closeLabel}
+        >
+          <X size={15} aria-hidden="true" />
+          {t("关闭", "Close")}
+        </button>
       </div>
-      {actions
-        .filter((action) => action.reason)
-        .map((action) => (
-          <small key={action.id} id={reasonID(action)} className="station-detail-reason">
-            {action.reason}
-          </small>
-        ))}
     </div>
   );
 }
 
 export function StationDetailHeader(props: StationDetailHeaderProps) {
-  const { view, onDismiss } = props;
+  const { view } = props;
   const { item: station, labels, node, zh } = view;
   const t = bilingual(zh);
   const phase = stationPhase(station);
@@ -141,7 +204,6 @@ export function StationDetailHeader(props: StationDetailHeaderProps) {
   const serial = (node.metadata.annotations?.["rlark.io/body-serial"] ?? "").trim();
   const ip = drawerIP(view);
   const titleText = place ? `${place} · ${station.metadata.name}` : station.metadata.name;
-  const closeLabel = t("关闭详情", "Close details");
   return (
     <header className="station-detail-head">
       <div className="station-detail-head-top">
@@ -160,18 +222,8 @@ export function StationDetailHeader(props: StationDetailHeaderProps) {
             {ip && <span>· {ip}</span>}
           </small>
         </div>
-        <button
-          type="button"
-          className="secondary-button station-detail-dismiss"
-          onClick={onDismiss}
-          aria-label={closeLabel}
-          title={closeLabel}
-        >
-          <X size={15} aria-hidden="true" />
-          <span>{t("关闭", "Close")}</span>
-        </button>
+        <StationRecordActions {...props} />
       </div>
-      <StationRecordActions view={view} record={props.record} onRefresh={props.onRefresh} />
     </header>
   );
 }

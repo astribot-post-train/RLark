@@ -28,7 +28,6 @@ function IAMTabsBar({
         </button>
       ))}
       <span className="iam-tabs-spacer" />
-      <span className="iam-console-cobrand"><i aria-hidden="true" />{text(zh, "consoleEdition")}</span>
       <span className="iam-current-user">{user.username} · {text(zh, user.role)}</span>
       <button type="button" className="iam-signout" onClick={onSignOut}>{text(zh, "signOut")}</button>
     </div>

@@ -1,6 +1,7 @@
 @import "./theme-overlay.css";
 @import "./theme-surfaces.css";
 @import "./components/AstriGuardShell.css";
+@import "./theme-pages-astribot.css";
 
 /* Styles our hooks in RLark's pages use; main.tsx loads them after RLark's own. */
 

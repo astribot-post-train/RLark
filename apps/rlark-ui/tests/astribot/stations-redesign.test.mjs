@@ -130,10 +130,14 @@ test("StationDetailDialog is a right-hand slide-over drawer with clock servo, FP
   assert.match(detailCss, /width:\s*min\(620px, 100vw\)/);
   assert.match(detailCss, /width:\s*100vw/);
   assert.match(detailCss, /@keyframes station-drawer-in/);
-  assert.match(detailCss, /\.theme-dark \.stations-page \.station-drawer-badge\.is-brand/);
-
+  assert.match(detailCss, /station-detail-badge|station-drawer-badge\.is-brand[\s\S]*?var\(--accent-soft\)/);
+  assert.match(detailCss, /#root \.stations-page \.station-detail-dismiss span/);
+  assert.match(detailCss, /\.station-drawer-card/);
+  assert.match(header, /station-record-menu/);
   assert.match(header, /data-detail-title/);
   assert.match(header, /rlark\.io\/body-serial/);
+  const selCss = await read("../../src/astribot/pages/StationsSelection.css");
+  assert.match(selCss, /dialog\.station-detail-dialog\[open\]/);
   assert.match(panel, /StationDrawerIdentity/);
   assert.match(panel, /StationCameraFpsGrid/);
   assert.match(panel, /StationImageDigests/);

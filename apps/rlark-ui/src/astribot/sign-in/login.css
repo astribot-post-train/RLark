@@ -91,16 +91,46 @@ body {
   min-width: 0;
   overflow: hidden;
   padding: clamp(28px, 4vw, 40px);
-  background: var(--hero-bg);
+  background: #ece8fa url("login-hero.jpg") right center / cover no-repeat;
   color: var(--hero-ink);
 }
 .hero::before {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(circle at 18% 88%, rgba(119, 70, 255, 0.16), transparent 46%),
-    radial-gradient(circle at 86% 14%, rgba(62, 139, 255, 0.14), transparent 42%);
+  background: linear-gradient(
+    90deg,
+    rgba(243, 240, 250, 0.96) 0%,
+    rgba(243, 240, 250, 0.84) 42%,
+    rgba(243, 240, 250, 0.12) 68%,
+    transparent 100%
+  );
   content: "";
+}
+:root[data-theme="dark"] .hero {
+  background: #181628 url("login-hero.jpg") right center / cover no-repeat;
+}
+:root[data-theme="dark"] .hero::before {
+  background: linear-gradient(
+    90deg,
+    rgba(20, 18, 34, 0.96) 0%,
+    rgba(20, 18, 34, 0.84) 44%,
+    rgba(20, 18, 34, 0.34) 74%,
+    rgba(20, 18, 34, 0.18) 100%
+  );
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .hero {
+    background: #181628 url("login-hero.jpg") right center / cover no-repeat;
+  }
+  :root:not([data-theme="light"]) .hero::before {
+    background: linear-gradient(
+      90deg,
+      rgba(20, 18, 34, 0.96) 0%,
+      rgba(20, 18, 34, 0.84) 44%,
+      rgba(20, 18, 34, 0.34) 74%,
+      rgba(20, 18, 34, 0.18) 100%
+    );
+  }
 }
 .hero-copy,
 .hero-tags {
@@ -145,6 +175,7 @@ body {
   color: var(--hero-tag-ink);
   font-size: 12px;
   font-weight: 600;
+  backdrop-filter: blur(4px);
 }
 .pane {
   min-width: 0;

@@ -71,6 +71,12 @@
   gap: 6px;
   max-width: min(420px, calc(100vw - 32px));
 }
+/* Suppress floating Stop All whenever a Station detail drawer is open so it never bleeds over drawer fields. */
+.stations-page:has(dialog.station-detail-dialog[open]) .stations-stop-all,
+.stations-page .station-detail-dialog .stations-stop-all {
+  display: none;
+}
+
 .confirm-dialog .stations-stop-all {
   position: static;
   max-width: none;

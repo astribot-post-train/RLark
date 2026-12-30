@@ -34,13 +34,13 @@ import { clustersApi, upgradeJobsApi, type UpgradeJobItem } from "../backend";
 const phaseColor = (phase: string): string => {
   switch (phase) {
     case "Succeeded":
-      return "var(--green, #26b985)";
+      return "var(--success)";
     case "Failed":
-      return "#ef4444";
+      return "var(--danger)";
     case "Upgrading":
-      return "var(--accent, #8b5cf6)";
+      return "var(--accent)";
     default:
-      return "#7f8897";
+      return "var(--muted)";
   }
 };
 
@@ -448,13 +448,13 @@ function UpgradeJobsList({
                     {job.status.upgradedClusters ?? 0}/
                     {job.status.totalClusters}
                     {job.status.failedClusters > 0 && (
-                      <span style={{ color: "#ef4444" }}>
+                      <span style={{ color: "var(--danger)" }}>
                         {" "}
                         ({job.status.failedClusters} {zh ? "失败" : "failed"})
                       </span>
                     )}
                     {job.status.rollbackClusters > 0 && (
-                      <span style={{ color: "#f59e35" }}>
+                      <span style={{ color: "var(--warning)" }}>
                         {" "}
                         ({job.status.rollbackClusters}{" "}
                         {zh ? "回滚" : "rolled back"})
@@ -805,7 +805,7 @@ function UpgradeJobCreatePage({
                 style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}
               >
                 {zh ? "升级镜像" : "Upgrade image"}
-                <span style={{ color: "#ef4444" }}> *</span>
+                <span style={{ color: "var(--danger)" }}> *</span>
               </label>
               <span className="muted" style={{ fontSize: 12 }}>
                 {zh
@@ -835,7 +835,7 @@ function UpgradeJobCreatePage({
           <div className="form-section-head">
             <strong>
               {zh ? "目标集群" : "Target clusters"}
-              <span style={{ color: "#ef4444" }}> *</span>
+              <span style={{ color: "var(--danger)" }}> *</span>
             </strong>
           </div>
           {clusters.length === 0 ? (
@@ -1231,19 +1231,19 @@ function UpgradeJobDetail({
           <span className="muted" style={{ fontSize: 13 }}>
             {job.status.upgradedClusters ?? 0}/{job.status.totalClusters}
             {(job.status.upgradingClusters ?? 0) > 0 && (
-              <span style={{ color: "#8b5cf6" }}>
+              <span style={{ color: "var(--accent)" }}>
                 {" "}
                 ({job.status.upgradingClusters} {zh ? "升级中" : "upgrading"})
               </span>
             )}
             {job.status.failedClusters > 0 && (
-              <span style={{ color: "#ef4444" }}>
+              <span style={{ color: "var(--danger)" }}>
                 {" "}
                 ({job.status.failedClusters} {zh ? "失败" : "failed"})
               </span>
             )}
             {job.status.rollbackClusters > 0 && (
-              <span style={{ color: "#f59e35" }}>
+              <span style={{ color: "var(--warning)" }}>
                 {" "}
                 ({job.status.rollbackClusters} {zh ? "回滚" : "rolled back"})
               </span>
@@ -1252,20 +1252,12 @@ function UpgradeJobDetail({
         </div>
         {job.status.totalClusters > 0 && (
           <div style={{ padding: "0 16px 14px" }}>
-            <div
-              style={{
-                height: 6,
-                borderRadius: 3,
-                background: "rgba(127,136,151,0.12)",
-                overflow: "hidden",
-                display: "flex",
-              }}
-            >
+            <div className="upgrade-progress-track">
               {job.status.upgradedClusters > 0 && (
                 <div
                   style={{
                     width: `${((job.status.upgradedClusters ?? 0) / job.status.totalClusters) * 100}%`,
-                    background: "#26b985",
+                    background: "var(--success)",
                   }}
                 />
               )}
@@ -1273,7 +1265,7 @@ function UpgradeJobDetail({
                 <div
                   style={{
                     width: `${((job.status.upgradingClusters ?? 0) / job.status.totalClusters) * 100}%`,
-                    background: "#8b5cf6",
+                    background: "var(--accent-solid)",
                   }}
                 />
               )}
@@ -1281,7 +1273,7 @@ function UpgradeJobDetail({
                 <div
                   style={{
                     width: `${(job.status.failedClusters / job.status.totalClusters) * 100}%`,
-                    background: "#ef4444",
+                    background: "var(--danger)",
                   }}
                 />
               )}
@@ -1289,7 +1281,7 @@ function UpgradeJobDetail({
                 <div
                   style={{
                     width: `${(job.status.rollbackClusters / job.status.totalClusters) * 100}%`,
-                    background: "#f59e35",
+                    background: "var(--warning)",
                   }}
                 />
               )}

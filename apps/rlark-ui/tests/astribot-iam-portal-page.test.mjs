@@ -115,7 +115,7 @@ test("under the public prefix the page signs in and lands under it", async () =>
   assert.deepEqual(asked, ["/rlark/api/iam/login", "/rlark/api/iam/session"]);
   assert.equal(location.landed, "/rlark/admin/iam");
   assert.match(login, /class="hero-logo hero-logo-light"/);
-  assert.doesNotMatch(login, /url\("login-hero\.jpg"\)/);
+  assert.match(login, /url\("login-hero\.jpg"\)/);
 });
 
 test("the password toggle updates its visual and accessible labels", () => {

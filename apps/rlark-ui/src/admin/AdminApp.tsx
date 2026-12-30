@@ -42,6 +42,7 @@ import { AstribotAdminPages } from "../astribot/AdminPages";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
+import astribotLoginHero from "../astribot/iam/assets/astribot-login-hero.jpg";
 import { publicEdition, withWebBase } from "../astribot/lib/webBase";
 import {
   clearAuthSession,
@@ -117,105 +118,144 @@ export function AdminLogin({
     <div className={"admin-login-page theme-" + theme}>
       <div className="admin-login-body">
         <div className="admin-login-panel">
-          <form
-            className="admin-login-card admin-login-card-management"
-            onSubmit={handleSubmit}
-          >
-            <div className="user-login-brand admin-login-card-brand">
-              <img
-                src="/astriguard-wordmark.svg"
-                alt="AstriGuard"
-                className="user-login-brand-logo brand-logo-light"
-              />
-              <img
-                src="/astriguard-wordmark-dark.svg"
-                alt="AstriGuard"
-                className="user-login-brand-logo brand-logo-dark"
-              />
-              <span className="admin-login-badge">ADMIN</span>
+          <div className="admin-login-shell">
+            <div
+              className="admin-login-hero"
+              style={{ backgroundImage: `url(${astribotLoginHero})` }}
+            >
+              <div className="admin-login-hero-copy">
+                <img
+                  src="/astriguard-wordmark.svg"
+                  alt="AstriGuard"
+                  className="admin-login-hero-logo brand-logo-light"
+                />
+                <img
+                  src="/astriguard-wordmark-dark.svg"
+                  alt="AstriGuard"
+                  className="admin-login-hero-logo brand-logo-dark"
+                />
+                <h1>
+                  {zh ? (
+                    <>
+                      物理机器人
+                      <br />
+                      集群控制面
+                    </>
+                  ) : (
+                    <>
+                      Physical Fleet
+                      <br />
+                      Control Plane
+                    </>
+                  )}
+                </h1>
+                <p>
+                  {zh
+                    ? "SN 绑定、集群时钟同步、声明式驱动与阶梯式自愈。"
+                    : "SN-bound identity, clock synchronization, declarative drivers, and stepped self-healing."}
+                </p>
+              </div>
+              <div className="admin-login-hero-tags">
+                <span>AstriGuard</span>
+                <span>{zh ? "AstriLoop 互通" : "AstriLoop Linked"}</span>
+              </div>
             </div>
-            <div className="user-login-heading">
-              <h2>{zh ? "管理后台登录" : "Admin Login"}</h2>
-              <p className="muted">
-                {zh ? "请输入管理员账号和密码" : "Enter your admin credentials"}
-              </p>
-            </div>
-            <div className="admin-login-field">
-              <label>{zh ? "账号" : "Username"}</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => {
-                  setUsername(e.target.value);
-                  setError("");
-                }}
-                placeholder="admin"
-                autoComplete="username"
-              />
-            </div>
-            <div className="admin-login-field">
-              <label>{zh ? "密码" : "Password"}</label>
-              <div className="admin-login-password">
+            <form
+              className="admin-login-card admin-login-card-management"
+              onSubmit={handleSubmit}
+            >
+              <div className="user-login-heading">
+                <div className="admin-login-heading-row">
+                  <h2>{zh ? "管理后台登录" : "Admin Login"}</h2>
+                  <span className="admin-login-badge">ADMIN</span>
+                </div>
+                <p className="muted">
+                  {zh
+                    ? "请输入管理员账号和密码"
+                    : "Enter your admin credentials"}
+                </p>
+              </div>
+              <div className="admin-login-field">
+                <label>{zh ? "账号" : "Username"}</label>
                 <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
+                  type="text"
+                  value={username}
                   onChange={(e) => {
-                    setPassword(e.target.value);
+                    setUsername(e.target.value);
                     setError("");
                   }}
-                  placeholder={zh ? "请输入密码" : "Enter password"}
-                  autoComplete="current-password"
+                  placeholder="admin"
+                  autoComplete="username"
                 />
-                <button
-                  type="button"
-                  className="admin-login-password-toggle"
-                  aria-label={
-                    showPassword
-                      ? zh
-                        ? "隐藏密码"
-                        : "Hide password"
-                      : zh
-                        ? "显示密码"
-                        : "Show password"
-                  }
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((visible) => !visible)}
+              </div>
+              <div className="admin-login-field">
+                <label>{zh ? "密码" : "Password"}</label>
+                <div className="admin-login-password">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setError("");
+                    }}
+                    placeholder={zh ? "请输入密码" : "Enter password"}
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    className="admin-login-password-toggle"
+                    aria-label={
+                      showPassword
+                        ? zh
+                          ? "隐藏密码"
+                          : "Hide password"
+                        : zh
+                          ? "显示密码"
+                          : "Show password"
+                    }
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((visible) => !visible)}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+              {error && (
+                <div
+                  className="login-inline-error"
+                  role="alert"
+                  aria-live="assertive"
                 >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-            </div>
-            {error && (
-              <div
-                className="login-inline-error"
-                role="alert"
-                aria-live="assertive"
+                  <AlertCircle size={14} />
+                  <span>{error}</span>
+                </div>
+              )}
+              <button
+                type="submit"
+                className="primary-button admin-login-btn"
+                disabled={loading}
               >
-                <AlertCircle size={14} />
-                <span>{error}</span>
+                <span>
+                  {loading
+                    ? zh
+                      ? "登录中…"
+                      : "Signing in…"
+                    : zh
+                      ? "登录"
+                      : "Sign In"}
+                </span>
+                {!loading && <ArrowRight size={16} />}
+              </button>
+              <a className="admin-login-back" href={withWebBase("/")}>
+                <ArrowRight size={13} />
+                {zh ? "返回前台" : "Back to Console"}
+              </a>
+              <div className="admin-login-foot">
+                <span>Astribot</span>
+                <span>Powered by RLark Open Source</span>
               </div>
-            )}
-            <button
-              type="submit"
-              className="primary-button admin-login-btn"
-              disabled={loading}
-            >
-              <span>
-                {loading
-                  ? zh
-                    ? "登录中…"
-                    : "Signing in…"
-                  : zh
-                    ? "登录"
-                    : "Sign In"}
-              </span>
-              {!loading && <ArrowRight size={16} />}
-            </button>
-            <a className="admin-login-back" href={withWebBase("/")}>
-              <ArrowRight size={13} />
-              {zh ? "返回前台" : "Back to Console"}
-            </a>
-          </form>
+            </form>
+          </div>
         </div>
       </div>
     </div>

@@ -1,45 +1,64 @@
 .robot-models-page {
-  max-width: 1080px;
+  width: 100%;
+  max-width: 1280px;
+  padding: 20px 24px 32px;
+  box-sizing: border-box;
 }
 .robot-models-page .page-header {
-  margin-bottom: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 14px;
+}
+.robot-models-page .page-header h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+.robot-models-page .page-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 .robot-models-page .page-actions {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 0;
 }
 .robot-model-grid {
   display: grid;
   gap: 14px;
-  margin: 18px 0;
+  margin: 14px 0;
 }
 
 .robot-model-card {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
 }
 .robot-model-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 14px;
-  padding: 16px 20px;
+  padding: 14px 18px;
 }
 .robot-model-icon {
   flex: none;
   display: grid;
-  width: 42px;
-  height: 42px;
+  width: 38px;
+  height: 38px;
   place-items: center;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
-  color: var(--blue);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .robot-model-identity {
   min-width: 0;

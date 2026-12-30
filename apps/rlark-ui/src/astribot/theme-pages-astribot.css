@@ -1,0 +1,536 @@
+/*
+ * Scheme-A unification for remaining AstriGuard admin pages:
+ * ImageRegistries, Storage, Domains, AdminPage (Nodes), Addons, UpgradeJobs,
+ * SystemConfig, SSHKeys, and Api.
+ *
+ * Loaded last via src/astribot/styles.css so every page adopts AstriLoop
+ * headers, compact metric strips, single-row toolbars, 12px cards, 8px controls,
+ * and full light/dark token parity without modifying upstream src/styles/*.css.
+ */
+
+/* ---------- 1. Compact AstriLoop headers (kill legacy eyebrow clutter) ---------- */
+#root .page-content.resource-page .section-heading,
+#root .page-content.resource-page .system-config-heading,
+#root .page-content.resource-page .api-page-heading,
+#root .page-content.resource-page .admin-node-page-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#root .page-content.resource-page .section-heading .eyebrow,
+#root .page-content.resource-page .api-section-heading .eyebrow {
+  display: none;
+}
+
+#root .page-content.resource-page .section-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+
+#root .page-content.resource-page .section-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#root .page-content.resource-page .section-actions,
+#root .page-content.resource-page .admin-node-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 2. Compact metric strips (replace stretched pastel-square KPIs) ---------- */
+#root .page-content.resource-page .storage-overview-grid,
+#root .page-content.resource-page .system-config-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+#root .page-content.resource-page .storage-overview-card,
+#root .page-content.resource-page .system-config-overview > div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .storage-overview-card > span,
+#root .page-content.resource-page .system-config-overview > div > span {
+  display: none;
+}
+
+#root .page-content.resource-page .storage-overview-card > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+#root .page-content.resource-page .storage-overview-card small,
+#root .page-content.resource-page .system-config-overview > div > small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+#root .page-content.resource-page .storage-overview-card strong,
+#root .page-content.resource-page .system-config-overview > div > strong {
+  margin: 0;
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+#root .page-content.resource-page .storage-overview-card em {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .page-content.resource-page .storage-overview-card code {
+  color: var(--text-secondary);
+}
+
+/* ---------- 3. Compact single-row toolbars (280–340px search + inline controls) ---------- */
+#root .page-content.resource-page .page-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+#root .page-content.resource-page .page-toolbar .search-field {
+  flex: 0 1 320px;
+  min-width: 220px;
+  max-width: 340px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+#root .page-content.resource-page .page-toolbar .search-field input {
+  height: 34px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+#root .page-content.resource-page .page-toolbar > small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 4. Shared tables, headings, code badges, and panels ---------- */
+#root .page-content.resource-page .table-panel {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .storage-table-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 13px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+#root .page-content.resource-page .storage-table-heading strong {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+#root .page-content.resource-page .storage-table-heading small,
+#root .page-content.resource-page .storage-table-heading > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#root .page-content.resource-page .inline-code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+#root .page-content.resource-page .table-action-button {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+#root .page-content.resource-page .table-action-button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+#root .page-content.resource-page .table-action-button.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+}
+
+#root .page-content.resource-page .table-action-button.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* ---------- 5. Addons catalog cards & installed table ---------- */
+#root .addon-page .addon-catalog-grid {
+  gap: 12px;
+}
+
+#root .addon-page .addon-card {
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .addon-page .addon-card:hover {
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border));
+  box-shadow: var(--shadow-card);
+}
+
+#root .addon-page .addon-card.selected {
+  border-color: var(--accent-solid);
+  background: var(--surface);
+}
+
+#root .addon-page .addon-card-header strong {
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 650;
+}
+
+#root .addon-page .addon-card-version {
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+#root .addon-page .addon-card-desc {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#root .addon-page .addon-card-category {
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .addon-page .addon-installed-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+#root .addon-page .addon-installed-table th {
+  height: 44px;
+  padding: 0 16px;
+  background: var(--table-header-bg);
+  color: var(--table-header-text);
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+#root .addon-page .addon-installed-table td {
+  height: 54px;
+  padding: 0 16px;
+  color: var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background: transparent;
+}
+
+#root .addon-page .addon-installed-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+#root .addon-page .addon-installed-table tbody tr:hover td {
+  background: var(--row-hover);
+}
+
+#root .addon-page .addon-detail-panel {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+#root .addon-page .addon-textarea {
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .addon-page select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* ---------- 6. SystemConfig & Api Reference underline tabs & dark-safe panels ---------- */
+#root .page-content.resource-page .api-category-bar {
+  position: static;
+  backdrop-filter: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#root .page-content.resource-page .api-category-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#root .page-content.resource-page .api-category-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+#root .page-content.resource-page .api-category-tabs button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  margin-bottom: -1px;
+  padding: 9px 14px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#root .page-content.resource-page .api-category-tabs button:hover {
+  color: var(--text);
+  background: transparent;
+}
+
+#root .page-content.resource-page .api-category-tabs button.active {
+  color: var(--accent);
+  font-weight: 650;
+  background: transparent;
+  border-bottom-color: var(--accent-solid);
+}
+
+#root .page-content.resource-page .api-category-tabs button small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .page-content.resource-page .api-category-bar .search-field {
+  flex: 0 1 280px;
+  min-width: 200px;
+  max-width: 320px;
+  height: 34px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+#root .page-content.resource-page .api-page-meta {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .api-page-meta strong {
+  color: var(--text);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .page-content.resource-page .api-page-meta span,
+#root .page-content.resource-page .api-page-meta small {
+  color: var(--muted);
+}
+
+#root .page-content.resource-page .system-config-panel {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+#root .page-content.resource-page .system-config-panel .form-section {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+#root .page-content.resource-page .api-load-state {
+  padding: 28px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+
+#root .page-content.resource-page .api-content {
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .api-section-heading h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+#root .page-content.resource-page .api-endpoint-count {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+#root .page-content.resource-page .api-endpoint-stack article {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+#root .page-content.resource-page .api-endpoint-stack article.expanded {
+  border-color: color-mix(in srgb, var(--accent-solid) 40%, var(--border));
+  box-shadow: var(--shadow-card);
+}
+
+#root .page-content.resource-page .api-content pre,
+#root .page-content.resource-page pre.code-block {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--terminal-bg);
+  color: var(--terminal-text);
+}
+
+/* ---------- 7. UpgradeJobs progress track ---------- */
+#root .upgrade-jobs-page .upgrade-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  display: flex;
+}
+
+/* ---------- 8. Mobile & responsive safety ---------- */
+@media (max-width: 760px) {
+  #root .page-content.resource-page .page-toolbar .search-field {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  #root .page-content.resource-page .page-toolbar > small {
+    margin-left: 0;
+  }
+  #root .page-content.resource-page .api-category-bar .search-field {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+}

@@ -258,6 +258,15 @@
   white-space: nowrap;
 }
 
+/* Override global `.secondary-button span` green pill leak from shared/content.css:123. */
+#root .stations-page .stations-filter-trigger span {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+
 .stations-page .stations-filter-trigger.has-active {
   border-color: color-mix(in srgb, var(--blue) 56%, var(--line));
   color: var(--blue);

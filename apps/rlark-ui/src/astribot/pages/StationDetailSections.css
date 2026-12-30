@@ -52,13 +52,17 @@
 .stations-page .station-condition-detail { grid-column: 1 / -1; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 
 .station-running-images {
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
 .station-running-images summary {
   cursor: pointer;
-  font-weight: 650;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .station-running-images summary svg {

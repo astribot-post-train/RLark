@@ -50,14 +50,14 @@ export function AddonsPage({ lang }: { lang: Lang }) {
   const phaseColor = (phase: string) => {
     switch (phase) {
       case "Ready":
-        return "#26b985";
+        return "var(--success)";
       case "Failed":
-        return "#ef4444";
+        return "var(--danger)";
       case "Installing":
       case "Upgrading":
-        return "#f59e35";
+        return "var(--warning)";
       default:
-        return "#7f8998";
+        return "var(--muted)";
     }
   };
 
@@ -140,7 +140,7 @@ export function AddonsPage({ lang }: { lang: Lang }) {
         </div>
       </div>
 
-      {error && <div style={{ color: "#ef4444", fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: "var(--danger)", fontSize: 13 }}>{error}</div>}
 
       {/* Catalog grid */}
       <div className="addon-catalog-grid">
@@ -157,17 +157,9 @@ export function AddonsPage({ lang }: { lang: Lang }) {
             <div className="addon-card-footer">
               <span className="addon-card-category">{addon.category}</span>
               <button
+                className="primary-button"
                 onClick={() => setInstallAddonName(addon.name)}
-                style={{
-                  padding: "4px 14px",
-                  borderRadius: 6,
-                  border: "none",
-                  background: "var(--blue)",
-                  color: "#fff",
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: 500,
-                }}
+                style={{ height: 30, padding: "0 14px", fontSize: 12 }}
               >
                 {zh ? "安装" : "Install"}
               </button>
@@ -281,33 +273,23 @@ export function AddonsPage({ lang }: { lang: Lang }) {
                 }}
               >
                 <button
+                  type="button"
+                  className="secondary-button"
                   onClick={() => setPage(page - 1)}
                   disabled={page <= 1}
-                  style={{
-                    padding: "4px 12px",
-                    borderRadius: 6,
-                    border: "1px solid var(--line)",
-                    background: page <= 1 ? "#f5f5f5" : "#fff",
-                    cursor: page <= 1 ? "not-allowed" : "pointer",
-                    fontSize: 12,
-                  }}
+                  style={{ height: 30, padding: "0 12px", fontSize: 12 }}
                 >
                   {zh ? "上一页" : "Prev"}
                 </button>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
                   {page} / {totalPages}
                 </span>
                 <button
+                  type="button"
+                  className="secondary-button"
                   onClick={() => setPage(page + 1)}
                   disabled={page >= totalPages}
-                  style={{
-                    padding: "4px 12px",
-                    borderRadius: 6,
-                    border: "1px solid var(--line)",
-                    background: page >= totalPages ? "#f5f5f5" : "#fff",
-                    cursor: page >= totalPages ? "not-allowed" : "pointer",
-                    fontSize: 12,
-                  }}
+                  style={{ height: 30, padding: "0 12px", fontSize: 12 }}
                 >
                   {zh ? "下一页" : "Next"}
                 </button>
@@ -407,13 +389,13 @@ export function AddonInstallPage({
         </div>
       </div>
 
-      {error && <div style={{ color: "#ef4444", fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: "var(--danger)", fontSize: 13 }}>{error}</div>}
 
       <div className="addon-install-form">
         <div className="form-section">
           <div className="form-section-head">
             <strong>{zh ? "目标集群" : "Target Cluster"}</strong>
-            <span style={{ color: "#ef4444" }}>*</span>
+            <span style={{ color: "var(--danger)" }}>*</span>
           </div>
           <select
             value={installCluster}
@@ -455,7 +437,7 @@ export function AddonInstallPage({
                     }}
                   >
                     {p.displayName}
-                    {p.required && <span style={{ color: "#ef4444" }}> *</span>}
+                    {p.required && <span style={{ color: "var(--danger)" }}> *</span>}
                   </label>
                   {p.description && (
                     <span
@@ -549,33 +531,17 @@ export function AddonInstallPage({
           }}
         >
           <button
+            type="button"
+            className="secondary-button"
             onClick={onBack}
-            style={{
-              padding: "10px 20px",
-              borderRadius: 10,
-              border: "1px solid var(--line)",
-              background: "#fff",
-              cursor: "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-              color: "var(--text)",
-            }}
           >
             {zh ? "取消" : "Cancel"}
           </button>
           <button
+            type="button"
+            className="primary-button"
             onClick={handleInstall}
             disabled={loading || !installCluster}
-            style={{
-              padding: "10px 24px",
-              borderRadius: 10,
-              border: "none",
-              background: loading || !installCluster ? "#ccc" : "var(--blue)",
-              color: "#fff",
-              cursor: loading || !installCluster ? "not-allowed" : "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
           >
             {loading
               ? zh
@@ -677,7 +643,7 @@ export function AddonConfigPage({
         </div>
       </div>
 
-      {error && <div style={{ color: "#ef4444", fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: "var(--danger)", fontSize: 13 }}>{error}</div>}
 
       <div className="addon-install-form">
         {(addon.parameters || []).length > 0 ? (
@@ -699,7 +665,7 @@ export function AddonConfigPage({
                     }}
                   >
                     {p.displayName}
-                    {p.required && <span style={{ color: "#ef4444" }}> *</span>}
+                    {p.required && <span style={{ color: "var(--danger)" }}> *</span>}
                   </label>
                   {p.description && (
                     <span
@@ -799,33 +765,17 @@ export function AddonConfigPage({
           }}
         >
           <button
+            type="button"
+            className="secondary-button"
             onClick={onBack}
-            style={{
-              padding: "10px 20px",
-              borderRadius: 10,
-              border: "1px solid var(--line)",
-              background: "#fff",
-              cursor: "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-              color: "var(--text)",
-            }}
           >
             {zh ? "取消" : "Cancel"}
           </button>
           <button
+            type="button"
+            className="primary-button"
             onClick={handleSave}
             disabled={loading}
-            style={{
-              padding: "10px 24px",
-              borderRadius: 10,
-              border: "none",
-              background: loading ? "#ccc" : "var(--blue)",
-              color: "#fff",
-              cursor: loading ? "not-allowed" : "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
           >
             {loading ? (zh ? "保存中..." : "Saving...") : zh ? "保存" : "Save"}
           </button>
