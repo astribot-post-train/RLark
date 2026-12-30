@@ -1,4 +1,3 @@
-import { FleetPagination } from "../components/FleetPagination";
 import { bilingual } from "../i18n";
 import {
   LIVE_ROBOTS_PER_PAGE,
@@ -6,10 +5,21 @@ import {
   type LiveStreamChoice,
 } from "../lib/cameraLiveSettings";
 import type { FleetViewMode } from "../lib/stationFleetFilters";
+import type { ReactNode } from "react";
+
+export interface StationsPhaseTab {
+  value: string;
+  label: string;
+  // Optional overrides so admin can expose summary-backed pills (Run occupied, Alerts, Vendor-held)
+  // while the guest page keeps its simple phase tabs.
+  count?: number;
+  active?: boolean;
+  onSelect?: () => void;
+}
 
 export interface StationsPhaseControl {
   value: string;
-  tabs: { value: string; label: string }[];
+  tabs: StationsPhaseTab[];
   count: (value: string) => number;
   onChange: (value: string) => void;
 }
@@ -40,105 +50,90 @@ function streamChoiceLabel(choice: LiveStreamChoice, zh: boolean): string {
 
 type LiveControl = NonNullable<StationsViewControl["live"]>;
 
-function CardPreviewOptions({ live, zh }: { live: LiveControl; zh: boolean }) {
+export function CardLiveToggle({ live, zh }: { live: LiveControl; zh: boolean }) {
   const t = bilingual(zh);
   return (
-    <>
-      <div className="stations-segments" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
-        <button type="button" aria-pressed={live.cardLive} onClick={() => live.onCardLive(true)}>
-          {t("实时视频", "Live")}
-        </button>
-        <button type="button" aria-pressed={!live.cardLive} onClick={() => live.onCardLive(false)}>
-          {t("静态图", "Stills")}
-        </button>
-      </div>
-      <select
-        value={live.liveStreams}
-        aria-label={t("最多几台播实时视频", "Maximum live robots")}
-        title={t(
-          `最多同时几台机器人播实时视频；“全部”是本页所有机器人，最多 ${LIVE_ROBOTS_PER_PAGE} 台`,
-          `How many robots play live at once; “All” is every robot on this page, at most ${LIVE_ROBOTS_PER_PAGE}`,
-        )}
-        onChange={(event) =>
-          live.onLiveStreams(
-            LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!,
-          )
-        }
-      >
-        {LIVE_STREAM_CHOICES.map((choice) => (
-          <option key={choice} value={choice}>
-            {streamChoiceLabel(choice, zh)}
-          </option>
-        ))}
-      </select>
-    </>
+    <div className="stations-segments stations-live-toggle" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
+      <button type="button" aria-pressed={live.cardLive} onClick={() => live.onCardLive(true)}>
+        {t("实时", "Live")}
+      </button>
+      <button type="button" aria-pressed={!live.cardLive} onClick={() => live.onCardLive(false)}>
+        {t("静态图", "Stills")}
+      </button>
+    </div>
   );
 }
 
-function ViewOptions({ view, zh }: { view: StationsViewControl; zh: boolean }) {
-  const { live } = view;
+export function CardStreamSelect({ live, zh }: { live: LiveControl; zh: boolean }) {
+  const t = bilingual(zh);
   return (
-    <div className="stations-view-options">
-      {view.mode === "cards" && (
-        <>
-          <label>
-            {bilingual(zh)("每页", "Per page")}{" "}
-            <select
-              value={view.cardPageSize}
-              onChange={(event) => view.onCardPageSize(Number(event.target.value))}
-            >
-              {[12, 24, 48, 96].map((size) => (
-                <option key={size}>{size}</option>
-              ))}
-            </select>
-          </label>
-          {live && <CardPreviewOptions live={live} zh={zh} />}
-        </>
+    <select
+      value={live.liveStreams}
+      aria-label={t("最多几台播实时视频", "Maximum live robots")}
+      title={t(
+        `最多同时几台机器人播实时视频；“全部”是本页所有机器人，最多 ${LIVE_ROBOTS_PER_PAGE} 台`,
+        `How many robots play live at once; “All” is every robot on this page, at most ${LIVE_ROBOTS_PER_PAGE}`,
       )}
-      {view.mode === "cards" && (
-        <FleetPagination page={view.cardPage} pageCount={view.cardPages} zh={zh} onPage={view.onCardPage} />
-      )}
-    </div>
+      onChange={(event) =>
+        live.onLiveStreams(
+          LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!,
+        )
+      }
+    >
+      {LIVE_STREAM_CHOICES.map((choice) => (
+        <option key={choice} value={choice}>
+          {streamChoiceLabel(choice, zh)}
+        </option>
+      ))}
+    </select>
   );
 }
 
 export function StationsTabsRow({
   phase,
   view,
+  primaryActions,
   zh,
 }: {
   phase: StationsPhaseControl;
   view: StationsViewControl;
+  primaryActions?: ReactNode;
   zh: boolean;
 }) {
   const t = bilingual(zh);
   return (
     <div className="stations-tabs-row">
       <div className="stations-phase-tabs" role="group" aria-label={t("按状态筛选", "Filter by status")}>
-        {phase.tabs.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            aria-pressed={phase.value === tab.value}
-            onClick={() => phase.onChange(tab.value)}
-          >
-            {tab.label}
-            <span>{phase.count(tab.value)}</span>
-          </button>
-        ))}
+        {phase.tabs.map((tab) => {
+          const active = tab.active ?? phase.value === tab.value;
+          const count = tab.count ?? phase.count(tab.value);
+          return (
+            <button
+              key={tab.value || tab.label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => (tab.onSelect ? tab.onSelect() : phase.onChange(tab.value))}
+            >
+              {tab.label}
+              <span>{count}</span>
+            </button>
+          );
+        })}
       </div>
-      <ViewOptions view={view} zh={zh} />
-      <div className="stations-segments stations-view-switch" role="group" aria-label={t("视图", "View")}>
-        {view.modes.map(([mode, label]) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={view.mode === mode}
-            onClick={() => view.onChange(mode)}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="stations-row1-right">
+        <div className="stations-segments stations-view-switch" role="group" aria-label={t("视图", "View")}>
+          {view.modes.map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={view.mode === mode}
+              onClick={() => view.onChange(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {primaryActions && <div className="stations-primary-actions">{primaryActions}</div>}
       </div>
     </div>
   );

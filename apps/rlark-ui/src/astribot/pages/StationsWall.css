@@ -1,8 +1,5 @@
-/* The picture is the cell. Each video box is a real 16:9 rectangle, sized from the
-   content area (below the filters, above the footer) and centered. object-fit: contain
-   fills that box for a 16:9 frame, so the layout does not add side bars. Offline,
-   conflict, empty and error states use the same box. The name and status line match
-   the picture width and sit on its bottom edge. */
+/* Camera wall: real 16:9 tiles with crisp light/dark framing, alert borders, corner badges, and compact clock footer.
+   Designed for 1920 / 2560 / 3440px light & dark themes (prototype 05). */
 .stations-page .stations-wall {
   --wall-gap: 10px;
   width: 100%;
@@ -33,9 +30,72 @@
   border-radius: 9px;
   background: var(--panel);
   box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 140ms ease;
 }
 
-.stations-wall-tile[data-severity="3"] { box-shadow: inset 0 0 0 1px var(--red); }
+.stations-wall-tile[data-offline="true"] {
+  opacity: 0.78;
+}
+
+.stations-wall-tile[data-severity="1"] {
+  box-shadow: inset 0 0 0 1.5px var(--orange);
+}
+
+.stations-wall-tile[data-severity="2"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--orange) 72%, var(--muted));
+}
+
+.stations-wall-tile[data-severity="3"] {
+  box-shadow:
+    inset 0 0 0 2px var(--red),
+    0 0 0 1px color-mix(in srgb, var(--red) 35%, transparent);
+}
+
+.stations-wall-media {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.stations-wall-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  max-width: calc(100% - 12px);
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+}
+
+.stations-wall-badge.is-sev-3 {
+  background: #dc2626;
+  color: #fff;
+}
+
+.stations-wall-badge.is-sev-2,
+.stations-wall-badge.is-sev-1 {
+  background: #f59e0b;
+  color: #111827;
+}
+
+.stations-wall-badge.is-claim {
+  background: rgb(255 255 255 / 0.92);
+  color: #5b21b6;
+}
+
+.theme-dark .stations-wall-badge.is-claim {
+  background: rgb(30 27 75 / 0.92);
+  color: #ddd6fe;
+  border: 1px solid rgb(139 92 246 / 0.45);
+}
 
 .stations-page .stations-wall-tile .station-tile-media {
   flex: 0 0 auto;
@@ -91,15 +151,74 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   width: 100%;
   box-sizing: border-box;
-  padding: 2px 8px;
-  font-size: 12px;
+  padding: 5px 9px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 11.5px;
   line-height: 16px;
   white-space: nowrap;
 }
 
-.stations-wall-tile footer strong { overflow: hidden; text-overflow: ellipsis; }
-.stations-wall-tile footer .status { margin-inline-start: auto; }
-.stations-wall-tile footer .stations-table-alert { overflow: hidden; text-overflow: ellipsis; }
+.stations-wall-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stations-wall-name strong {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-wall-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.stations-wall-metric {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-wall-metric.is-clock-ok {
+  color: var(--green-ink, #16a34a);
+}
+
+.stations-wall-metric.is-clock-warn {
+  color: color-mix(in srgb, var(--orange) 86%, var(--ink));
+}
+
+.stations-wall-metric.is-clock-danger {
+  color: color-mix(in srgb, var(--red) 86%, var(--ink));
+}
+
+.stations-wall-metric.is-muted,
+.stations-wall-metric.is-clock-muted {
+  color: var(--muted);
+}
+
+@media (max-width: 1200px) {
+  .stations-wall-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .stations-wall-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

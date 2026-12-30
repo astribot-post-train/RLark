@@ -1,13 +1,66 @@
-import { Cpu, Play } from "lucide-react";
+import { Cpu } from "lucide-react";
 import type { Job } from "../../data";
-import { effectiveJobPhase } from "../../utils/jobPhase";
+import { effectiveJobPhase, type JobDisplayPhase } from "../../utils/jobPhase";
 import { bilingual } from "../i18n";
 import { isActiveGPUJob } from "../lib/jobQuickFilters";
 import { publicEdition } from "../lib/webBase";
 import "./jobQuickFilters.css";
 
-// The one-click filters beside the Job search. Running is the status column's own filter, so the two never disagree;
-// the GPU filter combines with every other one, and is left out of the public edition, whose Jobs do not say their GPUs.
+export type JobPhasePillKey =
+  | "all"
+  | "Running"
+  | "Pending"
+  | "Succeeded"
+  | "Stopped"
+  | "Failed";
+
+export type JobPhasePill = {
+  key: JobPhasePillKey;
+  phase: JobDisplayPhase | null;
+  labelZh: string;
+  labelEn: string;
+};
+
+export const JOB_PHASE_PILLS: readonly JobPhasePill[] = [
+  { key: "all", phase: null, labelZh: "全部", labelEn: "All" },
+  { key: "Running", phase: "Running", labelZh: "运行中", labelEn: "Running" },
+  { key: "Pending", phase: "Pending", labelZh: "等待中", labelEn: "Pending" },
+  { key: "Succeeded", phase: "Succeeded", labelZh: "已完成", labelEn: "Succeeded" },
+  { key: "Stopped", phase: "Stopped", labelZh: "已停止", labelEn: "Stopped" },
+  { key: "Failed", phase: "Failed", labelZh: "失败", labelEn: "Failed" },
+];
+
+export function countJobsByPhasePill(jobs: readonly Job[]): Record<JobPhasePillKey, number> {
+  const counts: Record<JobPhasePillKey, number> = {
+    all: jobs.length,
+    Running: 0,
+    Pending: 0,
+    Succeeded: 0,
+    Stopped: 0,
+    Failed: 0,
+  };
+  for (const job of jobs) {
+    const phase = effectiveJobPhase(job);
+    if (phase === "Running" || phase === "Pending" || phase === "Succeeded" || phase === "Stopped" || phase === "Failed") {
+      counts[phase] += 1;
+    }
+  }
+  return counts;
+}
+
+export function isPhasePillActive(pill: JobPhasePill, phases: readonly string[]): boolean {
+  if (pill.phase === null) return phases.length === 0;
+  return phases.length === 1 && phases[0] === pill.phase;
+}
+
+export function nextPhaseSelection(pill: JobPhasePill, phases: readonly string[]): string[] {
+  if (pill.phase === null) return [];
+  return isPhasePillActive(pill, phases) ? [] : [pill.phase];
+}
+
+// Phase segmented pill bar + GPU toggle beside the Job search. Each single-phase pill writes directly
+// into the status column's filter so the two controls stay in lockstep; the GPU toggle is omitted in
+// the public edition, whose job summaries do not expose GPU requests.
 export function JobQuickFilters({
   jobs,
   phases,
@@ -24,22 +77,35 @@ export function JobQuickFilters({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const running = phases.length === 1 && phases[0] === "Running";
+  const counts = countJobsByPhasePill(jobs);
   return (
-    <>
-      <button
-        type="button"
-        className="secondary-button job-quick-filter"
-        aria-pressed={running}
-        title={t("只看运行中的任务，再点一次取消", "Only running jobs; press again to clear")}
-        onClick={() => onPhases(running ? [] : ["Running"])}
-      >
-        <Play size={14} />
-        {t("运行中", "Running")}
-        <strong>
-          {jobs.filter((job) => effectiveJobPhase(job) === "Running").length}
-        </strong>
-      </button>
+    <div className="job-quick-filters-bar">
+      <div className="job-phase-pills" role="group" aria-label={t("按任务状态筛选", "Filter jobs by status")}>
+        {JOB_PHASE_PILLS.map((pill) => {
+          const active = isPhasePillActive(pill, phases);
+          const label = t(pill.labelZh, pill.labelEn);
+          return (
+            <button
+              key={pill.key}
+              type="button"
+              className="job-phase-pill"
+              aria-pressed={active}
+              title={
+                pill.phase === null
+                  ? t("显示全部状态的任务", "Show jobs in all statuses")
+                  : t(
+                      `只看${pill.labelZh}的任务，再点一次恢复全部`,
+                      `Only ${pill.labelEn.toLowerCase()} jobs; press again to show all`,
+                    )
+              }
+              onClick={() => onPhases(nextPhaseSelection(pill, phases))}
+            >
+              <span>{label}</span>
+              <strong>{counts[pill.key]}</strong>
+            </button>
+          );
+        })}
+      </div>
       {!publicEdition() && (
         <button
           type="button"
@@ -56,6 +122,6 @@ export function JobQuickFilters({
           <strong>{jobs.filter(isActiveGPUJob).length}</strong>
         </button>
       )}
-    </>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { House } from "lucide-react";
+import { House, X } from "lucide-react";
 import type { StationItem } from "../api";
 import { homeCaution, RobotControls } from "../components/RobotControls";
 import { RobotHolderBar } from "../components/RobotHolderSwitch";
@@ -135,36 +135,54 @@ function MuteCallsButton({ toggles, disabled, zh }: { toggles: FleetToggles; dis
 export function StationsSelectionBar({
   clusterHeadings,
   stationOf,
+  showControls = true,
+  onCloseBatch,
   ...robotProps
 }: SelectionProps & {
   // The clusters' folding headings, where the view shows none itself.
   clusterHeadings: ({ id: string } & ComponentProps<typeof StationGroupToggle>)[];
   stationOf: (item: StationItem) => StationView;
+  showControls?: boolean;
+  onCloseBatch?: () => void;
 }) {
   const { fleet, selection, toggles, zh } = robotProps;
   const { holderItems } = fleet;
   const chosenHolders = holderItems.filter((item) => selection.chosen.has(selectionKey(item)));
+  const t = bilingual(zh);
   return (
     <>
-      <div className="stations-selection">
-        <RobotHolderBar
-          nodes={holderItems.map((item) => stationOf(item).holder!.node)}
-          chosen={new Set(chosenHolders.map(keyOf))}
-          zh={zh}
-          onChoose={(keys, on) =>
-            holderItems
-              .filter((item) => keys.includes(keyOf(item)))
-              .forEach((item) => selection.choose(item, on))
-          }
-        />
-        {fleet.entries.length > 0 && <ChosenRobotControls {...robotProps} />}
-        <MuteCallsButton toggles={toggles} disabled={!fleet.heldRobots.length} zh={zh} />
-      </div>
+      {showControls && (
+        <div className="stations-selection" role="region" aria-label={t("批量操作", "Batch actions")}>
+          <RobotHolderBar
+            nodes={holderItems.map((item) => stationOf(item).holder!.node)}
+            chosen={new Set(chosenHolders.map(keyOf))}
+            zh={zh}
+            onChoose={(keys, on) =>
+              holderItems
+                .filter((item) => keys.includes(keyOf(item)))
+                .forEach((item) => selection.choose(item, on))
+            }
+          />
+          {fleet.entries.length > 0 && <ChosenRobotControls {...robotProps} />}
+          <MuteCallsButton toggles={toggles} disabled={!fleet.heldRobots.length} zh={zh} />
+          {onCloseBatch && (
+            <button
+              type="button"
+              className="icon-button stations-selection-close"
+              aria-label={t("收起批量栏", "Hide batch bar")}
+              title={t("收起批量栏", "Hide batch bar")}
+              onClick={onCloseBatch}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
       {clusterHeadings.length > 0 && (
         <div
           className="stations-table-clusters"
           role="group"
-          aria-label={bilingual(zh)("折叠集群", "Collapse clusters")}
+          aria-label={t("折叠集群", "Collapse clusters")}
         >
           {clusterHeadings.map(({ id, ...heading }) => (
             <StationGroupToggle key={id} {...heading} />

@@ -90,7 +90,7 @@ function HeadsetPill({ report, zh }: { report?: string; zh: boolean }) {
   );
 }
 
-function LocateCallButton({ commands, disabled, zh }: {
+export function LocateCallButton({ commands, disabled, zh }: {
   commands: ReturnType<typeof useRobotCommands>;
   disabled: boolean;
   zh: boolean;
@@ -135,13 +135,16 @@ export function TileStatusGroup({ zh, children }: { zh: boolean; children: React
 }
 
 // What the robot is in, what it was asked to be in, and how far each request sent from here has come.
-export function StationTileStatus({ card, tile, robot, restart, rejoin, now }: {
+// In compact mode (used by the redesigned admin card), power/clock pills live in line 2 so this strip stays empty
+// unless a live receipt, VR alert, calling badge, restart, or rejoin state needs attention.
+export function StationTileStatus({ card, tile, robot, restart, rejoin, now, compact = false }: {
   card: TileCard;
   tile: StationTileState;
   robot: TileCommands;
   restart?: StationRestart;
   rejoin?: RobotRejoinObservation;
   now: number;
+  compact?: boolean;
 }) {
   const { node, power, zh } = card;
   const { commands, poseRobot, desiredPose } = robot;
@@ -149,15 +152,26 @@ export function StationTileStatus({ card, tile, robot, restart, rejoin, now }: {
   // A request whose window closed goes once the robot reaches the state after all.
   const reachedLate = powerRequest?.phase === "unconfirmed" && tile.power === powerRequest.desired;
   const requestView = powerRequest && !reachedLate ? powerRequestText(powerRequest, zh) : undefined;
+  const vr = node.metadata.annotations?.["rlark.io/vr"];
+  const hasDynamic =
+    Boolean(desiredPose && !desiredPose.home) ||
+    Boolean(commands.calling) ||
+    Boolean(rejoin) ||
+    Boolean(restart && (restart.request || restart.outstanding)) ||
+    Boolean(powerRequest && requestView) ||
+    Boolean(commands.receipt);
+
+  if (compact && !hasDynamic && !vr) return null;
+
   return (
     <TileStatusGroup zh={zh}>
-      <PowerPills tile={tile} zh={zh} />
-      <HeadsetPill report={node.metadata.annotations?.["rlark.io/vr"]} zh={zh} />
-      {!tile.held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
+      {!compact && <PowerPills tile={tile} zh={zh} />}
+      <HeadsetPill report={vr} zh={zh} />
+      {!compact && !tile.held && <RobotPoseStatus robot={poseRobot} zh={zh} />}
       {desiredPose && !desiredPose.home && (
         <DockNote className="station-tile-desired-pose" title={desiredPose.text}>{desiredPose.text}</DockNote>
       )}
-      <LocateCallButton commands={commands} disabled={!tile.online} zh={zh} />
+      {(!compact || commands.calling) && <LocateCallButton commands={commands} disabled={!tile.online} zh={zh} />}
       {rejoin && (
         <DockNote className={`station-tile-rejoin-status is-${rejoin.phase}`} alert={rejoin.alert} title={rejoin.title}>
           {rejoin.text}

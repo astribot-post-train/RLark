@@ -1,15 +1,39 @@
 /* AstriGuard surfaces, tables, badges, forms & overlays — AstriLoop parity. */
 
-/* ---------- surfaces ---------- */
+/* ---------- shared headers & surfaces ---------- */
+#root .section-heading {
+  gap: 16px;
+  margin-bottom: 18px;
+  align-items: flex-end;
+}
+
+#root .section-heading p {
+  margin-top: 4px;
+}
+
+#root .section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 #root .panel,
 #root .table-panel,
 #root .metric-card,
 #root .storage-overview-card,
 #root .form-section,
 #root .cluster-enrollment-card,
+#root .cluster-enrollment-result,
+#root .signed-clusters-panel,
 #root .admin-dashboard-metric,
 #root .admin-dashboard-panel,
-#root .admin-dashboard-hero {
+#root .admin-dashboard-hero,
+#root .system-config-overview > div,
+#root .system-config-panel,
+#root .storage-detail-panel,
+#root .storage-files-summary > div,
+#root .iam-panel {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -86,6 +110,50 @@
   font-size: 12px;
 }
 
+#root .table-empty-state > span {
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .inline-code {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+#root .table-panel .row-actions .icon-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+#root .table-action-button {
+  border-radius: 8px;
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+#root .table-action-button:hover {
+  border-color: var(--accent-solid);
+  background: var(--accent-soft);
+}
+
+#root .table-action-button.danger,
+#root .icon-button.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+#root .table-action-button.danger:hover,
+#root .icon-button.danger:hover {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
 #root .jobs-table-panel {
   overflow-x: auto;
 }
@@ -112,6 +180,10 @@
   border-radius: 8px;
 }
 
+#root .refreshable-region-overlay {
+  background: color-mix(in srgb, var(--surface) 64%, transparent);
+}
+
 /* ---------- status pills (brand purple = running/active) ---------- */
 #root .status {
   font-size: 12px;
@@ -121,21 +193,26 @@
   border-radius: 999px;
 }
 
-#root .status-running {
+#root .status-running,
+#root .theme-dark .status-running {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: transparent;
 }
 
 #root .status-online,
-#root .status-succeeded {
+#root .status-succeeded,
+#root .theme-dark .status-online,
+#root .theme-dark .status-succeeded {
   color: var(--success);
   background: var(--success-soft);
   border-color: transparent;
 }
 
 #root .status-failed,
-#root .status-offline {
+#root .status-offline,
+#root .theme-dark .status-failed,
+#root .theme-dark .status-offline {
   color: var(--danger);
   background: var(--danger-soft);
   border-color: transparent;
@@ -143,19 +220,24 @@
 
 #root .status-pending,
 #root .status-stopping,
-#root .status-deleting {
+#root .status-deleting,
+#root .theme-dark .status-pending,
+#root .theme-dark .status-stopping,
+#root .theme-dark .status-deleting {
   color: var(--warning);
   background: var(--warning-soft);
   border-color: transparent;
 }
 
-#root .status-stopped {
+#root .status-stopped,
+#root .theme-dark .status-stopped {
   color: var(--muted);
   background: var(--surface-2);
   border-color: var(--border);
 }
 
-#root .role-chip {
+#root .role-chip,
+#root .theme-dark .role-chip {
   font-size: 12px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -163,7 +245,50 @@
   color: var(--text-secondary);
 }
 
-/* ---------- forms ---------- */
+/* ---------- toolbars, forms & shared controls ---------- */
+#root .view-switch {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+#root .view-switch button {
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+#root .view-switch button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .toolbar-filter {
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+#root .toolbar-filter select {
+  background-color: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+
+#root .page-toolbar > small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#root .cert-error {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 #root .storage-create-form input:not([type="checkbox"]),
 #root .storage-create-form select,
 #root .storage-create-form textarea,
@@ -171,8 +296,12 @@
 #root .modal-body select,
 #root .modal-body textarea,
 #root .placement-field input,
-#root .placement-field select {
-  background: var(--surface-2);
+#root .placement-field select,
+#root .label-edit-row input,
+#root .label-add-row input,
+#root .iam-page input,
+#root .iam-page select {
+  background-color: var(--surface-2);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   color: var(--text);
@@ -204,7 +333,9 @@
 #root .storage-create-form select:focus,
 #root .search-field:focus-within,
 #root .modal-body input:focus,
-#root .modal-body select:focus {
+#root .modal-body select:focus,
+#root .label-edit-row input:focus,
+#root .label-add-row input:focus {
   border-color: var(--accent-solid);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -220,6 +351,397 @@
 
 #root .muted {
   color: var(--muted);
+}
+
+/* ---------- domains ---------- */
+#root .label-chip {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+#root .label-chip code {
+  color: var(--accent);
+}
+
+#root .label-chip i {
+  color: var(--muted);
+}
+
+#root .label-toggle {
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
+#root .label-toggle:hover {
+  background: var(--surface-2);
+  border-color: var(--accent-solid);
+  color: var(--accent);
+}
+
+#root .cert-file-row,
+#root .cert-preview pre,
+#root .cert-yaml-block pre {
+  background: var(--surface-2);
+  border-color: var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+}
+
+/* ---------- storage & image registries ---------- */
+#root .storage-overview-card.purple > span,
+#root .storage-name-cell > span:first-child,
+#root .storage-files-summary > div > span,
+#root .storage-file-name.folder > i,
+#root .storage-files-state > span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 8px;
+}
+
+#root .storage-overview-card.green > span,
+#root .storage-files-summary > div:nth-child(2) > span {
+  background: var(--success-soft);
+  color: var(--success);
+  border-radius: 8px;
+}
+
+#root .storage-overview-card.orange > span,
+#root .storage-files-summary > div:nth-child(3) > span {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-radius: 8px;
+}
+
+#root .storage-table-heading {
+  min-height: 56px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#root .storage-table-heading > span,
+#root .storage-cluster-list span {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+#root .storage-provider-chip {
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 12px;
+}
+
+#root .storage-file-name.file > i {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+#root .storage-detail-info-grid > div {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+#root .storage-detail-info-grid.registry-info-strip > div {
+  background: transparent;
+}
+
+#root .storage-detail-badges span {
+  border-color: color-mix(in srgb, var(--accent-solid) 24%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+#root .storage-files-page .files-breadcrumb {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+#root .storage-files-page .files-breadcrumb button,
+#root .storage-files-page .files-breadcrumb > span:not(.breadcrumb-label) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .storage-files-error {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+#root .storage-cluster-select-all:hover,
+#root .storage-cluster-picker-options label:hover,
+#root .storage-cluster-picker-options label.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ---------- IAM ---------- */
+#root .iam-content {
+  padding: 20px 24px 36px;
+  gap: 16px;
+}
+
+#root .iam-page-heading h1 {
+  font-size: 23px;
+  letter-spacing: -0.025em;
+}
+
+#root .iam-page-heading p {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+#root .iam-tabs {
+  min-height: 48px;
+  padding: 6px 24px;
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+#root .iam-tabs > button[role="tab"].is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .iam-primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--on-accent);
+}
+
+#root .iam-drawer,
+#root .iam-modal {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 14px 0 0 14px;
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+#root .iam-drawer-backdrop,
+#root .iam-modal-backdrop {
+  background: rgba(13, 13, 18, 0.42);
+}
+
+#root .iam-toast {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+#root .iam-page input,
+#root .iam-page select {
+  height: 36px;
+}
+
+/* ---------- system config ---------- */
+#root .system-config-overview span,
+#root .cert-list-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 8px;
+}
+
+#root .system-config-overview small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+#root .system-config-overview strong {
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+#root .system-config-category-bar,
+#root .api-category-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+#root .api-category-tabs button {
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+
+#root .api-category-tabs button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .api-category-tabs button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .system-config-preview-panel {
+  border-color: color-mix(in srgb, var(--accent-solid) 28%, var(--border));
+}
+
+/* ---------- workflows (DAG editor) ---------- */
+#root .dag-canvas {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+#root .dag-node {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+#root .dag-node.selected {
+  border-color: var(--accent-solid);
+  box-shadow: 0 0 0 2px var(--accent-solid), var(--shadow-card);
+}
+
+#root .dag-node-type {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+#root .dag-node-delete {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--muted);
+}
+
+#root .dag-node-delete:hover {
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  color: var(--on-accent);
+}
+
+#root .dag-node-port::after {
+  background: var(--surface);
+  border-color: var(--accent-solid);
+}
+
+#root .dag-node-port.output::after {
+  background: var(--accent-solid);
+}
+
+/* ---------- user overview ---------- */
+#root .overview-demo-badge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .overview-china-legend .cloud {
+  color: var(--info);
+  background: var(--info-soft);
+  border-color: color-mix(in srgb, var(--info) 30%, transparent);
+}
+
+#root .overview-china-legend .edge {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+}
+
+#root .overview-china-legend .robot {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-solid) 30%, transparent);
+}
+
+#root .overview-china-map {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+#root .overview-map-controls,
+#root .overview-map-caption {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--border);
+  color: var(--accent);
+  box-shadow: var(--shadow-card);
+}
+
+#root .china-provinces path {
+  fill: color-mix(in srgb, var(--surface) 88%, var(--info-soft));
+  stroke: var(--border-strong);
+}
+
+#root .china-provinces path:hover {
+  fill: var(--info-soft);
+}
+
+#root .china-city-pin .pin-label {
+  fill: var(--text);
+  stroke: var(--surface);
+}
+
+#root .china-city-tooltip rect {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+}
+
+#root .china-city-tooltip .tooltip-city {
+  fill: var(--text);
+}
+
+#root .china-city-tooltip .tooltip-detail {
+  fill: var(--muted);
+}
+
+#root .overview-map-stats button,
+#root .overview-city-summary button {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+
+#root .overview-map-stats .cloud strong {
+  color: var(--info);
+}
+
+#root .overview-map-stats .edge strong {
+  color: var(--success);
+}
+
+#root .overview-map-stats .robot strong {
+  color: var(--accent);
+}
+
+#root .overview-cross-region {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-solid) 32%, var(--border));
+  border-radius: 12px;
+  color: var(--text);
+}
+
+#root .overview-cross-region span {
+  color: var(--accent);
+}
+
+#root .detail-stats {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: 12px;
+}
+
+#root .mini-bars i,
+#root .progress-cell > i,
+#root .inline-progress > i,
+#root .detail-stats i,
+#root .resource-row > span {
+  background: var(--surface-2);
 }
 
 /* ---------- overlays ---------- */
@@ -252,13 +774,14 @@
 #root .toast {
   background: var(--surface);
   border: 1px solid var(--border);
+  border-radius: 12px;
   color: var(--text);
   box-shadow: var(--shadow-pop);
 }
 
 /* ---------- login ---------- */
 #root .admin-login-page {
-  background: color-mix(in srgb, var(--bg) 96%, #5543a6);
+  background: color-mix(in srgb, var(--bg) 96%, var(--accent-solid));
 }
 
 #root .admin-login-card {
@@ -360,19 +883,128 @@
 }
 
 /* ---------- dark theme explicit overrides ---------- */
+#root .theme-dark .main-area,
+#root .theme-dark .stepper,
+#root .theme-dark .modal-footer {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+#root .theme-dark .panel,
+#root .theme-dark .table-panel,
+#root .theme-dark .metric-card,
+#root .theme-dark .modal,
+#root .theme-dark .storage-overview-card,
+#root .theme-dark .storage-files-summary > div,
+#root .theme-dark .storage-detail-panel,
+#root .theme-dark .storage-files-hero,
+#root .theme-dark .storage-detail-hero,
+#root .theme-dark .storage-table-heading,
+#root .theme-dark .system-config-overview > div,
+#root .theme-dark .system-config-panel,
+#root .theme-dark .system-config-panel .storage-table-heading,
+#root .theme-dark .cluster-enrollment-card,
+#root .theme-dark .cluster-enrollment-result,
+#root .theme-dark .signed-clusters-panel,
 #root .theme-dark .admin-dashboard-hero,
 #root .theme-dark .admin-dashboard-metric,
-#root .theme-dark .admin-dashboard-panel {
+#root .theme-dark .admin-dashboard-panel,
+#root .theme-dark .dag-node {
   background: var(--surface);
   border-color: var(--border);
 }
 
-#root .theme-dark .primary-button {
-  color: #ffffff;
+#root .theme-dark th {
+  background: var(--table-header-bg);
+  color: var(--table-header-text);
+  border-color: var(--border);
 }
 
-#root .theme-dark .modal-backdrop {
+#root .theme-dark td {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+#root .theme-dark .jobs-table-panel th:last-child {
+  background: var(--table-header-bg);
+}
+
+#root .theme-dark .jobs-table-panel td:last-child {
+  background: var(--surface);
+}
+
+#root .theme-dark .jobs-table-panel tbody tr:hover td:last-child {
+  background: var(--surface-2);
+}
+
+#root .theme-dark .storage-detail-info-grid > div,
+#root .theme-dark .storage-table-heading > span,
+#root .theme-dark .storage-cluster-list span,
+#root .theme-dark .storage-file-name.file > i,
+#root .theme-dark .storage-class-table-panel .inline-code {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+#root .theme-dark .storage-detail-info-grid.registry-info-strip > div {
+  background: transparent;
+}
+
+#root .theme-dark .modal-body input,
+#root .theme-dark .modal-body textarea,
+#root .theme-dark .modal-body select,
+#root .theme-dark .toolbar-filter,
+#root .theme-dark .toolbar-filter select,
+#root .theme-dark .search-field {
+  background-color: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+#root .theme-dark .primary-button {
+  color: var(--on-accent);
+}
+
+#root .theme-dark .modal-backdrop,
+#root .theme-dark .iam-drawer-backdrop,
+#root .theme-dark .iam-modal-backdrop {
   background: rgba(0, 0, 0, 0.58);
+}
+
+#root .theme-dark .refreshable-region-overlay {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+}
+
+#root .theme-dark .overview-china-map {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+#root .theme-dark .china-provinces path {
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
+}
+
+#root .theme-dark .china-provinces path:hover {
+  fill: var(--elevated);
+}
+
+#root .theme-dark .china-city-pin .pin-core,
+#root .theme-dark .china-city-pin .pin-badge,
+#root .theme-dark .china-city-pin .pin-label {
+  stroke: var(--bg);
+}
+
+#root .theme-dark .overview-map-caption,
+#root .theme-dark .overview-map-controls {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--border-strong);
+}
+
+#root .theme-dark .china-city-tooltip rect {
+  fill: var(--surface);
+  stroke: var(--border-strong);
 }
 
 #root .theme-dark .admin-action-grid button,
@@ -394,4 +1026,32 @@
 #root .theme-dark .overview-cross-region {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent-solid) 32%, var(--border));
+}
+
+#root .theme-dark .node-detail-page {
+  scrollbar-color: var(--border-strong) var(--bg);
+}
+
+#root .theme-dark .node-detail-page::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+#root .theme-dark .node-detail-page::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-color: var(--bg);
+}
+
+@media (max-width: 620px) {
+  #root .iam-content {
+    padding: 16px 12px 28px;
+  }
+
+  #root .iam-tabs {
+    padding: 6px 10px;
+  }
+
+  #root .iam-drawer,
+  #root .iam-modal {
+    border-radius: 0;
+  }
 }

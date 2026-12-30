@@ -1,25 +1,27 @@
 .station-map {
-  --station-map-accent: #156b9c;
-  --station-map-good: #137c68;
-  --station-map-down: #a7354d;
-  --station-map-partial: #8b5b16;
-  --station-map-stale: #526e89;
-  --station-map-unknown: #5f677c;
-  --station-map-border: var(--border, #dce0ea);
-  --station-map-text: var(--ink, #1e3345);
-  --station-map-muted: var(--muted, #626b80);
-  --station-map-card: var(--panel, #fff);
-  --station-map-canvas: #edf4f7;
-  --station-egress: #17698e;
-  --station-ingress: #7452a3;
+  --station-map-accent: var(--accent-solid);
+  --station-map-good: var(--success);
+  --station-map-down: var(--danger);
+  --station-map-partial: var(--warning);
+  --station-map-stale: var(--info);
+  --station-map-unknown: var(--muted);
+  --station-map-border: var(--border);
+  --station-map-text: var(--text);
+  --station-map-muted: var(--muted);
+  --station-map-card: var(--surface);
+  --station-map-canvas: var(--surface-2);
+  --station-egress: var(--info);
+  --station-ingress: var(--accent);
   container-type: inline-size;
   color: var(--station-map-text);
   font-size: 13px;
   border: 1px solid var(--station-map-border);
-  border-radius: 10px;
+  border-radius: 12px;
+  background: var(--station-map-card);
   overflow: hidden;
 }
 
+:root[data-theme="dark"] .station-map,
 .theme-dark .station-map {
   --station-map-accent: var(--accent);
   --station-map-good: var(--success);

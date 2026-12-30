@@ -1,5 +1,4 @@
-/* The card's control dock, under the picture: a surface of the page's own palette, one status line above one row of
-   grouped controls. */
+/* Redesigned admin card 2-line info dock + single-row bottom action bar, plus shared guest dock rules. */
 .stations-page .station-tile-dock {
   container: station-dock / inline-size;
   display: flex;
@@ -13,6 +12,363 @@
   background: color-mix(in srgb, var(--panel) 94%, var(--canvas));
 }
 
+.stations-page .station-tile.is-admin-card .station-tile-dock {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 11px 11px;
+  background: transparent;
+}
+
+.stations-page .station-tile-info-dock {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px 10px;
+  min-width: 0;
+}
+
+/* Line 1: checkbox + status lamp + place + slug + IP */
+.stations-page .station-tile-line1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.stations-page .station-tile-lamp {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.stations-page .station-tile-lamp.is-ok {
+  background: #22c55e;
+}
+
+.stations-page .station-tile-lamp.is-claim {
+  background: #7c3aed;
+}
+
+.stations-page .station-tile-lamp.is-warn {
+  background: #f59e0b;
+}
+
+.stations-page .station-tile-lamp.is-alert {
+  background: #ef4444;
+}
+
+.stations-page .station-tile-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.stations-page .station-tile-place {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-page .station-tile-slug {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.stations-page .station-tile-ip {
+  flex: none;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Line 2: Run claim pill + power pill + NIC clock offset + concise fault reason */
+.stations-page .station-tile-line2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stations-page .station-tile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-page .station-tile-chip.is-claim {
+  background: color-mix(in srgb, #7c3aed 14%, transparent);
+  color: #7c3aed;
+}
+
+.theme-dark .stations-page .station-tile-chip.is-claim {
+  color: #c4b5fd;
+  background: color-mix(in srgb, #8b5cf6 22%, transparent);
+}
+
+.stations-page .station-tile-chip.is-power.is-ready {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: var(--green-ink, #15803d);
+}
+
+.stations-page .station-tile-chip.is-power.is-powered {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  color: color-mix(in srgb, var(--blue) 80%, var(--ink));
+}
+
+.stations-page .station-tile-chip.is-power.is-alert {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: color-mix(in srgb, var(--red) 82%, var(--ink));
+}
+
+.stations-page .station-tile-chip.is-power:is(.is-off, .is-offline, .is-none, .is-unknown) {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--muted);
+}
+
+.stations-page .station-tile-chip.is-clock {
+  background: transparent;
+  padding-inline: 2px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+}
+
+.stations-page .station-tile-chip.is-clock.is-warn {
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--orange) 15%, transparent);
+  color: color-mix(in srgb, var(--orange) 86%, var(--ink));
+  font-weight: 700;
+}
+
+.stations-page .station-tile-chip.is-clock.is-danger {
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+  color: color-mix(in srgb, var(--red) 84%, var(--ink));
+  font-weight: 700;
+}
+
+.stations-page .station-tile-fault {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--red) 82%, var(--ink));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Single-row bottom action bar */
+.stations-page .station-tile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.stations-page .station-tile-bar-left {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.stations-page .station-tile-bar-left .robot-holder {
+  min-width: 0;
+  gap: 6px;
+}
+
+.stations-page .station-tile-bar-left .robot-holder-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.stations-page .station-tile-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+#root .stations-page .station-tile-bar-right .robot-stop-button {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 4px;
+}
+
+#root .stations-page .station-tile-bar-right .robot-stop-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--red) 54%, var(--line));
+  color: color-mix(in srgb, var(--red) 82%, var(--ink));
+}
+
+.stations-page .station-tile-bar-right .station-tile-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stations-page .station-tile-bar-right .station-tile-expand:hover {
+  border-color: color-mix(in srgb, var(--blue) 52%, var(--line));
+  color: var(--blue);
+}
+
+/* 更多操作 popover menu */
+.stations-page .station-tile-more-wrap {
+  position: relative;
+}
+
+.stations-page .station-tile-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--canvas);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stations-page .station-tile-more-btn:hover {
+  border-color: var(--line-strong, var(--muted));
+}
+
+.stations-page .station-tile-more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 35;
+  display: grid;
+  gap: 6px;
+  width: min(320px, calc(100vw - 32px));
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.22);
+}
+
+.stations-page .station-tile-more-menu .station-tile-actions {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stations-page .station-tile-more-menu .station-tile-action-group,
+.stations-page .station-tile-more-menu .station-tile-more-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.stations-page .station-tile-more-menu .station-tile-action-note {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 2px 0 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.stations-page .station-tile-more-menu .station-tile-more-extra {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.stations-page .station-tile-more-menu :is(.station-tile-action, .robot-pose-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stations-page .station-tile-more-menu :is(.station-tile-action, .robot-pose-button):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--blue) 52%, var(--line));
+}
+
+.stations-page .station-tile-more-menu .station-tile-action:disabled,
+.stations-page .station-tile-more-menu .robot-pose-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stations-page .station-tile-more-menu .station-tile-action.is-restart {
+  border-color: color-mix(in srgb, var(--orange) 46%, var(--line));
+  color: color-mix(in srgb, var(--orange) 82%, var(--ink));
+}
+
+/* Status strip & shared guest dock pills */
 .stations-page .station-tile-dock-status {
   flex: 1 1 100%;
   display: flex;
@@ -22,8 +378,6 @@
   min-width: 0;
 }
 
-/* Desired and actual are two capsules of the same height: the muted label names the question, the value answers
-   it, and only the robot's own report carries the semantic dot and tint. */
 .stations-page .station-tile-pill {
   display: inline-flex;
   align-items: center;
@@ -37,7 +391,7 @@
   white-space: nowrap;
 }
 
-.stations-page .station-tile-pill small { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .05em; }
+.stations-page .station-tile-pill small { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.05em; }
 .stations-page .station-tile-pill strong { color: var(--ink); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stations-page .station-tile-pill strong.is-muted { color: var(--muted); font-weight: 600; }
 .stations-page .station-tile-pill.is-vr span { font-size: 11px; font-weight: 600; }
@@ -60,7 +414,6 @@
   border-color: color-mix(in srgb, var(--green) 34%, var(--line));
   background: color-mix(in srgb, var(--green) 9%, var(--panel));
 }
-
 .stations-page .station-tile-pill.is-actual.is-ready::before { background: var(--green); }
 .stations-page .station-tile-pill.is-actual.is-ready strong { color: var(--green-ink); }
 
@@ -68,7 +421,6 @@
   border-color: color-mix(in srgb, var(--blue) 30%, var(--line));
   background: color-mix(in srgb, var(--blue) 8%, var(--panel));
 }
-
 .stations-page .station-tile-pill.is-actual.is-powered::before { background: var(--blue); }
 .stations-page .station-tile-pill.is-actual.is-powered strong { color: color-mix(in srgb, var(--blue) 74%, var(--ink)); }
 
@@ -76,9 +428,9 @@
   border-color: color-mix(in srgb, var(--red) 42%, var(--line));
   background: color-mix(in srgb, var(--red) 10%, var(--panel));
 }
-
 .stations-page .station-tile-pill.is-actual.is-alert::before { background: var(--red); }
 .stations-page .station-tile-pill.is-actual.is-alert strong { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+
 .stations-page .station-tile-pill.is-actual.is-unknown::before { background: var(--orange); }
 .stations-page .station-tile-pill.is-actual.is-unknown strong { color: color-mix(in srgb, var(--orange) 78%, var(--ink)); }
 
@@ -86,10 +438,8 @@
   border-color: color-mix(in srgb, var(--orange) 34%, var(--line));
   background: color-mix(in srgb, var(--orange) 9%, var(--panel));
 }
-
 .stations-page .station-tile-pill.is-actual.is-offline::before { background: var(--orange); }
 
-/* What was asked of the robot and how far it got, one chip each on the status line, with the long text in a tooltip. */
 .stations-page :is(.station-tile-restart, .station-tile-request, .station-tile-desired-pose, .station-tile-rejoin-status) {
   max-width: 100%;
   overflow: hidden;
@@ -103,13 +453,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* How far each has come: blue on its way, orange held back or under way, green reached, red failed. */
 .stations-page .station-tile-rejoin-status,
 .stations-page .station-tile-restart:is(.is-sending, .is-submitted),
 .stations-page .station-tile-request:is(.is-sending, .is-accepted) { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
 
-.stations-page .station-tile-restart.is-waiting { color: color-mix(in srgb, var(--orange) 82%, var(--ink)); }
-
+.stations-page .station-tile-restart.is-waiting,
 .stations-page .station-tile-desired-pose,
 .stations-page .station-tile-request.is-unconfirmed { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
 
@@ -124,25 +472,13 @@
 .stations-page .station-tile-restart:is(.is-failed, .is-unconfirmed),
 .stations-page .station-tile-request.is-failed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
 
-/* The administrator's whole-machine restart has a control group of its own. */
-.stations-page .station-tile-action-group.is-restart { border-color: color-mix(in srgb, var(--orange) 46%, var(--line)); }
-.stations-page .station-tile-action-group.is-restart.is-blocked { opacity: .72; }
-.stations-page .station-tile-action.is-restart { color: color-mix(in srgb, var(--orange) 70%, var(--ink)); }
-.stations-page .station-tile-action.is-restart:hover:not(:disabled) { background: color-mix(in srgb, var(--orange) 14%, transparent); }
-
-/* A dock wide enough sets the state and the controls on one line, kept to the left so a text that comes or goes
-   never moves a button under the pointer. */
-@container station-dock (min-width: 600px) {
-  .stations-page .station-tile-dock-status { flex: 0 1 auto; margin-right: 6px; }
+/* Guest card keeps its action groups laid out cleanly. */
+.stations-page .station-tile:not(.is-admin-card) .station-tile-actions,
+.stations-page .station-tile:not(.is-admin-card) .station-tile-action-group.is-pose {
+  display: contents;
 }
 
-/* The dock's controls: power, driver, home and stop, and restart, each a capsule that wraps as a unit. The buttons name
-   themselves; the group's name is for assistive technology. Every action is always present; one the current state
-   cannot act on is disabled and explains itself. The wrappers are not boxes, so the texts follow the last button. */
-.stations-page .station-tile-actions,
-.stations-page .station-tile-action-group.is-pose { display: contents; }
-
-.stations-page .station-tile-action-group {
+.stations-page .station-tile:not(.is-admin-card) .station-tile-action-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -153,7 +489,7 @@
   background: color-mix(in srgb, var(--canvas) 52%, var(--panel));
 }
 
-.stations-page .station-tile-action {
+.stations-page .station-tile:not(.is-admin-card) .station-tile-action {
   min-height: 26px;
   padding: 0 6px;
   border: 0;
@@ -162,39 +498,15 @@
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
 }
 
-.stations-page .station-tile-action:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
-
-/* The second half of each pair is the one that takes the machine down, so it answers in red on hover. */
-.stations-page .station-tile-action-group.is-power .station-tile-action + .station-tile-action:hover:not(:disabled),
-.stations-page .station-tile-action-group.is-driver .station-tile-action + .station-tile-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red) 10%, transparent);
-  color: color-mix(in srgb, var(--red) 74%, var(--ink));
+.stations-page .station-tile-action.is-call.is-active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #fff;
 }
-
-.stations-page .station-tile-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 62%, transparent); outline-offset: 1px; }
-.stations-page .station-tile-action:disabled { opacity: .42; cursor: default; }
-
-#root .stations-page .station-tile-actions :is(.robot-pose-button, .robot-stop-button) {
-  justify-content: center;
-  height: 32px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--canvas) 52%, var(--panel));
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-#root .stations-page .station-tile-actions .robot-pose-button:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
-#root .stations-page .station-tile-actions .robot-pose-button:disabled { opacity: .52; }
 
 .stations-page .station-tile-action-note {
   order: 1;
@@ -203,13 +515,4 @@
   font-size: 11px;
   line-height: 1.35;
   text-align: left;
-}
-
-/* The call sits on the state line, at its end, where a calling robot is seen first. */
-.stations-page .station-tile-dock-status .station-tile-action.is-call { margin-left: auto; border: 1px solid var(--line); }
-
-.stations-page .station-tile-action.is-call.is-active {
-  background: #dc2626;
-  border-color: #b91c1c;
-  color: #fff;
 }

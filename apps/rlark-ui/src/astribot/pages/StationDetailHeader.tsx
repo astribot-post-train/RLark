@@ -1,8 +1,9 @@
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
+import { robotPlace } from "../lib/robotPlace";
 import { stationHasNodeUIDConflict } from "../lib/stationRecord";
 import {
   shortUID,
@@ -83,12 +84,20 @@ function recordActions(
   ];
 }
 
-function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDetailHeaderProps) {
+function drawerIP(view: StationView): string {
+  const tunnel = view.item.status?.tunnelAddress?.split("/")[0];
+  if (tunnel) return tunnel;
+  const admitted = view.admission?.tunnel_address?.split("/")[0];
+  if (admitted) return admitted;
+  const addresses = (view.node as { status?: { addresses?: { type?: string; address: string }[] } }).status?.addresses ?? [];
+  return (addresses.find((item) => item.type === "InternalIP") ?? addresses[0])?.address ?? "";
+}
+
+function StationRecordActions({ view, record, onRefresh }: Omit<StationDetailHeaderProps, "onDismiss">) {
   const { item: station, zh } = view;
   const t = bilingual(zh);
   const reasonID = (action: RecordAction) => `${stationDetailsID(station)}-${action.id}-reason`;
   const actions = recordActions(view, record);
-  const closeLabel = t("关闭详情", "Close details");
   return (
     <div className="station-detail-actions">
       <div
@@ -111,15 +120,6 @@ function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDet
             {action.label}
           </button>
         ))}
-        <button
-          type="button"
-          className="secondary-button station-detail-dismiss"
-          onClick={onDismiss}
-          aria-label={closeLabel}
-          title={closeLabel}
-        >
-          ×
-        </button>
       </div>
       {actions
         .filter((action) => action.reason)
@@ -133,27 +133,45 @@ function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDet
 }
 
 export function StationDetailHeader(props: StationDetailHeaderProps) {
-  const { item: station, labels, zh } = props.view;
+  const { view, onDismiss } = props;
+  const { item: station, labels, node, zh } = view;
   const t = bilingual(zh);
   const phase = stationPhase(station);
+  const place = robotPlace(labels);
+  const serial = (node.metadata.annotations?.["rlark.io/body-serial"] ?? "").trim();
+  const ip = drawerIP(view);
+  const titleText = place ? `${place} · ${station.metadata.name}` : station.metadata.name;
+  const closeLabel = t("关闭详情", "Close details");
   return (
     <header className="station-detail-head">
-      <div className="station-detail-title">
-        <span className="station-detail-eyebrow">{t("节点详情", "Node details")}</span>
-        <div className="station-detail-name">
-          <h3 id={`${stationDetailsID(station)}-title`} data-detail-title tabIndex={-1}>
-            {station.metadata.name}
-          </h3>
-          <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
+      <div className="station-detail-head-top">
+        <div className="station-detail-title">
+          <div className="station-detail-name">
+            <h3 id={`${stationDetailsID(station)}-title`} data-detail-title tabIndex={-1}>
+              {titleText}
+            </h3>
+            <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
+            {isControlPlaneLabels(labels) && (
+              <span className="control-plane-badge">{t("控制面", "Control plane")}</span>
+            )}
+          </div>
+          <small className="station-detail-sub">
+            {serial ? <span>{serial}</span> : <span>UID {shortUID(station.spec.nodeUID)}</span>}
+            {ip && <span>· {ip}</span>}
+          </small>
         </div>
-        <small className="station-detail-sub">
-          {isControlPlaneLabels(labels) && (
-            <span className="control-plane-badge">{t("控制面", "Control plane")}</span>
-          )}
-          <span>UID {shortUID(station.spec.nodeUID)}</span>
-        </small>
+        <button
+          type="button"
+          className="secondary-button station-detail-dismiss"
+          onClick={onDismiss}
+          aria-label={closeLabel}
+          title={closeLabel}
+        >
+          <X size={15} aria-hidden="true" />
+          <span>{t("关闭", "Close")}</span>
+        </button>
       </div>
-      <StationRecordActions {...props} />
+      <StationRecordActions view={view} record={props.record} onRefresh={props.onRefresh} />
     </header>
   );
 }

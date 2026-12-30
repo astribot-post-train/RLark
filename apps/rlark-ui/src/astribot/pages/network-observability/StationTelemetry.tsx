@@ -3,9 +3,11 @@ import { tabProps } from "../../components/tabKeyboard";
 import { useClusters } from "../../components/useClusters";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationClusterLabels } from "../../lib/stationOverview";
+import type { SiteNetworkView } from "../../siteNetworkApi";
 import { StationMap } from "./StationMap";
 import type { StationNodeSelection } from "./stationMap";
 import { StationOverview } from "./StationOverview";
+import { StationSiteFallback } from "./StationSiteFallback";
 import { useStationTelemetry } from "./useStationTelemetry";
 import "./station-telemetry.css";
 
@@ -64,17 +66,6 @@ function TopologyPanel({ id, tab, view, children }: {
   );
 }
 
-function NoStations({ loading, zh }: { loading: boolean; zh: boolean }) {
-  const t = bilingual(zh);
-  return (
-    <p className="station-muted" role="status">
-      {loading
-        ? t("加载 Station 上报…", "Loading Station reports…")
-        : t("暂无可展示的 Station 节点", "No Station nodes to display")}
-    </p>
-  );
-}
-
 /** The view shown, and the pair of nodes the path view opens on. */
 function useTopologyView(tabID: string) {
   const [view, setView] = useState<View>("global");
@@ -88,11 +79,24 @@ function useTopologyView(tabID: string) {
   return { view, setView, entry, inspect };
 }
 
-export function StationTelemetry({ zh, paused, cluster, node }: {
+export function StationTelemetry({
+  zh,
+  paused,
+  cluster,
+  node,
+  configuredProbes,
+  registeredNodes,
+  onlineNodes,
+  siteNetwork,
+}: {
   zh: boolean;
   paused: boolean;
   cluster: string;
   node: string;
+  configuredProbes?: number;
+  registeredNodes?: number;
+  onlineNodes?: number;
+  siteNetwork?: SiteNetworkView | null;
 }) {
   const t = bilingual(zh);
   const clusters = useClusters();
@@ -101,23 +105,35 @@ export function StationTelemetry({ zh, paused, cluster, node }: {
   const { loading, failed, now, paths, mapPaths, overview, trends, linkHistory } =
     useStationTelemetry(paused, cluster, node);
   const labels = useMemo(() => stationClusterLabels(clusters, overview.nodes), [clusters, overview.nodes]);
-  const hasStations = mapPaths.length > 0 || overview.scoped.length > 0;
+  const hasLivePaths = mapPaths.length > 0 && paths.length > 0 && configuredProbes !== 0;
   return (
     <section className="netobs-panel station-observability-panel" aria-labelledby="station-telemetry-heading">
-      {failed && <p role="status">{t("无法刷新 Station 上报", "Could not refresh Station reports")}</p>}
+      {failed && <p className="station-muted" role="status">{t("无法刷新 Station 上报", "Could not refresh Station reports")}</p>}
       <div className="station-topology-header">
         <h2 id="station-telemetry-heading">{t("网络拓扑", "Network topology")}</h2>
         <TopologyTabs id={tabID} view={view} zh={zh} onView={setView} />
       </div>
       <TopologyPanel id={tabID} tab="global" view={view}>
-        {hasStations ? (
+        {hasLivePaths ? (
           <StationMap
             paths={mapPaths} stationPaths={paths} members={overview.nodes} inventory={overview.scoped}
             labels={labels} history={linkHistory} now={now} zh={zh}
             paused={paused || view !== "global"} onInspect={inspect}
           />
         ) : (
-          <NoStations loading={loading} zh={zh} />
+          <StationSiteFallback
+            zh={zh}
+            cluster={cluster}
+            node={node}
+            paused={paused || view !== "global"}
+            loading={loading}
+            stationMembers={overview.nodes}
+            siteNetwork={siteNetwork}
+            configuredProbes={configuredProbes}
+            registeredNodes={registeredNodes}
+            onlineNodes={onlineNodes}
+            pathCount={paths.length}
+          />
         )}
       </TopologyPanel>
       <TopologyPanel id={tabID} tab="station" view={view}>

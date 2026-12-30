@@ -21,6 +21,16 @@
 /* The bars' buttons share one line: what a bar says goes to the end of it, and only a failure may add a line. */
 .stations-page .stations-selection {
   gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.stations-page .stations-selection-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: auto;
 }
 .stations-page .stations-selection .secondary-button {
   padding-inline: 8px;
@@ -47,19 +57,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Always at hand, whatever the page is scrolled or filtered to; left of the toasts and the progress panel. */
+/* Always at hand in the bottom-right corner above the footer, without covering the center of the card grid. */
 .stations-stop-all {
   /* An open dialog's .station-toast-host, which it moves into, takes no clicks itself. */
   pointer-events: auto;
   position: fixed;
   z-index: 90;
-  right: min(500px, 50vw);
-  bottom: 48px;
+  right: 20px;
+  bottom: 52px;
   display: flex;
   flex-direction: column-reverse;
   align-items: flex-end;
   gap: 6px;
-  max-width: 420px;
+  max-width: min(420px, calc(100vw - 32px));
 }
 .confirm-dialog .stations-stop-all {
   position: static;

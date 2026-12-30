@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { readThemePreference, resolveTheme } from "../../dist/test/astribot/lib/theme.js";
 
@@ -26,6 +28,7 @@ test("admin top tabs group every sub-page cleanly without dropping routes", asyn
     const {
       ADMIN_SUB_TABS,
       ADMIN_TOP_TABS,
+      AstriGuardHeader,
       resolveAdminGroup,
       resolveAdminSubTabId,
     } = await vite.ssrLoadModule("/src/astribot/components/AstriGuardShell.tsx");
@@ -42,6 +45,28 @@ test("admin top tabs group every sub-page cleanly without dropping routes", asyn
     assert.equal(ADMIN_SUB_TABS.clusters.length, 6);
     assert.equal(ADMIN_SUB_TABS.stations.length, 4);
     assert.equal(ADMIN_SUB_TABS.system.length, 3);
+
+    const html = renderToStaticMarkup(
+      React.createElement(AstriGuardHeader, {
+        tabs: ADMIN_TOP_TABS,
+        activeId: "dashboard",
+        lang: "zh",
+        themePreference: "light",
+        userName: "cailiang",
+        roleLabel: "Admin",
+        onHome: () => {},
+        onSelect: () => {},
+        onLangChange: () => {},
+        onThemeChange: () => {},
+        onLogout: () => {},
+        crossLink: { href: "/fleet/", label: "AstriLoop", title: "Open AstriLoop" },
+        statusPill: { label: "37/47 在线 · 9 需关注", tone: "warn", onClick: () => {} },
+      }),
+    );
+    assert.match(html, /href="\/fleet\/"/);
+    assert.match(html, /AstriLoop/);
+    assert.match(html, /37\/47 在线 · 9 需关注/);
+    assert.match(html, /ag-status-pill warn/);
   } finally {
     await vite.close();
   }

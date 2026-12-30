@@ -124,12 +124,14 @@ async function submit(event: Event) {
 
 // Keep the sign-in portal aligned with the console's stored appearance without importing React.
 function applyStoredTheme() {
+  const dataset = document.documentElement?.dataset;
+  if (!dataset) return;
   try {
     const raw = (localStorage.getItem("astriguard-theme") ?? localStorage.getItem("rlark-theme") ?? "").replace(/"/g, "").trim();
     const dark = raw === "dark" || (raw === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    dataset.theme = dark ? "dark" : "light";
   } catch {
-    document.documentElement.dataset.theme = "light";
+    dataset.theme = "light";
   }
 }
 

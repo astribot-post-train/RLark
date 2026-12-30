@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Box } from "lucide-react";
+import { CopyButton } from "../components/CopyButton";
 import { imageReferenceTag } from "../lib/imageReferenceTag";
 import { stationsApi, type StationRunningImage } from "../api";
 import { bilingual } from "../i18n";
-import { CopyValue } from "./StationFields";
+import { shortImageRef } from "./StationDetailPanel";
 
 type Snapshot =
   | { state: "loading" | "unavailable" }
@@ -91,6 +92,18 @@ function RunningImageSnapshot({ name, clusterID, uid, zh }: NodeIdentity & { zh:
   );
 }
 
+function ShortCopyValue({ value, zh }: { value?: string; zh: boolean }) {
+  if (!value) return <strong>—</strong>;
+  return (
+    <span className="station-copy-value">
+      <code className="inline-code" title={value}>
+        {shortImageRef(value)}
+      </code>
+      <CopyButton value={value} zh={zh} iconOnly />
+    </span>
+  );
+}
+
 function RunningImageTable({ items, zh }: { items: StationRunningImage[]; zh: boolean }) {
   const t = bilingual(zh);
   if (items.length === 0) {
@@ -121,11 +134,11 @@ function RunningImageTable({ items, zh }: { items: StationRunningImage[]; zh: bo
                 </small>
               </td>
               <td>
-                <CopyValue value={item.image} zh={zh} />
+                <ShortCopyValue value={item.image} zh={zh} />
               </td>
               <td>{imageReferenceTag(item.image) ?? "—"}</td>
               <td>
-                <CopyValue value={item.imageID} zh={zh} />
+                <ShortCopyValue value={item.imageID} zh={zh} />
               </td>
             </tr>
           ))}

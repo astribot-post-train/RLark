@@ -1,4 +1,4 @@
-import { useRef, type ComponentProps, type ReactNode } from "react";
+import { useRef, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { CameraCell, CamerasReport } from "../lib/cameras";
 import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotHealth";
 import { robotVersions } from "../lib/robotVersions";
@@ -13,8 +13,9 @@ function needsAttention({ power, offline }: StationTileState, labels?: Record<st
   return (!offline && faulted) || Boolean(robotMaintenanceState(labels));
 }
 
-// A robot's cameras with the identity line over them, and the dock of its states and buttons.
-export function StationTile({ card, tile, report, cells, media, overlay, dock, footer }: {
+// A robot's cameras with either the compact admin corner overlay (clean 4-cam preview) or the shared top overlay
+// (used by the guest operator page), followed by the dock of states and buttons.
+export function StationTile({ card, tile, report, cells, media, overlay, preview, dock, footer, className: extraClass }: {
   card: TileCard;
   tile: StationTileState;
   report?: CamerasReport;
@@ -22,8 +23,11 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
   // How the robot operator's page fetches the pictures.
   media?: Pick<ComponentProps<typeof CameraWall>, "mediaClient" | "nodeUID">;
   overlay: TileOverlayFacts;
+  // Clean admin preview overlay replacing the dark top gradient when provided.
+  preview?: (camera: string, measuredFps: RefObject<HTMLSpanElement | null>) => ReactNode;
   dock: ReactNode;
   footer?: ReactNode;
+  className?: string;
 }) {
   const { station, node, labels, zh, expanded, chosen, liveEnabled, covered, onZoom, onKeyDown } = card;
   const { name, namespace } = station.metadata;
@@ -34,6 +38,7 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
   const versions = robotVersions(node.metadata.annotations, report, zh);
   const className = [
     "station-tile",
+    extraClass,
     expanded && "is-expanded",
     chosen && "is-selected",
     tile.phase === "Retired" && "is-retired",
@@ -46,11 +51,15 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
         cells={cells} node={name} namespace={namespace} zh={zh} online={showsPictures}
         covered={covered} liveEnabled={liveEnabled} rate={measuredFps}
         onZoom={onZoom} versions={versions.cameras} {...media} placeholder={placeholder}
-        overlayTop={(camera) => (
-          <StationTileOverlay
-            card={card} tile={tile} facts={overlay} versions={versions} camera={camera} measuredFps={measuredFps}
-          />
-        )}
+        overlayTop={(camera) =>
+          preview ? (
+            preview(camera, measuredFps)
+          ) : (
+            <StationTileOverlay
+              card={card} tile={tile} facts={overlay} versions={versions} camera={camera} measuredFps={measuredFps}
+            />
+          )
+        }
       />
       <footer className="station-tile-dock">{dock}</footer>
       {footer}

@@ -216,7 +216,7 @@ test("guest and station-operator cannot see or call administrator operations", (
   assert.doesNotMatch(allow, /robot-pose/);
   assert.match(card, /\{ admin: StationAdmin; guest\?: undefined \} \| \{ guest: StationGuest; admin\?: undefined \}/);
   assert.match(card, /return admin \? <AdminStationTile [^>]*admin=\{admin\} \/> : <GuestStationTile [^>]*guest=\{guest\} \/>/);
-  assert.match(adminTile, /holderSwitch: <RobotHolderSwitch/);
+  assert.match(adminTile, /<RobotHolderSwitch/);
   assert.match(adminTile, /<div className="station-tile-action-group is-pose"/);
   assert.match(adminTile, /<RobotRollCall/);
   // What the guest's tile is made of has none of them.

@@ -438,7 +438,7 @@ export function JobsPage({
 
   const filtered = allJobs.filter((j) => {
     const queryHit =
-      `${j.id} ${j.displayName} ${j.type} ${(j.tags ?? []).map((t) => `${t.key}:${t.value}`).join(" ")}`
+      `${j.id} ${j.displayName} ${j.type} ${j.submittedBy ?? ""} ${(j.tags ?? []).map((t) => `${t.key}:${t.value}`).join(" ")}`
         .toLowerCase()
         .includes(query.toLowerCase());
     const phaseHit =
@@ -742,7 +742,7 @@ export function JobsPage({
                         title={job.id}
                         onClick={() => onSelect(job.id)}
                       >
-                        <strong>{job.displayName}</strong>
+                        <strong title={job.displayName}>{job.displayName}</strong>
                       </button>}
                       <button
                         type="button"

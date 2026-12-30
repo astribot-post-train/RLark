@@ -23,10 +23,10 @@
   min-height: 34px;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--ink);
-  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-2);
   padding: 4px 8px;
 }
 .station-search {
@@ -36,7 +36,7 @@
 }
 #root .station-search input {
   min-width: 0;
-  color: var(--ink);
+  color: var(--text);
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -50,9 +50,10 @@
 .station-peer-list,
 .station-node-detail {
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 .station-peer-list {
   align-self: start;

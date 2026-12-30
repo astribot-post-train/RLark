@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Copy } from "../../i18n";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { PageToolbar, Pagination, useColumnFilter } from "../../components/shared";
@@ -8,7 +8,11 @@ import { clusterPhaseLabels } from "../lib/clusterDisplay";
 import { clusterTypes } from "../lib/clusterType";
 import { ClusterActionConfirmDialog } from "./ClusterActionConfirmDialog";
 import { ClusterDetail } from "./ClusterDetail";
-import { ClusterTable } from "./ClusterTable";
+import {
+  ClusterInfraSummary,
+  ClusterInfraTable,
+  formatClusterPhase,
+} from "./ClusterInfraSummary";
 import { useClusterFilters } from "./useClusterFilters";
 import { useClusterLifecycle } from "./useClusterLifecycle";
 import { useManagedClusters } from "./useManagedClusters";
@@ -44,7 +48,10 @@ function ClusterFilterPopover({
       <ColumnFilterPopover
         {...popover}
         label={t("状态", "Status")}
-        options={Object.entries(clusterPhaseLabels).map(([value, label]) => ({ value, label: t(...label) }))}
+        options={Object.keys(clusterPhaseLabels).map((value) => ({
+          value,
+          label: formatClusterPhase(value, zh),
+        }))}
         selected={filters.phases}
         onChange={filters.setPhases}
       />
@@ -53,19 +60,30 @@ function ClusterFilterPopover({
   return null;
 }
 
-function ClusterListHeading({ zh }: { zh: boolean }) {
+function ClusterListHeading({
+  zh,
+  clusterCount,
+  storageCount,
+  registryCount,
+}: {
+  zh: boolean;
+  clusterCount: number;
+  storageCount?: number;
+  registryCount?: number;
+}) {
   const t = bilingual(zh);
+  const parts = [t(`${clusterCount} 个集群`, `${clusterCount} clusters`)];
+  if (storageCount !== undefined) {
+    parts.push(t(`${storageCount} 个存储类`, `${storageCount} storage classes`));
+  }
+  if (registryCount !== undefined) {
+    parts.push(t(`${registryCount} 个镜像仓库`, `${registryCount} image registries`));
+  }
   return (
-    <div className="section-heading">
+    <div className="cluster-infra-head">
       <div>
-        <span className="eyebrow">{t("资源纳管", "Resource management")}</span>
-        <h2>{t("集群管理", "Cluster Management")}</h2>
-        <p>
-          {t(
-            "查看集群运行状态和节点规模，点击集群进入资源详情。",
-            "Review cluster health and capacity, then open a cluster for details.",
-          )}
-        </p>
+        <h2>{t("集群与基础设施", "Clusters & Infrastructure")}</h2>
+        <p>{t(`实时纳管 ${parts.join("、")}`, `Managing ${parts.join(", ")}`)}</p>
       </div>
     </div>
   );
@@ -75,6 +93,7 @@ interface ClusterListProps {
   copy: Copy;
   zh: boolean;
   adminMode: boolean;
+  clusterCount: number;
   filters: ReturnType<typeof useClusterFilters>;
   lifecycle: ReturnType<typeof useClusterLifecycle>;
   loading: boolean;
@@ -85,25 +104,39 @@ interface ClusterListProps {
 }
 
 function ClusterList({
-  copy: c, zh, adminMode, filters, lifecycle, loading, refreshing, error, onRefresh, onSelectCluster,
+  copy: c, zh, adminMode, clusterCount, filters, lifecycle, loading, refreshing, error, onRefresh, onSelectCluster,
 }: ClusterListProps) {
   const t = bilingual(zh);
   const columnFilter = useColumnFilter();
   const { asked } = lifecycle;
+  const [infraCounts, setInfraCounts] = useState<{ storage?: number; registries?: number }>({});
+  const [summaryRefresh, setSummaryRefresh] = useState(0);
+  const handleCountsChange = useCallback((next: { storage?: number; registries?: number }) => {
+    setInfraCounts((prev) => ({ ...prev, ...next }));
+  }, []);
+  const handleRefresh = async () => {
+    setSummaryRefresh((count) => count + 1);
+    await onRefresh();
+  };
   return (
     <div className="page-content resource-page cluster-management-page">
-      <ClusterListHeading zh={zh} />
+      <ClusterListHeading
+        zh={zh}
+        clusterCount={clusterCount}
+        storageCount={infraCounts.storage}
+        registryCount={adminMode ? infraCounts.registries : undefined}
+      />
       <PageToolbar
         placeholder={t("搜索集群名称、类型或区域...", "Search cluster, type or region...")}
         value={filters.query}
         onChange={filters.setQuery}
         count={filters.total}
         copy={c}
-        onRefresh={onRefresh}
+        onRefresh={handleRefresh}
         refreshing={refreshing}
       />
       {error && <div className="cert-error" style={{ marginBottom: 12 }}>{error}</div>}
-      <ClusterTable
+      <ClusterInfraTable
         clusters={filters.shown}
         loading={loading}
         refreshing={refreshing}
@@ -136,6 +169,12 @@ function ClusterList({
         onPageChange={filters.setPage}
         onPageSizeChange={filters.setPageSize}
         zh={zh}
+      />
+      <ClusterInfraSummary
+        adminMode={adminMode}
+        zh={zh}
+        refreshToken={summaryRefresh}
+        onCountsChange={handleCountsChange}
       />
     </div>
   );
@@ -187,6 +226,7 @@ export function ClusterManagementPage({
         copy={c}
         zh={zh}
         adminMode={adminMode}
+        clusterCount={clusters.length}
         filters={filters}
         lifecycle={lifecycle}
         loading={loading}

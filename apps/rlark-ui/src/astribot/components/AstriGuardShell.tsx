@@ -233,6 +233,19 @@ export function AccountMenu({
   );
 }
 
+export interface HeaderCrossLink {
+  href: string;
+  label: string;
+  title?: string;
+}
+
+export interface HeaderStatusPill {
+  label: string;
+  tone?: "ok" | "warn" | "danger";
+  title?: string;
+  onClick?: () => void;
+}
+
 export function AstriGuardHeader({
   tabs,
   activeId,
@@ -250,6 +263,8 @@ export function AstriGuardHeader({
   onLogout,
   switchHref,
   switchLabel,
+  crossLink,
+  statusPill,
 }: {
   tabs: TopNavTab[];
   activeId: string;
@@ -267,6 +282,8 @@ export function AstriGuardHeader({
   onLogout: () => void;
   switchHref?: string;
   switchLabel?: string;
+  crossLink?: HeaderCrossLink;
+  statusPill?: HeaderStatusPill;
 }) {
   const logos = astriGuardLogos();
   const zh = lang === "zh";
@@ -311,6 +328,30 @@ export function AstriGuardHeader({
         })}
       </nav>
       <div className="ag-header-right">
+        {crossLink && (
+          <a
+            className="ag-header-link"
+            href={crossLink.href}
+            title={crossLink.title}
+          >
+            <span>{crossLink.label}</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        )}
+        {statusPill && (
+          <button
+            type="button"
+            className={`ag-status-pill ${statusPill.tone ?? "ok"}`}
+            title={statusPill.title}
+            onClick={statusPill.onClick}
+          >
+            <span
+              className={`ag-live-dot ${statusPill.tone ?? "ok"}`}
+              aria-hidden="true"
+            />
+            <span className="ag-status-pill-text">{statusPill.label}</span>
+          </button>
+        )}
         {isMockMode && (
           <span className="ag-mock-pill" title={t("当前使用 Mock 数据", "Using mock data")}>
             Mock

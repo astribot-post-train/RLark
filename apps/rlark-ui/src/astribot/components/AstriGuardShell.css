@@ -183,6 +183,58 @@ body {
   color: var(--text);
 }
 
+#root .ag-status-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 11px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#root .ag-status-pill.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+#root .ag-status-pill.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+#root .ag-status-pill:hover {
+  filter: brightness(0.97);
+}
+
+#root .ag-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+
+#root .ag-live-dot.ok {
+  background: var(--lamp-green);
+}
+
+#root .ag-live-dot.warn {
+  background: var(--lamp-amber);
+}
+
+#root .ag-live-dot.danger {
+  background: var(--lamp-red);
+}
+
 #root .ag-account {
   position: relative;
   flex: none;
@@ -397,7 +449,8 @@ body {
     padding: 14px 14px 28px;
   }
   #root .ag-account-name,
-  #root .ag-header-link {
+  #root .ag-header-link,
+  #root .ag-status-pill {
     display: none;
   }
   #root .ag-tabs button {

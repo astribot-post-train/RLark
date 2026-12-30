@@ -832,7 +832,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
   });
   const page = () => withParts(render(() => ClusterManagementPage({ copy: copy.en, onSelectCluster: () => {} })));
   const only = (name) => findAll(page(), ({ type }) => type === name)[0].props;
-  only("ClusterTable").onClusterAction({ id: "c1" }, "cordon");
+  only("ClusterInfraTable").onClusterAction({ id: "c1" }, "cordon");
   await only("ClusterActionConfirmDialog").onConfirm();
   assert.equal(only("ClusterActionConfirmDialog").error, "jobs are running");
   await poll();

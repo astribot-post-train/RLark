@@ -133,6 +133,9 @@ test("the guest page sends its own calls and refuses any other", async (t) => {
 
 test("the guest page offers only the controls its station list can back", async (t) => {
   const { GuestStationsPage } = await vite.ssrLoadModule("/src/astribot/station-operator/GuestStationsPage.tsx");
+  const { readFile } = await import("node:fs/promises");
+  const filtersSource = await readFile(new URL("../../src/astribot/pages/StationsFleetFilters.tsx", import.meta.url), "utf8");
+  const guestSource = await readFile(new URL("../../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8");
   const nothing = () => {};
   globalThis.document = { hidden: true };
   t.after(() => { delete globalThis.document; });
@@ -142,7 +145,11 @@ test("the guest page offers only the controls its station list can back", async 
     detailBody: null, operations: [],
   }));
   assert.match(page, /s1u-1/);
-  assert.match(page, /所有电源与驱动态/);
+  // Secondary filters (including power & driver state) live inside the Filters popover.
+  assert.match(page, /stations-filter-trigger/);
+  assert.match(filtersSource, /所有电源与驱动态/);
+  // Guest does not pass node-backed filters (model, zone, occupancy).
+  assert.doesNotMatch(guestSource, /node:\s*\{/);
   for (const absent of ["实时流", "FPS", "所有型号", "所有区域", "所有占用态", "重启次数", "运行时间", "最近上报", "value=\"restarts\"", "已移除"])
     assert.ok(!page.includes(absent), absent);
 });

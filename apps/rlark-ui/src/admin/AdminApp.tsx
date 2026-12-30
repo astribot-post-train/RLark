@@ -18,7 +18,12 @@ import {
 import { AddonsPage } from "./Addons";
 import { UpgradeJobsPage } from "./UpgradeJobs";
 import { AdminPage } from "./AdminPage";
-import { AdminDashboard } from "./AdminDashboard";
+import { AstriGuardOverview } from "../astribot/pages/AstriGuardOverview";
+import {
+  computeFleetHealthPill,
+  stationAlertPath,
+  type FleetHealthPillData,
+} from "../astribot/lib/fleetOverview";
 import { PlatformFooter } from "../components/shared";
 import {
   ADMIN_SUB_TABS,
@@ -37,14 +42,14 @@ import { AstribotAdminPages } from "../astribot/AdminPages";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
-import { withWebBase } from "../astribot/lib/webBase";
+import { publicEdition, withWebBase } from "../astribot/lib/webBase";
 import {
   clearAuthSession,
   hasAuthSession,
   storeAuthSession,
   UNAUTHORIZED_EVENT,
 } from "../api";
-import { authApi } from "../backend";
+import { authApi, nodesApi } from "../backend";
 import { PortalDeparture } from "../astribot/iam/PortalScreens";
 import type { PortalGate } from "../astribot/iam/usePortalGate";
 import { signOutOfOpenIamPage } from "../astribot/iam/useStandaloneSignIn";
@@ -241,6 +246,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
   const initialRoute = parseAdminRoute();
   const [adminPage, setAdminPage] = useState(initialRoute.page);
   const [adminSub, setAdminSub] = useState(initialRoute.sub);
+  const [fleetHealth, setFleetHealth] = useState<FleetHealthPillData | null>(null);
   const c = copy[lang];
   const zh = lang === "zh";
 
@@ -264,6 +270,36 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
     if (sub) path += "/" + encodeURIComponent(sub);
     window.history.pushState({}, "", withWebBase(path));
   };
+
+  const navigatePath = (path: string) => {
+    const pathname = path.split("?")[0] || "/admin";
+    const route = parseAdminRoute(pathname);
+    window.history.pushState({}, "", withWebBase(path));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    setAdminPage(route.page);
+    setAdminSub(route.sub);
+  };
+
+  useEffect(() => {
+    if (!loggedIn || publicEdition()) return;
+    let active = true;
+    const poll = () => {
+      nodesApi
+        .list()
+        .then((nodes) => {
+          if (active) setFleetHealth(computeFleetHealthPill(nodes, zh));
+        })
+        .catch(() => {
+          // Keep last known pill state on transient errors.
+        });
+    };
+    if (adminPage !== "dashboard") poll();
+    const timer = window.setInterval(poll, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [adminPage, loggedIn, zh]);
 
   useEffect(() => {
     const onPop = () => {
@@ -325,6 +361,23 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
         }}
         switchHref={withWebBase("/")}
         switchLabel={zh ? "切换到用户工作台" : "User Console"}
+        crossLink={{
+          href: "/fleet/",
+          label: "AstriLoop",
+          title: zh ? "跨平面跳转至 AstriLoop 管理面" : "Open AstriLoop",
+        }}
+        statusPill={
+          !publicEdition() && fleetHealth && fleetHealth.totalRobots > 0
+            ? {
+                label: fleetHealth.label,
+                tone: fleetHealth.tone,
+                title: zh
+                  ? "查看需关注的场站机器人"
+                  : "View robots needing attention",
+                onClick: () => navigatePath(stationAlertPath()),
+              }
+            : undefined
+        }
       />
       {subTabs && (
         <AstriGuardSubTabs
@@ -336,7 +389,12 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
       )}
       <main className="main-area">
         {adminPage === "dashboard" && (
-          <AdminDashboard copy={c} onNavigate={navigate} />
+          <AstriGuardOverview
+            copy={c}
+            onNavigate={navigate}
+            onNavigatePath={navigatePath}
+            onHealthUpdate={setFleetHealth}
+          />
         )}
         {adminPage === "clusters-nodes" && (
           <AdminPage

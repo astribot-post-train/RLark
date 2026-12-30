@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
-import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraMediaClient } from "../lib/cameraRequests";
 import type { CameraCell, CameraView } from "../lib/cameras";
 import { WALL_PAGE_SIZE, measureWall, type WallFit } from "../lib/cameraWallLayout";
+import { clockTone, formatClockOffset, readNodeClock } from "../lib/clockSync";
 import { pageOf } from "../lib/paging";
-import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
+import { robotPlace } from "../lib/robotPlace";
 import { stationCameraCells } from "../lib/stationCameras";
+import { stationPhase } from "../lib/stationDisplay";
 import { fleetAlertLabel, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import { keyOf } from "../lib/stationKeys";
 import { CameraWall } from "./CameraWall";
@@ -42,30 +43,65 @@ function WallTile({
   meta: StationFleetMeta;
   footerRef?: Ref<HTMLElement>;
 }) {
+  const t = bilingual(zh);
   const rate = useRef<HTMLSpanElement>(null);
   const phase = stationPhase(item);
   const cells = cellsFor?.(item) ?? stationCameraCells(item, zh);
   const alert = fleetAlertLabel(meta, zh);
+  const place = robotPlace(item.labels);
+  const clock = readNodeClock({ labels: item.labels, annotations: item.annotations });
+  const clockLevel = clockTone(clock);
+  const offline = phase !== "Bound";
+  const rightText = offline
+    ? t("离线", "Offline")
+    : meta.vendorHeld
+      ? t("厂商", "Vendor")
+      : clock
+        ? formatClockOffset(clock.offset_ms, { compact: true, decimals: 2 })
+        : t("在线", "Online");
+  const rightClass = offline
+    ? "is-muted"
+    : meta.vendorHeld
+      ? "is-muted"
+      : clock
+        ? `is-clock-${clockLevel}`
+        : "is-clock-ok";
+
   return (
-    <article className="stations-wall-tile" data-severity={meta.alertSeverity}>
-      <CameraWall
-        cells={cells}
-        node={item.metadata.name}
-        namespace={item.metadata.namespace}
-        zh={zh}
-        online={phase === "Bound" || cells.some((cell) => cell.frames)}
-        covered={covered}
-        rate={rate}
-        onZoom={(view, trigger) => onPreview(item, view, trigger)}
-        monitor
-        mediaClient={mediaClient}
-        nodeUID={mediaClient ? item.spec.nodeUID : undefined}
-        liveEnabled={liveEnabled}
-      />
+    <article
+      className="stations-wall-tile"
+      data-severity={meta.alertSeverity}
+      data-offline={offline || undefined}
+    >
+      <div className="stations-wall-media">
+        <CameraWall
+          cells={cells}
+          node={item.metadata.name}
+          namespace={item.metadata.namespace}
+          zh={zh}
+          online={!offline || cells.some((cell) => cell.frames)}
+          covered={covered}
+          rate={rate}
+          onZoom={(view, trigger) => onPreview(item, view, trigger)}
+          monitor
+          mediaClient={mediaClient}
+          nodeUID={mediaClient ? item.spec.nodeUID : undefined}
+          liveEnabled={liveEnabled}
+        />
+        {alert ? (
+          <span className={`stations-wall-badge is-sev-${meta.alertSeverity || 1}`} title={alert}>
+            {alert}
+          </span>
+        ) : meta.occupied ? (
+          <span className="stations-wall-badge is-claim">{t("Run 占用", "In use")}</span>
+        ) : null}
+      </div>
       <footer ref={footerRef}>
-        <strong title={item.metadata.name}>{item.metadata.name}</strong>
-        <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
-        {alert && <span className="stations-table-alert">{alert}</span>}
+        <span className="stations-wall-name" title={item.metadata.name}>
+          {place && <strong>{place}</strong>}
+          <small>{item.metadata.name}</small>
+        </span>
+        <span className={`stations-wall-metric ${rightClass}`}>{rightText}</span>
       </footer>
     </article>
   );
@@ -83,10 +119,10 @@ function useWallFit(itemCount: number, page: number) {
     let frame = 0;
     const apply = () => {
       const [grid, tileFooter] = [gridRef.current, tileFooterRef.current];
-      const filters = scrollport.querySelector(".stations-fleet-filters")!;
+      const filters = scrollport.querySelector(".stations-toolbar, .stations-fleet-filters");
       // The robot operator's page has no console footer: its wall keeps the size of the stylesheet.
       const pageFooter = document.querySelector(".platform-footer");
-      if (!grid || !tileFooter || !pageFooter) return;
+      if (!grid || !tileFooter || !pageFooter || !filters) return;
       const next = measureWall({ wall, grid, tileFooter, scrollport, filters, pageFooter });
       setFit((current) =>
         current?.videoW === next.videoW && current.gridW === next.gridW ? current : next,

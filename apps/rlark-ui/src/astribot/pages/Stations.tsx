@@ -1,12 +1,18 @@
 import "../components/nodeNetwork.css";
-import { Boxes, KeyRound, ListFilter } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Boxes, CheckSquare, KeyRound, ListFilter } from "lucide-react";
 import type { Copy } from "../../i18n";
-import { bilingual } from "../i18n";
-import { stationsOfPhase } from "../lib/stationRecord";
-import type { FleetViewMode } from "../lib/stationFleetFilters";
+import { stationsApi } from "../api";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FleetPagination } from "../components/FleetPagination";
+import { bilingual } from "../i18n";
+import { nodeLabel } from "../lib/displayName";
+import { robotHolderConfirm, robotHolderRefusal, type RobotHolder } from "../lib/robotHolder";
+import type { FleetPowerFilter, FleetViewMode, SummaryFilter } from "../lib/stationFleetFilters";
+import { buildStationKpis } from "../lib/stationKpis";
+import { keyOf, selectionKey } from "../lib/stationKeys";
+import { stationsOfPhase } from "../lib/stationRecord";
 import { CameraWallView } from "./CameraWallView";
-import { StationOverlays } from "./StationOverlays";
 import { NodeOperations } from "./NodeOperations";
 import {
   StationCardGroup,
@@ -14,11 +20,11 @@ import {
   StationsBodyFrame,
   StationsTable,
 } from "./StationsBodyParts";
-import { StationsSelectionBar } from "./StationsSelectionBar";
 import type { StationsFilterControl } from "./StationsFleetFilters";
+import { StationOverlays } from "./StationOverlays";
+import { StationsSelectionBar } from "./StationsSelectionBar";
 import { StationsSharedView, type StationsToolbarControl } from "./StationsSharedView";
-import type { StationsPhaseControl, StationsViewControl } from "./StationsTabsRow";
-import { buildStationKpis } from "../lib/stationKpis";
+import type { StationsPhaseControl, StationsPhaseTab, StationsViewControl } from "./StationsTabsRow";
 import { useStationsPage, type OpenJoin, type StationsPageModel } from "./useStationsPage";
 import "./Stations.css";
 import "./StationsSelection.css";
@@ -26,28 +32,135 @@ import "./StationRecords.css";
 import "./StationsCards.css";
 import "../components/controlPlaneBadge.css";
 
-function phaseControl({ data, filters, zh }: StationsPageModel): StationsPhaseControl {
+const VALID_SUMMARY_FILTERS = new Set<string>([
+  "robots", "allClear", "alerts", "vendor", "driver", "powered", "off",
+  "home", "notHome", "calling", "camera", "occupied", "free", "offline",
+]);
+const VALID_POWER_FILTERS = new Set<string>(["all", "running", "powered", "off", "alert"]);
+
+// Sync deep-link query params from Overview chips / statusPill (e.g. ?alertOnly=1, ?summary=vendor, ?phase=Offline).
+function useUrlFilterSync(filters: StationsPageModel["filters"]) {
+  useEffect(() => {
+    const apply = () => {
+      const params = new URLSearchParams(window.location.search);
+      const phase = params.get("phase");
+      const summary = params.get("summary");
+      const alertOnly = params.get("alertOnly");
+      const q = params.get("q");
+      const cluster = params.get("cluster");
+      const power = params.get("power");
+      if (phase !== null) filters.setPhase(phase);
+      if (summary !== null && VALID_SUMMARY_FILTERS.has(summary)) {
+        filters.setSummaryFilter(summary as SummaryFilter);
+      }
+      if (alertOnly === "1" || alertOnly === "true") {
+        filters.setAlertOnly(true);
+      }
+      if (q !== null) filters.setSearch(q);
+      if (cluster !== null) filters.setClusterID(cluster);
+      if (power !== null && VALID_POWER_FILTERS.has(power)) {
+        filters.setPowerFilter(power as FleetPowerFilter);
+      }
+    };
+    apply();
+    window.addEventListener("popstate", apply);
+    return () => window.removeEventListener("popstate", apply);
+    // Run on mount and browser history navigation only so user edits aren't overwritten.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+function phaseControl({ data, filters, fleet, zh }: StationsPageModel): StationsPhaseControl {
   const t = bilingual(zh);
+  const { metrics } = fleet;
+  const selectPhase = (value: string) => {
+    filters.setPhase(value);
+    filters.setSummaryFilter("");
+    filters.setAlertOnly(false);
+  };
+  const selectSummary = (summary: SummaryFilter) => {
+    const next = filters.summaryFilter === summary ? "" : summary;
+    filters.setPhase("");
+    filters.setAlertOnly(false);
+    filters.setSummaryFilter(next);
+  };
+  const retiredCount = stationsOfPhase(data.items, "Retired").length;
+  const vendorCount = [...fleet.metaByKey.values()].filter((meta) => meta.vendorHeld).length;
+  const hasSummary = Boolean(filters.summaryFilter) || filters.alertOnly;
+  const tabs: StationsPhaseTab[] = [
+    {
+      value: "",
+      label: t("全部", "All"),
+      count: data.items.length,
+      active: !filters.phase && !hasSummary,
+      onSelect: () => selectPhase(""),
+    },
+    {
+      value: "Bound",
+      label: t("在线", "Online"),
+      count: stationsOfPhase(data.items, "Bound").length,
+      active: filters.phase === "Bound" && !hasSummary,
+      onSelect: () => selectPhase("Bound"),
+    },
+    {
+      value: "summary:occupied",
+      label: t("Run 占用", "In use"),
+      count: metrics.occupied,
+      active: filters.summaryFilter === "occupied",
+      onSelect: () => selectSummary("occupied"),
+    },
+    {
+      value: "summary:alerts",
+      label: t("需关注", "Attention"),
+      count: metrics.alerts,
+      active: filters.summaryFilter === "alerts" || filters.alertOnly,
+      onSelect: () => selectSummary("alerts"),
+    },
+    {
+      value: "summary:vendor",
+      label: t("厂商托管", "Vendor"),
+      count: vendorCount,
+      active: filters.summaryFilter === "vendor",
+      onSelect: () => selectSummary("vendor"),
+    },
+    {
+      value: "Offline",
+      label: t("离线", "Offline"),
+      count: stationsOfPhase(data.items, "Offline").length,
+      active: filters.phase === "Offline" && !hasSummary,
+      onSelect: () => selectPhase("Offline"),
+    },
+    {
+      value: "Conflict",
+      label: t("冲突", "Conflicts"),
+      count: stationsOfPhase(data.items, "Conflict").length,
+      active: filters.phase === "Conflict" && !hasSummary,
+      onSelect: () => selectPhase("Conflict"),
+    },
+  ];
+  if (retiredCount > 0 || filters.phase === "Retired") {
+    tabs.push({
+      value: "Retired",
+      label: t("已移除", "Retired"),
+      count: retiredCount,
+      active: filters.phase === "Retired" && !hasSummary,
+      onSelect: () => selectPhase("Retired"),
+    });
+  }
   return {
     value: filters.phase,
-    tabs: [
-      { value: "", label: t("全部", "All") },
-      { value: "Bound", label: t("在线", "Online") },
-      { value: "Offline", label: t("离线", "Offline") },
-      { value: "Conflict", label: t("冲突", "Conflicts") },
-      { value: "Retired", label: t("已移除", "Retired") },
-    ],
+    tabs,
     count: (value) => stationsOfPhase(data.items, value).length,
-    onChange: filters.setPhase,
+    onChange: selectPhase,
   };
 }
 
 function viewControl({ fleet, view, viewState, zh }: StationsPageModel): StationsViewControl {
   const t = bilingual(zh);
   const modes: [FleetViewMode, string][] = [
-    ["table", t("列表", "List")],
     ["cards", t("卡片", "Cards")],
     ["wall", t("监控墙", "Camera wall")],
+    ["table", t("列表", "List")],
   ];
   return {
     mode: view,
@@ -70,19 +183,74 @@ function viewControl({ fleet, view, viewState, zh }: StationsPageModel): Station
   };
 }
 
-function ToolbarButtons({
+function PrimaryActions({
   page,
+  holderPending,
   onJoin,
+  onHolderBatch,
+}: {
+  page: StationsPageModel;
+  holderPending: boolean;
+  onJoin: OpenJoin;
+  onHolderBatch: (holder: RobotHolder) => void;
+}) {
+  const { data, zh } = page;
+  const t = bilingual(zh);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button stations-holder-btn"
+        disabled={holderPending}
+        onClick={() => onHolderBatch("vendor")}
+      >
+        {t("归还厂商", "Return to vendor")}
+      </button>
+      <button
+        type="button"
+        className="primary-button stations-holder-btn"
+        disabled={holderPending}
+        onClick={() => onHolderBatch("rlark")}
+      >
+        {t("AstriGuard 接管", "AstriGuard takeover")}
+      </button>
+      <button
+        type="button"
+        className="secondary-button station-join-code"
+        onClick={() => onJoin()}
+        disabled={!data.clusters.length}
+      >
+        <KeyRound size={15} aria-hidden="true" />
+        {t("加入节点", "Add node")}
+      </button>
+    </>
+  );
+}
+
+function FilterExtras({
+  page,
+  batchMode,
+  onToggleBatch,
   onModels,
 }: {
   page: StationsPageModel;
-  onJoin: OpenJoin;
+  batchMode: boolean;
+  onToggleBatch: () => void;
   onModels: () => void;
 }) {
-  const { data, filters, overlayState } = page;
-  const t = bilingual(page.zh);
+  const { filters, overlayState, zh } = page;
+  const t = bilingual(zh);
   return (
     <>
+      <button
+        type="button"
+        className="secondary-button"
+        aria-pressed={batchMode}
+        onClick={onToggleBatch}
+      >
+        <CheckSquare size={14} aria-hidden="true" />
+        {t("批量操作栏", "Batch bar")}
+      </button>
       <button
         type="button"
         className="secondary-button station-operation-history"
@@ -90,21 +258,12 @@ function ToolbarButtons({
         disabled={!filters.clusterID}
         aria-expanded={overlayState.showNodeOperations}
       >
-        <ListFilter size={15} />
+        <ListFilter size={14} aria-hidden="true" />
         {t("节点操作", "Node operations")}
       </button>
       <button type="button" className="secondary-button" onClick={onModels}>
+        <Boxes size={14} aria-hidden="true" />
         {t("机器人型号", "Robot models")}
-        <Boxes size={14} />
-      </button>
-      <button
-        type="button"
-        className="primary-button station-join-code"
-        onClick={() => onJoin()}
-        disabled={!data.clusters.length}
-      >
-        <KeyRound size={15} />
-        {t("加入节点", "Add node")}
       </button>
     </>
   );
@@ -183,17 +342,23 @@ function filterControl(page: StationsPageModel): StationsFilterControl {
   };
 }
 
-function selectionBar({
-  actions, fleet, groupToggle, selection, stationOf, toggles, view, viewState, zh,
-}: StationsPageModel) {
+function selectionBar(
+  { actions, fleet, groupToggle, selection, stationOf, toggles, view, viewState, zh }: StationsPageModel,
+  batchMode: boolean,
+  onCloseBatch: () => void,
+) {
   // Each group of cards has its cluster's heading over it; the table has none, so the bar takes them.
   const headed = view === "table" ? [...fleet.groups.values()] : [];
+  const showControls = selection.chosen.size > 0 || batchMode;
+  if (!showControls && headed.length === 0) return false;
   return (
     <StationsSelectionBar
       fleet={fleet}
       selection={selection}
       toggles={toggles}
       power={actions.power}
+      showControls={showControls}
+      onCloseBatch={batchMode ? onCloseBatch : undefined}
       clusterHeadings={headed.map((group) => ({ id: group.id, ...groupToggle(group) }))}
       stationOf={stationOf}
       zh={zh}
@@ -266,19 +431,66 @@ export function StationsPage({
   onModels: () => void;
 }) {
   const page = useStationsPage(copy, onJoin);
-  const { data, filters, overlayState, toggles, view, zh } = page;
+  const { data, filters, fleet, overlayState, selection, toggles, view, zh } = page;
+  useUrlFilterSync(filters);
   const t = bilingual(zh);
+  const [batchMode, setBatchMode] = useState(false);
+  const [holderAsking, setHolderAsking] = useState<RobotHolder>();
+  const [holderPending, setHolderPending] = useState(false);
+  const [holderError, setHolderError] = useState("");
+
+  const pickedHolders = fleet.holderItems
+    .filter((item) => selection.chosen.has(selectionKey(item)))
+    .map((item) => page.stationOf(item).holder!.node);
+
+  const onHolderBatch = (holder: RobotHolder) => {
+    setHolderError("");
+    if (pickedHolders.length === 0) {
+      setBatchMode(true);
+      return;
+    }
+    setHolderAsking(holder);
+  };
+
+  const confirmHolderBatch = async (holder: RobotHolder) => {
+    setHolderAsking(undefined);
+    setHolderPending(true);
+    setHolderError("");
+    const results = await Promise.allSettled(
+      pickedHolders.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace!, holder, false)),
+    );
+    const failed = results
+      .flatMap((result, i) =>
+        result.status === "rejected"
+          ? [`${nodeLabel(pickedHolders[i])}: ${robotHolderRefusal(result.reason as Error, zh)}`]
+          : [])
+      .join(t("；", "; "));
+    if (failed) setHolderError(failed);
+    setHolderPending(false);
+  };
+
   const overlays = (
-    <StationOverlays
-      detail={page.detail}
-      actions={page.actions}
-      overlays={overlayState}
-      heldRobots={page.fleet.heldRobots}
-      readError={data.error}
-      zh={zh}
-      onRefresh={() => void data.load()}
-    />
+    <>
+      <StationOverlays
+        detail={page.detail}
+        actions={page.actions}
+        overlays={overlayState}
+        heldRobots={fleet.heldRobots}
+        readError={data.error}
+        zh={zh}
+        onRefresh={() => void data.load()}
+      />
+      {holderAsking && (
+        <ConfirmDialog
+          text={robotHolderConfirm(pickedHolders.map(nodeLabel), holderAsking, zh)}
+          zh={zh}
+          yes={holderAsking === "rlark" ? t("接管", "Take over") : t("归还", "Return")}
+          onAnswer={(yes) => (yes ? void confirmHolderBatch(holderAsking) : setHolderAsking(undefined))}
+        />
+      )}
+    </>
   );
+
   return (
     <StationsSharedView
       overlays={overlays}
@@ -288,7 +500,22 @@ export function StationsPage({
       view={viewControl(page)}
       toolbar={{
         ...toolbarControl(page),
-        extras: <ToolbarButtons page={page} onJoin={onJoin} onModels={onModels} />,
+        primaryActions: (
+          <PrimaryActions
+            page={page}
+            holderPending={holderPending}
+            onJoin={onJoin}
+            onHolderBatch={onHolderBatch}
+          />
+        ),
+        filterExtras: (
+          <FilterExtras
+            page={page}
+            batchMode={batchMode}
+            onToggleBatch={() => setBatchMode((value) => !value)}
+            onModels={onModels}
+          />
+        ),
         below: overlayState.showNodeOperations && filters.clusterID && (
           <NodeOperations
             key={filters.clusterID}
@@ -298,9 +525,9 @@ export function StationsPage({
           />
         ),
       }}
-      error={[toggles.error, data.error].filter(Boolean).join(t("；", "; "))}
+      error={[holderError, toggles.error, data.error].filter(Boolean).join(t("；", "; "))}
       filters={filterControl(page)}
-      selection={view !== "wall" && selectionBar(page)}
+      selection={view !== "wall" && selectionBar(page, batchMode, () => setBatchMode(false))}
     >
       <StationsBodyFrame refreshing={data.refreshing} zh={zh}>
         <StationsBody page={page} />

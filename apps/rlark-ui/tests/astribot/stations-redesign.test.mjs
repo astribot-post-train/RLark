@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { build } from "vite";
+
+const read = (rel) => readFile(new URL(rel, import.meta.url), "utf8");
+const panelEntry = fileURLToPath(new URL("../../src/astribot/pages/StationDetailPanel.tsx", import.meta.url));
+const outDir = fileURLToPath(new URL("../../dist/test/stations-redesign", import.meta.url));
+await build({
+  configFile: false,
+  logLevel: "silent",
+  publicDir: false,
+  esbuild: { jsx: "automatic" },
+  build: {
+    ssr: true,
+    outDir,
+    rollupOptions: {
+      input: { panel: panelEntry },
+      output: { entryFileNames: "[name].js" },
+    },
+  },
+});
+const { shortImageRef } = await import(`${outDir}/panel.js`);
+
+test("shortImageRef formats image references as name@sha256:12chars", () => {
+  assert.equal(
+    shortImageRef("registry.rlark.internal:5443/rlark/s1u-robot@sha256:9a84f220ab631234567890abcdef"),
+    "s1u-robot@sha256:9a84f220ab63",
+  );
+  assert.equal(
+    shortImageRef("registry.rlark.internal:5443/fleet/robot@sha256:d2bb5825bcdf999999"),
+    "robot@sha256:d2bb5825bcdf",
+  );
+  assert.equal(shortImageRef("registry:5443/fleet/device:v1.2.3"), "device:v1.2.3");
+  assert.equal(shortImageRef(""), "");
+  assert.equal(shortImageRef(undefined), "");
+});
+
+test("Stations toolbar collapses to 2 clean rows with Filters popover and hidden selection bar", async () => {
+  const [stations, shared, tabs, filters, selBar] = await Promise.all([
+    read("../../src/astribot/pages/Stations.tsx"),
+    read("../../src/astribot/pages/StationsSharedView.tsx"),
+    read("../../src/astribot/pages/StationsTabsRow.tsx"),
+    read("../../src/astribot/pages/StationsFleetFilters.tsx"),
+    read("../../src/astribot/pages/StationsSelectionBar.tsx"),
+  ]);
+
+  // Row 1 segmented status pills cover all 7 states + primary actions.
+  for (const label of ["全部", "在线", "Run 占用", "需关注", "厂商托管", "离线", "冲突", "归还厂商", "AstriGuard 接管", "加入节点"]) {
+    assert.ok(stations.includes(label), `Stations.tsx missing ${label}`);
+  }
+  assert.match(tabs, /stations-row1-right/);
+  assert.match(tabs, /stations-primary-actions/);
+  assert.match(tabs, /CardLiveToggle/);
+
+  // Row 2 has search, cluster select, Filters popover, and Live/Stills toggle.
+  assert.match(shared, /<StationsFleetFilters/);
+  assert.match(shared, /<CardLiveToggle/);
+  assert.match(filters, /stations-filter-popover/);
+  assert.match(filters, /t\("筛选", "Filters"\)/);
+  assert.match(filters, /stations-filter-count/);
+
+  // Secondary buttons folded into Filters popover (no controls dropped).
+  assert.match(stations, /filterExtras:/);
+  for (const label of ["批量操作栏", "节点操作", "机器人型号"]) {
+    assert.ok(stations.includes(label), `Stations.tsx missing secondary control ${label}`);
+  }
+
+  // Selection bar stays hidden until >=1 robot selected or batch mode toggled.
+  assert.match(stations, /const showControls = selection\.chosen\.size > 0 \|\| batchMode/);
+  assert.match(selBar, /showControls && \(/);
+
+  // URL query param deep links synced on mount and popstate.
+  assert.match(stations, /useUrlFilterSync/);
+  assert.match(stations, /window\.addEventListener\("popstate", apply\)/);
+  for (const param of ["alertOnly", "summary", "phase", "cluster", "power"]) {
+    assert.ok(stations.includes(`params.get("${param}")`), `missing URL param ${param}`);
+  }
+});
+
+test("Admin robot card renders clean preview, 2-line info dock, clockSync offset, and More menu", async () => {
+  const [adminTile, tileActions, tileCss, dockCss] = await Promise.all([
+    read("../../src/astribot/pages/AdminStationTile.tsx"),
+    read("../../src/astribot/pages/AdminTileActions.tsx"),
+    read("../../src/astribot/pages/StationTile.css"),
+    read("../../src/astribot/pages/StationTileDock.css"),
+  ]);
+
+  // Clean preview badges + 4×LIVE pill without dark top gradient.
+  assert.match(adminTile, /station-tile-corner-badge/);
+  assert.match(adminTile, /station-tile-live-pill/);
+  assert.match(adminTile, /4×LIVE/);
+  assert.match(tileCss, /\.stations-page \.station-tile-corner-overlay/);
+  assert.match(tileCss, /pointer-events:\s*none/);
+
+  // Imports shared clockSync helpers (no duplicate parser).
+  assert.match(adminTile, /from "\.\.\/lib\/clockSync"/);
+  assert.match(adminTile, /readNodeClock/);
+  assert.match(adminTile, /formatClockOffset/);
+  assert.match(adminTile, /clockTone/);
+
+  // Single-row bottom bar with holder switch, Stop, Details, and More popover.
+  assert.match(adminTile, /station-tile-bar/);
+  assert.match(adminTile, /<RobotHolderSwitch/);
+  assert.match(adminTile, /<RobotStopButton/);
+  assert.match(adminTile, /<StationExpander/);
+  assert.match(tileActions, /station-tile-more-menu/);
+  assert.match(tileActions, /t\("更多操作", "More"\)/);
+  for (const action of ["期望回位", "整机重启", "重新检测", "重新接入", "厂商页面"]) {
+    assert.ok(tileActions.includes(action), `More menu missing ${action}`);
+  }
+  assert.match(dockCss, /\.theme-dark \.stations-page \.station-tile-chip\.is-claim/);
+});
+
+test("StationDetailDialog is a right-hand slide-over drawer with clock servo, FPS grid, and short image digests", async () => {
+  const [dialog, panel, header, detailCss, images] = await Promise.all([
+    read("../../src/astribot/pages/StationDetailDialog.tsx"),
+    read("../../src/astribot/pages/StationDetailPanel.tsx"),
+    read("../../src/astribot/pages/StationDetailHeader.tsx"),
+    read("../../src/astribot/pages/StationDetail.css"),
+    read("../../src/astribot/pages/StationRunningImages.tsx"),
+  ]);
+
+  assert.match(dialog, /<dialog/);
+  assert.match(dialog, /onCancel=\{cancel\}/);
+  assert.match(dialog, /onBackdropClick/);
+  assert.match(dialog, /station-toast-host/);
+  assert.match(detailCss, /inset:\s*0 0 0 auto/);
+  assert.match(detailCss, /width:\s*min\(620px, 100vw\)/);
+  assert.match(detailCss, /width:\s*100vw/);
+  assert.match(detailCss, /@keyframes station-drawer-in/);
+  assert.match(detailCss, /\.theme-dark \.stations-page \.station-drawer-badge\.is-brand/);
+
+  assert.match(header, /data-detail-title/);
+  assert.match(header, /rlark\.io\/body-serial/);
+  assert.match(panel, /StationDrawerIdentity/);
+  assert.match(panel, /StationCameraFpsGrid/);
+  assert.match(panel, /StationImageDigests/);
+  assert.match(panel, /from "\.\.\/lib\/clockSync"/);
+  assert.match(panel, /shortImageRef/);
+  assert.match(images, /shortImageRef/);
+});
+
+test("CameraWallView uses alert borders, clockSync footer metric, and safe filter selector", async () => {
+  const [wall, wallCss] = await Promise.all([
+    read("../../src/astribot/pages/CameraWallView.tsx"),
+    read("../../src/astribot/pages/StationsWall.css"),
+  ]);
+  assert.match(wall, /from "\.\.\/lib\/clockSync"/);
+  assert.match(wall, /stations-wall-badge/);
+  assert.match(wall, /stations-wall-metric/);
+  assert.match(wall, /querySelector\("\.stations-toolbar, \.stations-fleet-filters"\)/);
+  assert.match(wallCss, /data-severity="1"/);
+  assert.match(wallCss, /data-severity="2"/);
+  assert.match(wallCss, /data-severity="3"/);
+  assert.match(wallCss, /\.theme-dark \.stations-wall-badge\.is-claim/);
+});

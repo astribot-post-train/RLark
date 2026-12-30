@@ -1,17 +1,82 @@
+/* Robot card grid: 4 clean columns on wide desktop (matching prototype 03), stepping down gracefully. */
+.stations-page .stations-card-grid.is-robot-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@container stations-frame (max-width: 1480px) {
+  .stations-page .stations-card-grid.is-robot-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container stations-frame (max-width: 1080px) {
+  .stations-page .stations-card-grid.is-robot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stations-page .station-empty-place {
+    display: none;
+  }
+}
+
+@container stations-frame (max-width: 720px) {
+  .stations-page .stations-card-grid.is-robot-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .stations-page .station-tile {
   display: grid;
   grid-auto-rows: min-content;
-  gap: 10px;
+  gap: 0;
   min-width: 0;
   align-self: stretch;
-  /* Rows keep their own height: a shorter tile leaves the extra room at its end instead of a dock stretched
-     around empty space, so every card's controls stay as compact as its own content. */
   align-content: start;
   overflow-wrap: anywhere;
 }
 
-.stations-page .station-tile.is-retired { opacity: .62; }
-.stations-page .station-tile-media { display: grid; gap: 8px; min-width: 0; }
+/* Redesigned admin card wraps preview + info dock + action bar in one crisp card surface. */
+.stations-page .station-tile.is-admin-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: visible;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.stations-page .station-tile.is-admin-card:hover {
+  border-color: var(--line-strong, color-mix(in srgb, var(--ink) 22%, var(--line)));
+}
+
+.stations-page .station-tile.is-admin-card.is-alert {
+  border-color: color-mix(in srgb, var(--orange) 68%, var(--line));
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--orange) 12%, transparent);
+}
+
+.stations-page .station-tile.is-admin-card.is-expanded {
+  border-color: color-mix(in srgb, var(--blue) 68%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+
+.stations-page .station-tile.is-admin-card.is-selected {
+  border-color: color-mix(in srgb, var(--blue) 62%, var(--line));
+}
+
+.stations-page .station-tile.is-retired {
+  opacity: 0.62;
+}
+
+.stations-page .station-tile-media {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.stations-page .station-tile.is-admin-card .station-tile-media {
+  border-radius: 11px 11px 0 0;
+  overflow: hidden;
+  background: #101418;
+}
 
 .stations-page .station-tile-main {
   position: relative;
@@ -22,16 +87,102 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
-.stations-page .station-tile.is-alert .station-tile-main {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--orange) 62%, transparent), 0 10px 30px color-mix(in srgb, var(--orange) 14%, transparent);
+.stations-page .station-tile.is-admin-card .station-tile-main {
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.stations-page .station-tile.is-expanded .station-tile-main {
+.stations-page .station-tile:not(.is-admin-card).is-alert .station-tile-main {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--orange) 62%, transparent),
+    0 10px 30px color-mix(in srgb, var(--orange) 14%, transparent);
+}
+
+.stations-page .station-tile:not(.is-admin-card).is-expanded .station-tile-main {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 58%, transparent);
 }
 
-/* The only overlay: identity and state on a top gradient. The picture's lower edge stays free; the hardware controls
-   live in the dock under it. It lets clicks through to the picture except on its own controls and what tells more on hover. */
+/* Clean admin corner overlay: NO dark gradient blocking cameras! */
+.stations-page .station-tile-corner-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.stations-page .station-tile-corner-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+}
+
+.stations-page .station-tile-corner-badge.is-alert {
+  background: #dc2626;
+  color: #fff;
+}
+
+.stations-page .station-tile-corner-badge.is-warn {
+  background: #d97706;
+  color: #fff;
+}
+
+.stations-page .station-tile-corner-badge.is-muted {
+  background: rgb(15 23 42 / 0.82);
+  color: rgb(255 255 255 / 0.9);
+  border: 1px solid rgb(255 255 255 / 0.16);
+}
+
+.stations-page .station-tile-live-pill {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgb(9 13 18 / 0.78);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.stations-page .station-tile-live-pill i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.stations-page .station-tile-live-pill .station-tile-measured-fps {
+  display: inline;
+  width: auto;
+  margin-inline-start: 2px;
+  color: rgb(255 255 255 / 0.75);
+  font-size: 10px;
+  font-weight: 600;
+  text-shadow: none;
+}
+
+/* Guest top overlay preserved for GuestStationTile. */
 .stations-page .station-tile-overlay.is-top {
   position: absolute;
   inset: 0 0 auto;
@@ -40,21 +191,45 @@
   gap: 8px;
   padding: 10px 12px 34px;
   color: #fff;
-  background: linear-gradient(rgb(9 13 18 / .9) 0%, rgb(9 13 18 / .84) 52%, rgb(9 13 18 / .5) 80%, rgb(9 13 18 / 0) 100%);
+  background: linear-gradient(
+    rgb(9 13 18 / 0.9) 0%,
+    rgb(9 13 18 / 0.84) 52%,
+    rgb(9 13 18 / 0.5) 80%,
+    rgb(9 13 18 / 0) 100%
+  );
   pointer-events: none;
 }
 
-.stations-page .station-tile-overlay.is-top :is(button, input, select, a, .station-tile-measured-fps, .station-tile-tag[title]) { pointer-events: auto; }
+.stations-page
+  .station-tile-overlay.is-top
+  :is(button, input, select, a, .station-tile-measured-fps, .station-tile-tag[title]) {
+  pointer-events: auto;
+}
 
-/* The top line wraps instead of squeezing the state label: identity keeps a usable width, and the camera line
-   drops below the robot's name on a narrow card. */
-.stations-page .station-tile-top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; min-width: 0; }
+.stations-page .station-tile-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 8px;
+  min-width: 0;
+}
 
-.stations-page .station-tile .station-card-check { margin-top: 4px; }
-.stations-page .station-tile-name { display: grid; flex: 1 1 170px; gap: 2px; min-width: 0; }
+.stations-page .station-tile .station-card-check {
+  margin-top: 0;
+}
 
-/* The camera line always has its own line under the name, one line high whether or not it has text. */
-.stations-page .station-tile-title { display: grid; gap: 2px; min-width: 0; }
+.stations-page .station-tile-name {
+  display: grid;
+  flex: 1 1 170px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stations-page .station-tile-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
 
 .stations-page .station-tile-name h3,
 .stations-page .station-tile-name h3 .node-name {
@@ -64,11 +239,17 @@
   font-weight: 750;
   letter-spacing: -0.01em;
   line-height: 1.3;
-  text-shadow: 0 1px 10px rgb(0 0 0 / .65);
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.65);
   overflow-wrap: anywhere;
 }
 
-.stations-page .station-tile-name small { display: flex; flex-wrap: wrap; gap: 2px 6px; color: rgb(255 255 255 / .72); font-size: 11px; }
+.stations-page .station-tile-name small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  color: rgb(255 255 255 / 0.72);
+  font-size: 11px;
+}
 
 .stations-page .station-tile-name .station-tile-camera {
   display: block;
@@ -77,164 +258,225 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: rgb(255 255 255 / .9);
+  color: rgb(255 255 255 / 0.9);
 }
 
 .stations-page .station-tile-name small .inline-code {
   padding: 0;
   border: 0;
   background: transparent;
-  color: rgb(255 255 255 / .78);
+  color: rgb(255 255 255 / 0.78);
   font-size: 11px;
 }
 
-/* The rate the browser actually showed, or that the picture is a still: one short mono value to the left of the
-   online label. */
 .stations-page .station-tile-measured-fps {
   flex: none;
   width: 8.5em;
   text-align: right;
-  color: rgb(255 255 255 / .82);
+  color: rgb(255 255 255 / 0.82);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  text-shadow: 0 1px 6px rgb(0 0 0 / .6);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.6);
 }
 
 .stations-page .station-tile-phase {
   flex: none;
   font-size: 12px;
   font-weight: 650;
-  text-shadow: 0 1px 6px rgb(0 0 0 / .6);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.6);
 }
 
-/* The tile's details entry: a short labelled capsule that stays legible on any frame behind it, and never wraps
-   into the robot's name or the rate beside it. */
-.stations-page .station-tile-expand {
+.stations-page .station-tile-overlay .station-tile-expand {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: none;
   min-height: 28px;
   padding: 0 9px 0 10px;
-  border: 1px solid rgb(255 255 255 / .36);
+  border: 1px solid rgb(255 255 255 / 0.36);
   border-radius: 9px;
-  background: rgb(6 10 12 / .44);
+  background: rgb(6 10 12 / 0.44);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   backdrop-filter: blur(2px);
-  text-shadow: 0 1px 6px rgb(0 0 0 / .5);
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
 }
 
-.stations-page .station-tile-expand-label { line-height: 1.2; }
-.stations-page .station-tile-expand:hover { background: rgb(6 10 12 / .66); border-color: rgb(255 255 255 / .52); }
-.stations-page .station-tile-expand:focus-visible { outline: 2px solid rgb(255 255 255 / .72); outline-offset: 2px; }
-.stations-page .station-tile-tags { display: flex; flex-wrap: wrap; gap: 4px 12px; color: rgb(255 255 255 / .82); font-size: 11px; }
-.stations-page .station-tile-tag { display: inline-flex; align-items: center; gap: 5px; }
-.stations-page .station-tile-tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: rgb(255 255 255 / .55); }
+.stations-page .station-tile-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: rgb(255 255 255 / 0.82);
+  font-size: 11px;
+}
+
+.stations-page .station-tile-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stations-page .station-tile-tag::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.55);
+}
 
 .stations-page .station-tile-tag.is-good::before,
-.stations-page .station-tile-tag.is-status-online::before { background: #58d68d; }
-
-.stations-page .station-tile-tag.is-warning { color: rgb(255 226 178 / .96); }
-.stations-page .station-tile-tag.is-warning::before { background: var(--orange); }
-.stations-page .station-tile-rtt.is-slow { color: rgb(255 226 178 / .96); }
-.stations-page .station-tile-tag.is-alert { color: rgb(255 205 210 / .96); }
-.stations-page .station-tile-tag.is-alert::before { background: var(--red); }
-.stations-page .station-tile-tag.is-muted { color: rgb(255 255 255 / .5); }
-
-.stations-page .station-tile-tag.is-muted::before,
-.stations-page .station-tile-tag.is-status-offline::before { background: rgb(255 255 255 / .45); }
-
-/* The dock answers the tile's state too, so the ring that flags a problem ends where the operator acts. */
-.stations-page .station-tile.is-alert .station-tile-dock { border-color: color-mix(in srgb, var(--orange) 52%, var(--line)); }
-
-.stations-page .station-tile.is-expanded .station-tile-dock { border-color: color-mix(in srgb, var(--blue) 44%, var(--line)); }
-.stations-page .station-tile-strip { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-
-/* The tile's fact row is one three-column grid so neighboring tiles line up too. */
-.stations-page .station-tile-facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 18px;
-  margin: 0;
-  padding: 0 2px;
+.stations-page .station-tile-tag.is-status-online::before {
+  background: #58d68d;
 }
 
-.stations-page .station-tile-facts div,
-.stations-page .station-inv-facts div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.stations-page .station-tile-tag.is-warning {
+  color: rgb(255 226 178 / 0.96);
+}
+.stations-page .station-tile-tag.is-warning::before {
+  background: var(--orange);
+}
+.stations-page .station-tile-rtt.is-slow {
+  color: rgb(255 226 178 / 0.96);
+}
+.stations-page .station-tile-tag.is-alert {
+  color: rgb(255 205 210 / 0.96);
+}
+.stations-page .station-tile-tag.is-alert::before {
+  background: var(--red);
+}
+.stations-page .station-tile-tag.is-muted {
+  color: rgb(255 255 255 / 0.5);
+}
+.stations-page .station-tile-tag.is-muted::before,
+.stations-page .station-tile-tag.is-status-offline::before {
+  background: rgb(255 255 255 / 0.45);
+}
 
-.stations-page .station-tile-facts dt,
-.stations-page .station-inv-facts dt { flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.stations-page .station-tile-strip {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  background: #0b0e12;
+  padding-top: 2px;
+}
 
-.stations-page .station-tile-facts dd,
-.stations-page .station-inv-facts dd {
+.stations-page .station-tile.is-admin-card .station-camera {
+  border-radius: 0;
+}
+
+.stations-page .station-tile.is-admin-card .station-camera-frame {
+  border-radius: 0;
+}
+
+/* Keep the stream fallback/retry note in the empty top-left corner on admin cards so it never collides with
+   the bottom-left 4×LIVE pill or the top-right alert badge. */
+.stations-page .station-tile.is-admin-card .station-tile-main .camera-video-note {
+  top: 8px;
+  left: 8px;
+  right: auto;
+  bottom: auto;
+  max-width: calc(100% - 96px);
+}
+
+.stations-page .station-tile.is-admin-card .station-camera-caption {
+  padding: 10px 6px 4px;
+  border-radius: 0;
+  gap: 6px;
   min-width: 0;
-  margin: 0;
+  font-size: 11px;
+}
+
+.stations-page .station-tile.is-admin-card .station-camera-caption strong {
+  flex: none;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.stations-page .station-tile.is-admin-card .station-camera.is-missing .station-camera-state {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  text-align: right;
   overflow: hidden;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* A station the plane does not see as Bound: the last report and tunnel state are above, and this line says what the
-   manual re-check does and where it stops (a machine and a site link both unreachable need someone on site). */
+.stations-page .station-tile.is-admin-card .station-camera.is-missing .station-camera-state i {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
 .stations-page .station-tile-recovery {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
+  margin: 0 10px 10px;
   padding: 7px 9px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--orange) 7%, var(--panel));
 }
 
-.stations-page .station-tile-recovery-note { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
-.stations-page .station-tile-recovery-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.stations-page .station-tile-recovery-note {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.stations-page .station-tile-recovery-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 
 .stations-page .station-tile-recheck {
   flex: none;
-  min-height: 28px;
-  padding: 0 10px;
+  min-height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--panel);
   color: var(--ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.stations-page .station-tile-recheck:hover:not(:disabled) { border-color: color-mix(in srgb, var(--blue) 48%, var(--line)); }
-.stations-page .station-tile-recheck:disabled { opacity: .6; cursor: default; }
+.stations-page .station-tile-recheck:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+}
+.stations-page .station-tile-recheck:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 
-/* A robot's Rejoin shows the assessed recovery path: the line takes the orange "needs an operator" tone, and the
-   explicit manual entry sits beside the button rather than being the button's default action. */
 .stations-page .station-tile-recovery.is-unavailable {
   border-color: color-mix(in srgb, var(--orange) 55%, var(--line));
 }
-
-.stations-page .station-tile-rejoin-manual { border-style: dashed; }
-
+.stations-page .station-tile-rejoin-manual {
+  border-style: dashed;
+}
 .stations-page .station-tile-recovery.is-failed {
   border-color: color-mix(in srgb, var(--red) 55%, var(--line));
   background: color-mix(in srgb, var(--red) 8%, var(--panel));
 }
 
 @container stations-frame (max-width: 720px) {
-  /* A phone card is too narrow for a gradient that leaves the picture readable: the identity and controls get
-     their own dark band above the picture instead, and the frame keeps its own brightness. Desktop keeps the
-     overlay over the picture. */
-  .stations-page .station-tile > .station-tile-media > .station-tile-main {
+  .stations-page .station-tile:not(.is-admin-card) > .station-tile-media > .station-tile-main {
     display: flex;
     flex-direction: column;
   }
@@ -244,15 +486,26 @@
     padding: 10px 12px 12px;
     background: #0b1016;
   }
-  .stations-page .station-tile > .station-tile-media > .station-tile-main > .station-camera { order: 0; }
 }
 
-/* A tile's picture is dark while there is none yet, as it is under one, and a robot that is away keeps its place. */
-.stations-page .station-tile .station-camera-frame { background: #101418; }
+.stations-page .station-tile .station-camera-frame {
+  background: #101418;
+}
 
-.stations-page .station-tile-placeholder { color: rgb(255 255 255 / .62); font-size: 14px; font-weight: 600; }
+.stations-page .station-tile-placeholder {
+  color: rgb(255 255 255 / 0.68);
+  font-size: 13px;
+  font-weight: 600;
+}
 
-/* The robot's vendor page, a tag that opens it in a new tab. */
-.stations-page a.station-tile-vendor { color: inherit; text-decoration: none; }
+.stations-page a.station-tile-vendor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+}
 
-.stations-page a.station-tile-vendor:hover { text-decoration: underline; }
+.stations-page a.station-tile-vendor:hover {
+  text-decoration: underline;
+}

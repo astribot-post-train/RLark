@@ -4,11 +4,13 @@ import { PageToolbar } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { FleetPagination } from "../components/FleetPagination";
 import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import { keyOf } from "../lib/stationKeys";
 import { StationsFleetFilters, type StationsFilterControl } from "./StationsFleetFilters";
 import {
+  CardLiveToggle,
   StationsTabsRow,
   type StationsPhaseControl,
   type StationsViewControl,
@@ -23,6 +25,11 @@ export interface StationsToolbarControl {
   clusters: { id: string; name: string; agentNamespace: string }[];
   clusterID: string;
   onCluster: (id: string) => void;
+  // Row 1 primary actions beside the view switch (admin: 归还厂商 / AstriGuard 接管 / 加入节点).
+  primaryActions?: ReactNode;
+  // Secondary admin actions folded into the Row 2 "筛选" popover.
+  filterExtras?: ReactNode;
+  // Inline Row 2 extras (guest: username + logout).
   extras?: ReactNode;
   below?: ReactNode;
 }
@@ -102,10 +109,14 @@ export function StationGroup(
 
 function StationsToolbar({
   toolbar,
+  filters,
+  view,
   copy,
   zh,
 }: {
   toolbar: StationsToolbarControl;
+  filters: StationsFilterControl;
+  view: StationsViewControl;
   copy: Copy;
   zh: boolean;
 }) {
@@ -113,7 +124,7 @@ function StationsToolbar({
   return (
     <div className="stations-toolbar">
       <PageToolbar
-        placeholder={t("搜索节点名或 UID", "Search Node or UID")}
+        placeholder={t("搜索节点名、位置或 UID", "Search Node, place or UID")}
         value={toolbar.search}
         onChange={toolbar.onSearch}
         count={toolbar.searchCount}
@@ -122,7 +133,7 @@ function StationsToolbar({
         refreshing={toolbar.refreshing}
       />
       <label className="toolbar-filter stations-cluster-filter">
-        <ListFilter size={16} />
+        <ListFilter size={15} aria-hidden="true" />
         <OptionSelect
           aria-label={t("成员集群", "Member cluster")}
           value={toolbar.clusterID}
@@ -136,14 +147,21 @@ function StationsToolbar({
           onChange={toolbar.onCluster}
         />
       </label>
-      {toolbar.extras}
+      <div className="stations-toolbar-right">
+        <StationsFleetFilters filters={filters} view={view} extras={toolbar.filterExtras} zh={zh} />
+        {view.mode === "cards" && view.live && <CardLiveToggle live={view.live} zh={zh} />}
+        {view.mode === "cards" && view.cardPages > 1 && (
+          <FleetPagination page={view.cardPage} pageCount={view.cardPages} zh={zh} onPage={view.onCardPage} />
+        )}
+        {filters.wallControls}
+        {toolbar.extras}
+      </div>
     </div>
   );
 }
 
-// The site-node page's frame shared by the administrator's page and the robot operator's (guest) page: status tabs,
-// view options, search and cluster, the fleet summary and filters. Each page fills in its own toolbar buttons,
-// selection row, body and dialogs.
+// The site-node page's frame shared by the administrator's page and the robot operator's (guest) page:
+// Row 1 = status pills + view switch + primary actions; Row 2 = search + cluster + filters popover + live/still toggle.
 export function StationsSharedView({
   zh,
   copy,
@@ -172,14 +190,12 @@ export function StationsSharedView({
   return (
     <div className="page-content resource-page stations-page">
       <div className="stations-frame">
-        <StationsTabsRow phase={phase} view={view} zh={zh} />
+        <StationsTabsRow phase={phase} view={view} primaryActions={toolbar.primaryActions} zh={zh} />
 
-        <StationsToolbar toolbar={toolbar} copy={copy} zh={zh} />
+        <StationsToolbar toolbar={toolbar} filters={filters} view={view} copy={copy} zh={zh} />
         {toolbar.below}
 
         <ErrorNotice message={error ?? ""} className="stations-error" />
-
-        <StationsFleetFilters filters={filters} zh={zh} />
 
         {selection}
         {children}

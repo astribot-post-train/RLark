@@ -150,7 +150,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.doesNotMatch(card, /overlayBottom/);
   assert.match(card, /<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-dock-status/);
-  assert.match(card, /placeholder=\{placeholder\}\s+overlayTop=\{[\s\S]*?<StationTileOverlay\s[^>]*\/>\s*\)\}\s*\/>\s*<footer className="station-tile-dock">/);
+  assert.match(card, /placeholder=\{placeholder\}\s+overlayTop=\{[\s\S]*?<StationTileOverlay\s[^>]*\/>\s*\)\s*\}\s*\/>\s*<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-strip/);
   assert.match(card, /station-camera-state/);
   // Camera frames stay clickable and enlarge; they never expand the tile.
@@ -173,7 +173,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.match(card, /station-control-row/);
   // An alert robot (power fault, e-stop, failed self-check, maintenance) rings its tile.
   assert.match(card, /needsAttention\(tile, labels\) && "is-alert"/);
-  assert.match(card, /"station-tile",\s*expanded && "is-expanded"/);
+  assert.match(card, /"station-tile",\s*(?:extraClass,\s*)?expanded && "is-expanded"/);
   // Details are no longer rendered inside the card.
   assert.doesNotMatch(card, /stations-card-details|stations-card-tabs|role="tablist"/);
   assert.doesNotMatch(card, /<NodeCameras/);
@@ -203,8 +203,9 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(cardsStyles, /\.stations-page \.station-tile-dock-status \{/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-pill \{/);
   assert.doesNotMatch(cardsStyles, /station-tile-overlay\.is-bottom/);
-  // A wide dock sets the state beside the controls instead of stacking them.
-  assert.match(cardsStyles, /@container station-dock \(min-width: 600px\)/);
+  // Admin cards use the compact 2-line info dock + single-row bar.
+  assert.match(cardsStyles, /\.stations-page \.station-tile-info-dock \{/);
+  assert.match(cardsStyles, /\.stations-page \.station-tile-bar \{/);
 })
 
 test("a power request reports sending, acceptance and the robot's own observation on its card", () => {
@@ -264,7 +265,7 @@ test("home is one press and its stop is always at hand", () => {
   assert.match(page, /isRobotNode\(robot\.labels\) && !retired\.has\(robot\.key\)/);
   // The host of an open dialog takes no clicks itself.
   assert.match(selectionStyles, /\.stations-stop-all \{[^}]*pointer-events: auto/);
-  assert.match(card, /<RobotStopButton robots=\{\[poseRobot\]\}/);
+  assert.match(card, /<RobotStopButton robots=\{\[(?:robot\.)?poseRobot\]\}/);
   assert.match(panel, /<RobotStopButton robots=\{\[poseRobot\]\}/);
   assert.match(card, /<RobotPoseStatus robot=\{poseRobot\}/);
   // A power request under way keeps no other one from being sent.
@@ -312,8 +313,8 @@ test("the detail panel uses the full row for identity, network and conditions", 
 
 test("station details use equal-width columns and stack on narrow dialogs", () => {
   assert.match(cardsStyles, /\.station-detail-columns\s*\{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(cardsStyles, /@container \(width < 960px\)\s*\{[^@]*\.stations-page \.station-detail-columns\s*\{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(cardsStyles, /@container \(width < 640px\)\s*\{[^@]*\.stations-page \.station-detail-columns[^{]*\{ grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(cardsStyles, /@container \(width < 960px\)\s*\{\s*\.stations-page \.station-detail-columns\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(cardsStyles, /@container \(width < 640px\)\s*\{[^@]*\.stations-page \.station-detail-columns[^{]*\{\s*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
 test("Hub links show a collapsed summary below the station detail columns", () => {
@@ -356,7 +357,7 @@ test("the card shows the robot's round trip, flagged past 10 ms", () => {
   // The clock measurement's round trip, after the UID; a queued link reads at once on the card.
   assert.match(card, /UID \{shortUID\(station\.spec\.nodeUID\)\}<\/code>\s*\{siteNode\?\.clock && [\s\S]*?round_trip_ms > 10 \? " is-slow"/);
   assert.match(card, /\{t\("往返", "RTT"\)\}(?:\s|\{" "\})*\{siteNode\.clock\.round_trip_ms < 10/);
-  assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{ color:/);
+  assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{\s*color:/);
 });
 
 test("the card top line carries the main camera's name and version and the rate its video is shown at", () => {
@@ -364,7 +365,7 @@ test("the card top line carries the main camera's name and version and the rate 
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className="station-tile-phase"/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
-  assert.match(cardsStyles, /\.stations-page \.station-tile-top \{ display: flex; flex-wrap: wrap/);
+  assert.match(cardsStyles, /\.stations-page \.station-tile-top \{\s*display: flex;\s*flex-wrap: wrap/);
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
 });
 
@@ -378,9 +379,12 @@ test("one live maximum is set on the page, not on a picture, and an open dialog 
   assert.match(page, /liveEnabled: viewState\.cardLive, covered: page\.covered \}/);
 });
 
-test("the tile keeps its reserved hint slot and mono facts row", () => {
-  assert.match(card, /station-tile-facts/);
-  assert.match(cardsStyles, /\.station-tile-facts/);
+test("the tile keeps its compact info dock and clock offset display", () => {
+  assert.match(card, /station-tile-info-dock/);
+  assert.match(card, /station-tile-line1/);
+  assert.match(card, /station-tile-line2/);
+  assert.match(card, /formatClockOffset/);
+  assert.match(cardsStyles, /\.station-tile-ip/);
   assert.match(cardsStyles, /font-variant-numeric: tabular-nums/);
 });
 
@@ -486,7 +490,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartLib, /rlark\.io\/restart-request-state/);
   assert.match(restartLib, /rlark\.io\/restart-request/);
   assert.match(cardsStyles, /\.station-tile-restart/);
-  assert.match(cardsStyles, /station-tile-action-group\.is-restart/);
+  assert.match(cardsStyles, /station-tile-action\.is-restart/);
   // The page-level toast reports the Gateway's answer, like the power one.
   assert.match(page, /restart\.activeLabel/);
   assert.match(page, /state=\{restart\}/);
