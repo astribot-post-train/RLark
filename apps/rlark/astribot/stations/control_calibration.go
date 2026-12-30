@@ -14,10 +14,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 const (
@@ -43,6 +45,8 @@ var pictureName = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 type CalibrationStore interface {
 	AddCalibrationPose(context.Context, *db.RobotCalibration, *db.RobotCalibrationPose, map[string][]byte) error
 	FinishCalibration(ctx context.Context, round *db.RobotCalibration, complete bool) (db.RobotCalibration, error)
+	PutCalibrationInForce(ctx context.Context, bodySerial, id string) error
+	CalibrationInForce(ctx context.Context, bodySerial string) (db.RobotCalibration, error)
 	RobotCalibrations(ctx context.Context, bodySerial string) ([]db.RobotCalibration, error)
 	RobotCalibration(ctx context.Context, bodySerial, id string) (db.RobotCalibration, []db.RobotCalibrationPose, error)
 	CalibrationPicture(ctx context.Context, bodySerial, id string, pose int, name string) ([]byte, error)
@@ -176,7 +180,7 @@ func (r ControlRoutes) finishCalibration(c *gin.Context) {
 		r.RespondError(c, err)
 		return
 	}
-	r.putInForce(c, &kept)
+	r.putInForce(c, kept.BodySerial, &kept)
 }
 
 // setCalibration answers PUT nodes/{name}/calibration: the finished round {id} in force, or none ("": a camera was
@@ -190,8 +194,8 @@ func (r ControlRoutes) setCalibration(c *gin.Context) {
 		return
 	}
 	if *request.ID == "" {
-		if r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
-			r.putInForce(c, nil)
+		if _, serial, ok := r.calibratedRobot(c); ok {
+			r.putInForce(c, serial, nil)
 		}
 		return
 	}
@@ -203,37 +207,98 @@ func (r ControlRoutes) setCalibration(c *gin.Context) {
 		r.RespondError(c, refuse.Conflict("the round has no result"))
 		return
 	}
-	r.putInForce(c, &round)
+	r.putInForce(c, round.BodySerial, &round)
 }
 
-// putInForce writes the round's result on the robot's Node, with the label when it passed; nil takes both off.
-func (r ControlRoutes) putInForce(c *gin.Context, round *db.RobotCalibration) {
+// putInForce has the round in force on the robot's body, and its result on the Node; nil: none. The body's comes first, or
+// SweepCalibrations could put back what is being taken off.
+func (r ControlRoutes) putInForce(c *gin.Context, serial string, round *db.RobotCalibration) {
+	metadata, id := map[string]any{
+		"labels":      map[string]any{CalibratedLabel: nil},
+		"annotations": map[string]any{CalibrationAnnotation: nil},
+	}, ""
+	var err error
+	if round != nil {
+		id = round.ID
+		metadata, err = inForceMetadata(round)
+	}
+	if err == nil {
+		err = r.Calibrations.PutCalibrationInForce(c.Request.Context(), serial, id)
+	}
+	if err != nil {
+		r.RespondError(c, err)
+		return
+	}
 	r.writeNode(c, "robot calibration", func(node *rlarkv1alpha1.Node) (nodeWrite, error) {
 		if refused := notRobot(node); refused != nil {
 			return nodeWrite{}, refused
 		}
-		var label, record any
-		audit := []any{"id", ""}
-		if round != nil {
-			if node.Annotations[bodySerialAnnotation] != round.BodySerial {
-				return nodeWrite{}, refuse.Conflict("the round is of another robot's body")
-			}
-			var result map[string]any
-			if err := json.Unmarshal(round.Record, &result); err != nil {
-				return nodeWrite{}, err
-			}
-			result["id"] = round.ID
-			text, _ := json.Marshal(result)
-			record, audit = string(text), []any{"id", round.ID, "passed", round.Passed}
-			if round.Passed {
-				label = result["date"]
+		if node.Annotations[bodySerialAnnotation] != serial {
+			return nodeWrite{}, refuse.Conflict("the round is of another robot's body")
+		}
+		return nodeWrite{metadata: metadata, audit: []any{"id", id}}, nil
+	})
+}
+
+// inForceMetadata is what a robot's Node says of the finished round in force: its result, and the label when it passed.
+func inForceMetadata(round *db.RobotCalibration) (map[string]any, error) {
+	var result map[string]any
+	if err := json.Unmarshal(round.Record, &result); err != nil {
+		return nil, err
+	}
+	result["id"] = round.ID
+	text, err := json.Marshal(result)
+	var label any
+	if round.Passed {
+		label = result["date"]
+	}
+	return map[string]any{
+		"labels":      map[string]any{CalibratedLabel: label},
+		"annotations": map[string]any{CalibrationAnnotation: string(text)},
+	}, err
+}
+
+// SweepCalibrations gives every robot's Node without a calibration the one in force on its body, every minute: a robot
+// that its vendor had back comes with a new Node, whose body is known only once the robot reports it.
+func (r ControlRoutes) SweepCalibrations(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+		robots, err := r.ListNodes(ctx, metav1.NamespaceAll, metav1.ListOptions{LabelSelector: RobotIDLabel})
+		if err != nil {
+			log.FromContext(ctx).Error(err, "robots are not listed for their calibrations")
+			continue
+		}
+		for i := range robots.Items {
+			if lacksCalibration(&robots.Items[i]) {
+				r.restoreCalibration(ctx, robots.Items[i].Namespace, robots.Items[i].Name)
 			}
 		}
-		return nodeWrite{metadata: map[string]any{
-			"labels":      map[string]any{CalibratedLabel: label},
-			"annotations": map[string]any{CalibrationAnnotation: record},
-		}, audit: audit}, nil
+	}
+}
+
+func lacksCalibration(node *rlarkv1alpha1.Node) bool {
+	return node.Annotations[bodySerialAnnotation] != "" && node.Annotations[CalibrationAnnotation] == ""
+}
+
+func (r ControlRoutes) restoreCalibration(ctx context.Context, namespace, name string) {
+	var round db.RobotCalibration
+	_, err := r.writeJudged(ctx, namespace, name, 1, func(node *rlarkv1alpha1.Node) (_ map[string]any, err error) {
+		if !lacksCalibration(node) {
+			return nil, nil
+		}
+		if round, err = r.Calibrations.CalibrationInForce(ctx, node.Annotations[bodySerialAnnotation]); err != nil {
+			return nil, err
+		}
+		return inForceMetadata(&round)
 	})
+	if !errors.Is(err, sql.ErrNoRows) {
+		log.FromContext(ctx).WithName("audit").Info("robot calibration", "action", "restore",
+			"namespace", namespace, "node", name, "id", round.ID, "set", err == nil, "error", err)
+	}
 }
 
 // calibrationResult is what RLark reads of a round's result; the rest of it is for the applications.

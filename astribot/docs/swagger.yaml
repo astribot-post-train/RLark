@@ -2130,8 +2130,8 @@ paths:
       summary: Put a finished round of a robot's camera calibration in force again, or none (administrator or operator; audited with its actor)
       description: >-
         Writes annotation rlark.io/robot-calibration and label rlark.io/calibrated as the round's result did; an empty id takes
-        both off. Clear it when a camera was changed or knocked: RLark does not notice that by itself. A Node made anew
-        has neither, and its robot's last round can be put back here.
+        both off. Clear it when a camera was changed or knocked: RLark does not notice that by itself. What is in force is
+        kept under the serial of the robot's body, and a Node made anew gets it back within a minute of naming that body.
       parameters:
         - $ref: '#/components/parameters/namespace'
         - $ref: '#/components/parameters/name'
@@ -2602,6 +2602,7 @@ components:
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time, nullable: true, description: "null: the round has no result"}
         passed: {type: boolean, description: "All three cameras corrected, none rejected, and its poses kept"}
+        in_force: {type: boolean, description: "The one round of the body its robot's cameras are corrected by, also on a Node made anew"}
         record:
           nullable: true
           allOf: [{$ref: '#/components/schemas/RobotCalibrationRecord'}]
