@@ -1,29 +1,4 @@
-/* Robot card grid: 4 clean columns on wide desktop (matching prototype 03), stepping down gracefully. */
-.stations-page .stations-card-grid.is-robot-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-}
-
-@container stations-frame (max-width: 1480px) {
-  .stations-page .stations-card-grid.is-robot-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container stations-frame (max-width: 1080px) {
-  .stations-page .stations-card-grid.is-robot-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .stations-page .station-empty-place {
-    display: none;
-  }
-}
-
-@container stations-frame (max-width: 720px) {
-  .stations-page .stations-card-grid.is-robot-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* Robot card grid columns are owned by StationsFrame.css (5 tracks matching PLACES_PER_ROW = 5). */
 
 .stations-page .station-tile {
   display: grid;
@@ -64,6 +39,17 @@
 
 .stations-page .station-tile.is-retired {
   opacity: 0.62;
+}
+
+.stations-page .station-tile.is-admin-card.is-vendor-held {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent-solid) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 18%, var(--panel));
+}
+
+:is(:root[data-theme="dark"], .theme-dark) .stations-page .station-tile.is-admin-card.is-vendor-held {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--panel));
 }
 
 .stations-page .station-tile-media {

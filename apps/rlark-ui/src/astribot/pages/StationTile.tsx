@@ -42,6 +42,7 @@ export function StationTile({ card, tile, report, cells, media, overlay, preview
     expanded && "is-expanded",
     chosen && "is-selected",
     tile.phase === "Retired" && "is-retired",
+    tile.held && "is-vendor-held",
     needsAttention(tile, labels) && "is-alert",
   ].filter(Boolean).join(" ");
 

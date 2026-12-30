@@ -422,6 +422,11 @@ function StationsBody({ page }: { page: StationsPageModel }) {
       fleet={fleet}
       card={card}
       admissionsRead={overlayState.showAdmissions && !admissions.admissionsLoading}
+      onShowVendor={() => {
+        page.filters.setPhase("");
+        page.filters.setAlertOnly(false);
+        page.filters.setSummaryFilter("vendor");
+      }}
       stationOf={stationOf}
     />
   ));

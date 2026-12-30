@@ -217,9 +217,15 @@ function AdminDock({
             {t("Run 使用中", "In use")}
           </span>
         )}
-        <span className={`station-tile-chip is-power is-${power.tone}`}>
-          {power.text}
-        </span>
+        {tile.held ? (
+          <span className="station-tile-chip is-vendor">
+            {t("已归还厂商", "Held by vendor")}
+          </span>
+        ) : (
+          <span className={`station-tile-chip is-power is-${power.tone}`}>
+            {power.text}
+          </span>
+        )}
         {clockText && (
           <span
             className={`station-tile-chip is-clock is-${clockLevel}`}
@@ -246,7 +252,7 @@ function AdminDock({
           <RobotHolderSwitch node={robotNode} machine={admin.holderMachine} zh={zh} />
         </div>
         <div className="station-tile-bar-right">
-          <RobotStopButton robots={[robot.poseRobot]} zh={zh} disabled={tile.held} />
+          {!tile.held && <RobotStopButton robots={[robot.poseRobot]} zh={zh} />}
           <StationExpander
             station={station}
             expanded={expanded}

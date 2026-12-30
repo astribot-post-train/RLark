@@ -104,6 +104,16 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: HolderNode; mac
           {t("离线归还", "Return offline")}
         </button>
       )}
+      {state.holder === "vendor" && state.phase === "settled" && (
+        <button
+          type="button"
+          className="secondary-button robot-holder-takeover"
+          disabled={pending}
+          onClick={() => setAsking("rlark")}
+        >
+          {t("拉回", "Take back")}
+        </button>
+      )}
       {askingOffline && (
         <ConfirmDialog
           text={robotOfflineReturnConfirm(nodeLabel(node), zh)}

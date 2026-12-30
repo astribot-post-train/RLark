@@ -172,3 +172,23 @@ test("CameraWallView uses alert borders, clockSync footer metric, and safe filte
   assert.match(wallCss, /data-severity="3"/);
   assert.match(wallCss, /\.theme-dark \.stations-wall-badge\.is-claim/);
 });
+
+test("Stations keeps 5-column hall grid and surfaces vendor-returned robots for takeover", async () => {
+  const [tileCss, bodyParts, stations, holderSwitch] = await Promise.all([
+    read("../../src/astribot/pages/StationTile.css"),
+    read("../../src/astribot/pages/StationsBodyParts.tsx"),
+    read("../../src/astribot/pages/Stations.tsx"),
+    read("../../src/astribot/components/RobotHolderSwitch.tsx"),
+  ]);
+
+  assert.doesNotMatch(tileCss, /repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(tileCss, /\.station-tile\.is-admin-card\.is-vendor-held/);
+  assert.match(bodyParts, /unplacedVendor/);
+  assert.match(bodyParts, /stations-vendor-banner/);
+  assert.match(bodyParts, /未上报工位/);
+  assert.match(bodyParts, /可能已归还厂商/);
+  assert.match(bodyParts, /onShowVendor/);
+  assert.match(stations, /onShowVendor=\{\(\) =>/);
+  assert.match(holderSwitch, /robot-holder-takeover/);
+  assert.match(holderSwitch, /拉回/);
+});

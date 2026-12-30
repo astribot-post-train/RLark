@@ -68,3 +68,20 @@
   padding: 1px 8px;
   font-size: 11px;
 }
+
+.robot-holder-takeover {
+  flex: none;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--accent-solid) 48%, var(--line));
+  background: var(--accent-soft);
+  color: color-mix(in srgb, var(--accent-solid) 92%, var(--ink));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.robot-holder-takeover:hover:not(:disabled) {
+  border-color: var(--accent-solid);
+  background: color-mix(in srgb, var(--accent-solid) 18%, var(--surface));
+}

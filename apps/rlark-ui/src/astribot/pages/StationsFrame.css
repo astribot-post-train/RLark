@@ -110,6 +110,108 @@
   font-weight: 500;
 }
 
+.stations-page .station-empty-place.is-vendor-suspect {
+  border-color: color-mix(in srgb, var(--accent-solid) 40%, var(--border-strong) 60%);
+}
+
+.stations-page .station-empty-place.is-vendor-suspect small {
+  border-color: color-mix(in srgb, var(--accent-solid) 38%, var(--border-strong) 62%);
+  background: var(--accent-soft);
+  color: color-mix(in srgb, var(--accent-solid) 86%, var(--ink));
+  font-weight: 600;
+}
+
+.stations-page .station-empty-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.stations-page .station-empty-action {
+  margin-top: 2px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent-solid) 42%, var(--border-strong) 58%);
+  border-radius: 999px;
+  background: var(--surface);
+  color: color-mix(in srgb, var(--accent-solid) 88%, var(--ink));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.stations-page .station-empty-action:hover {
+  border-color: var(--accent-solid);
+  background: var(--accent-soft);
+}
+
+.stations-page .stations-vendor-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-solid) 32%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 52%, var(--surface));
+}
+
+.stations-page .stations-vendor-banner-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stations-page .stations-vendor-banner-copy strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.stations-page .stations-vendor-banner-copy span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stations-page .stations-vendor-banner-btn {
+  flex: none;
+  min-height: 30px;
+  padding: 0 12px;
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--line));
+  color: color-mix(in srgb, var(--accent-solid) 90%, var(--ink));
+  font-weight: 600;
+}
+
+.stations-page .stations-vendor-banner-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-solid);
+}
+
+.stations-page .stations-unplaced-section {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.stations-page .stations-unplaced-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stations-page .stations-unplaced-heading strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.stations-page .stations-unplaced-section.is-vendor .stations-unplaced-heading strong {
+  color: color-mix(in srgb, var(--accent-solid) 86%, var(--ink));
+}
+
 /* Phase tabs: quiet underline tabs, left aligned, not a stretched pill bar. */
 .stations-page .stations-phase-tabs {
   width: max-content;

@@ -150,6 +150,11 @@
   color: var(--muted);
 }
 
+.stations-page .station-tile-chip.is-vendor {
+  background: var(--accent-soft);
+  color: color-mix(in srgb, var(--accent-solid) 88%, var(--ink));
+}
+
 .stations-page .station-tile-chip.is-clock {
   background: transparent;
   padding-inline: 2px;
