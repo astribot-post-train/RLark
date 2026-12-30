@@ -32,6 +32,7 @@ import {
   AstriGuardSubTabs,
   resolveAdminGroup,
   resolveAdminSubTabId,
+  resolveAstriLoopHref,
 } from "../astribot/components/AstriGuardShell";
 import { useAstriGuardTheme } from "../astribot/lib/theme";
 import { formatPageTitle } from "../astribot/consoleBrand";
@@ -402,7 +403,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
         switchHref={withWebBase("/")}
         switchLabel={zh ? "切换到用户工作台" : "User Console"}
         crossLink={{
-          href: "/fleet/",
+          href: resolveAstriLoopHref(),
           label: "AstriLoop",
           title: zh ? "跨平面跳转至 AstriLoop 管理面" : "Open AstriLoop",
         }}

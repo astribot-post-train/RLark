@@ -31,20 +31,52 @@ test("admin top tabs group every sub-page cleanly without dropping routes", asyn
       AstriGuardHeader,
       resolveAdminGroup,
       resolveAdminSubTabId,
+      resolveAstriLoopHref,
     } = await vite.ssrLoadModule("/src/astribot/components/AstriGuardShell.tsx");
     assert.equal(ADMIN_TOP_TABS.length, 9);
+    const networkTab = ADMIN_TOP_TABS.find((tab) => tab.id === "network");
+    assert.ok(networkTab);
+    assert.equal(networkTab.zh, "网络");
+    assert.deepEqual(networkTab.target, ["network-observability"]);
     assert.equal(resolveAdminGroup("stations"), "stations");
     assert.equal(resolveAdminSubTabId("stations", "join"), "stations-join");
     assert.equal(resolveAdminSubTabId("stations", "models"), "stations-models");
     assert.equal(resolveAdminSubTabId("stations", ""), "stations-list");
-    assert.equal(resolveAdminGroup("network-observability"), "clusters");
+    assert.equal(resolveAdminGroup("network-observability"), "network");
+    assert.equal(resolveAdminGroup("domains"), "network");
     assert.equal(resolveAdminGroup("addons"), "clusters");
     assert.equal(resolveAdminGroup("upgrades"), "clusters");
     assert.equal(resolveAdminGroup("api"), "system");
     assert.equal(resolveAdminGroup("ssh-keys"), "system");
-    assert.equal(ADMIN_SUB_TABS.clusters.length, 6);
+    assert.equal(ADMIN_SUB_TABS.clusters.length, 5);
+    assert.equal(ADMIN_SUB_TABS.clusters.some((tab) => tab.id === "network-observability"), false);
+    assert.deepEqual(
+      ADMIN_SUB_TABS.network.map((tab) => tab.id),
+      ["network-observability", "domains"],
+    );
     assert.equal(ADMIN_SUB_TABS.stations.length, 4);
     assert.equal(ADMIN_SUB_TABS.system.length, 3);
+
+    assert.equal(
+      resolveAstriLoopHref({ protocol: "http:", hostname: "192.168.60.173", port: "" }),
+      "http://192.168.60.173:33334/fleet/",
+    );
+    assert.equal(
+      resolveAstriLoopHref({ protocol: "http:", hostname: "192.168.60.173", port: "80" }),
+      "http://192.168.60.173:33334/fleet/",
+    );
+    assert.equal(
+      resolveAstriLoopHref({ protocol: "https:", hostname: "36.103.180.169", port: "51821" }),
+      "/fleet/",
+    );
+    assert.equal(
+      resolveAstriLoopHref({ protocol: "http:", hostname: "10.254.240.2", port: "20005" }),
+      "/fleet/",
+    );
+    assert.equal(
+      resolveAstriLoopHref({ protocol: "http:", hostname: "localhost", port: "4173" }),
+      "/fleet/",
+    );
 
     const html = renderToStaticMarkup(
       React.createElement(AstriGuardHeader, {

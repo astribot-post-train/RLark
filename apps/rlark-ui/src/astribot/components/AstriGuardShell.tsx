@@ -25,7 +25,12 @@ export const ADMIN_TOP_TABS: TopNavTab[] = [
     target: ["clusters-list"],
   },
   { id: "jobs", zh: "任务", en: "Jobs" },
-  { id: "domains", zh: "网络", en: "Domains" },
+  {
+    id: "network",
+    zh: "网络",
+    en: "Network",
+    target: ["network-observability"],
+  },
   { id: "storageClass", zh: "存储", en: "Storage" },
   { id: "image-registries", zh: "镜像", en: "Registries" },
   { id: "iam", zh: "权限", en: "IAM", groupStart: true },
@@ -47,10 +52,13 @@ export const ADMIN_SUB_TABS: Record<string, TopNavTab[]> = {
   clusters: [
     { id: "clusters-list", zh: "集群列表", en: "Cluster List", target: ["clusters-list"] },
     { id: "clusters-nodes", zh: "节点管理", en: "Nodes", target: ["clusters-nodes"] },
-    { id: "network-observability", zh: "网络观测", en: "Network Observability", target: ["network-observability"] },
     { id: "addons", zh: "组件市场", en: "Addons", target: ["addons"] },
     { id: "upgrades", zh: "集群升级", en: "Upgrades", target: ["upgrades"] },
     { id: "create-cluster", zh: "新建集群", en: "New Cluster", target: ["create-cluster"] },
+  ],
+  network: [
+    { id: "network-observability", zh: "网络观测", en: "Network Observability", target: ["network-observability"] },
+    { id: "domains", zh: "网络域", en: "Domains", target: ["domains"] },
   ],
   system: [
     { id: "config", zh: "系统配置", en: "System Config", target: ["config"] },
@@ -75,7 +83,6 @@ export function resolveAdminGroup(page: string): string {
   if (
     page === "clusters-list" ||
     page === "clusters-nodes" ||
-    page === "network-observability" ||
     page === "addons" ||
     page === "upgrades" ||
     page === "create-cluster"
@@ -83,7 +90,7 @@ export function resolveAdminGroup(page: string): string {
     return "clusters";
   }
   if (page === "jobs") return "jobs";
-  if (page === "domains") return "domains";
+  if (page === "network-observability" || page === "domains") return "network";
   if (page === "storageClass" || page === "files") return "storageClass";
   if (page === "image-registries") return "image-registries";
   if (page === "iam") return "iam";
@@ -231,6 +238,16 @@ export function AccountMenu({
       )}
     </div>
   );
+}
+
+export function resolveAstriLoopHref(
+  loc: Pick<Location, "protocol" | "hostname" | "port"> = window.location,
+): string {
+  // Direct office port 80 on 5090 is rejected by Fleet's Host gate; Fleet serves office direct on :33334.
+  if (loc.hostname === "192.168.60.173" && (!loc.port || loc.port === "80")) {
+    return `${loc.protocol}//${loc.hostname}:33334/fleet/`;
+  }
+  return "/fleet/";
 }
 
 export interface HeaderCrossLink {
