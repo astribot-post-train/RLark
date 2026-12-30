@@ -79,10 +79,7 @@ const messages = {
   passwordStrength: ["建议使用至少 8 个字符。", "Use at least 8 characters."],
   title: ["身份与访问", "Identity & Access"],
   login: ["登录", "Sign in"],
-  loginTitle: [
-    "Astribot Post-Training RL\n管理平台",
-    "Astribot Post-Training RL\nPlatform",
-  ],
+  loginTitle: ["登录 AstriGuard", "Sign in to AstriGuard"],
   loginHelp: [
     "使用 Astribot IAM 账号登录",
     "Sign in with your Astribot IAM account",

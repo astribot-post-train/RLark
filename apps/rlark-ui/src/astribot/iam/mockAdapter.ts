@@ -20,8 +20,8 @@ const store = {
   users: initialUsers,
   sessions: initialSessions,
   events: initialAuditEvents,
-  currentUserId: null as string | null,
-  currentSessionId: null as string | null,
+  currentUserId: "u_admin" as string | null,
+  currentSessionId: "session-admin-1" as string | null,
 };
 
 const now = () => new Date().toISOString();
