@@ -4,9 +4,7 @@ import { formatChinaDateTime } from "../../utils/time.js";
 import type { StationItem } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeLinks } from "../components/NodeLinks";
-import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import { CAMERA_VIEWS, cameraViewNames, publishedCameras } from "../lib/cameras";
 import {
   clockStateLabel,
   clockTone,
@@ -17,8 +15,8 @@ import {
 import { nodeSelfLink } from "../lib/nodeSelfLink";
 import { parseJSON } from "../lib/parseJSON";
 import { robotClaimed, vendorHolds } from "../lib/robotHolder";
-import { isRobotNode, robotPowerDesired, robotPowerState } from "../lib/robotPower.js";
-import { stationPhase, stationPhaseLabel, stationRecoveryHint, stationStatusClass } from "../lib/stationDisplay";
+import { isRobotNode } from "../lib/robotPower.js";
+import { stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { keyOf } from "../lib/stationKeys";
 import { stationHasNodeUIDConflict } from "../lib/stationRecord";
@@ -46,7 +44,7 @@ interface StationOverviewProps {
   onRefresh: () => void;
 }
 
-// Format a container image reference as `name@sha256:12chars` matching prototype 04.
+// Format a container image reference as `name@sha256:12chars`.
 export function shortImageRef(ref?: string): string {
   if (!ref) return "";
   const [namePart, digest] = ref.split("@sha256:");
@@ -88,18 +86,16 @@ function StationNotices({
   );
 }
 
-// Prototype 04 compact key-value summary: SN, cluster, node/holder, power/desired, Run claim, NIC clock, fingerprints, heartbeat.
+// Deduplicated identity & live-state facts: header already shows online/offline phase, and RobotPowerFacts
+// already shows Chinese power/desired state.
 function StationDrawerIdentity({ view }: { view: StationView }) {
   const { item: station, cluster, node, labels, zh } = view;
   const t = bilingual(zh);
-  const phase = stationPhase(station);
   const annotations = node.metadata.annotations ?? {};
   const serial = annotations["rlark.io/body-serial"] || station.status?.observation?.systemUUID || "—";
   const held = vendorHolds(labels);
   const claimed = robotClaimed(labels);
   const claim = labels?.["rlark.io/robot-claim"] || "";
-  const powerNow = robotPowerState(labels) || "—";
-  const powerDesired = robotPowerDesired(labels) || "—";
   const clock = readNodeClock({ labels, annotations });
   const clockLevel = clockTone(clock);
   const uidShort = station.spec.nodeUID ? station.spec.nodeUID.slice(0, 12) : "—";
@@ -108,8 +104,8 @@ function StationDrawerIdentity({ view }: { view: StationView }) {
   const lastSeen = station.status?.node?.lastSeenTime;
 
   return (
-    <section className="station-drawer-section" aria-label={t("硬件身份与实时状态", "Hardware identity and live state")}>
-      <h4>{t("硬件身份与实时状态", "Hardware identity & live state")}</h4>
+    <section className="station-drawer-section" aria-label={t("身份与运行状态", "Identity and runtime state")}>
+      <h4>{t("身份与运行状态", "Identity & runtime state")}</h4>
       <dl className="station-drawer-kv">
         <div>
           <dt>{t("永久序列号", "Serial number")}</dt>
@@ -120,17 +116,12 @@ function StationDrawerIdentity({ view }: { view: StationView }) {
           <dd>{cluster?.name ?? t("集群未确定", "Cluster unresolved")}</dd>
         </div>
         <div>
-          <dt>{t("节点 / 归属", "Node / holder")}</dt>
+          <dt>{t("归属", "Holder")}</dt>
           <dd className="station-drawer-pills">
-            <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
             <span className={`station-drawer-badge${held ? " is-muted" : " is-brand"}`}>
               {held ? t("厂商托管", "Vendor") : "AstriGuard"}
             </span>
           </dd>
-        </div>
-        <div>
-          <dt>{t("电源 / 期望", "Power / desired")}</dt>
-          <dd><code>{powerNow} / {powerDesired}</code></dd>
         </div>
         <div>
           <dt>{t("Run 占用", "Run claim")}</dt>
@@ -174,44 +165,7 @@ function StationDrawerIdentity({ view }: { view: StationView }) {
   );
 }
 
-// 4-camera real-time FPS 2×2 grid matching prototype 04.
-function StationCameraFpsGrid({ view }: { view: StationView }) {
-  const { cameraReport, zh } = view;
-  const t = bilingual(zh);
-  const report = publishedCameras(cameraReport);
-  if (!report) return null;
-  return (
-    <section className="station-drawer-section" aria-label={t("四路相机实测帧率", "4-camera frame rates")}>
-      <h4>{t("四路相机实测帧率", "4-camera frame rates")}</h4>
-      <div className="station-drawer-fps-grid">
-        {CAMERA_VIEWS.map((camView) => {
-          const cam = report.cameras[camView];
-          const label = t(...cameraViewNames[camView]);
-          const tone = !cam
-            ? "muted"
-            : cam.state === "ok"
-              ? "ok"
-              : cam.state === "slow"
-                ? "warn"
-                : "danger";
-          const value = !cam
-            ? "—"
-            : cam.state === "stale" || cam.state === "absent"
-              ? t("无画面", "No frames")
-              : `${cam.fps.toFixed(1)} fps`;
-          return (
-            <div key={camView} className={`station-drawer-fps-card is-${tone}`}>
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-// Dark monospace image digest box (`name@sha256:12chars`) matching prototype 04.
+// Dark monospace image digest box (`name@sha256:12chars`).
 function StationImageDigests({ annotations, zh }: { annotations?: Record<string, string>; zh: boolean }) {
   const t = bilingual(zh);
   const images = parseJSON<{ robot?: string; device?: string }>(annotations?.["rlark.io/images"], {});
@@ -272,29 +226,36 @@ function StationOverview({ view, refreshError, cameraActive, onPower, onRefresh 
   return (
     <div className="station-drawer-overview">
       <StationNotices view={view} refreshError={refreshError} onRefresh={onRefresh} />
-      <StationDrawerIdentity view={view} />
-      {robot && <StationCameraFpsGrid view={view} />}
-      {robot && <StationImageDigests annotations={node.metadata.annotations} zh={zh} />}
-      {robot && <StationRobotSection view={view} cameraActive={cameraActive} onPower={onPower} />}
-      {robot && <RobotPlaceEditor view={view} onSaved={onRefresh} />}
-      {robot && <RobotCalibrationPanel view={view} onSaved={onRefresh} />}
-      {robot && bodyStateClusterID && (
-        <StationBodyStatePanel
-          name={name}
-          clusterID={bodyStateClusterID}
-          uid={station.spec.nodeUID}
-          zh={zh}
-        />
-      )}
-      <StationMetadata view={view} />
-      {!retired && (
-        <StationRunningImages
-          name={name}
-          clusterID={cluster?.id ?? ""}
-          uid={station.spec.nodeUID}
-          zh={zh}
-        />
-      )}
+      <div className="station-drawer-grid">
+        {robot && (
+          <div className="station-drawer-col-left">
+            <StationRobotSection view={view} cameraActive={cameraActive} onPower={onPower} />
+          </div>
+        )}
+        <div className="station-drawer-col-right">
+          <StationDrawerIdentity view={view} />
+          {robot && <RobotPlaceEditor view={view} onSaved={onRefresh} />}
+          {robot && <StationImageDigests annotations={node.metadata.annotations} zh={zh} />}
+          {robot && <RobotCalibrationPanel view={view} onSaved={onRefresh} />}
+          {robot && bodyStateClusterID && (
+            <StationBodyStatePanel
+              name={name}
+              clusterID={bodyStateClusterID}
+              uid={station.spec.nodeUID}
+              zh={zh}
+            />
+          )}
+          <StationMetadata view={view} />
+          {!retired && (
+            <StationRunningImages
+              name={name}
+              clusterID={cluster?.id ?? ""}
+              uid={station.spec.nodeUID}
+              zh={zh}
+            />
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -304,7 +265,7 @@ function linkedToHardware(item: StationItem) {
   return new URLSearchParams(window.location.search).get("hardware") === keyOf(item);
 }
 
-// The open station inside StationDetailDialog: slide-over drawer matching prototype 04.
+// The open station inside StationDetailDialog: wide centered 2-column modal.
 export function StationDetailPanel({
   record,
   onDismiss,

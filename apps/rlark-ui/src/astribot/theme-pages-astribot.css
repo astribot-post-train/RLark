@@ -509,7 +509,201 @@
   color: var(--terminal-text);
 }
 
-/* ---------- 7. UpgradeJobs progress track ---------- */
+/* ---------- 7. Secondary / detail views & modals (ClusterDetail, Storage, Domains, SSHKeys, Api) ---------- */
+#root .page-content.resource-page .cluster-detail-hero,
+#root .page-content.resource-page .storage-files-hero {
+  min-height: 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  background-image: none;
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .cluster-detail-identity > span {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .cluster-detail-identity h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+#root .page-content.resource-page .cluster-detail-metrics .metric-card {
+  min-height: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+}
+
+#root .page-content.resource-page .storage-detail-panel {
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+
+#root .page-content.resource-page .storage-detail-info-grid > div {
+  min-height: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+#root .page-content.resource-page .storage-detail-info-grid strong {
+  color: var(--text);
+}
+
+#root .page-content.resource-page .storage-detail-badges > span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 999px;
+}
+
+#root .page-content.resource-page .modal-head .eyebrow {
+  display: none;
+}
+
+#root .page-content.resource-page .ssh-tip-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-solid) 24%, var(--border));
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text-secondary);
+}
+
+#root .page-content.resource-page .ssh-tip-banner svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .api-endpoint-summary:hover,
+#root .page-content.resource-page .api-endpoint-stack article.expanded .api-endpoint-summary {
+  background: var(--row-hover);
+}
+
+#root .page-content.resource-page .api-endpoint-summary code {
+  color: var(--text);
+}
+
+#root .page-content.resource-page .api-expand-label {
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .api-endpoint-detail {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#root .page-content.resource-page .api-guide-card {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+#root .page-content.resource-page .api-guide-card code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+#root .page-content.resource-page .api-overview-hero {
+  min-height: 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  background-image: none;
+}
+
+#root .page-content.resource-page .api-overview-hero::after {
+  display: none;
+}
+
+#root .page-content.resource-page .api-overview-hero > span,
+#root .page-content.resource-page .api-overview-facts > div > span {
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .api-overview-facts > div > span.mint {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+#root .page-content.resource-page .api-overview-hero code {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .api-overview-facts > div,
+#root .page-content.resource-page .api-overview-resources,
+#root .page-content.resource-page .api-overview-flow {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#root .page-content.resource-page .api-overview-resource-grid button {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+#root .page-content.resource-page .api-overview-resource-grid button:hover {
+  border-color: color-mix(in srgb, var(--accent-solid) 42%, var(--border));
+  background: var(--elevated);
+  color: var(--text);
+  transform: none;
+}
+
+#root .page-content.resource-page .api-overview-resource-grid button > span {
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .page-content.resource-page .api-overview-resource-grid button strong {
+  color: var(--text);
+}
+
+#root .domain-detail-page .form-section {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 14px 16px;
+}
+
+#root .domain-detail-page input,
+#root .domain-detail-page select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ---------- 8. UpgradeJobs progress track ---------- */
 #root .upgrade-jobs-page .upgrade-progress-track {
   height: 6px;
   border-radius: 999px;
@@ -518,7 +712,7 @@
   display: flex;
 }
 
-/* ---------- 8. Mobile & responsive safety ---------- */
+/* ---------- 9. Mobile & responsive safety ---------- */
 @media (max-width: 760px) {
   #root .page-content.resource-page .page-toolbar .search-field {
     flex: 1 1 100%;

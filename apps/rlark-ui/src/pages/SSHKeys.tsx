@@ -404,24 +404,9 @@ export function SSHKeysPage({
         </div>
       )}
 
-      <div
-        className="ssh-tip-banner"
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          gap: 10,
-          marginBottom: 16,
-          padding: "12px 14px",
-          border: "1px solid rgba(124, 58, 237, 0.15)",
-          borderRadius: 12,
-          background: "rgba(124, 58, 237, 0.04)",
-        }}
-      >
-        <Info
-          size={16}
-          style={{ flexShrink: 0, marginTop: 1, color: "var(--blue)" }}
-        />
-        <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--muted)" }}>
+      <div className="ssh-tip-banner">
+        <Info size={16} aria-hidden="true" />
+        <div style={{ fontSize: 12, lineHeight: 1.6 }}>
           {zh
             ? "创建任务时可在「公共配置」中选择已上传的公钥。连接时使用 root 用户登录 Pod。"
             : "When creating a job, select your uploaded key in 'Common Config'. Use root user to connect to the Pod."}

@@ -144,6 +144,11 @@
   white-space: nowrap;
 }
 
+.stations-page .stations-primary-actions .stations-holder-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Row 2: Search + Cluster on the left, Filters popover + Live/Stills + pagination on the right. */
 .stations-page .stations-toolbar {
   display: flex;

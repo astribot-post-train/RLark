@@ -267,7 +267,7 @@ html:has(#root .theme-dark),
 
 #root .primary-button:disabled,
 #root .secondary-button:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 

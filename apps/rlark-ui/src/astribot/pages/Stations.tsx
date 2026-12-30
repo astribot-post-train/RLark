@@ -186,22 +186,27 @@ function viewControl({ fleet, view, viewState, zh }: StationsPageModel): Station
 function PrimaryActions({
   page,
   holderPending,
+  pickedCount,
   onJoin,
   onHolderBatch,
 }: {
   page: StationsPageModel;
   holderPending: boolean;
+  pickedCount: number;
   onJoin: OpenJoin;
   onHolderBatch: (holder: RobotHolder) => void;
 }) {
   const { data, zh } = page;
   const t = bilingual(zh);
+  const nonePicked = pickedCount === 0;
+  const disabledTitle = nonePicked ? t("先勾选机器人", "Choose robots first") : undefined;
   return (
     <>
       <button
         type="button"
         className="secondary-button stations-holder-btn"
-        disabled={holderPending}
+        disabled={holderPending || nonePicked}
+        title={disabledTitle}
         onClick={() => onHolderBatch("vendor")}
       >
         {t("归还厂商", "Return to vendor")}
@@ -209,7 +214,8 @@ function PrimaryActions({
       <button
         type="button"
         className="primary-button stations-holder-btn"
-        disabled={holderPending}
+        disabled={holderPending || nonePicked}
+        title={disabledTitle}
         onClick={() => onHolderBatch("rlark")}
       >
         {t("AstriGuard 接管", "AstriGuard takeover")}
@@ -504,6 +510,7 @@ export function StationsPage({
           <PrimaryActions
             page={page}
             holderPending={holderPending}
+            pickedCount={pickedHolders.length}
             onJoin={onJoin}
             onHolderBatch={onHolderBatch}
           />

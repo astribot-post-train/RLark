@@ -40,9 +40,17 @@
 .node-camera figcaption {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   flex-wrap: wrap;
   font-size: 12px;
+}
+
+.node-camera-fps {
+  color: var(--text-secondary, var(--ink));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .node-camera-note {

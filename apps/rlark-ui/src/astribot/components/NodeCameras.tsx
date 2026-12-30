@@ -1,12 +1,18 @@
 import { Camera } from "lucide-react";
 import { bilingual } from "../i18n";
-import { cameraCells, publishedCameras, type CameraCell, type CameraView } from "../lib/cameras";
+import { cameraCells, publishedCameras, type CameraCell, type CameraReport, type CameraView } from "../lib/cameras";
 import { isRobotNode } from "../lib/robotPower";
 import { CameraVideo } from "./CameraVideo";
 import { useNodeCameras } from "./useNodeCameras";
 import "./NodeCameras.css";
 
 type OpenCamera = (view: CameraView, trigger: HTMLElement) => void;
+
+function cameraFpsText(camera?: CameraReport): string {
+  if (!camera || camera.state === "stale" || camera.state === "absent") return "";
+  if (typeof camera.fps !== "number" || !Number.isFinite(camera.fps)) return "";
+  return `${camera.fps.toFixed(1)} fps`;
+}
 
 // A robot's cameras, 2 x 2 (head, torso / wrist_left, wrist_right), for a node with a robot model only.
 export function NodeCameras({ node, namespace, labels, published, zh, heading, onOpen, active = true }: {
@@ -23,18 +29,26 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
   const robot = isRobotNode(labels);
   const { report, failure } = useNodeCameras(robot, node, namespace, active);
   if (!robot) return null;
-  const cells = failure ? cameraCells(publishedCameras(published), zh, false) : cameraCells(report, zh);
+  const effectiveReport = failure ? publishedCameras(published) : report;
+  const cells = failure ? cameraCells(effectiveReport, zh, false) : cameraCells(report, zh);
   return (
     <section className="node-detail-section node-cameras">
       <span className="node-detail-label">
-        <Camera size={14} />
+        <Camera size={14} aria-hidden="true" />
         {heading ?? t("相机", "Cameras")}
       </span>
       <div className="node-cameras-grid">
         {cells.map((cell) => (
           <NodeCamera
-            key={cell.view} cell={cell} node={node} namespace={namespace} paused={!active}
-            reported={report !== undefined} zh={zh} onOpen={onOpen}
+            key={cell.view}
+            cell={cell}
+            fps={cameraFpsText(effectiveReport?.cameras[cell.view])}
+            node={node}
+            namespace={namespace}
+            paused={!active}
+            reported={report !== undefined}
+            zh={zh}
+            onOpen={onOpen}
           />
         ))}
       </div>
@@ -48,8 +62,9 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
   );
 }
 
-function NodeCamera({ cell, node, namespace, paused, reported, zh, onOpen }: {
+function NodeCamera({ cell, fps, node, namespace, paused, reported, zh, onOpen }: {
   cell: CameraCell;
+  fps: string;
   node: string;
   namespace: string;
   paused: boolean;
@@ -73,6 +88,7 @@ function NodeCamera({ cell, node, namespace, paused, reported, zh, onOpen }: {
       <figcaption>
         <strong>{cell.name}</strong>
         {cell.present && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
+        {cell.present && fps && <span className="node-camera-fps">{fps}</span>}
         {cell.present && reported && <small className="muted">{cell.age}</small>}
       </figcaption>
       {cell.note && <small className="node-camera-note">{cell.note}</small>}

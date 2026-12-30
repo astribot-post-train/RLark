@@ -1707,3 +1707,215 @@
 #root .theme-dark .canvas-grid {
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
 }
+
+/* ---------- User Console: Clusters, CreateJob placement & Jobs detail/log/terminal ---------- */
+#root .cluster-list-table thead th,
+#root .cluster-node-table thead th {
+  background: var(--table-header-bg);
+  color: var(--table-header-text);
+  border-color: var(--border);
+}
+
+#root .cluster-list-table tbody tr {
+  border-color: color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+#root .cluster-list-table tbody tr:hover,
+#root .cluster-node-table tbody tr:hover {
+  background: var(--row-hover);
+}
+
+#root .cluster-list-table tbody tr.selected {
+  background: var(--accent-soft);
+}
+
+#root .cluster-list-table tbody tr.selected td {
+  color: var(--accent);
+}
+
+#root .cluster-list-table td,
+#root .cluster-node-table td {
+  color: var(--text-secondary);
+}
+
+#root .cluster-list-name strong,
+#root .cluster-detail-title strong,
+#root .cluster-node-table td strong {
+  color: var(--text);
+}
+
+#root .cluster-list-rate i,
+#root .cluster-loads i {
+  background: var(--surface-2);
+}
+
+#root .cluster-list-rate b {
+  background: var(--accent-solid);
+}
+
+#root .cluster-list-rate small,
+#root .cluster-detail-meta {
+  color: var(--muted);
+}
+
+#root .cluster-detail-header {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+#root .form-section,
+#root .ssh-key-select-list,
+#root .placement-plan-controls,
+#root .placement-node-card,
+#root .placement-readonly-control,
+#root .role-edit-row,
+#root .worker-cluster-trigger,
+#root .worker-cluster-options {
+  border-color: var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+#root .placement-resource-options > label,
+#root .placement-scheduling-choice > div,
+#root .placement-derived-workers > div,
+#root .role-template.selectable button {
+  border-color: var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+#root .placement-resource-options > label:hover {
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border-strong));
+  color: var(--text);
+}
+
+#root .placement-resource-options > label.active,
+#root .placement-scheduling-choice label.active,
+#root .placement-node-card.active,
+#root .role-edit-row.active,
+#root .ssh-key-select-option.selected {
+  border-color: var(--accent-solid);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+#root .job-worker-main,
+#root .job-worker-side,
+#root .worker-role-strip > div,
+#root .worker-detail-grid > div,
+#root .pod-subtable,
+#root .worker-ssh-inline,
+#root .worker-ssh-access,
+#root .log-list,
+#root .log-load-more,
+#root .log-pagination {
+  border-color: var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+#root .pod-subtable th,
+#root .log-list-head,
+#root .worker-expanded-row td {
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  border-color: var(--border);
+}
+
+#root .log-terminal {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--terminal-bg);
+  color: var(--terminal-text);
+}
+
+#root .terminal-action-button,
+#root .terminal-download-submit {
+  border-radius: 8px;
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .terminal-action-button:hover,
+#root .terminal-action-button.active {
+  border-color: var(--accent-solid);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#root .terminal-download-bar input {
+  border-radius: 8px;
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+#root .theme-dark .placement-picker,
+#root .theme-dark .placement-mode-tabs,
+#root .theme-dark .placement-readonly-control,
+#root .theme-dark .placement-node-card,
+#root .theme-dark .placement-plan-controls,
+#root .theme-dark .placement-scheduling-choice > div,
+#root .theme-dark .placement-derived-workers > div,
+#root .theme-dark .placement-resource-options > label,
+#root .theme-dark .ssh-key-select-list,
+#root .theme-dark .role-edit-row,
+#root .theme-dark .worker-cluster-trigger,
+#root .theme-dark .worker-cluster-options {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+#root .theme-dark .placement-resource-options > label:hover {
+  background: var(--elevated);
+  border-color: color-mix(in srgb, var(--accent-solid) 45%, var(--border-strong));
+}
+
+#root .theme-dark .placement-resource-options > label.active,
+#root .theme-dark .placement-scheduling-choice label.active,
+#root .theme-dark .placement-node-card.active,
+#root .theme-dark .role-edit-row.active,
+#root .theme-dark .ssh-key-select-option.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-solid);
+  color: var(--text);
+}
+
+#root .theme-dark .placement-resource-options legend,
+#root .theme-dark .placement-resource-option-name strong,
+#root .theme-dark .placement-resource-option-stat,
+#root .theme-dark .placement-derived-workers strong,
+#root .theme-dark .placement-readonly-control strong {
+  color: var(--text);
+}
+
+#root .theme-dark .log-load-more,
+#root .theme-dark .log-pagination,
+#root .theme-dark .worker-expanded-row td {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+#root .theme-dark .terminal-worker-status {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+#root .theme-dark .terminal-worker-status.failed,
+#root .theme-dark .terminal-worker-status.offline {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+#root .theme-dark .terminal-page-error {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}

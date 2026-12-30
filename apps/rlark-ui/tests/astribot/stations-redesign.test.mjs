@@ -113,24 +113,29 @@ test("Admin robot card renders clean preview, 2-line info dock, clockSync offset
   assert.match(dockCss, /\.theme-dark \.stations-page \.station-tile-chip\.is-claim/);
 });
 
-test("StationDetailDialog is a right-hand slide-over drawer with clock servo, FPS grid, and short image digests", async () => {
-  const [dialog, panel, header, detailCss, images] = await Promise.all([
+test("StationDetailDialog is a wide centered 2-column modal with inline camera FPS, deduplicated identity, and short image digests", async () => {
+  const [dialog, panel, header, detailCss, images, nodeCameras, stations, stationsCss] = await Promise.all([
     read("../../src/astribot/pages/StationDetailDialog.tsx"),
     read("../../src/astribot/pages/StationDetailPanel.tsx"),
     read("../../src/astribot/pages/StationDetailHeader.tsx"),
     read("../../src/astribot/pages/StationDetail.css"),
     read("../../src/astribot/pages/StationRunningImages.tsx"),
+    read("../../src/astribot/components/NodeCameras.tsx"),
+    read("../../src/astribot/pages/Stations.tsx"),
+    read("../../src/astribot/pages/Stations.css"),
   ]);
 
   assert.match(dialog, /<dialog/);
   assert.match(dialog, /onCancel=\{cancel\}/);
   assert.match(dialog, /onBackdropClick/);
   assert.match(dialog, /station-toast-host/);
-  assert.match(detailCss, /inset:\s*0 0 0 auto/);
-  assert.match(detailCss, /width:\s*min\(620px, 100vw\)/);
+  assert.match(detailCss, /width:\s*min\(1440px,\s*calc\(100vw - 48px\)\)/);
+  assert.match(detailCss, /margin:\s*auto/);
+  assert.match(detailCss, /border-radius:\s*14px/);
   assert.match(detailCss, /width:\s*100vw/);
-  assert.match(detailCss, /@keyframes station-drawer-in/);
-  assert.match(detailCss, /station-detail-badge|station-drawer-badge\.is-brand[\s\S]*?var\(--accent-soft\)/);
+  assert.match(detailCss, /@keyframes station-modal-in/);
+  assert.match(detailCss, /grid-template-columns:\s*minmax\(0,\s*1\.35fr\)\s*minmax\(360px,\s*0\.9fr\)/);
+  assert.match(detailCss, /station-drawer-badge\.is-brand[\s\S]*?var\(--accent-soft\)/);
   assert.match(detailCss, /#root \.stations-page \.station-detail-dismiss span/);
   assert.match(detailCss, /\.station-drawer-card/);
   assert.match(header, /station-record-menu/);
@@ -139,11 +144,18 @@ test("StationDetailDialog is a right-hand slide-over drawer with clock servo, FP
   const selCss = await read("../../src/astribot/pages/StationsSelection.css");
   assert.match(selCss, /dialog\.station-detail-dialog\[open\]/);
   assert.match(panel, /StationDrawerIdentity/);
-  assert.match(panel, /StationCameraFpsGrid/);
+  assert.doesNotMatch(panel, /StationCameraFpsGrid/);
+  assert.doesNotMatch(panel, /电源 \/ 期望/);
   assert.match(panel, /StationImageDigests/);
   assert.match(panel, /from "\.\.\/lib\/clockSync"/);
   assert.match(panel, /shortImageRef/);
   assert.match(images, /shortImageRef/);
+  assert.match(nodeCameras, /node-camera-fps/);
+  assert.match(nodeCameras, /\.toFixed\(1\)\}\s*fps/);
+  // Live 114b4c5df parity: holder buttons visibly disabled until robots are selected.
+  assert.match(stations, /disabled=\{holderPending \|\| nonePicked\}/);
+  assert.match(stations, /先勾选机器人/);
+  assert.match(stationsCss, /\.stations-holder-btn:disabled[\s\S]*?opacity:\s*0\.45[\s\S]*?cursor:\s*not-allowed/);
 });
 
 test("CameraWallView uses alert borders, clockSync footer metric, and safe filter selector", async () => {

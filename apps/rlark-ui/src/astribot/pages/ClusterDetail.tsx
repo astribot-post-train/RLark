@@ -240,7 +240,6 @@ export function ClusterDetail({ adminMode, error, onBack, onReload, ...list }: C
           <button className="plain-button back-button" onClick={onBack}>
             ← {t("返回集群列表", "Back to clusters")}
           </button>
-          <span className="eyebrow">{t("集群详情", "Cluster detail")}</span>
         </div>
       </div>
       <ClusterHero
