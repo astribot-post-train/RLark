@@ -139,7 +139,11 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
       : t(`已对 ${picked.length} 台发出归还`, `Return of ${picked.length} asked`));
   return (
     <div className="robot-controls" role="group" aria-label={t("机器人归属", "Who holds the robots")}>
-      <span>{t(`归属：已选 ${picked.length} / ${robots.length} 台`, `Robots' holder: ${picked.length} of ${robots.length} chosen`)}</span>
+      <span>
+        {picked.length
+          ? t(`归属：已选 ${picked.length} / ${robots.length} 台`, `Robots' holder: ${picked.length} of ${robots.length} chosen`)
+          : t(`归属：先勾选机器人（共 ${robots.length} 台）`, `Robots' holder: choose robots first (${robots.length})`)}
+      </span>
       <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(keyOf), !all)}>
         {all ? t("取消全选", "Choose none") : t("全选机器人", "Choose all robots")}
       </button>

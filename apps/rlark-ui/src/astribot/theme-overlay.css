@@ -251,8 +251,10 @@ html:has(#root .theme-dark) {
   opacity: 0.9;
 }
 
-#root .primary-button:disabled {
+#root .primary-button:disabled,
+#root .secondary-button:disabled {
   opacity: 0.45;
+  cursor: not-allowed;
 }
 
 #root .icon-button {

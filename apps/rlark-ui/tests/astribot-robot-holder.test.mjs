@@ -26,6 +26,7 @@ test("a robot says who holds it, what it is changing to and why that stopped", (
 test("both ways are confirmed with what they do to the robot", () => {
   assert.match(robotHolderConfirm(["S1U-314"], "rlark", true), /不动电源和驱动，不重启；第一次/);
   assert.match(robotHolderConfirm(["S1U-314"], "vendor", true), /不动电源和驱动，不重启/);
+  assert.match(robotHolderConfirm(["S1U-314"], "vendor", true), /有任务在用的机器人会停住/);
 });
 
 test("only a return stopped at a robot that does not answer goes on offline", () => {

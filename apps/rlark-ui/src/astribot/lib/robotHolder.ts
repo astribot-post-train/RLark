@@ -101,8 +101,8 @@ const holderQuestions: Record<RobotHolder, (list: string) => ZhEn> = {
     `Let RLark take over ${list}?\n\nThe vendor's teleoperation is ended (and started again when the robot is returned): make sure nobody uses it. The motors and the driver are left as they are and nothing restarts; the first takeover installs the node, which takes minutes.`,
   ],
   vendor: (list) => [
-    `把 ${list} 归还厂商？\n\n有任务占用时照样归还，任务失去这台机器人。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
-    `Return ${list} to the vendor?\n\nA Run that holds it loses it. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
+    `把 ${list} 归还厂商？\n\n有任务在用的机器人会停住、不归还：先把它从任务里移出，再点重试。\n停掉 RLark 的节点组件，不动电源和驱动，不重启；接管前开着的官方遥操作会再启动。`,
+    `Return ${list} to the vendor?\n\nThe return of a robot a Run uses stops: take the robot out of the Run, then retry. RLark's node is stopped; the motors and the driver are left as they are and nothing restarts; the vendor's teleoperation that was open is started again.`,
   ],
 };
 
