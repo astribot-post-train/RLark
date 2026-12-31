@@ -308,8 +308,8 @@ func TestStdioLifecycleAndAllSixTools(t *testing.T) {
 	for path, wantSub := range map[string]string{
 		"/robot":        "post_train/agent_sim/robots/s1u/v1",
 		"/assets":       "post_train/agent_sim/assets",
-		"/cache":        "post_train/agent_sim/cache",
-		"/workspace":    "post_train/agent_sim/workspaces/sess-1",
+		"/cache":        "post_train/agent_sim/cache/isaac",
+		"/workspace":    "post_train/agent_sim/sessions/sess-1",
 		"/fleet/runner": "post_train/fleet/runner",
 	} {
 		if mountPaths[path] != wantSub {

@@ -10,9 +10,9 @@
 |-----------------|--------|------|
 | `--transport` | `stdio` | 传输模式：`stdio` 或 `http`。 |
 | `--listen` | `:8762` | `--transport=http` 时的监听地址。 |
-| `--gateway-url` / `RLARK_GATEWAY_URL`（回退 `RLARKCTL_URL`） | *（必填）* | RLark Gateway 基础 `http://` 或 `https://` 地址（不含查询参数或 fragment）。 |
+| `--gateway-url` / `RLARK_GATEWAY_URL`（回退 `RLARKCTL_URL`，再回退 `rlarkctl` 登录配置） | *（必填）* | RLark Gateway 基础 `http://` 或 `https://` 地址（不含查询参数或 fragment）。 |
 | `--token-file` / `RLARK_TOKEN_FILE` | `""` | 可选的静态 Bearer Token 文件路径。 |
-| `RLARK_TOKEN`（回退 `RLARKCTL_TOKEN`） | `""` | 未指定 `--token-file` 时使用的静态 Bearer Token。 |
+| `RLARK_TOKEN`（回退 `RLARKCTL_TOKEN`，URL 匹配时再回退 `rlarkctl` 登录配置） | `""` | 未指定 `--token-file` 时使用的静态 Bearer Token。 |
 | `--robot-assets-root` / `ASTRIGUARD_ROBOT_ASSETS_ROOT` | `/mnt/xc_kpfs/regular/post_train/agent_sim/robots` | 扫描 `<robot_type>/<sdk_version>` 资产包的根目录。 |
 
 使用 `--transport=http` 时提供以下端点：
@@ -93,7 +93,7 @@
 - 归属标签：`metadata.labels["rlark.io/workload"] = "agentsim"`。
 - 通过 `storage.rlark.io` CSI 驱动引用 `storage: kpfs` 的子路径挂载（只读与读写分离为两个 CSI Volume，以符合 `csi.readOnly` 作用于整卷的语义）：
   - `kpfs-ro`（`readOnly: true`）：`/robot`（`post_train/agent_sim/robots/<robot_type>/<sdk_version>`）、`/assets`（`post_train/agent_sim/assets`）、`/fleet/runner`（`post_train/fleet/runner`）。
-  - `kpfs-rw`：`/cache`（`post_train/agent_sim/cache`）、`/workspace`（`post_train/agent_sim/workspaces/<session_id>`）。
+  - `kpfs-rw`：`/cache`（`post_train/agent_sim/cache/isaac`）、`/workspace`（`post_train/agent_sim/sessions/<session_id>`）。
 
 ### `astriguard_get_agentsim_job`（只读）
 

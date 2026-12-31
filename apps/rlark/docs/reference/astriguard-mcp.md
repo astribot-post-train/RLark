@@ -10,9 +10,9 @@
 |-----------------------------|---------|-------------|
 | `--transport` | `stdio` | Transport mode: `stdio` or `http`. |
 | `--listen` | `:8762` | Listen address when `--transport=http`. |
-| `--gateway-url` / `RLARK_GATEWAY_URL` (fallback `RLARKCTL_URL`) | *(required)* | Base `http://` or `https://` URL of the RLark Gateway (no query or fragment). |
+| `--gateway-url` / `RLARK_GATEWAY_URL` (fallback `RLARKCTL_URL`, then `rlarkctl` login config) | *(required)* | Base `http://` or `https://` URL of the RLark Gateway (no query or fragment). |
 | `--token-file` / `RLARK_TOKEN_FILE` | `""` | Optional file containing the static Bearer token. |
-| `RLARK_TOKEN` (fallback `RLARKCTL_TOKEN`) | `""` | Optional static Bearer token when `--token-file` is not set. |
+| `RLARK_TOKEN` (fallback `RLARKCTL_TOKEN`, then `rlarkctl` login config for matching URL) | `""` | Optional static Bearer token when `--token-file` is not set. |
 | `--robot-assets-root` / `ASTRIGUARD_ROBOT_ASSETS_ROOT` | `/mnt/xc_kpfs/regular/post_train/agent_sim/robots` | Root directory scanned for `<robot_type>/<sdk_version>` asset packs. |
 
 When running with `--transport=http`:
@@ -93,7 +93,7 @@ Every generated Job carries:
 - Ownership label: `metadata.labels["rlark.io/workload"] = "agentsim"`.
 - Storage mounts via RLark's `storage.rlark.io` CSI driver referencing `storage: kpfs`:
   - `kpfs-ro` (`readOnly: true`): `/robot` (`post_train/agent_sim/robots/<robot_type>/<sdk_version>`), `/assets` (`post_train/agent_sim/assets`), and `/fleet/runner` (`post_train/fleet/runner`).
-  - `kpfs-rw`: `/cache` (`post_train/agent_sim/cache`) and `/workspace` (`post_train/agent_sim/workspaces/<session_id>`).
+  - `kpfs-rw`: `/cache` (`post_train/agent_sim/cache/isaac`) and `/workspace` (`post_train/agent_sim/sessions/<session_id>`).
 
 ### `astriguard_get_agentsim_job` (read-only)
 

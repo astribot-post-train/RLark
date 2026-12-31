@@ -45,6 +45,15 @@ spec:
         template:
           spec:
             restartPolicy: Always
+            # Uncomment when scheduling onto tainted control-plane/inference nodes (e.g. 10-0-2-57):
+            # tolerations:
+            #   - key: node-role.kubernetes.io/control-plane
+            #     operator: Exists
+            #     effect: NoSchedule
+            #   - key: rlark.io/node-purpose
+            #     operator: Equal
+            #     value: inference
+            #     effect: NoSchedule
             containers:
               - name: main
                 image: registry.rlark.internal:5443/rlark/agentsim:dev
@@ -93,10 +102,10 @@ spec:
                     readOnly: true
                   - name: kpfs-rw
                     mountPath: /cache
-                    subPath: post_train/agent_sim/cache
+                    subPath: post_train/agent_sim/cache/isaac
                   - name: kpfs-rw
                     mountPath: /workspace
-                    subPath: post_train/agent_sim/workspaces/example-interactive
+                    subPath: post_train/agent_sim/sessions/example-interactive
             volumes:
               - name: kpfs-ro
                 csi:
@@ -192,10 +201,10 @@ spec:
                     readOnly: true
                   - name: kpfs-rw
                     mountPath: /cache
-                    subPath: post_train/agent_sim/cache
+                    subPath: post_train/agent_sim/cache/isaac
                   - name: kpfs-rw
                     mountPath: /workspace
-                    subPath: post_train/agent_sim/workspaces/example-pool
+                    subPath: post_train/agent_sim/sessions/example-pool
             volumes:
               - name: kpfs-ro
                 csi:

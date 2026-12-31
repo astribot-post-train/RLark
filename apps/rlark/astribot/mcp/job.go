@@ -305,12 +305,12 @@ func BuildAgentSimJob(req SubmitJobRequest, cal *CalibrationInfo) (*rlarkv1alpha
 												{
 													Name:      "kpfs-rw",
 													MountPath: "/cache",
-													SubPath:   KPFSSubpathBase + "/cache",
+													SubPath:   KPFSSubpathBase + "/cache/isaac",
 												},
 												{
 													Name:      "kpfs-rw",
 													MountPath: "/workspace",
-													SubPath:   fmt.Sprintf("%s/workspaces/%s", KPFSSubpathBase, req.SessionID),
+													SubPath:   fmt.Sprintf("%s/sessions/%s", KPFSSubpathBase, req.SessionID),
 												},
 											},
 										},
