@@ -128,12 +128,16 @@ test("three seconds without a picture are reported, and an end is told once", (t
 test("a browser that cannot play the video is told so, and nothing is opened", (t) => {
   const browser = fakeBrowser(t, { protocol: "http:", host: "a", hostname: "a" });
   browser.supported = false;
-  const { events } = play(browser);
+  const codec = play(browser);
+  browser.supported = true;
+  delete browser.video.requestVideoFrameCallback;
+  const frameCallback = play(browser);
   delete globalThis.MediaSource;
-  const without = play(browser);
+  const mediaSource = play(browser);
   play(browser).stop();
-  assert.deepEqual([events, without.events], [[], []]); // not before the caller has what stops it
+  const events = [codec.events, frameCallback.events, mediaSource.events];
+  assert.deepEqual(events, [[], [], []]); // not before the caller has what stops it
   t.mock.timers.tick(1);
-  assert.deepEqual([events, without.events], [[[0, "这个浏览器不能播放视频"]], [[0, "这个浏览器不能播放视频"]]]);
+  assert.deepEqual(events, Array(3).fill([[0, "这个浏览器不能播放视频，请升级浏览器"]]));
   assert.equal(browser.socket, undefined);
 });

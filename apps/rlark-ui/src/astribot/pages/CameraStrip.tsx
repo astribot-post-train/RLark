@@ -8,9 +8,10 @@ import { CAMERA_VIEWS, type CameraCell, type CameraView } from "../lib/cameras";
 
 type Canvases = Partial<Record<CameraView, HTMLCanvasElement | null>>;
 
-// Draws each view's quarter of the robot's 2 x 2 video onto that view's canvas, frame by frame.
-function useQuarters(wall: RefObject<HTMLVideoElement | null>, canvases: RefObject<Canvases>) {
+// Draws each view's quarter of the robot's 2 x 2 video onto that view's canvas, frame by frame while it is live.
+function useQuarters(wall: RefObject<HTMLVideoElement | null>, canvases: RefObject<Canvases>, live: boolean) {
   useEffect(() => {
+    if (!live) return;
     const video = wall.current!;
     let request = 0;
     const draw = () => {
@@ -28,7 +29,7 @@ function useQuarters(wall: RefObject<HTMLVideoElement | null>, canvases: RefObje
     };
     request = video.requestVideoFrameCallback(draw);
     return () => video.cancelVideoFrameCallback(request);
-  }, [wall, canvases]);
+  }, [wall, canvases, live]);
 }
 
 function StripCamera({
@@ -115,7 +116,8 @@ export function CameraStrip({
   const canvases = useRef<Canvases>({});
   const { node, namespace } = source;
   const state = useCameraVideo(wall, { node, namespace, view: "wall", quality: "small", paused: !streaming });
-  useQuarters(wall, canvases);
+  const live = state.phase === "playing" || state.phase === "waiting";
+  useQuarters(wall, canvases, live);
   return (
     <div className="station-tile-strip" role="group" aria-label={bilingual(zh)("其余相机", "Other cameras")}>
       <video ref={wall} className="station-strip-source" muted playsInline aria-hidden="true" />
@@ -124,7 +126,7 @@ export function CameraStrip({
           key={cell.view}
           cell={cell}
           source={source}
-          live={state.phase === "playing" || state.phase === "waiting"}
+          live={live}
           stills={showing && (!streaming || state.phase === "ended")}
           reason={videoEndReason(state, zh)}
           canvases={canvases}
