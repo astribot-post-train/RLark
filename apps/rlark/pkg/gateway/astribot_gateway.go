@@ -151,6 +151,9 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 	}
 	go g.provisioningWorkflow.SweepNodeJoins(ctx)
 	go g.robotControlRoutes().SweepClaims(ctx)
+	if g.dbClient != nil {
+		go g.robotControlRoutes().SweepCalibrations(ctx)
+	}
 	return nil
 }
 

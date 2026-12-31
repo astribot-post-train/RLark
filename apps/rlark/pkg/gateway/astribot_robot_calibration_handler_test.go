@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -45,6 +46,24 @@ func (k keptCalibrations) FinishCalibration(_ context.Context, round *db.RobotCa
 		kept.Record, kept.FinishedAt, kept.Passed = round.Record, &now, complete && len(k.poses[round.ID]) > 0
 	}
 	return *kept, nil
+}
+
+func (k keptCalibrations) PutCalibrationInForce(_ context.Context, serial, id string) error {
+	for _, round := range k.rounds {
+		if round.BodySerial == serial {
+			round.InForce = round.ID == id
+		}
+	}
+	return nil
+}
+
+func (k keptCalibrations) CalibrationInForce(_ context.Context, serial string) (db.RobotCalibration, error) {
+	for _, round := range k.rounds {
+		if round.BodySerial == serial && round.InForce {
+			return *round, nil
+		}
+	}
+	return db.RobotCalibration{}, sql.ErrNoRows
 }
 
 func (k keptCalibrations) RobotCalibrations(context.Context, string) ([]db.RobotCalibration, error) {
@@ -157,5 +176,52 @@ func TestARobotIsCalibratedByTheRunThatHoldsItAndLabelledWhenItPassed(t *testing
 	}
 	if refused := stations.ControlPatchConflict([]byte(`{"metadata":{"labels":{"rlark.io/calibrated":"2026-12-28"}}}`)); refused == "" {
 		t.Error("a generic patch may set the label")
+	}
+}
+
+func TestARobotsNewNodeGetsTheCalibrationInForceOnItsBody(t *testing.T) {
+	finished := time.Now()
+	round := func(serial, date string, passed, inForce bool) *db.RobotCalibration {
+		return &db.RobotCalibration{ID: serial + date, BodySerial: serial, FinishedAt: &finished, Passed: passed, InForce: inForce,
+			Record: json.RawMessage(`{"date":"` + date + `","cameras":{}}`)}
+	}
+	store := keptCalibrations{rounds: map[string]*db.RobotCalibration{
+		"earlier": round("SN1", "2026-12-28", true, false), "in force": round("SN1", "2026-12-29", true, true),
+		"rejected": round("SN2", "2026-12-29", false, true), "taken off": round("SN3", "2026-12-29", true, false),
+		"replaced": round("SN4", "2026-12-28", true, true),
+	}}
+	node := func(name, serial, calibration string) rlarkv1alpha1.Node {
+		return rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "robots", Annotations: map[string]string{
+			"rlark.io/body-serial": serial, stations.CalibrationAnnotation: calibration}}}
+	}
+	robots := []rlarkv1alpha1.Node{node("new", "SN1", ""), node("new-rejected", "SN2", ""), node("taken-off", "SN3", ""),
+		node("calibrated", "SN4", `{"id":"newer"}`), node("body-unknown", "", "")}
+	written := map[string]string{}
+	routes := stations.ControlRoutes{Calibrations: store, NodeStore: stations.NodeStore{
+		ListNodes: func(context.Context, string, metav1.ListOptions) (*rlarkv1alpha1.NodeList, error) {
+			return &rlarkv1alpha1.NodeList{Items: robots}, nil
+		},
+		GetNode: func(_ context.Context, _, name string) (*rlarkv1alpha1.Node, error) {
+			for i := range robots {
+				if robots[i].Name == name {
+					return &robots[i], nil
+				}
+			}
+			return nil, sql.ErrNoRows
+		},
+		PatchNode: func(_ context.Context, _, name string, patch []byte) (*rlarkv1alpha1.Node, error) {
+			written[name] += string(patch)
+			return nil, nil
+		},
+	}}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		routes.SweepCalibrations(ctx)
+	})
+	if len(written) != 2 || !strings.Contains(written["new"], `"rlark.io/calibrated":"2026-12-29"`) ||
+		!strings.Contains(written["new"], `\"id\":\"SN12026-12-29\"`) ||
+		!strings.Contains(written["new-rejected"], `"rlark.io/calibrated":null`) {
+		t.Errorf("written: %v", written)
 	}
 }

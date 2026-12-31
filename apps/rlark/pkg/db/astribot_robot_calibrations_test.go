@@ -83,6 +83,19 @@ func TestRobotCalibrationsPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, imported.Passed, "a result without the poses that show it does not pass")
 
+	for _, inForce := range []string{shown.ID, imported.ID} {
+		require.NoError(t, database.PutCalibrationInForce(ctx, serial, inForce))
+		round, err := database.CalibrationInForce(ctx, serial)
+		require.NoError(t, err)
+		require.Equal(t, inForce, round.ID)
+	}
+	require.NoError(t, database.PutCalibrationInForce(ctx, "another body", ""))
+	_, err = database.CalibrationInForce(ctx, serial)
+	require.NoError(t, err)
+	require.NoError(t, database.PutCalibrationInForce(ctx, serial, ""))
+	_, err = database.CalibrationInForce(ctx, serial)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
 	rounds, err := database.RobotCalibrations(ctx, serial)
 	require.NoError(t, err)
 	require.Len(t, rounds, 2)

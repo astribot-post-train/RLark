@@ -30,8 +30,9 @@ export function playCamera(
   // An iPhone has only ManagedMediaSource, which TypeScript's DOM types do not know, and an older one neither.
   const browser = globalThis as { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource };
   const Source = browser.ManagedMediaSource ?? browser.MediaSource;
-  if (!Source?.isTypeSupported(CODEC)) {
-    const told = setTimeout(() => onEnd(0, "这个浏览器不能播放视频"));
+  // Firefox before 132 has no requestVideoFrameCallback, which is how a picture on screen is noticed.
+  if (!Source?.isTypeSupported(CODEC) || !("requestVideoFrameCallback" in video)) {
+    const told = setTimeout(() => onEnd(0, "这个浏览器不能播放视频，请升级浏览器"));
     return () => clearTimeout(told);
   }
   const source = new Source();

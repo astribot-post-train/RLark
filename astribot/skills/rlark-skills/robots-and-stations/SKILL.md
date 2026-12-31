@@ -79,7 +79,7 @@ rlarkctl robot desk-pdf --out desk.pdf               # 桌面标定板，一页�
 
 ## 相机标定
 
-标定由占着机器人的 Run 做（Fleet 的 `robot.calibrate()`），会动手臂。合格的机器人 `robot list` 的 CALIBRATED 有日期。
+标定由占着机器人的 Run 做（Fleet 的 `robot.calibrate()`），会动手臂。合格的机器人 `robot list` 的 CALIBRATED 有日期。归还厂商再接回来，生效的那一轮会在一分钟内自动放回，不用重标；期间换过或碰过相机的要清掉重标。
 
 ```bash
 rlarkctl robot calibrations <节点>                   # 最近 50 轮

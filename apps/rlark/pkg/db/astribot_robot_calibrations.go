@@ -13,7 +13,7 @@ import (
 )
 
 // RobotCalibration is one round of measuring a robot's cameras, kept under the serial of its body. Record is the result,
-// null until the round is finished.
+// null until the round is finished. InForce outlives the robot's Node, which goes when its vendor has the robot back.
 type RobotCalibration struct {
 	bun.BaseModel `bun:"table:robot_calibrations"`
 	ID            string          `bun:",pk,type:uuid" json:"id"`
@@ -29,6 +29,7 @@ type RobotCalibration struct {
 	StartedAt     time.Time       `json:"started_at"`
 	FinishedAt    *time.Time      `json:"finished_at"`
 	Passed        bool            `json:"passed"`
+	InForce       bool            `json:"in_force"`
 	Record        json.RawMessage `bun:",type:jsonb,nullzero" json:"record"`
 }
 
@@ -114,6 +115,19 @@ func (d *DB) FinishCalibration(ctx context.Context, round *RobotCalibration, com
 		return err
 	})
 	return kept, err
+}
+
+// PutCalibrationInForce has the round id alone in force on a robot's body, or none ("").
+func (d *DB) PutCalibrationInForce(ctx context.Context, bodySerial, id string) error {
+	_, err := d.NewUpdate().Model((*RobotCalibration)(nil)).Set("in_force = (id::text = ?)", id).Where("body_serial = ?", bodySerial).Exec(ctx)
+	return err
+}
+
+// CalibrationInForce is the round in force on a robot's body; sql.ErrNoRows when none is.
+func (d *DB) CalibrationInForce(ctx context.Context, bodySerial string) (RobotCalibration, error) {
+	var round RobotCalibration
+	err := d.NewSelect().Model(&round).Where("body_serial = ? AND in_force", bodySerial).Scan(ctx)
+	return round, err
 }
 
 // RobotCalibrations are the newest rounds of a robot's body.
