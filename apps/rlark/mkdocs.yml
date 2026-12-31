@@ -86,6 +86,7 @@ plugins:
             Reference: 参考手册
             "Reference Overview": 参考手册概览
             CLI: CLI
+            "AstriGuard MCP": "AstriGuard MCP"
             "Gateway API Reference": "Gateway API 参考"
             "API Examples": "API 示例"
             "OpenAPI Specification": "OpenAPI 规范"
@@ -137,6 +138,7 @@ nav:
   - Reference:
     - Reference Overview: reference/index.md
     - CLI: reference/cli.md
+    - AstriGuard MCP: reference/astriguard-mcp.md
     - API Reference: api/reference.md
     - API Examples: api/examples.md
     - OpenAPI Specification: api/swagger.yaml

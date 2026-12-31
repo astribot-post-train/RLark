@@ -1,0 +1,210 @@
+# Canonical RLark Job templates for AgentSim.
+# Replace <robot-type>, <sdk-version>, <session-id>, <cluster-id>, and GPU count
+# before submitting through the RLark Gateway (POST /api/v1/rlinf.io/v1alpha1/jobs)
+# or via the astriguard_submit_agentsim_job MCP tool.
+#
+# Ownership invariant: astriguard_stop_agentsim_job refuses to suspend any Job
+# that does not carry metadata.labels["rlark.io/workload"] == "agentsim".
+#
+# Storage contract: storage.rlark.io resolves the named RLark storage ("kpfs")
+# in the target cluster. Read-only and read-write mounts use separate CSI
+# volumes because csi.readOnly applies to every mount of a volume.
+---
+apiVersion: rlinf.io/v1alpha1
+kind: Job
+metadata:
+  name: agentsim-interactive-example
+  labels:
+    rlark.io/workload: agentsim
+    rlark.io/agentsim-mode: interactive
+    rlark.io/agentsim-session: example-interactive
+    rlark.io/robot-type: s1u
+    rlark.io/sdk-version: v1
+spec:
+  domain: agentsim
+  tasks:
+    - name: agentsim
+      head: true
+      role: Actor
+      placement:
+        nodeSelector:
+          rlark.io/cluster-id: <cluster-id>
+      runtime:
+        kind: Kubernetes
+      workload:
+        kind: rlinf.io/ray
+        version: v1
+        parameters:
+          run:
+            inline: exec agentsim all --port 8742 --mcp-port 8762
+        carrier:
+          type: rlinf.io/kubernetes-deployment
+          version: v1
+          parameters:
+            replicas: 1
+        template:
+          spec:
+            restartPolicy: Always
+            containers:
+              - name: main
+                image: registry.rlark.internal:5443/rlark/agentsim:dev
+                imagePullPolicy: IfNotPresent
+                env:
+                  - name: AGENTSIM_MODE
+                    value: interactive
+                  - name: AGENTSIM_SESSION_ID
+                    value: example-interactive
+                  - name: AGENTSIM_ROBOT_TYPE
+                    value: s1u
+                  - name: AGENTSIM_SDK_VERSION
+                    value: v1
+                  - name: AGENTSIM_ROBOT_DIR
+                    value: /robot
+                  - name: AGENTSIM_ASSETS_DIR
+                    value: /assets
+                  - name: AGENTSIM_CACHE_DIR
+                    value: /cache
+                  - name: AGENTSIM_WORKSPACE_DIR
+                    value: /workspace
+                  - name: FLEET_RUNNER_DIR
+                    value: /fleet/runner
+                ports:
+                  - name: workbench
+                    containerPort: 8742
+                  - name: mcp
+                    containerPort: 8762
+                resources:
+                  requests:
+                    nvidia.com/gpu: "1"
+                  limits:
+                    nvidia.com/gpu: "1"
+                volumeMounts:
+                  - name: kpfs-ro
+                    mountPath: /robot
+                    subPath: post_train/agent_sim/robots/s1u/v1
+                    readOnly: true
+                  - name: kpfs-ro
+                    mountPath: /assets
+                    subPath: post_train/agent_sim/assets
+                    readOnly: true
+                  - name: kpfs-ro
+                    mountPath: /fleet/runner
+                    subPath: post_train/fleet/runner
+                    readOnly: true
+                  - name: kpfs-rw
+                    mountPath: /cache
+                    subPath: post_train/agent_sim/cache
+                  - name: kpfs-rw
+                    mountPath: /workspace
+                    subPath: post_train/agent_sim/workspaces/example-interactive
+            volumes:
+              - name: kpfs-ro
+                csi:
+                  driver: storage.rlark.io
+                  readOnly: true
+                  volumeAttributes:
+                    storage: kpfs
+              - name: kpfs-rw
+                csi:
+                  driver: storage.rlark.io
+                  volumeAttributes:
+                    storage: kpfs
+---
+apiVersion: rlinf.io/v1alpha1
+kind: Job
+metadata:
+  name: agentsim-episode-pool-example
+  labels:
+    rlark.io/workload: agentsim
+    rlark.io/agentsim-mode: episode_pool
+    rlark.io/agentsim-session: example-pool
+    rlark.io/robot-type: s1u
+    rlark.io/sdk-version: v1
+spec:
+  domain: agentsim
+  tasks:
+    - name: episode-server
+      head: true
+      role: Actor
+      placement:
+        nodeSelector:
+          rlark.io/cluster-id: <cluster-id>
+      runtime:
+        kind: Kubernetes
+      workload:
+        kind: rlinf.io/ray
+        version: v1
+        parameters:
+          run:
+            inline: exec agentsim episode-server --port 8790
+        carrier:
+          type: rlinf.io/kubernetes-deployment
+          version: v1
+          parameters:
+            replicas: 2
+        template:
+          spec:
+            restartPolicy: Always
+            containers:
+              - name: main
+                image: registry.rlark.internal:5443/rlark/agentsim:dev
+                imagePullPolicy: IfNotPresent
+                env:
+                  - name: AGENTSIM_MODE
+                    value: episode_pool
+                  - name: AGENTSIM_SESSION_ID
+                    value: example-pool
+                  - name: AGENTSIM_ROBOT_TYPE
+                    value: s1u
+                  - name: AGENTSIM_SDK_VERSION
+                    value: v1
+                  - name: AGENTSIM_ROBOT_DIR
+                    value: /robot
+                  - name: AGENTSIM_ASSETS_DIR
+                    value: /assets
+                  - name: AGENTSIM_CACHE_DIR
+                    value: /cache
+                  - name: AGENTSIM_WORKSPACE_DIR
+                    value: /workspace
+                  - name: FLEET_RUNNER_DIR
+                    value: /fleet/runner
+                ports:
+                  - name: episode-server
+                    containerPort: 8790
+                resources:
+                  requests:
+                    # Replace with desired N GPUs per replica.
+                    nvidia.com/gpu: "2"
+                  limits:
+                    nvidia.com/gpu: "2"
+                volumeMounts:
+                  - name: kpfs-ro
+                    mountPath: /robot
+                    subPath: post_train/agent_sim/robots/s1u/v1
+                    readOnly: true
+                  - name: kpfs-ro
+                    mountPath: /assets
+                    subPath: post_train/agent_sim/assets
+                    readOnly: true
+                  - name: kpfs-ro
+                    mountPath: /fleet/runner
+                    subPath: post_train/fleet/runner
+                    readOnly: true
+                  - name: kpfs-rw
+                    mountPath: /cache
+                    subPath: post_train/agent_sim/cache
+                  - name: kpfs-rw
+                    mountPath: /workspace
+                    subPath: post_train/agent_sim/workspaces/example-pool
+            volumes:
+              - name: kpfs-ro
+                csi:
+                  driver: storage.rlark.io
+                  readOnly: true
+                  volumeAttributes:
+                    storage: kpfs
+              - name: kpfs-rw
+                csi:
+                  driver: storage.rlark.io
+                  volumeAttributes:
+                    storage: kpfs
