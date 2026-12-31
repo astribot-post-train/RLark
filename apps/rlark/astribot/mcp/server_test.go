@@ -30,6 +30,7 @@ type fakeGateway struct {
 	getJobErr     error
 	suspendErr    error
 	suspendCalled int
+	getNodeCalls  int
 	lastToken     string
 }
 
@@ -52,6 +53,7 @@ func (f *fakeGateway) ListNodes(ctx context.Context, namespace string) ([]rlarkv
 
 func (f *fakeGateway) GetNode(ctx context.Context, namespace, name string) (*rlarkv1alpha1.Node, error) {
 	f.lastToken = BearerTokenFromContext(ctx)
+	f.getNodeCalls++
 	if f.getNodeErr != nil {
 		return nil, f.getNodeErr
 	}
@@ -269,8 +271,8 @@ func TestStdioLifecycleAndAllSixTools(t *testing.T) {
 	}
 	// tools/list
 	_, listRes := decodeResult(1)
-	if len(listRes["tools"].([]any)) != 6 {
-		t.Errorf("expected 6 tools, got %d", len(listRes["tools"].([]any)))
+	if len(listRes["tools"].([]any)) != 7 {
+		t.Errorf("expected 7 tools, got %d", len(listRes["tools"].([]any)))
 	}
 	// list_robots
 	if isErr, body, text := decodeToolJSON(2); isErr || body["count"] != float64(1) {
@@ -454,6 +456,204 @@ func TestSubmitValidationDryRunAndErrors(t *testing.T) {
 	gw.getJobErr = errors.New("lookup failed")
 	if _, err := srv.callTool(t.Context(), "astriguard_stop_agentsim_job", json.RawMessage(`{"name":"agentsim-s1"}`)); !errors.Is(err, gw.getJobErr) {
 		t.Errorf("expected gateway getJobErr propagation, got %v", err)
+	}
+}
+
+func TestGetRobotCalibration(t *testing.T) {
+	const realS1U034Cal = `{
+		"id":"041e6b7a-d238-4c64-a80a-88ddf409db2a",
+		"date":"2026-12-29",
+		"robot":"s1u_034",
+		"serial":"XCSU21TAA002000034",
+		"rejected":{},
+		"cameras":{
+			"head":{
+				"clicks":41,
+				"correction":[[1,0,0,0.0042],[0,1,0,0.0002],[0,0,1,0.0053],[0,0,0,1]],
+				"residual_px":1.5152,
+				"residual_mm":0.8479
+			},
+			"left_wrist":{
+				"clicks":12,
+				"arm_offsets_deg":[0.481,0.027,0.187,0.076,0.543,0.082,0.001],
+				"correction":[[1,0,0,-0.0009],[0,1,0,0.0037],[0,0,1,-0.0018],[0,0,0,1]],
+				"residual_px":1.5044,
+				"residual_mm":0.6293
+			}
+		}
+	}`
+
+	gw := &fakeGateway{
+		nodes: []rlarkv1alpha1.Node{
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "s1u-034",
+					Namespace: "rlark-robot-s1u-01",
+					Labels: map[string]string{
+						RobotModelLabel: "s1u",
+						CalibratedLabel: "2026-12-29",
+					},
+					Annotations: map[string]string{
+						CalibrationAnnotation: realS1U034Cal,
+					},
+				},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "s1u-099",
+					Namespace: "rlark-robot-s1u-02",
+					Labels: map[string]string{
+						RobotModelLabel: "s1u",
+					},
+				},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "s1u-partial",
+					Namespace: "rlark-robot-s1u-03",
+					Labels: map[string]string{
+						RobotModelLabel: "s1u",
+					},
+					Annotations: map[string]string{
+						CalibrationAnnotation: `{"id":"partial-1","cameras":{"head":{"clicks":3,"residual_px":9.1}}}`,
+					},
+				},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "s1u-bad-json",
+					Namespace: "rlark-robot-s1u-03",
+					Labels: map[string]string{
+						RobotModelLabel: "s1u",
+						CalibratedLabel: "2026-12-29",
+					},
+					Annotations: map[string]string{
+						CalibrationAnnotation: `{not-json`,
+					},
+				},
+			},
+		},
+		jobs: map[string]*rlarkv1alpha1.Job{},
+	}
+	srv, err := NewServer(gw, &fakeAssets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decodeOut := func(res toolCallResult) map[string]any {
+		t.Helper()
+		var out map[string]any
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
+			t.Fatalf("unmarshal tool output: %v (%s)", err, res.Content[0].Text)
+		}
+		return out
+	}
+
+	// Calibrated robot with explicit namespace and Bearer token forwarding.
+	ctx := WithBearerToken(t.Context(), "cal-bearer-tok")
+	res, err := srv.callTool(ctx, "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-034","namespace":"rlark-robot-s1u-01"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("calibrated s1u-034 failed: res=%+v err=%v", res, err)
+	}
+	if gw.lastToken != "cal-bearer-tok" {
+		t.Errorf("bearer token not forwarded: got %q", gw.lastToken)
+	}
+	got := decodeOut(res)
+	if got["name"] != "s1u-034" || got["namespace"] != "rlark-robot-s1u-01" || got["robot_type"] != "s1u" {
+		t.Fatalf("unexpected identity fields: %+v", got)
+	}
+	if got["calibrated"] != true || got["calibrated_date"] != "2026-12-29" {
+		t.Fatalf("unexpected calibration flags: %+v", got)
+	}
+	cams, ok := got["cameras"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected cameras object, got %T", got["cameras"])
+	}
+	head, _ := cams["head"].(map[string]any)
+	if head["clicks"] != float64(41) || head["residual_px"] != 1.5152 || head["residual_mm"] != 0.8479 || len(head["correction"].([]any)) != 4 {
+		t.Fatalf("unexpected cameras.head: %+v", head)
+	}
+	leftWrist, _ := cams["left_wrist"].(map[string]any)
+	if len(leftWrist["arm_offsets_deg"].([]any)) != 7 {
+		t.Fatalf("unexpected cameras.left_wrist.arm_offsets_deg: %+v", leftWrist)
+	}
+	rawCal, ok := got["raw_calibration"].(map[string]any)
+	if !ok || rawCal["id"] != "041e6b7a-d238-4c64-a80a-88ddf409db2a" {
+		t.Fatalf("unexpected raw_calibration: %+v", got["raw_calibration"])
+	}
+
+	// Namespace omitted: resolves via ListNodes and still fetches via GetNode.
+	beforeCalls := gw.getNodeCalls
+	res, err = srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-034"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("lookup without namespace failed: res=%+v err=%v", res, err)
+	}
+	if gw.getNodeCalls != beforeCalls+1 {
+		t.Errorf("expected GetNode to be called after ListNodes resolution, before=%d after=%d", beforeCalls, gw.getNodeCalls)
+	}
+	if out := decodeOut(res); out["namespace"] != "rlark-robot-s1u-01" || out["calibrated"] != true {
+		t.Fatalf("unexpected lookup output: %+v", out)
+	}
+
+	// Uncalibrated robot cleanly returns calibrated=false without failing.
+	res, err = srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-099","namespace":"rlark-robot-s1u-02"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("uncalibrated robot failed: res=%+v err=%v", res, err)
+	}
+	uncal := decodeOut(res)
+	if uncal["calibrated"] != false || uncal["calibrated_date"] != "" || uncal["robot_type"] != "s1u" || uncal["raw_calibration"] != nil {
+		t.Fatalf("unexpected uncalibrated output: %+v", uncal)
+	}
+	if uncalCams, ok := uncal["cameras"].(map[string]any); !ok || len(uncalCams) != 0 {
+		t.Fatalf("expected empty cameras map, got %+v", uncal["cameras"])
+	}
+
+	// Annotation present without rlark.io/calibrated label reports calibrated=false.
+	res, err = srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-partial","namespace":"rlark-robot-s1u-03"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("partial robot failed: res=%+v err=%v", res, err)
+	}
+	partial := decodeOut(res)
+	if partial["calibrated"] != false || partial["raw_calibration"] == nil {
+		t.Fatalf("unexpected partial output: %+v", partial)
+	}
+
+	// Corrupt JSON annotation returns a parse error instead of silently returning uncalibrated.
+	if _, err := srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-bad-json","namespace":"rlark-robot-s1u-03"}`)); err == nil || !strings.Contains(err.Error(), CalibrationAnnotation) {
+		t.Fatalf("expected annotation parse error, got %v", err)
+	}
+
+	// Invalid input and lookup errors.
+	for name, payload := range map[string]string{
+		"missing name":  `{}`,
+		"blank name":    `{"name":"  "}`,
+		"traversal":     `{"name":"../evil"}`,
+		"bad namespace": `{"name":"s1u-034","namespace":"a/b"}`,
+		"unknown field": `{"name":"s1u-034","extra":1}`,
+		"not found":     `{"name":"s1u-missing"}`,
+	} {
+		if _, err := srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(payload)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+
+	// Ambiguous robot name without namespace fails.
+	gw.nodes = append(gw.nodes, rlarkv1alpha1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1u-034", Namespace: "rlark-robot-dup", Labels: map[string]string{RobotModelLabel: "s1u"}},
+	})
+	if _, err := srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-034"}`)); err == nil || !strings.Contains(err.Error(), "matched 2 namespaces") {
+		t.Fatalf("expected ambiguous namespace error, got %v", err)
+	}
+
+	// Gateway error propagation on ListNodes and GetNode.
+	gw.listErr = errors.New("list down")
+	if _, err := srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-034"}`)); !errors.Is(err, gw.listErr) {
+		t.Errorf("expected listErr propagation, got %v", err)
+	}
+	gw.listErr = nil
+	gw.getNodeErr = errors.New("get node down")
+	if _, err := srv.callTool(t.Context(), "astriguard_get_robot_calibration", json.RawMessage(`{"name":"s1u-034","namespace":"rlark-robot-s1u-01"}`)); !errors.Is(err, gw.getNodeErr) {
+		t.Errorf("expected getNodeErr propagation, got %v", err)
 	}
 }
 

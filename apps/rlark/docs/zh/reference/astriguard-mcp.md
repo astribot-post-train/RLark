@@ -39,6 +39,23 @@
 
 列出带有 `metadata.labels["rlark.io/robot-model"]` 的 RLark Node，支持可选 `namespace` 过滤。返回 `name`、`displayName`、`place`、`model`、`holder`、`power`、`calibrated`、`claim` 和 `namespace`。
 
+### `astriguard_get_robot_calibration`（只读）
+
+通过 `GET /api/v1/rlinf.io/v1alpha1/nodes/{name}?namespace={ns}` 读取机器人 Node 并返回其相机标定记录。
+
+| 参数 | 必填 | 说明 |
+|------|------|------|
+| `name` | 是 | 机器人 Node 名称（例如 `s1u-034`）。 |
+| `namespace` | 否 | 机器人 Node 命名空间。省略时通过 `ListNodes` 自动查找；找不到或存在重名冲突时返回错误。 |
+
+返回 `{name, namespace, robot_type, calibrated, calibrated_date, cameras, raw_calibration}`：
+
+- `robot_type` 来自 `metadata.labels["rlark.io/robot-model"]`。
+- `calibrated_date` 来自 `metadata.labels["rlark.io/calibrated"]`。
+- `raw_calibration` 与 `cameras` 解析自 `metadata.annotations["rlark.io/robot-calibration"]`。
+- 仅当 `rlark.io/calibrated` 标签和有效的 `rlark.io/robot-calibration` JSON 同时存在时，`calibrated` 才为 `true`。未标定机器人会正常返回 `calibrated: false`、`calibrated_date: ""`、`cameras: {}`、`raw_calibration: null`，不会报错。
+- 若 `rlark.io/robot-calibration` 注解内容不是合法 JSON，则返回明确的解析错误。
+
 ### `astriguard_list_compute`（只读）
 
 列出非机器人节点（不含 `rlark.io/robot-model` 标签）。支持可选 `namespace` 和 `gpu_only` 过滤。返回 `name`、`namespace`、`capacity`、`allocatable`、`unschedulable`、`ready` 和 `phase`。

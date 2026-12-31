@@ -104,6 +104,19 @@ func (s *Server) ToolDefinitions() []toolDefinition {
 			},
 		},
 		{
+			Name:        "astriguard_get_robot_calibration",
+			Description: "Read a robot node's active camera calibration metadata (rlark.io/robot-model, rlark.io/calibrated, and parsed rlark.io/robot-calibration).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"name"},
+				"properties": map[string]any{
+					"name":      map[string]any{"type": "string", "description": "RLark robot node name (e.g. s1u-034)."},
+					"namespace": map[string]any{"type": "string", "description": "Optional namespace. When omitted, looks up the node via ListNodes."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "astriguard_list_compute",
 			Description: "List non-robot GPU and compute nodes with capacity, allocatable resources, unschedulable flag, readiness, and phase.",
 			InputSchema: map[string]any{
@@ -257,6 +270,8 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	switch name {
 	case "astriguard_list_robots":
 		return s.toolListRobots(ctx, rawArgs)
+	case "astriguard_get_robot_calibration":
+		return s.toolGetRobotCalibration(ctx, rawArgs)
 	case "astriguard_list_compute":
 		return s.toolListCompute(ctx, rawArgs)
 	case "astriguard_list_robot_assets":
@@ -313,6 +328,60 @@ func (s *Server) toolListRobots(ctx context.Context, rawArgs json.RawMessage) (t
 		})
 	}
 	return jsonToolResult(map[string]any{"robots": robots, "count": len(robots)})
+}
+
+func (s *Server) toolGetRobotCalibration(ctx context.Context, rawArgs json.RawMessage) (toolCallResult, error) {
+	var args struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace,omitempty"`
+	}
+	if err := decodeArgs(rawArgs, &args); err != nil {
+		return toolCallResult{}, err
+	}
+	name := strings.TrimSpace(args.Name)
+	if err := validatePathToken("robot name", name); err != nil {
+		return toolCallResult{}, err
+	}
+	namespace := strings.TrimSpace(args.Namespace)
+	if namespace != "" {
+		if err := validatePathToken("namespace", namespace); err != nil {
+			return toolCallResult{}, err
+		}
+	} else {
+		matched, err := s.resolveRobotNode(ctx, "", name)
+		if err != nil {
+			return toolCallResult{}, err
+		}
+		namespace = matched.Namespace
+	}
+	node, err := s.gateway.GetNode(ctx, namespace, name)
+	if err != nil {
+		return toolCallResult{}, err
+	}
+
+	resolvedName := cmp.Or(node.Name, name)
+	resolvedNS := cmp.Or(node.Namespace, namespace)
+	calibratedDate := node.Labels[CalibratedLabel]
+	cameras := map[string]any{}
+	var rawCalibration map[string]any
+	if rawText := strings.TrimSpace(node.Annotations[CalibrationAnnotation]); rawText != "" {
+		if err := json.Unmarshal([]byte(rawText), &rawCalibration); err != nil {
+			return toolCallResult{}, fmt.Errorf("parse %s annotation on %s/%s: %w", CalibrationAnnotation, resolvedNS, resolvedName, err)
+		}
+		if cams, ok := rawCalibration["cameras"].(map[string]any); ok {
+			cameras = cams
+		}
+	}
+
+	return jsonToolResult(map[string]any{
+		"name":            resolvedName,
+		"namespace":       resolvedNS,
+		"robot_type":      node.Labels[RobotModelLabel],
+		"calibrated":      calibratedDate != "" && rawCalibration != nil,
+		"calibrated_date": calibratedDate,
+		"cameras":         cameras,
+		"raw_calibration": rawCalibration,
+	})
 }
 
 func (s *Server) toolListCompute(ctx context.Context, rawArgs json.RawMessage) (toolCallResult, error) {

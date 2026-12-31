@@ -39,6 +39,23 @@ Supported MCP methods: `initialize`, `notifications/initialized`, `ping`, `tools
 
 Lists RLark Nodes that carry `metadata.labels["rlark.io/robot-model"]`. Accepts an optional `namespace` filter. Returns `name`, `displayName`, `place`, `model`, `holder`, `power`, `calibrated`, `claim`, and `namespace`.
 
+### `astriguard_get_robot_calibration` (read-only)
+
+Reads a robot Node via `GET /api/v1/rlinf.io/v1alpha1/nodes/{name}?namespace={ns}` and returns its camera calibration record.
+
+| Parameter | Required | Rules |
+|-----------|----------|-------|
+| `name` | yes | Robot Node name (for example `s1u-034`). |
+| `namespace` | no | Robot Node namespace. When omitted, resolves the namespace via `ListNodes` and fails if not found or ambiguous. |
+
+Returns `{name, namespace, robot_type, calibrated, calibrated_date, cameras, raw_calibration}`:
+
+- `robot_type` comes from `metadata.labels["rlark.io/robot-model"]`.
+- `calibrated_date` comes from `metadata.labels["rlark.io/calibrated"]`.
+- `raw_calibration` and `cameras` are parsed from `metadata.annotations["rlark.io/robot-calibration"]`.
+- `calibrated` is `true` only when both `rlark.io/calibrated` and valid `rlark.io/robot-calibration` JSON are present. Uncalibrated robots return `calibrated: false`, `calibrated_date: ""`, `cameras: {}`, and `raw_calibration: null` without failing.
+- Corrupt JSON in `rlark.io/robot-calibration` returns an explicit parse error.
+
 ### `astriguard_list_compute` (read-only)
 
 Lists non-robot RLark Nodes (nodes without `rlark.io/robot-model`). Accepts optional `namespace` and `gpu_only` filters. Returns `name`, `namespace`, `capacity`, `allocatable`, `unschedulable`, `ready`, and `phase`.
