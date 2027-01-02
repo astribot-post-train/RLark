@@ -20,6 +20,10 @@ spec:
             # A GPU the driver cannot initialize leaves the plugin running, reporting the others.
             - name: FAIL_ON_INIT_ERROR
               value: "false"
+            # Xid 69 is a program's own graphics error: the GPU goes on working, but the plugin would report it as
+            # broken until it restarts. It already passes over 13, 31, 43, 45, 68 and 109 for the same reason.
+            - name: DP_DISABLE_HEALTHCHECKS
+              value: "69"
             # The GPUs a container is given go to the runtime as mounts, which only the plugin can ask for.
             - name: DEVICE_LIST_STRATEGY
               value: volume-mounts
